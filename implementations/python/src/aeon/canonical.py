@@ -93,6 +93,7 @@ def canonicalize(source: str, options: CanonicalizeOptions | None = None) -> Can
             max_generic_arguments=effective.max_generic_arguments,
             max_datatype_components=effective.max_datatype_components,
             max_value_nesting_depth=effective.max_value_nesting_depth,
+            allow_literal_word_headers=effective.ordering != "lexical-v1",
         )
         if parse_result.errors or parse_result.document is None:
             return CanonicalResult(text="", errors=[error for error in parse_result.errors if isinstance(error, AeonError)])

@@ -15,6 +15,31 @@ from aeon.lexer import tokenize
 
 
 class CanonicalTests(unittest.TestCase):
+    def test_lexical_ordering_retains_historical_literal_word_header_bytes(self) -> None:
+        options = CanonicalizeOptions(ordering="lexical-v1")
+        source = 'aeon:yes = "value"'
+        historical = canonicalize(source, options)
+        self.assertEqual([], historical.errors)
+        self.assertEqual(
+            'aeon:header = {\n'
+            '  encoding = "utf-8"\n'
+            '  mode = "transport"\n'
+            '  profile = "core"\n'
+            '  version = "1.0"\n'
+            '}\n'
+            'aeon:yes = "value"',
+            historical.text,
+        )
+        self.assertEqual(historical, canonicalize(historical.text, options))
+        reordered = canonicalize('z = 1\n' + source, options)
+        self.assertEqual([], reordered.errors)
+        self.assertEqual(historical.text + '\nz = 1', reordered.text)
+        self.assertEqual(reordered, canonicalize(reordered.text, options))
+
+        current = canonicalize(source)
+        self.assertEqual([], current.errors)
+        self.assertEqual('aeon:header = {\n  yes = "value"\n}\n', current.text)
+
     def test_value_nesting_limit_is_shared_by_authored_and_canonical_headers(self) -> None:
         for source, limit in (
             ("x = 0", 0),

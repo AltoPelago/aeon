@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from typing import cast
 
 from ._compat import dataclass
@@ -85,6 +86,8 @@ class Parser:
         max_datatype_components: int = 64,
         max_attribute_depth: int = 1,
         max_value_nesting_depth: int = 256,
+        *,
+        allow_literal_word_headers: bool = True,
     ) -> None:
         self.source = source
         self.tokens = tokens
@@ -95,6 +98,7 @@ class Parser:
         self.max_datatype_components = max_datatype_components
         self.max_attribute_depth = max_attribute_depth
         self.max_value_nesting_depth = max_value_nesting_depth
+        self.allow_literal_word_headers = allow_literal_word_headers
         self.current_nesting_depth = 0
         self.errors: list[Exception] = []
         self.deferred_errors: list[Exception] = []
@@ -130,7 +134,7 @@ class Parser:
                             token.span,
                         )
                     )
-                    self.parse_header()
+                    self.parse_header(structured_only=True)
                     self.skip_separators()
                     continue
                 binding = self.parse_binding()
@@ -170,7 +174,8 @@ class Parser:
         equals_token = self.tokens[equals_index] if equals_index is not None else None
         if field_token.kind == "IDENT" and field_token.value == "envelope" and equals_token is not None:
             return False
-        return True
+        # A literal word followed by a datatype suffix still starts a body binding.
+        return field_token.kind == "IDENT" or (self.allow_literal_word_headers and equals_token is not None)
 
     def is_structured_header_start(self) -> bool:
         header = self.header_token_indices()
@@ -196,27 +201,28 @@ class Parser:
         if colon_index >= len(self.tokens) or self.tokens[colon_index].kind != "COLON":
             return None
         field_index = self.skip_layout_index(colon_index + 1)
-        if field_index >= len(self.tokens) or self.tokens[field_index].kind != "IDENT":
+        if field_index >= len(self.tokens) or self.tokens[field_index].kind not in BARE_KEY_TOKEN_KINDS:
             return None
         equals_index = self.skip_layout_index(field_index + 1)
         if equals_index >= len(self.tokens) or self.tokens[equals_index].kind != "EQUALS":
             equals_index = None
         return colon_index, field_index, equals_index
 
-    def parse_header(self) -> Header:
+    def parse_header(self, *, structured_only: bool = False) -> Header:
         start = self.peek().span.start
         bindings: list[Binding] = []
         fields: dict[str, Value] = {}
         has_structured = False
         has_shorthand = False
         end = start
-        while self.is_header_start():
+        is_header_start = self.is_structured_header_start if structured_only else self.is_header_start
+        while is_header_start():
             field_start = self.peek().span.start
             self.advance()
             self.skip_separators()
             self.consume("COLON", "Expected ':' after 'aeon'")
             self.skip_separators()
-            field_token = self.consume("IDENT", "Expected header field name")
+            field_token = self.consume_one_of(BARE_KEY_TOKEN_KINDS, "Expected header field name")
             field_name = field_token.value
             self.skip_separators()
             self.consume("EQUALS", "Expected '=' in header")
@@ -900,10 +906,9 @@ class Parser:
             return self.advance()
         raise SyntaxError(message, self.peek().span)
 
-    def consume_one_of(self, kinds: tuple[str, ...], message: str) -> Token:
-        for kind in kinds:
-            if self.check(kind):
-                return self.advance()
+    def consume_one_of(self, kinds: Collection[str], message: str) -> Token:
+        if self.peek().kind in kinds:
+            return self.advance()
         raise SyntaxError(message, self.peek().span)
 
     def consume_key_token(self, message: str) -> Token:
@@ -923,6 +928,8 @@ def parse_tokens(
     max_value_nesting_depth: int | None = None,
     max_separator_depth: int = 1,
     max_nesting_depth: int = 256,
+    *,
+    allow_literal_word_headers: bool = True,
 ) -> ParseResult:
     effective_clarifier_values = max_separator_depth if max_clarifier_values is None else max_clarifier_values
     effective_value_nesting_depth = max_nesting_depth if max_value_nesting_depth is None else max_value_nesting_depth
@@ -945,6 +952,7 @@ def parse_tokens(
         max_datatype_components=max_datatype_components,
         max_attribute_depth=max_attribute_depth,
         max_value_nesting_depth=effective_value_nesting_depth,
+        allow_literal_word_headers=allow_literal_word_headers,
     ).parse()
 
 
