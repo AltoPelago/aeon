@@ -38,7 +38,7 @@ from .ast import (
     Value,
 )
 from .errors import AeonError, CanonicalOrderingError
-from .lexer import tokenize
+from .lexer import KEYWORDS, tokenize
 from .parser import parse_tokens
 from .spans import Span
 
@@ -56,7 +56,7 @@ class CanonicalizeOptions:
     max_generic_depth: int = 1
     max_generic_arguments: int = 32
     max_datatype_components: int = 64
-    # Explicit lexical-v1 retains historical source bytes.
+    # Lexical-v1 uses the historical renderer with disambiguation at the header boundary.
     ordering: str = "reference-safe-v1"
     max_ordering_edges: int = 1_000_000
     max_value_nesting_depth: int = 256
@@ -118,8 +118,8 @@ def strip_leading_bom(source: str) -> str:
 def render_document(document: Document) -> str:
     lines: list[str] = []
     lines.extend(render_header(document.header))
-    for binding in sorted(document.bindings, key=lambda item: item.key):
-        lines.extend(render_binding(binding, 0))
+    for index, binding in enumerate(sorted(document.bindings, key=lambda item: item.key)):
+        lines.extend(render_binding(binding, 0, first_body_binding=index == 0))
     return "\n".join(lines)
 
 
@@ -138,10 +138,23 @@ def render_header(header: Header | None) -> list[str]:
     return lines
 
 
-def render_binding(binding: Binding, indent: int) -> list[str]:
+def render_binding(binding: Binding, indent: int, *, first_body_binding: bool = False) -> list[str]:
     prefix = " " * indent
     identity = f"\\{binding.structural_id}\\" if binding.structural_id is not None else ""
-    key = f"{format_binding_key(binding.key)}{identity}{render_attributes(binding.attributes)}{render_type(binding.datatype)}"
+    datatype = binding.datatype
+    name = format_binding_key(binding.key)
+    if (
+        first_body_binding
+        and binding.key == "aeon"
+        and not identity
+        and not binding.attributes
+        and datatype is not None
+        and datatype.name in KEYWORDS
+        and not datatype.generic_args
+        and not datatype.clarifiers
+    ):
+        name = format_string(binding.key)
+    key = f"{name}{identity}{render_attributes(binding.attributes)}{render_type(datatype)}"
 
     if isinstance(binding.value, ObjectNode):
         lines = [f"{prefix}{key} = {{"]
