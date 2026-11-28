@@ -3896,6 +3896,10 @@ mod tests {
                 "non-object structured header",
                 "aeon:header = \"transport\"\nvalue = 1",
             ),
+            (
+                "duplicate shorthand header field",
+                "aeon:yes = \"one\"\naeon:yes = \"two\"\n\"aeon:yes\" = \"body\"",
+            ),
         ];
 
         for (name, source) in cases {
@@ -3923,30 +3927,35 @@ mod tests {
                 "nested duplicate object member",
                 "root = { same = 1, same = 2 }",
                 CompileOptions::default(),
+                BehaviorMode::Transport,
             ),
             (
                 "shorthand strict mode",
                 "aeon:mode = \"strict\"\nvalue = 1",
                 CompileOptions::default(),
+                BehaviorMode::Strict,
             ),
             (
                 "structured custom mode",
                 "aeon:header = { mode = \"custom\" }\nvalue = 1",
                 CompileOptions::default(),
+                BehaviorMode::Custom,
             ),
             (
-                "late shorthand strict mode",
+                "late aeon:mode is a body binding",
                 "value = 1\naeon:mode = \"strict\"",
                 CompileOptions::default(),
+                BehaviorMode::Transport,
             ),
             (
                 "transport option overrides strict header",
                 "aeon:mode = \"strict\"\nvalue = 1",
                 transport_override,
+                BehaviorMode::Transport,
             ),
         ];
 
-        for (name, source, options) in cases {
+        for (name, source, options, expected_mode) in cases {
             let expected = compile_owned_with_implementation(
                 source.to_owned(),
                 options.clone(),
@@ -3956,17 +3965,8 @@ mod tests {
             assert!(finished.parse_valid, "{name}");
             assert_eq!(finished.prevalidation_errors, expected.errors, "{name}");
             assert_eq!(
-                finished.prevalidated_effective_mode,
-                options.mode.unwrap_or_else(|| {
-                    if source.contains("strict") {
-                        BehaviorMode::Strict
-                    } else if source.contains("custom") {
-                        BehaviorMode::Custom
-                    } else {
-                        BehaviorMode::Transport
-                    }
-                }),
-                "{name}",
+                finished.prevalidated_effective_mode, expected_mode,
+                "{name}"
             );
         }
     }
@@ -3991,8 +3991,8 @@ mod tests {
                 CompileOptions::default(),
             ),
             (
-                "late strict reserved policy",
-                "value:custom = 1\naeon:mode = \"strict\"",
+                "strict reserved policy",
+                "aeon:mode = \"strict\"\nvalue:custom = 1",
                 CompileOptions::default(),
             ),
             (
@@ -4006,14 +4006,14 @@ mod tests {
                 CompileOptions::default(),
             ),
             (
-                "late GP profile",
-                "value:n[3] = 3\naeon:profile = \"aeon.gp.profile.v1\"",
+                "declared GP profile",
+                "aeon:profile = \"aeon.gp.profile.v1\"\nvalue:n[3] = 3",
                 CompileOptions::default(),
             ),
             ("GP profile option", "value:n[3] = 3", gp_option),
             (
-                "late GP metadata validation",
-                "value@{base:radix[2.5]=%1}:n=0\naeon:profile=\"aeon.gp.profile.v1\"",
+                "GP metadata validation",
+                "aeon:profile=\"aeon.gp.profile.v1\"\nvalue@{base:radix[2.5]=%1}:n=0",
                 CompileOptions::default(),
             ),
             (
@@ -4026,8 +4026,8 @@ mod tests {
                 CompileOptions::default(),
             ),
             (
-                "late GP node-head validation",
-                "<value:node<radix[2.5]>>\naeon:profile=\"aeon.gp.profile.v1\"",
+                "GP node-head validation",
+                "aeon:profile=\"aeon.gp.profile.v1\"\n<value:node<radix[2.5]>>",
                 CompileOptions::default(),
             ),
             (
@@ -4267,9 +4267,9 @@ mod tests {
     #[test]
     fn retention_snapshot_counts_datatype_profile_candidate_state() {
         let source = concat!(
+            "aeon:profile = \"aeon.gp.profile.v1\"\n",
             "value:string = 1\n",
             "profiled:n[3] = 3\n",
-            "aeon:profile = \"aeon.gp.profile.v1\"\n",
             "copy:string = ~value\n",
             "pending =",
         );
@@ -4307,6 +4307,9 @@ mod tests {
                 };
                 let one = NonZeroUsize::new(1).expect("one is non-zero");
                 let mut compiler = ProgressiveCompiler::new_compact(options, one, one);
+                compiler
+                    .push_str("aeon:profile=\"aeon.gp.profile.v1\"\n")
+                    .expect("accept header input");
                 for index in 0..width {
                     compiler
                         .push_str(&format!(
@@ -4318,9 +4321,6 @@ mod tests {
                     assert!(!retained.validation_gp_profile_active);
                     assert_eq!(retained.validation_retained_candidate_error_count, 0);
                 }
-                compiler
-                    .push_str("aeon:profile=\"aeon.gp.profile.v1\"\n")
-                    .expect("accept header input");
                 match finish_progressive_compiler(&mut compiler) {
                     ProgressiveDisposition::Accepted { result, .. } if limit.is_none() => {
                         assert!(result.errors.is_empty());
@@ -4336,7 +4336,7 @@ mod tests {
     }
 
     #[test]
-    fn compact_retains_unprojected_gp_candidates_until_late_profile_without_source() {
+    fn compact_treats_late_profile_as_body_without_activating_gp() {
         let mut compiler = ProgressiveCompiler::new_compact(
             CompileOptions::default(),
             NonZeroUsize::new(8).expect("eight is non-zero"),
@@ -4359,26 +4359,13 @@ mod tests {
         while compiler.pull_batch().is_some() {}
         compiler
             .push_str("\"aeon.gp.profile.v1\"\n")
-            .expect("accept late GP declaration");
-        let ProgressiveDisposition::Invalidated { result, .. } =
+            .expect("accept late typed binding");
+        let ProgressiveDisposition::Accepted { result, .. } =
             finish_progressive_compiler(&mut compiler)
         else {
-            panic!("late GP must invalidate the retained candidates");
+            panic!("a late aeon:profile binding must leave GP inactive");
         };
-        assert_eq!(
-            result
-                .errors
-                .iter()
-                .map(|error| (error.code.as_str(), error.path.as_deref()))
-                .collect::<Vec<_>>(),
-            vec![
-                ("PROFILE_DATATYPE_CLARIFIER_INVALID", Some("$.first")),
-                (
-                    "PROFILE_DATATYPE_CLARIFIER_INVALID",
-                    Some("$.second.@.base")
-                ),
-            ]
-        );
+        assert!(result.errors.is_empty());
         assert!(result.source.is_empty());
     }
 

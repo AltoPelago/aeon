@@ -4265,20 +4265,13 @@ indexed:number = ~>["aeon:items"][0].leaf"#;
     }
 
     #[test]
-    fn datatype_references_use_body_values_regardless_of_header_order() {
+    fn datatype_references_use_body_values_when_header_paths_overlap() {
         let header = r#"aeon:x = {leaf = "header"}"#;
         let body = r#""aeon:x" = {leaf = 3}"#;
         for (first, second, target, datatype, value_kind) in [
             (
                 header,
                 body,
-                r#"~["aeon:x"].leaf"#,
-                "number",
-                "NumberLiteral",
-            ),
-            (
-                body,
-                header,
                 r#"~["aeon:x"].leaf"#,
                 "number",
                 "NumberLiteral",
@@ -4386,8 +4379,8 @@ out = ~>["aeon:x"].leaf.@.meta"#,
 
     #[test]
     fn validation_only_reports_duplicates_within_the_same_plane_after_an_overlap() {
-        let source = r#""aeon:x" = [1]
-aeon:x = [2]
+        let source = r#"aeon:x = [2]
+"aeon:x" = [1]
 "aeon:x" = [3]"#;
         for implementation in [ParserImplementation::Baseline, ParserImplementation::Sofia] {
             let result = compile_owned_with_implementation(
@@ -4510,6 +4503,109 @@ other:number = ~>source.shared.@.metadata"#;
             assert_eq!(result.events[0].source_plane, SourcePlane::Body);
             assert_eq!(result.events[0].key, "aeon:yes");
         }
+    }
+
+    #[test]
+    fn noninitial_aeon_prefix_uses_normal_binding_and_attribute_syntax() {
+        let source = r#"aeon:header = { version = "1" }
+obj = { aeon:yes = "nested" }
+aeon:yes = "late"
+item@{aeon:yes = "attribute"} = 3"#;
+        for implementation in [ParserImplementation::Baseline, ParserImplementation::Sofia] {
+            let result = compile_owned_with_implementation(
+                source.to_owned(),
+                CompileOptions::default(),
+                implementation,
+            );
+            assert!(
+                result.errors.is_empty(),
+                "{implementation:?}: {:?}",
+                result.errors
+            );
+            assert_eq!(result.header.expect("structured header").order, ["version"]);
+            for path in ["$.obj.aeon", "$.aeon"] {
+                let event = result
+                    .events
+                    .iter()
+                    .find(|event| format_path(&event.path) == path)
+                    .expect("body event");
+                assert_eq!(event.source_plane, SourcePlane::Body);
+                assert_eq!(event.datatype.as_deref(), Some("yes"));
+            }
+            let item = result
+                .events
+                .iter()
+                .find(|event| event.key == "item")
+                .expect("annotated body event");
+            assert_eq!(item.annotations["aeon"].datatype.as_deref(), Some("yes"));
+
+            let late_wrapper = compile_owned_with_implementation(
+                "aeon:yes = true\nbody = 1\naeon:header = {}".to_owned(),
+                CompileOptions::default(),
+                implementation,
+            );
+            assert_eq!(late_wrapper.errors.len(), 1);
+            assert_eq!(late_wrapper.errors[0].code, "SYNTAX_ERROR");
+            assert_eq!(
+                late_wrapper.errors[0].message,
+                "Structured headers must appear before body bindings"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_duplicate_shorthand_header_keys_before_projection() {
+        let source = r#"aeon:yes = "one"
+aeon:yes = "two"
+"aeon:yes" = "body""#;
+        for implementation in [ParserImplementation::Baseline, ParserImplementation::Sofia] {
+            for include_header in [true, false] {
+                let result = compile_owned_with_implementation(
+                    source.to_owned(),
+                    CompileOptions {
+                        include_header,
+                        ..CompileOptions::default()
+                    },
+                    implementation,
+                );
+                assert_eq!(result.errors.len(), 1, "{implementation:?}");
+                let error = &result.errors[0];
+                assert_eq!(error.code, "DUPLICATE_KEY");
+                assert_eq!(error.path.as_deref(), Some(r#"$.["aeon:yes"]"#));
+                assert_eq!(error.span.map(|span| span.start.line), Some(2));
+                assert!(result.events.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn sofia_keeps_header_position_and_duplicates_across_streaming_chunks() {
+        let padding = "x".repeat(512 * 1024);
+        let late = compile_owned_with_implementation(
+            format!("body = 1\n// {padding}\naeon:yes = \"late\""),
+            CompileOptions::default(),
+            ParserImplementation::Sofia,
+        );
+        assert!(late.errors.is_empty(), "{:?}", late.errors);
+        assert!(
+            late.header
+                .as_ref()
+                .is_none_or(|header| header.order.is_empty())
+        );
+        assert_eq!(late.events[1].key, "aeon");
+        assert_eq!(late.events[1].datatype.as_deref(), Some("yes"));
+
+        let duplicate = compile_owned_with_implementation(
+            format!("aeon:yes = \"one\"\n// {padding}\naeon:yes = \"two\"\nbody = 1"),
+            CompileOptions {
+                include_header: false,
+                ..CompileOptions::default()
+            },
+            ParserImplementation::Sofia,
+        );
+        assert_eq!(duplicate.errors.len(), 1, "{:?}", duplicate.errors);
+        assert_eq!(duplicate.errors[0].code, "DUPLICATE_KEY");
+        assert!(duplicate.events.is_empty());
     }
 
     #[test]
