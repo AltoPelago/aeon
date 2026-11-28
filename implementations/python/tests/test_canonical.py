@@ -15,29 +15,30 @@ from aeon.lexer import tokenize
 
 
 class CanonicalTests(unittest.TestCase):
-    def test_lexical_ordering_preserves_body_bindings_at_the_header_boundary(self) -> None:
+    def test_lexical_ordering_retains_historical_literal_word_header_bytes(self) -> None:
         options = CanonicalizeOptions(ordering="lexical-v1")
-        cases = (
-            ('z = 1\naeon:yes = "body"', '"aeon":yes = "body"', "yes"),
-            ('aeon:header = {version = "1"}\n"aeon":true = "body"', '"aeon":true = "body"', "true"),
-            ('a = 1\naeon:yes = "body"', 'aeon:yes = "body"', "yes"),
-            ('aeon:yes<string> = "body"', 'aeon:yes<string> = "body"', "yes<string>"),
+        source = 'aeon:yes = "value"'
+        historical = canonicalize(source, options)
+        self.assertEqual([], historical.errors)
+        self.assertEqual(
+            'aeon:header = {\n'
+            '  encoding = "utf-8"\n'
+            '  mode = "transport"\n'
+            '  profile = "core"\n'
+            '  version = "1.0"\n'
+            '}\n'
+            'aeon:yes = "value"',
+            historical.text,
         )
-        for source, binding, datatype in cases:
-            with self.subTest(source=source):
-                result = canonicalize(source, options)
-                self.assertEqual([], result.errors)
-                self.assertIn(binding, result.text.splitlines())
-                reparsed = compile_source(result.text)
-                self.assertEqual([], reparsed.errors)
-                self.assertIn(
-                    ("$.aeon", datatype, "body", "body"),
-                    [
-                        (event["path"], event["datatype"], event["sourcePlane"], event["value"]["value"])
-                        for event in reparsed.events
-                    ],
-                )
-                self.assertEqual(result, canonicalize(result.text, options))
+        self.assertEqual(historical, canonicalize(historical.text, options))
+        reordered = canonicalize('z = 1\n' + source, options)
+        self.assertEqual([], reordered.errors)
+        self.assertEqual(historical.text + '\nz = 1', reordered.text)
+        self.assertEqual(reordered, canonicalize(reordered.text, options))
+
+        current = canonicalize(source)
+        self.assertEqual([], current.errors)
+        self.assertEqual('aeon:header = {\n  yes = "value"\n}\n', current.text)
 
     def test_value_nesting_limit_is_shared_by_authored_and_canonical_headers(self) -> None:
         for source, limit in (

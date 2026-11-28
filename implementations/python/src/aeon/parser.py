@@ -86,6 +86,8 @@ class Parser:
         max_datatype_components: int = 64,
         max_attribute_depth: int = 1,
         max_value_nesting_depth: int = 256,
+        *,
+        allow_literal_word_headers: bool = True,
     ) -> None:
         self.source = source
         self.tokens = tokens
@@ -96,6 +98,7 @@ class Parser:
         self.max_datatype_components = max_datatype_components
         self.max_attribute_depth = max_attribute_depth
         self.max_value_nesting_depth = max_value_nesting_depth
+        self.allow_literal_word_headers = allow_literal_word_headers
         self.current_nesting_depth = 0
         self.errors: list[Exception] = []
         self.deferred_errors: list[Exception] = []
@@ -172,7 +175,7 @@ class Parser:
         if field_token.kind == "IDENT" and field_token.value == "envelope" and equals_token is not None:
             return False
         # A literal word followed by a datatype suffix still starts a body binding.
-        return field_token.kind == "IDENT" or equals_token is not None
+        return field_token.kind == "IDENT" or (self.allow_literal_word_headers and equals_token is not None)
 
     def is_structured_header_start(self) -> bool:
         header = self.header_token_indices()
@@ -924,6 +927,8 @@ def parse_tokens(
     max_value_nesting_depth: int | None = None,
     max_separator_depth: int = 1,
     max_nesting_depth: int = 256,
+    *,
+    allow_literal_word_headers: bool = True,
 ) -> ParseResult:
     effective_clarifier_values = max_separator_depth if max_clarifier_values is None else max_clarifier_values
     effective_value_nesting_depth = max_nesting_depth if max_value_nesting_depth is None else max_value_nesting_depth
@@ -946,6 +951,7 @@ def parse_tokens(
         max_datatype_components=max_datatype_components,
         max_attribute_depth=max_attribute_depth,
         max_value_nesting_depth=effective_value_nesting_depth,
+        allow_literal_word_headers=allow_literal_word_headers,
     ).parse()
 
 

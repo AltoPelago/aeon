@@ -87,6 +87,13 @@ from zero through `2**53 - 1` (not booleans).
 Omitting `ordering` selects `reference-safe-v1`; successful output ends with a
 newline to match TypeScript/Rust. Explicit `"lexical-v1"` preserves historical
 Python bytes and behavior, including no authored-reference validation.
+When reproducing those bytes, the pure-Python reference API keeps the historical
+interpretation of leading literal-word forms such as `aeon:yes = "value"` as
+body bindings. Current Core parsing and default canonicalization interpret these
+forms as shorthand headers. For example, if historical output placed such a body
+binding immediately after a structured header, the current parser reports
+`HEADER_CONFLICT`. To keep the historical form as a body binding for current
+Core, quote the key as `"aeon":yes = "value"` before canonicalizing.
 The installed native-Python
 [`altopelago.aeon` facade](../../../implementations/rust/crates/aeon-python/README.md#reference-safe-canonical-ordering),
 the [WASM API](../../../implementations/typescript/packages/wasm/README.md#reference-safe-canonical-ordering)

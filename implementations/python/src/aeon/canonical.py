@@ -38,7 +38,7 @@ from .ast import (
     Value,
 )
 from .errors import AeonError, CanonicalOrderingError
-from .lexer import KEYWORDS, tokenize
+from .lexer import tokenize
 from .parser import parse_tokens
 from .spans import Span
 
@@ -56,7 +56,7 @@ class CanonicalizeOptions:
     max_generic_depth: int = 1
     max_generic_arguments: int = 32
     max_datatype_components: int = 64
-    # Lexical-v1 uses the historical renderer with disambiguation at the header boundary.
+    # Explicit lexical-v1 retains historical source bytes.
     ordering: str = "reference-safe-v1"
     max_ordering_edges: int = 1_000_000
     max_value_nesting_depth: int = 256
@@ -93,6 +93,7 @@ def canonicalize(source: str, options: CanonicalizeOptions | None = None) -> Can
             max_generic_arguments=effective.max_generic_arguments,
             max_datatype_components=effective.max_datatype_components,
             max_value_nesting_depth=effective.max_value_nesting_depth,
+            allow_literal_word_headers=effective.ordering != "lexical-v1",
         )
         if parse_result.errors or parse_result.document is None:
             return CanonicalResult(text="", errors=[error for error in parse_result.errors if isinstance(error, AeonError)])
@@ -118,8 +119,8 @@ def strip_leading_bom(source: str) -> str:
 def render_document(document: Document) -> str:
     lines: list[str] = []
     lines.extend(render_header(document.header))
-    for index, binding in enumerate(sorted(document.bindings, key=lambda item: item.key)):
-        lines.extend(render_binding(binding, 0, first_body_binding=index == 0))
+    for binding in sorted(document.bindings, key=lambda item: item.key):
+        lines.extend(render_binding(binding, 0))
     return "\n".join(lines)
 
 
@@ -138,23 +139,10 @@ def render_header(header: Header | None) -> list[str]:
     return lines
 
 
-def render_binding(binding: Binding, indent: int, *, first_body_binding: bool = False) -> list[str]:
+def render_binding(binding: Binding, indent: int) -> list[str]:
     prefix = " " * indent
     identity = f"\\{binding.structural_id}\\" if binding.structural_id is not None else ""
-    datatype = binding.datatype
-    name = format_binding_key(binding.key)
-    if (
-        first_body_binding
-        and binding.key == "aeon"
-        and not identity
-        and not binding.attributes
-        and datatype is not None
-        and datatype.name in KEYWORDS
-        and not datatype.generic_args
-        and not datatype.clarifiers
-    ):
-        name = format_string(binding.key)
-    key = f"{name}{identity}{render_attributes(binding.attributes)}{render_type(datatype)}"
+    key = f"{format_binding_key(binding.key)}{identity}{render_attributes(binding.attributes)}{render_type(binding.datatype)}"
 
     if isinstance(binding.value, ObjectNode):
         lines = [f"{prefix}{key} = {{"]
