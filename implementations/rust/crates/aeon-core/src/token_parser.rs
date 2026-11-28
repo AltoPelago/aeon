@@ -122,6 +122,25 @@ fn is_bare_key_kind(kind: TokenKind) -> bool {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BindingPosition {
+    HeaderBlock,
+    DocumentBody,
+    Nested,
+}
+
+impl BindingPosition {
+    fn recognizes_header_field(self, token: &Token) -> bool {
+        match self {
+            Self::HeaderBlock => true,
+            // Keep recognizing a late structured wrapper so header validation
+            // can reject it explicitly.
+            Self::DocumentBody => token.kind == TokenKind::Identifier && token.text == "header",
+            Self::Nested => false,
+        }
+    }
+}
+
 pub(crate) fn parse_document_from_tokens(
     input: &str,
     max_value_nesting_depth: usize,
@@ -600,13 +619,19 @@ impl<'a> TokenParser<'a> {
 
     fn parse_document(&mut self) -> Result<Vec<Binding>, Diagnostic> {
         let mut bindings = Vec::new();
+        let mut position = BindingPosition::HeaderBlock;
         self.skip_newlines();
         while !self.is_at_end() {
             if self.check(TokenKind::Colon) {
                 return Err(self.error_at_current("Expected key"));
             }
-            match self.parse_binding(true) {
-                Ok(binding) => bindings.push(binding),
+            match self.parse_binding(position) {
+                Ok(binding) => {
+                    if !binding.is_header {
+                        position = BindingPosition::DocumentBody;
+                    }
+                    bindings.push(binding);
+                }
                 Err(error) if error.code == "SYNTAX_ERROR" && error.message == "Expected key" => {
                     if self.synchronize_to_next_binding() {
                         self.skip_newlines();
@@ -625,11 +650,17 @@ impl<'a> TokenParser<'a> {
     fn parse_document_recovery(&mut self) -> ParseRecoveryResult {
         let mut bindings = Vec::new();
         let mut errors = Vec::new();
+        let mut position = BindingPosition::HeaderBlock;
         self.skip_newlines();
         while !self.is_at_end() {
             let binding_start = self.current;
-            match self.parse_binding(true) {
-                Ok(binding) => bindings.push(binding),
+            match self.parse_binding(position) {
+                Ok(binding) => {
+                    if !binding.is_header {
+                        position = BindingPosition::DocumentBody;
+                    }
+                    bindings.push(binding);
+                }
                 Err(error) => {
                     let depth_rejected_node = error.code == "NESTING_DEPTH_EXCEEDED"
                         && self.check(TokenKind::LeftAngle)
@@ -656,12 +687,12 @@ impl<'a> TokenParser<'a> {
         ParseRecoveryResult { bindings, errors }
     }
 
-    fn parse_binding(&mut self, at_document_root: bool) -> Result<Binding, Diagnostic> {
+    fn parse_binding(&mut self, position: BindingPosition) -> Result<Binding, Diagnostic> {
         if self.check(TokenKind::LeftAngle) {
             return self.parse_value().map(node_binding);
         }
         let start = self.peek().span.start;
-        let (key, is_header) = self.parse_key()?;
+        let (key, is_header) = self.parse_key(position)?;
         self.skip_newlines();
         let structural_id = self.parse_optional_structural_identity()?;
         self.skip_newlines();
@@ -694,11 +725,7 @@ impl<'a> TokenParser<'a> {
         let equals_message = format!("Expected '=' after key '{key}'");
         self.consume(TokenKind::Equals, &equals_message)?;
         self.skip_newlines();
-        let value = if at_document_root
-            && is_header
-            && key == "aeon:header"
-            && self.check(TokenKind::LeftBrace)
-        {
+        let value = if is_header && key == "aeon:header" && self.check(TokenKind::LeftBrace) {
             self.parse_object()?
         } else {
             self.parse_assigned_value()?
@@ -716,22 +743,26 @@ impl<'a> TokenParser<'a> {
         })
     }
 
-    fn parse_key(&mut self) -> Result<(String, bool), Diagnostic> {
+    fn parse_key(&mut self, position: BindingPosition) -> Result<(String, bool), Diagnostic> {
         let token = self.peek();
         match token.kind {
             kind if is_bare_key_kind(kind) => {
-                if token.text == "aeon" {
+                if position != BindingPosition::Nested && token.text == "aeon" {
                     let saved = self.current;
                     self.advance();
                     self.skip_newlines();
                     if self.check(TokenKind::Colon) {
                         self.advance();
                         self.skip_newlines();
-                        let field = self.consume(
-                            TokenKind::Identifier,
-                            "Expected header field after `aeon:`",
-                        )?;
-                        return Ok((format!("aeon:{}", field.text), true));
+                        if position.recognizes_header_field(self.peek()) {
+                            if !is_bare_key_kind(self.peek().kind) {
+                                return Err(
+                                    self.error_at_current("Expected header field after `aeon:`")
+                                );
+                            }
+                            let field = self.advance();
+                            return Ok((format!("aeon:{}", field.text), true));
+                        }
                     }
                     self.current = saved;
                 }
@@ -1653,7 +1684,7 @@ impl<'a> TokenParser<'a> {
         let mut bindings = Vec::new();
         self.skip_newlines();
         while !self.check(terminator) {
-            bindings.push(self.parse_binding(false)?);
+            bindings.push(self.parse_binding(BindingPosition::Nested)?);
             self.consume_member_delimiter(terminator, delimiter_message)?;
         }
         Ok(bindings)
@@ -1688,7 +1719,7 @@ impl<'a> TokenParser<'a> {
             }
             let key_span = self.peek().span;
             let entry_start = key_span.start;
-            let (key, _) = self.parse_key()?;
+            let (key, _) = self.parse_key(BindingPosition::Nested)?;
             if depth > 0 && RESERVED_ATTRIBUTE_KEYS.contains(&key.as_str()) {
                 return Err(self.error_at_current(&format!("Reserved attribute key: {}", key)));
             }

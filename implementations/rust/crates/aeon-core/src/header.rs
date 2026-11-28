@@ -31,24 +31,27 @@ pub(crate) struct IncrementalHeaderState {
     declared_profile: Option<String>,
     uses_gp_profile: bool,
     observed_field_count: usize,
-    seen_non_structured_binding: bool,
+    seen_body: bool,
+    shorthand_keys: HashSet<String>,
+    shorthand_key_bytes: usize,
 }
 
 impl IncrementalHeaderState {
     pub(crate) fn observe(&mut self, binding: &Binding) {
         if binding.is_header && binding.key == "aeon:header" {
-            if self.first_structured_span.is_none() {
-                self.first_structured_span = Some(binding.span);
-            }
-            if self.seen_non_structured_binding && self.first_layout_error.is_none() {
-                self.first_layout_error = Some(
+            if self.seen_body {
+                self.first_layout_error.get_or_insert_with(|| {
                     Diagnostic::new(
                         "SYNTAX_ERROR",
                         "Structured headers must appear before body bindings",
                     )
-                    .at_path("$"),
-                );
+                    .at_path("$")
+                });
                 return;
+            }
+            if self.first_structured_span.is_none() {
+                self.first_structured_span = Some(binding.span);
+                self.clear_shorthand_keys();
             }
             let Value::ObjectNode { bindings } = &binding.value else {
                 if self.first_layout_error.is_none() {
@@ -94,13 +97,35 @@ impl IncrementalHeaderState {
             return;
         }
 
-        self.seen_non_structured_binding = true;
         if binding.is_header {
-            if self.first_shorthand_span.is_none() {
-                self.first_shorthand_span = Some(binding.span);
+            self.first_shorthand_span.get_or_insert(binding.span);
+            if self.first_structured_span.is_none() && self.first_layout_error.is_none() {
+                if self.shorthand_keys.insert(binding.key.clone()) {
+                    self.shorthand_key_bytes += binding.key.len();
+                } else {
+                    self.first_layout_error = Some(
+                        Diagnostic::new(
+                            "DUPLICATE_KEY",
+                            format!("Duplicate header key: '{}'", binding.key),
+                        )
+                        .at_path(crate::format_path(
+                            &crate::CanonicalPath::root().member(&binding.key),
+                        ))
+                        .with_span(binding.span),
+                    );
+                    self.clear_shorthand_keys();
+                }
             }
             self.observe_field(&binding.key, &binding.value);
+        } else if !self.seen_body {
+            self.seen_body = true;
+            self.clear_shorthand_keys();
         }
+    }
+
+    fn clear_shorthand_keys(&mut self) {
+        self.shorthand_keys = HashSet::new();
+        self.shorthand_key_bytes = 0;
     }
 
     fn observe_field(&mut self, key: &str, value: &Value) {
@@ -165,7 +190,10 @@ impl IncrementalHeaderState {
     }
 
     pub(crate) fn retained_string_bytes(&self) -> usize {
-        self.declared_profile.as_ref().map_or(0, String::capacity)
+        self.declared_profile
+            .as_ref()
+            .map_or(0, String::capacity)
+            .saturating_add(self.shorthand_key_bytes)
     }
 }
 

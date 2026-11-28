@@ -15,10 +15,11 @@ use crate::{
 };
 
 use super::{
-    NODE_DECLARATION_MESSAGE, ParserLimits, RESERVED_ATTRIBUTE_KEYS, classify_temporal_literal,
-    decode_quoted_token, decode_reference_key_token, invalid_temporal_literal,
-    is_ascii_whitespace_only, is_bare_key_kind, is_reserved_null_sentinel, is_valid_number_literal,
-    node_attribute, node_binding, render_quoted_string,
+    BindingPosition, NODE_DECLARATION_MESSAGE, ParserLimits, RESERVED_ATTRIBUTE_KEYS,
+    classify_temporal_literal, decode_quoted_token, decode_reference_key_token,
+    invalid_temporal_literal, is_ascii_whitespace_only, is_bare_key_kind,
+    is_reserved_null_sentinel, is_valid_number_literal, node_attribute, node_binding,
+    render_quoted_string,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -996,25 +997,30 @@ impl<'tokens, 'state> Parser<'tokens, 'state> {
         (projected_depth > self.max_value_nesting_depth).then_some(projected_depth)
     }
 
-    fn parse_key(&mut self) -> Result<(String, bool, crate::Position), Diagnostic> {
+    fn parse_key(
+        &mut self,
+        position: BindingPosition,
+    ) -> Result<(String, bool, crate::Position), Diagnostic> {
         let token = self.peek();
         let start = token.span.start;
         match token.kind {
             kind if is_bare_key_kind(kind) => {
-                if token.text == "aeon" {
+                if position != BindingPosition::Nested && token.text == "aeon" {
                     let saved = self.current;
                     self.advance();
                     self.skip_newlines();
                     if self.check(TokenKind::Colon) {
                         self.advance();
                         self.skip_newlines();
-                        if !self.check(TokenKind::Identifier) {
-                            return Err(
-                                self.error_at_current("Expected header field after `aeon:`")
-                            );
+                        if position.recognizes_header_field(self.peek()) {
+                            if !is_bare_key_kind(self.peek().kind) {
+                                return Err(
+                                    self.error_at_current("Expected header field after `aeon:`")
+                                );
+                            }
+                            let field = self.advance().text.clone();
+                            return Ok((format!("aeon:{field}"), true, start));
                         }
-                        let field = self.advance().text.clone();
-                        return Ok((format!("aeon:{field}"), true, start));
                     }
                     self.current = saved;
                 }
@@ -1758,6 +1764,7 @@ struct DocumentFrame {
     bindings: Vec<Binding>,
     errors: Vec<Diagnostic>,
     phase: DocumentPhase,
+    binding_position: BindingPosition,
 }
 
 impl DocumentFrame {
@@ -1766,6 +1773,7 @@ impl DocumentFrame {
             bindings: Vec::new(),
             errors: Vec::new(),
             phase: DocumentPhase::Binding,
+            binding_position: BindingPosition::HeaderBlock,
         }
     }
 
@@ -1832,15 +1840,19 @@ impl DocumentFrame {
                     return self.recover_own_failure(parser, error);
                 }
                 self.phase = DocumentPhase::Delimiter;
+                let child = Frame::Binding(BindingFrame::new(self.binding_position));
                 Step::Push {
                     parent: Frame::Document(self),
-                    child: Frame::Binding(BindingFrame::new(true)),
+                    child,
                 }
             }
             DocumentPhase::Delimiter => {
                 let Some(Product::Binding(binding)) = product.take() else {
                     unreachable!("Sofia document frame expected a binding product");
                 };
+                if !binding.is_header {
+                    self.binding_position = BindingPosition::DocumentBody;
+                }
                 self.bindings.push(binding);
 
                 if parser.is_at_end() {
@@ -1880,15 +1892,15 @@ struct BindingFrame {
 }
 
 impl BindingFrame {
-    fn new(at_document_root: bool) -> Self {
+    fn new(position: BindingPosition) -> Self {
         Self {
-            phase: BindingPhase::Key { at_document_root },
+            phase: BindingPhase::Key(position),
         }
     }
 
     fn step(self, parser: &mut Parser<'_, '_>, product: &mut Option<Product>) -> Step {
         match self.phase {
-            BindingPhase::Key { at_document_root } => {
+            BindingPhase::Key(position) => {
                 assert!(
                     product.is_none(),
                     "Sofia binding frame received an early product"
@@ -1904,7 +1916,7 @@ impl BindingFrame {
                         Err(error) => Step::Failed(error),
                     };
                 }
-                let (key, is_header, start) = match parser.parse_key() {
+                let (key, is_header, start) = match parser.parse_key(position) {
                     Ok(key) => key,
                     Err(error) => return Step::Failed(error),
                 };
@@ -1916,7 +1928,7 @@ impl BindingFrame {
                 parser.skip_newlines();
                 let head = BindingHead {
                     start,
-                    is_header_envelope: at_document_root && is_header && key == "aeon:header",
+                    is_header_envelope: is_header && key == "aeon:header",
                     key,
                     is_header,
                     structural_id,
@@ -2069,7 +2081,7 @@ impl BindingFrame {
 
 #[derive(Clone)]
 enum BindingPhase {
-    Key { at_document_root: bool },
+    Key(BindingPosition),
     Attributes(Box<BindingHead>),
     Datatype(Box<BindingHead>),
     Value(Box<BindingHead>),
@@ -2400,7 +2412,7 @@ impl AttributeEntryFrame {
                     };
                 }
                 let key_span = parser.peek().span;
-                let (key, _, _) = match parser.parse_key() {
+                let (key, _, _) = match parser.parse_key(BindingPosition::Nested) {
                     Ok(key) => key,
                     Err(error) => return Step::Failed(error),
                 };
@@ -3285,7 +3297,7 @@ impl ObjectFrame {
                 self.phase = ObjectPhase::Delimiter;
                 Step::Push {
                     parent: Frame::Object(self),
-                    child: Frame::Binding(BindingFrame::new(false)),
+                    child: Frame::Binding(BindingFrame::new(BindingPosition::Nested)),
                 }
             }
             ObjectPhase::Delimiter => {
