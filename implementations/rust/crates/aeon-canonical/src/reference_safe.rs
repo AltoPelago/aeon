@@ -1478,13 +1478,28 @@ mod tests {
         assert_eq!(result.text, "");
         assert_eq!(result.errors[0].code, "CANONICAL_ORDERING_CONFLICT");
         for source in [
-            "aeon:header={}\na=0\naeon:version=1",
+            "aeon:header={}\naeon:version=1\na=0",
+            "a=0\naeon:header={}",
             "a@{m=[{z=1,z=2}]}=0",
             "a=23::59",
         ] {
             let result = canonicalize_with_options(source, &self::options());
-            assert!(result.text.is_empty() && !result.errors.is_empty());
+            assert!(
+                result.text.is_empty() && !result.errors.is_empty(),
+                "{source}: {result:?}"
+            );
         }
+    }
+
+    #[test]
+    fn canonical_ordering_keeps_late_aeon_binding_in_body() {
+        let source = "aeon:header={}\nz=0\naeon:version=1";
+        let expected = "aeon:header = {\n}\n\"aeon\":version = 1\nz = 0\n";
+
+        assert_eq!(canonical(source), expected);
+        let lexical = legacy(source);
+        assert!(lexical.errors.is_empty(), "{:?}", lexical.errors);
+        assert_eq!(lexical.text, expected);
     }
 
     #[test]
