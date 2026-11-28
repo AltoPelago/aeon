@@ -866,6 +866,23 @@ class CoreCompileTests(unittest.TestCase):
         result = compile_source('app:object = {\n  name:string = "playground"\n}\naeon:header = {\n  mode:string = "strict"\n}')
         self.assertEqual(["SYNTAX_ERROR"], [error.code for error in result.errors])
 
+    def test_recovery_keeps_typed_body_bindings_after_a_late_structured_header(self) -> None:
+        for datatype in ("yes", "string"):
+            with self.subTest(datatype=datatype):
+                source = (
+                    'first = 1\naeon:header = {version = "1"}\n'
+                    f'aeon:{datatype} = "body"\nlast = 2'
+                )
+                result = compile_source(source, CompileOptions(recovery=True))
+                self.assertEqual(["SYNTAX_ERROR"], [error.code for error in result.errors])
+                self.assertEqual(
+                    [("$.first", None, "body"), ("$.aeon", datatype, "body"), ("$.last", None, "body")],
+                    [(event["path"], event["datatype"], event["sourcePlane"]) for event in result.events],
+                )
+                rejected = compile_source(source)
+                self.assertEqual(["SYNTAX_ERROR"], [error.code for error in rejected.errors])
+                self.assertEqual([], rejected.events)
+
     def test_literal_word_shorthand_header_keeps_a_distinct_source_plane(self) -> None:
         result = compile_source(
             'aeon\n:\nyes = "header"\n'

@@ -134,7 +134,7 @@ class Parser:
                             token.span,
                         )
                     )
-                    self.parse_header()
+                    self.parse_header(structured_only=True)
                     self.skip_separators()
                     continue
                 binding = self.parse_binding()
@@ -208,14 +208,15 @@ class Parser:
             equals_index = None
         return colon_index, field_index, equals_index
 
-    def parse_header(self) -> Header:
+    def parse_header(self, *, structured_only: bool = False) -> Header:
         start = self.peek().span.start
         bindings: list[Binding] = []
         fields: dict[str, Value] = {}
         has_structured = False
         has_shorthand = False
         end = start
-        while self.is_header_start():
+        is_header_start = self.is_structured_header_start if structured_only else self.is_header_start
+        while is_header_start():
             field_start = self.peek().span.start
             self.advance()
             self.skip_separators()
