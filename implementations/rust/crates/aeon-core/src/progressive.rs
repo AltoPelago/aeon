@@ -3917,6 +3917,38 @@ mod tests {
     }
 
     #[test]
+    fn compact_releases_shorthand_keys_after_a_header_error() {
+        for (prefix, code) in [
+            (
+                "aeon:header = { version = \"1\" }\naeon:first = 0\n",
+                "HEADER_CONFLICT",
+            ),
+            (
+                "aeon:first = 0\naeon:header = { version = \"1\" }\n",
+                "HEADER_CONFLICT",
+            ),
+            ("aeon:first = 0\naeon:first = 1\n", "DUPLICATE_KEY"),
+        ] {
+            let one = NonZeroUsize::new(1).expect("one is non-zero");
+            let mut compiler =
+                ProgressiveCompiler::new_compact(CompileOptions::default(), one, one);
+            compiler.push_str(prefix).expect("accept header input");
+            compiler
+                .push_str("aeon:second = 2\naeon:third = 3\naeon:pending =")
+                .expect("accept more header input");
+            assert_eq!(compiler.retention().validation_header_string_bytes, 0);
+            compiler.push_str("4\n").expect("complete header input");
+            let ProgressiveDisposition::Invalidated { result, .. } =
+                finish_progressive_compiler(&mut compiler)
+            else {
+                panic!("the header must fail validation");
+            };
+            assert_eq!(result.errors.len(), 1);
+            assert_eq!(result.errors[0].code, code);
+        }
+    }
+
+    #[test]
     fn compact_prevalidation_matches_object_and_typed_mode_errors() {
         let transport_override = CompileOptions {
             mode: Some(BehaviorMode::Transport),

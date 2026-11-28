@@ -49,7 +49,10 @@ impl IncrementalHeaderState {
                 });
                 return;
             }
-            self.first_structured_span.get_or_insert(binding.span);
+            if self.first_structured_span.is_none() {
+                self.first_structured_span = Some(binding.span);
+                self.clear_shorthand_keys();
+            }
             let Value::ObjectNode { bindings } = &binding.value else {
                 if self.first_layout_error.is_none() {
                     self.first_layout_error = Some(
@@ -96,7 +99,7 @@ impl IncrementalHeaderState {
 
         if binding.is_header {
             self.first_shorthand_span.get_or_insert(binding.span);
-            if self.first_layout_error.is_none() {
+            if self.first_structured_span.is_none() && self.first_layout_error.is_none() {
                 if self.shorthand_keys.insert(binding.key.clone()) {
                     self.shorthand_key_bytes += binding.key.len();
                 } else {
@@ -110,14 +113,19 @@ impl IncrementalHeaderState {
                         ))
                         .with_span(binding.span),
                     );
+                    self.clear_shorthand_keys();
                 }
             }
             self.observe_field(&binding.key, &binding.value);
         } else if !self.seen_body {
             self.seen_body = true;
-            self.shorthand_keys = HashSet::new();
-            self.shorthand_key_bytes = 0;
+            self.clear_shorthand_keys();
         }
+    }
+
+    fn clear_shorthand_keys(&mut self) {
+        self.shorthand_keys = HashSet::new();
+        self.shorthand_key_bytes = 0;
     }
 
     fn observe_field(&mut self, key: &str, value: &Value) {
