@@ -93,7 +93,8 @@ body bindings. Current Core parsing and default canonicalization interpret these
 forms as shorthand headers. For example, if historical output placed such a body
 binding immediately after a structured header, the current parser reports
 `HEADER_CONFLICT`. To keep the historical form as a body binding for current
-Core, quote the key as `"aeon":yes = "value"` before canonicalizing.
+Core, quote the key as `"aeon":yes = "value"` and use the default
+`reference-safe-v1` canonicalization.
 The installed native-Python
 [`altopelago.aeon` facade](../../../implementations/rust/crates/aeon-python/README.md#reference-safe-canonical-ordering),
 the [WASM API](../../../implementations/typescript/packages/wasm/README.md#reference-safe-canonical-ordering)
