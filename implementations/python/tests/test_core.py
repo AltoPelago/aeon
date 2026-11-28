@@ -866,13 +866,39 @@ class CoreCompileTests(unittest.TestCase):
         result = compile_source('app:object = {\n  name:string = "playground"\n}\naeon:header = {\n  mode:string = "strict"\n}')
         self.assertEqual(["SYNTAX_ERROR"], [error.code for error in result.errors])
 
-    def test_mixed_structured_and_shorthand_headers_are_rejected(self) -> None:
-        result = compile_source('aeon:header = { mode = "strict" }\naeon:mode = "strict"\nvalue:number = 1')
-        self.assertEqual(["HEADER_CONFLICT"], [error.code for error in result.errors])
-        self.assertEqual(
-            "Header conflict: cannot use both structured header (aeon:header) and shorthand header fields",
-            result.errors[0].message,
+    def test_literal_word_shorthand_header_keeps_a_distinct_source_plane(self) -> None:
+        result = compile_source(
+            'aeon\n:\nyes = "header"\n'
+            '"aeon:yes":string = "body"',
+            CompileOptions(mode="strict"),
         )
+        self.assertEqual([], result.errors)
+        self.assertEqual(["yes"], result.header["order"])
+        self.assertEqual(
+            [('$.["aeon:yes"]', "header", "header"), ('$.["aeon:yes"]', "body", "body")],
+            [(event["path"], event["sourcePlane"], event["value"]["value"]) for event in result.internal_events],
+        )
+
+    def test_literal_word_with_generic_arguments_is_a_body_datatype(self) -> None:
+        result = compile_source('aeon:yes<string> = "body"')
+        self.assertEqual([], result.errors)
+        self.assertIsNone(result.header)
+        self.assertEqual(
+            [("$.aeon", "yes<string>", "body")],
+            [(event["path"], event["datatype"], event["sourcePlane"]) for event in result.events],
+        )
+
+    def test_mixed_structured_and_shorthand_headers_are_rejected(self) -> None:
+        for field in ("mode", "true"):
+            with self.subTest(field=field):
+                result = compile_source(
+                    f'aeon:header = {{ mode = "strict" }}\naeon:{field} = "strict"\nvalue:number = 1'
+                )
+                self.assertEqual(["HEADER_CONFLICT"], [error.code for error in result.errors])
+                self.assertEqual(
+                    "Header conflict: cannot use both structured header (aeon:header) and shorthand header fields",
+                    result.errors[0].message,
+                )
 
     def test_structured_header_allows_whitespace_and_newlines_around_colon(self) -> None:
         result = compile_source(

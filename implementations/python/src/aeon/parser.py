@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Collection
 from typing import cast
 
 from ._compat import dataclass
@@ -170,7 +171,8 @@ class Parser:
         equals_token = self.tokens[equals_index] if equals_index is not None else None
         if field_token.kind == "IDENT" and field_token.value == "envelope" and equals_token is not None:
             return False
-        return True
+        # A literal word followed by a datatype suffix still starts a body binding.
+        return field_token.kind == "IDENT" or equals_token is not None
 
     def is_structured_header_start(self) -> bool:
         header = self.header_token_indices()
@@ -196,7 +198,7 @@ class Parser:
         if colon_index >= len(self.tokens) or self.tokens[colon_index].kind != "COLON":
             return None
         field_index = self.skip_layout_index(colon_index + 1)
-        if field_index >= len(self.tokens) or self.tokens[field_index].kind != "IDENT":
+        if field_index >= len(self.tokens) or self.tokens[field_index].kind not in BARE_KEY_TOKEN_KINDS:
             return None
         equals_index = self.skip_layout_index(field_index + 1)
         if equals_index >= len(self.tokens) or self.tokens[equals_index].kind != "EQUALS":
@@ -216,7 +218,7 @@ class Parser:
             self.skip_separators()
             self.consume("COLON", "Expected ':' after 'aeon'")
             self.skip_separators()
-            field_token = self.consume("IDENT", "Expected header field name")
+            field_token = self.consume_one_of(BARE_KEY_TOKEN_KINDS, "Expected header field name")
             field_name = field_token.value
             self.skip_separators()
             self.consume("EQUALS", "Expected '=' in header")
@@ -900,10 +902,9 @@ class Parser:
             return self.advance()
         raise SyntaxError(message, self.peek().span)
 
-    def consume_one_of(self, kinds: tuple[str, ...], message: str) -> Token:
-        for kind in kinds:
-            if self.check(kind):
-                return self.advance()
+    def consume_one_of(self, kinds: Collection[str], message: str) -> Token:
+        if self.peek().kind in kinds:
+            return self.advance()
         raise SyntaxError(message, self.peek().span)
 
     def consume_key_token(self, message: str) -> Token:
