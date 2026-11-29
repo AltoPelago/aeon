@@ -58,9 +58,10 @@ fn canonicalize_source(
     source: &str,
     options: &CanonicalizeOptions,
 ) -> Result<String, Vec<Diagnostic>> {
-    let authored = aeon_core::parse_document(source, &options.limits)?;
-    let (header, mut body) = convert_document(&authored).map_err(|error| vec![error])?;
-    let mut header = header;
+    let (mut header, mut body) = {
+        let authored = aeon_core::parse_document(source, &options.limits)?;
+        convert_document(&authored).map_err(|error| vec![error])?
+    };
     let lexical = options.ordering == CanonicalOrdering::LexicalV1;
     if let Some(header) = header.as_mut() {
         prepare_bindings(header, lexical).map_err(|error| vec![error])?;
@@ -72,24 +73,30 @@ fn canonicalize_source(
             body,
         ));
     }
-    let mut index = Index::build(header.as_deref().unwrap_or(&[]), &body);
-    let errors = index.validate(options.limits.max_attribute_depth);
-    if !errors.is_empty() {
-        return Err(errors);
+    {
+        let orders = {
+            let mut index = Index::build(header.as_deref().unwrap_or(&[]), &body);
+            let errors = index.validate(options.limits.max_attribute_depth);
+            if !errors.is_empty() {
+                return Err(errors);
+            }
+            index
+                .plan(options.max_ordering_edges)
+                .map_err(|error| vec![error])?
+        };
+        if let Some(header) = header.as_mut() {
+            apply_bindings(header, &orders).map_err(|error| vec![error])?;
+        }
+        apply_bindings(&mut body, &orders).map_err(|error| vec![error])?;
     }
-    let orders = index
-        .plan(options.max_ordering_edges)
-        .map_err(|error| vec![error])?;
-    if let Some(header) = header.as_mut() {
-        apply_bindings(header, &orders).map_err(|error| vec![error])?;
-    }
-    apply_bindings(&mut body, &orders).map_err(|error| vec![error])?;
     let text = super::render_document(header.unwrap_or_else(super::default_header), body);
     // Rendering is a separate trust boundary: no partial text or lexical
     // fallback if the emitted syntax or reference availability is invalid.
-    let output = aeon_core::parse_document(&text, &options.limits)
-        .map_err(|_| vec![conflict("Canonical output failed Core parsing")])?;
-    let (header, body) = convert_document(&output).map_err(|error| vec![error])?;
+    let (header, body) = {
+        let output = aeon_core::parse_document(&text, &options.limits)
+            .map_err(|_| vec![conflict("Canonical output failed Core parsing")])?;
+        convert_document(&output).map_err(|error| vec![error])?
+    };
     if !Index::build(header.as_deref().unwrap_or(&[]), &body)
         .validate(options.limits.max_attribute_depth)
         .is_empty()
@@ -364,8 +371,6 @@ struct Membership {
 }
 #[derive(Debug)]
 struct Candidate {
-    path: Vec<Segment>,
-    plane: bool,
     owner: usize,
     ordinal: usize,
     membership: Option<usize>,
@@ -392,11 +397,10 @@ struct Context {
 struct Index {
     scopes: Vec<Scope>,
     memberships: Vec<Membership>,
-    candidates: Vec<Candidate>,
+    candidates: HashMap<(bool, Vec<Segment>), Candidate>,
     claims: Vec<Claim>,
     payloads: HashMap<Vec<Segment>, (bool, usize)>,
-    candidates_seen: HashSet<(bool, Vec<Segment>)>,
-    targets: HashMap<Vec<Segment>, usize>,
+    targets: HashMap<Vec<Segment>, Candidate>,
     ordinal: usize,
     next_owner: usize,
 }
@@ -431,13 +435,13 @@ impl Index {
             },
             &[],
         );
-        for (candidate_index, candidate) in index.candidates.iter().enumerate() {
-            for length in (1..=candidate.path.len()).rev() {
-                if let Some(&(plane, owner)) = index.payloads.get(&candidate.path[..length]) {
-                    if plane == candidate.plane && owner == candidate.owner {
-                        index
-                            .targets
-                            .insert(candidate.path.clone(), candidate_index);
+        let payloads = std::mem::take(&mut index.payloads);
+        for ((plane, path), candidate) in std::mem::take(&mut index.candidates) {
+            // The nearest payload selects a single plane and owner for this path.
+            for length in (1..=path.len()).rev() {
+                if let Some(&payload) = payloads.get(&path[..length]) {
+                    if payload == (plane, candidate.owner) {
+                        index.targets.insert(path, candidate);
                     }
                     break;
                 }
@@ -596,14 +600,14 @@ impl Index {
             });
             self.ordinal += 1;
         }
-        if context.targetable && self.candidates_seen.insert((context.header, path.to_vec())) {
-            self.candidates.push(Candidate {
-                path: path.to_vec(),
-                plane: context.header,
-                owner: context.owner,
-                ordinal: self.ordinal,
-                membership: context.membership,
-            });
+        if context.targetable {
+            self.candidates
+                .entry((context.header, path.to_vec()))
+                .or_insert(Candidate {
+                    owner: context.owner,
+                    ordinal: self.ordinal,
+                    membership: context.membership,
+                });
         }
         self.ordinal += 1;
         match value {
@@ -645,10 +649,7 @@ impl Index {
         self.claims
             .iter()
             .filter_map(|claim| {
-                let target = self
-                    .targets
-                    .get(&claim.target)
-                    .map(|index| &self.candidates[*index]);
+                let target = self.targets.get(&claim.target);
                 let code = if claim
                     .target
                     .iter()
@@ -692,7 +693,7 @@ impl Index {
                 source_entries.insert(member.scope, member.entry);
                 source = member.parent;
             }
-            let mut target_member = self.candidates[*target].membership;
+            let mut target_member = target.membership;
             while let Some(index) = target_member {
                 let member = &self.memberships[index];
                 target_member = member.parent;
