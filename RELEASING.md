@@ -159,6 +159,8 @@ pnpm publish:preflight
 The tagged-node development checkout runs `pnpm test:cts:film` against
 `film-tagged-node-carrier-cts.v1.next.json` from the pinned CTS authority.
 It covers direct reads and shared producer bytes at every incremental split.
+PR CI also runs that manifest through the packed
+`@altopelago/aeon-aes` entry point in the offline installed package consumer.
 Historical CI runs the published Film 0.4 reader target on the pre-revision
 source, including its 103 direct decode cases and 13 positive producer
 fixtures. A release claim for the revised reader requires its own immutable

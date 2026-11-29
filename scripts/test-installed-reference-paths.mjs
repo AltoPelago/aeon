@@ -9,6 +9,10 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const arg=name=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
+const filmCts=arg('--film-cts');
+if(process.argv.includes('--film-cts') && (!filmCts || filmCts.startsWith('--'))){
+ throw new Error('--film-cts requires a manifest path');
+}
 const sansa=arg('--sansa')??realpathSync(resolve(root,'implementations/typescript/packages/parser/node_modules/@altopelago/sansa'));
 const reportPath=arg('--report');
 const runRoot=mkdtempSync(join(tmpdir(),'aeon-installed-reference-paths-'));
@@ -52,7 +56,13 @@ import {canonicalize} from '@altopelago/aeon-canonical';
 import {projectPortableEvents,validateReferences} from '@altopelago/aeon-aes';
 import {validatePositionIndex} from '@altopelago/sansa/parsing/selector-cursor';
 import {parseAddress} from '@altopelago/sansa';
-for(const name of ['@altopelago/sansa','@altopelago/aeon-parser','@altopelago/aeon-core','@altopelago/aeon-canonical'])assert.ok(realpathSync(fileURLToPath(import.meta.resolve(name))).startsWith(process.cwd()+'/node_modules/'));
+const installedEntry=name=>{
+ const entry=realpathSync(fileURLToPath(import.meta.resolve(name)));
+ assert.ok(entry.startsWith(process.cwd()+'/node_modules/'),entry);
+ return entry;
+};
+for(const name of ['@altopelago/sansa','@altopelago/aeon-parser','@altopelago/aeon-core','@altopelago/aeon-canonical'])installedEntry(name);
+const aesEntry=installedEntry('@altopelago/aeon-aes');
 assert.equal(parseAddress('$.tag&tag("tag")').ok,true);
 assert.equal(parseAddress('$.tag&headTag("tag")').ok,false);
 assert.deepEqual(projectPortableEvents(compile('<tag("first")>').events),[
@@ -90,13 +100,16 @@ for(const vector of vectors.cases){
  const replay=compile(canonical.text,vectors.options);assert.deepEqual(replay.errors,[],vector.id);
  assert.deepEqual(replay.events.find(e=>e.key==='copy').value.path,expected,vector.id);
 }
-console.log(JSON.stringify({node:process.version,status:'pass',installedRoot:process.cwd()}));
+console.log(JSON.stringify({node:process.version,status:'pass',installedRoot:process.cwd(),aesEntry}));
 `;
 writeFileSync(join(consumer,'smoke.mjs'),smoke);
 const runtime=JSON.parse(run(process.execPath,['smoke.mjs'],consumer));
 writeFileSync(join(consumer,'consumer.ts'),`import {canonicalize} from '@altopelago/aeon-canonical';\nimport {parse,type ParserOptions} from '@altopelago/aeon-parser';\nimport {validatePositionIndex,parseDotSelectorFromCursor,type SansaSelectorCursor} from '@altopelago/sansa/parsing/selector-cursor';\nconst result=canonicalize('z=1\\nx=~z');\nconst options: ParserOptions={maxAttributeDepth:1};\n// @ts-expect-error Generic reference engines are not part of the structural contract.\nconst rejected: ParserOptions={referenceEngine:{}};\nconst index: number=validatePositionIndex('0',undefined,()=>{throw Error()});\nvoid result;void options;void rejected;void index;void parse;void parseDotSelectorFromCursor;\n`);
 writeFileSync(join(consumer,'tsconfig.json'),JSON.stringify({compilerOptions:{strict:true,noEmit:true,module:'NodeNext',target:'ES2022',types:[],skipLibCheck:false},files:['consumer.ts']}));
 run(process.execPath,[resolve(root,'implementations/typescript/node_modules/typescript/bin/tsc'),'-p',join(consumer,'tsconfig.json')],consumer);
-const report={status:'pass',node:process.version,runtime,typedConsumer:'pass',offlineInstall:true,lifecycleScripts:false,publication:false,runRoot,packages};
+const film=filmCts ? run(process.execPath,[
+ join(root,'scripts/run-film-cts.mjs'),'--module',runtime.aesEntry,'--cts',resolve(filmCts),
+],consumer).trim() : undefined;
+const report={status:'pass',node:process.version,runtime,typedConsumer:'pass',offlineInstall:true,lifecycleScripts:false,publication:false,runRoot,packages,film};
 if(reportPath)writeFileSync(resolve(reportPath),JSON.stringify(report,null,2)+'\n');
-console.log(JSON.stringify({status:report.status,node:report.node,packages:packages.length,typedConsumer:report.typedConsumer,runRoot}));
+console.log(JSON.stringify({status:report.status,node:report.node,packages:packages.length,typedConsumer:report.typedConsumer,runRoot,film}));
