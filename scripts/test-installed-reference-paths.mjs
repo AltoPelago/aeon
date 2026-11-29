@@ -13,16 +13,23 @@ const filmCts=arg('--film-cts');
 if(process.argv.includes('--film-cts') && (!filmCts || filmCts.startsWith('--'))){
  throw new Error('--film-cts requires a manifest path');
 }
-const sansa=arg('--sansa')??realpathSync(resolve(root,'implementations/typescript/packages/parser/node_modules/@altopelago/sansa'));
+const sansaOverride=arg('--sansa');
+const sansa=sansaOverride??realpathSync(resolve(root,'implementations/typescript/packages/parser/node_modules/@altopelago/sansa'));
 const reportPath=arg('--report');
 const runRoot=mkdtempSync(join(tmpdir(),'aeon-installed-reference-paths-'));
 const artifacts=join(runRoot,'artifacts'),consumer=join(runRoot,'consumer');mkdirSync(artifacts);mkdirSync(consumer);
 const run=(cmd,args,cwd)=>execFileSync(cmd,args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe'],env:{...process.env,NODE_PATH:'',NPM_CONFIG_IGNORE_SCRIPTS:'true'}});
 const read=p=>JSON.parse(readFileSync(p,'utf8'));
+const parserManifest=read(join(root,'implementations/typescript/packages/parser/package.json'));
+const providerPin=parserManifest.dependencies['@altopelago/sansa'];
 const packages=[];
 for(const dir of [sansa,...['lexer','parser','aes','annotation-stream','core','canonical','finalize'].map(p=>resolve(root,'implementations/typescript/packages',p))]){
  const pkg=read(join(dir,'package.json'));
- if(dir===sansa)run('npm',['pack','--json','--ignore-scripts','--offline','--cache',join(runRoot,'cache'),'--pack-destination',artifacts],dir);
+ if(dir===sansa){
+  assert.equal(pkg.version,providerPin,'Workspace SANSA must match the exact parser dependency');
+  const packTarget=sansaOverride?['--offline']:[`${pkg.name}@${providerPin}`,'--registry=https://registry.npmjs.org/'];
+  run('npm',['pack',...packTarget,'--json','--ignore-scripts','--cache',join(runRoot,'cache'),'--pack-destination',artifacts],dir);
+ }
  else run('pnpm',['--dir',dir,'pack','--pack-destination',artifacts],root);
  const tarball=join(artifacts,`${pkg.name.replace('@','').replace('/','-')}-${pkg.version}.tgz`);
  const packed=JSON.parse(run('tar',['-xOf',tarball,'package/package.json'],root));
@@ -32,15 +39,10 @@ for(const dir of [sansa,...['lexer','parser','aes','annotation-stream','core','c
 }
 const parser=packages.find(p=>p.name==='@altopelago/aeon-parser');
 const provider=packages[0];
-const providerPin=parser.dependencies[provider.name];
-const candidate=/^git\+https:\/\/github\.com\/AltoPelago\/sansa\.git#[0-9a-f]{40}$/u.test(providerPin);
-assert.ok(candidate || providerPin===provider.version, 'Parser must depend on the packed SANSA version or the exact candidate commit');
+assert.equal(parser.dependencies[provider.name],provider.version,'Packed parser must depend on the exact SANSA version');
 const dependencies=Object.fromEntries(packages.map(p=>[p.name,pathToFileURL(p.tarball).href]));
 const consumerManifest={
  name:'aeon-installed-reference-consumer',version:'1.0.0',private:true,type:'module',dependencies,
- // Exercise the packed candidate bytes offline. Consumers installing from
- // GitHub follow the commit-pinned dependency from the packed manifest.
- ...(candidate ? {overrides:{[provider.name]:dependencies[provider.name]}} : {}),
 };
 writeFileSync(join(consumer,'package.json'),JSON.stringify(consumerManifest,null,2));
 run('npm',['install','--offline','--ignore-scripts','--no-audit','--fund=false','--cache',join(runRoot,'cache')],consumer);

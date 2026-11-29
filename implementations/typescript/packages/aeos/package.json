@@ -46,7 +46,7 @@
     "@altopelago/aeon-aes": "workspace:*",
     "@altopelago/aeon-core": "workspace:*",
     "@altopelago/aeon-finalize": "workspace:*",
-    "@altopelago/sansa": "git+https://github.com/AltoPelago/sansa.git#eb31cd0d7b9d926663896de7530706ed71229ac5"
+    "@altopelago/sansa": "0.16.0-rc.1"
   },
   "publishConfig": {
     "access": "public"

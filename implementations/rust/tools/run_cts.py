@@ -47,7 +47,7 @@ def main() -> int:
                     "--sut",
                     str(sut),
                     "--cts",
-                    cts_manifest(area, "v1", f"{area}-node-model-revision-cts.v1.next.json"),
+                    cts_manifest(area, "v1", f"{area}-node-model-revision-cts.v1.snapshot-0.2.json"),
                     "--lane",
                     lane,
                 ],

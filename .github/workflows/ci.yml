@@ -270,7 +270,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-cts
-          ref: 8bdd1e607a29214a2c1f6eb70f80534faf690af8
+          ref: 62f077d40f4658b1870e2bec3b1bdc078d9bc829
           path: node-model-cts
           persist-credentials: false
 
