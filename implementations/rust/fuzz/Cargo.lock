@@ -21,18 +21,18 @@ dependencies = [
 
 [[package]]
 name = "altopelago-aes-telex"
-version = "0.3.2"
+version = "0.4.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "92dc30084fa184c00afabbfb17838dd1b869fb9f2f8e870b6aa98c4f05a77aa1"
+checksum = "cb4187d5fd417ed697eea9d3deb731523ba60639a05fac7201772d43531ecf4b"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "altopelago-sansa-runtime"
-version = "0.15.0"
+version = "0.16.0-rc.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9198dbb6a0a4700512408e6483279324dca4106f8aa3dd7c02d0e1064f7fbefa"
+checksum = "c13498738795064e3481cd3e7af5ee15006f46af81da12b29d4be7596985e45f"
 
 [[package]]
 name = "arbitrary"

@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { readFrozenNodeModelSuite } from './cts-carrier-inputs.mjs';
 import { normalizeDatatype } from './cts-datatype.mjs';
 import { resolveCTSPath } from './repo-paths.mjs';
 
@@ -602,13 +603,20 @@ async function main() {
 
   const ctsPath = resolveCTSPath(args.cts, process.cwd());
   const { full: manifestPath, manifest } = loadManifest(ctsPath);
+  const frozenCounts = { core: 12, aes: 6, canonical: 3 };
+  const frozenArea = Object.keys(frozenCounts).find(area =>
+    path.basename(manifestPath) === `${area}-node-model-revision-cts.v1.snapshot-0.2.json`
+    || manifest.meta.snapshot_id === `${area}-node-model-revision-cts-v1-snapshot-0.2`);
+  const frozenSuite = frozenArea
+    ? await readFrozenNodeModelSuite(manifestPath, manifest, frozenArea, frozenCounts[frozenArea])
+    : undefined;
   let pass = 0;
   let failCount = 0;
   console.log(`Running ${args.lane.toUpperCase()} CTS (protocol=${manifest.meta.sut_protocol}) against SUT: ${args.sut}`);
 
   for (const suiteRef of manifest.suites ?? []) {
     const suitePath = path.resolve(path.dirname(manifestPath), suiteRef.file);
-    const suite = JSON.parse(fs.readFileSync(suitePath, 'utf8'));
+    const suite = frozenSuite ?? JSON.parse(fs.readFileSync(suitePath, 'utf8'));
     const excludedTests = new Set(Array.isArray(suiteRef.exclude_tests) ? suiteRef.exclude_tests : []);
     console.log(`\n--- Suite: ${suite.title} ---`);
     for (const test of suite.tests ?? []) {

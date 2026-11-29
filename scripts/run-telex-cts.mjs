@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { readCtsSuite } from './cts-carrier-inputs.mjs';
+
+const frozenTaggedId = 'telex-tagged-node-carrier-cts-v1-snapshot-0.2';
+const frozenTaggedFilename = 'telex-tagged-node-carrier-cts.v1.snapshot-0.2.json';
 
 function option(name) {
     const index = process.argv.indexOf(name);
@@ -50,10 +54,25 @@ async function main() {
     assert.equal(manifest.meta.format, 'telex.aes');
     assert.equal(manifest.meta.format_version, '1');
 
+    const filename = path.basename(manifestPath);
+    const frozen = manifest.meta.snapshot_id === frozenTaggedId || filename === frozenTaggedFilename;
+    if (frozen) {
+        assert.equal(manifest.meta.status, 'experimental');
+        assert.equal(manifest.meta.snapshot_id, frozenTaggedId);
+        assert.equal(filename, frozenTaggedFilename);
+        assert.equal(manifest.meta.expected_test_count, 3);
+        assert.equal(manifest.suites.length, 1);
+        const [suiteRef] = manifest.suites;
+        assert.equal(suiteRef.file, 'snapshots/0.2/tagged-node-carriers.json');
+        assert.deepEqual(suiteRef.exclude_tests ?? [], []);
+        assert.equal(suiteRef.content_sha256,
+            '2017c6c54ffffdd8d4cf8535e76519b0e43063b27de830e3c1b76aafaae51cdd',
+            'Telex manifest digest differs from the frozen authority');
+    }
+
     let passed = 0;
     for (const suiteRef of manifest.suites) {
-        const suitePath = path.resolve(path.dirname(manifestPath), suiteRef.file);
-        const suite = JSON.parse(await readFile(suitePath, 'utf8'));
+        const suite = await readCtsSuite(manifestPath, suiteRef, frozen);
         assert.equal(suite.id, suiteRef.id);
         const excluded = new Set(suiteRef.exclude_tests ?? []);
         for (const vector of suite.tests.filter((vector) => !excluded.has(vector.id))) {
@@ -108,6 +127,7 @@ async function main() {
             }
         }
     }
+    if (frozen) assert.equal(passed, manifest.meta.expected_test_count);
     process.stdout.write(`Telex CTS passed: ${passed} vector(s)\n`);
 }
 

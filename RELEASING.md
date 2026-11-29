@@ -73,6 +73,18 @@ compatibility/target/resource gates. Source metadata alone establishes no accept
 RC. Deployment is separately gated. The0.16 section below is historical guidance,
 not authority to retain its versions or provider pins for0.17.
 
+### Revised node model provider pins
+
+The Rust workspace and fuzz lock select `altopelago-aes-telex` `0.4.0-rc.1`
+and `altopelago-sansa-runtime` `0.16.0-rc.1` from crates.io. The TypeScript
+workspace selects `@altopelago/sansa` `0.16.0-rc.1` from npm. The TypeScript
+AES implementation ships from this workspace.
+
+The combined checks use the [frozen CTS revision](https://github.com/aeonite-org/aeonite-cts/tree/62f077d40f4658b1870e2bec3b1bdc078d9bc829/cts).
+The Rust SDK test encodes and loads Telex and resolves the same paths through
+SANSA. The TypeScript package check installs the exact published SANSA tarball
+alongside packed AEON packages. Film writer qualification remains separate.
+
 ### Coordinated 0.16.0 cut
 
 The 0.16.0 preparation coordinates all three AEON implementation tracks,

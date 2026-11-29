@@ -1,19 +1,34 @@
 #!/usr/bin/env node
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolveAddress, type SansaResolveBinding, type SansaResolveNamespace } from '@altopelago/sansa';
 
+const frozenFilename = 'sansa-node-model-revision-cts.v1.snapshot-0.2.json';
+const frozenSnapshotId = 'sansa-node-model-revision-cts-v1-snapshot-0.2';
+const frozenSuiteDigest = '58508516fdddd4d83c74933b16e1c7661b30260244c1f28398c47ee0bc786231';
+
 interface CtsManifest {
+    readonly meta?: {
+        readonly snapshot_id?: string;
+        readonly status?: string;
+        readonly specification_revision?: string;
+        readonly expected_test_count?: number;
+    };
     readonly suites?: readonly SuiteRef[];
 }
 
 interface SuiteRef {
     readonly id?: string;
     readonly file?: string;
+    readonly content_sha256?: string;
+    readonly exclude_tests?: readonly string[];
 }
 
 interface ResolveSuite {
+    readonly id?: string;
     readonly title?: string;
     readonly fixtures?: {
         readonly namespaces?: readonly NamespaceFixture[];
@@ -71,6 +86,21 @@ let fail = 0;
 async function main(): Promise<void> {
     const manifestPath = resolveCtsPath(readArg('--cts'));
     const manifest = readJson<CtsManifest>(manifestPath);
+    const frozen = basename(manifestPath) === frozenFilename || manifest.meta?.snapshot_id === frozenSnapshotId;
+    if (frozen) {
+        assert.equal(basename(manifestPath), frozenFilename);
+        assert.equal(manifest.meta?.snapshot_id, frozenSnapshotId);
+        assert.equal(manifest.meta?.status, 'experimental');
+        assert.equal(manifest.meta?.specification_revision, '7fd63f608aaa5925af21a49e5285ddc29f6910e6');
+        assert.equal(manifest.meta?.expected_test_count, 5);
+        assert.equal(manifest.suites?.length, 1);
+        const suiteRef = manifest.suites?.[0];
+        assert.equal(suiteRef?.id, 'sansa-node-model-revision');
+        assert.equal(suiteRef?.file, 'snapshots/0.2/node-model-revision.json');
+        assert.deepEqual(suiteRef?.exclude_tests ?? [], []);
+        assert.equal(suiteRef?.content_sha256, frozenSuiteDigest,
+            'SANSA manifest digest differs from the frozen authority');
+    }
 
     console.log('Running SANSA Resolve CTS against TypeScript @altopelago/sansa');
 
@@ -82,7 +112,16 @@ async function main(): Promise<void> {
         }
 
         const suitePath = resolve(dirname(manifestPath), suiteRef.file);
-        const suite = readJson<ResolveSuite>(suitePath);
+        const bytes = readFileSync(suitePath);
+        if (frozen) {
+            assert.equal(createHash('sha256').update(bytes).digest('hex'), frozenSuiteDigest,
+                'SANSA suite digest differs from the frozen authority');
+        }
+        const suite: ResolveSuite = JSON.parse(bytes.toString('utf8'));
+        if (frozen) {
+            assert.equal(suite.id, suiteRef.id);
+            assert.equal(suite.tests?.length, 5);
+        }
         const namespaces = buildNamespaces(suite.fixtures?.namespaces ?? []);
 
         console.log(`\n--- Suite: ${suite.title ?? suiteRef.id ?? suiteRef.file} ---`);
