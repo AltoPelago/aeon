@@ -13,6 +13,22 @@ host@{<glyph>} = 1
 '''
 LEGACY_TARGET = '<entry("payload")>\nclone = ~entry[0][0]'
 
+EXPECTED_CANONICAL = r'''aeon:header = {
+  encoding = "utf-8"
+  mode = "transport"
+  profile = "core"
+  version = "1.0"
+}
+<entry\ENTRY\@{role = "primary"}(
+  "payload",
+  <leaf("second")>,
+  <leaf("third")>
+)>
+clone = ~entry[0]
+host@{<glyph>} = 1
+pointer = ~>entry[0]
+'''
+
 EXPECTED_TELEX = """telex.aes=1
 
 path=$.entry
@@ -67,6 +83,7 @@ SELECTIONS = (
     ("$.entry.@.role", [("$.entry.@.role", "StringLiteral")]),
     ('$.entry.*&tag("leaf")', [("$.entry[1]", "NodeLiteral"), ("$.entry[2]", "NodeLiteral")]),
     ('$.entry.*&tag("leaf").*', [("$.entry[1][0]", "StringLiteral"), ("$.entry[2][0]", "StringLiteral")]),
+    ('$.entry.*&tag("entry")', []),
     ('$.entry.*&key("leaf")', []),
     ("$.host.@.glyph", [("$.host.@.glyph", "NodeLiteral")]),
 )
@@ -84,6 +101,7 @@ def check_telex(wire, source):
         assert wire == EXPECTED_TELEX, wire
     else:
         # Canonical source can reorder named bindings. The paths encode slots.
+        assert wire.endswith("\n"), wire
         header, *records = wire.removesuffix("\n").split("\n\n")
         expected_header, *expected_records = EXPECTED_TELEX.removesuffix("\n").split("\n\n")
         assert header == expected_header and sorted(records) == sorted(expected_records), wire
@@ -104,6 +122,7 @@ def verify_pure():
 
     canonical = canonicalize(SOURCE)
     assert not canonical.errors, canonical.errors
+    assert canonical.text == EXPECTED_CANONICAL, canonical.text
     assert canonicalize(canonical.text) == canonical
 
     for source in (SOURCE, canonical.text):
@@ -135,6 +154,7 @@ def verify_native():
     assert [error.code for error in rejected.errors] == ["MISSING_REFERENCE_TARGET"], rejected.errors
 
     canonical = aeon.canonicalize(SOURCE)
+    assert canonical == EXPECTED_CANONICAL, canonical
     assert aeon.canonicalize(canonical) == canonical
     for source in (SOURCE, canonical):
         wire = aeon.compile_to_telex(source)
