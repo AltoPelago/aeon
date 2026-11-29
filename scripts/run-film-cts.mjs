@@ -1,10 +1,13 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { aesLimitNames, readCtsSuite } from './cts-carrier-inputs.mjs';
+
+const frozenTaggedId = 'film-tagged-node-carrier-cts-v1-snapshot-0.2';
+const frozenTaggedFilename = 'film-tagged-node-carrier-cts.v1.snapshot-0.2.json';
 
 function option(name) {
     const index = process.argv.indexOf(name);
@@ -21,28 +24,13 @@ function vectorOptions(vector) {
         max_field_bytes: 'maxFieldBytes',
         max_buffered_bytes: 'maxBufferedBytes',
     };
-    const aesNames = {
-        max_events: 'maxEvents',
-        max_path_depth: 'maxPathDepth',
-        max_path_characters: 'maxPathCharacters',
-        max_attribute_depth: 'maxAttributeDepth',
-        max_value_nesting_depth: 'maxValueNestingDepth',
-        max_string_codepoints: 'maxStringCodepoints',
-        max_key_segment_codepoints: 'maxKeySegmentCodepoints',
-        max_list_items: 'maxListItems',
-        max_tuple_items: 'maxTupleItems',
-        max_generic_depth: 'maxGenericDepth',
-        max_generic_arguments: 'maxGenericArguments',
-        max_clarifier_values: 'maxClarifierValues',
-        max_datatype_components: 'maxDatatypeComponents',
-    };
     const filmLimits = {};
     const aesLimits = {};
     for (const [name, value] of Object.entries(vector.input.limits ?? {})) {
-        if (filmNames[name] !== undefined) {
+        if (Object.hasOwn(filmNames, name)) {
             filmLimits[filmNames[name]] = value;
-        } else if (aesNames[name] !== undefined) {
-            aesLimits[aesNames[name]] = value;
+        } else if (Object.hasOwn(aesLimitNames, name)) {
+            aesLimits[aesLimitNames[name]] = value;
         } else {
             throw new Error(`Unknown Film CTS limit: ${name}`);
         }
@@ -108,8 +96,16 @@ async function main() {
     assert.equal(manifest.meta.format, 'film.aes');
     assert.equal(manifest.meta.format_version, '1');
     const released = manifest.meta.status === 'released';
-    if (released) assert.equal(manifest.meta.snapshot_id, 'film-cts-v1-snapshot-0.4');
-    else {
+    const filename = path.basename(manifestPath);
+    const frozen = manifest.meta.snapshot_id === frozenTaggedId || filename === frozenTaggedFilename;
+    if (frozen) {
+        assert.equal(manifest.meta.status, 'experimental');
+        assert.equal(manifest.meta.snapshot_id, frozenTaggedId);
+        assert.equal(filename, frozenTaggedFilename);
+        assert.equal(manifest.meta.expected_test_count, 11);
+    } else if (released) {
+        assert.equal(manifest.meta.snapshot_id, 'film-cts-v1-snapshot-0.4');
+    } else {
         assert.equal(manifest.meta.status, 'experimental');
         assert.ok(manifestPath.endsWith('.next.json'));
         assert.ok(['film-next-cts-v1-snapshot-0.1', 'film-tagged-node-carrier-cts-v1-snapshot-0.1']
@@ -122,13 +118,7 @@ async function main() {
     let incrementalVectors = 0;
     let incrementalSplits = 0;
     for (const suiteRef of manifest.suites) {
-        const suitePath = path.resolve(path.dirname(manifestPath), suiteRef.file);
-        const suiteBytes = await readFile(suitePath);
-        if (released || suiteRef.content_sha256 !== undefined) {
-            assert.equal(createHash('sha256').update(suiteBytes).digest('hex'), suiteRef.content_sha256,
-                `${suiteRef.id}: suite digest differs from the selected manifest`);
-        }
-        const suite = JSON.parse(suiteBytes.toString('utf8'));
+        const suite = await readCtsSuite(manifestPath, suiteRef, released || frozen);
         assert.equal(suite.id, suiteRef.id);
         const excluded = new Set(suiteRef.exclude_tests ?? []);
         const vectors = suite.tests.filter((vector) => !excluded.has(vector.id));
@@ -171,6 +161,10 @@ async function main() {
     if (released) {
         assert.deepEqual({ directDecode, producerFixtures, encoderOnly, incrementalVectors }, {
             directDecode: 103, producerFixtures: 13, encoderOnly: 12, incrementalVectors: 34,
+        });
+    } else if (frozen) {
+        assert.deepEqual({ directDecode, producerFixtures, encoderOnly, incrementalVectors }, {
+            directDecode: 10, producerFixtures: 1, encoderOnly: 0, incrementalVectors: 11,
         });
     } else {
         assert.equal(directDecode + producerFixtures + encoderOnly, manifest.meta.expected_test_count);

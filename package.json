@@ -22,7 +22,7 @@
     "version:recover": "node ./scripts/version.mjs recover",
     "test:version": "node --test ./test/version-tool.test.mjs",
     "test:release-workflows": "node --test ./test/npm-publish-workflow.test.mjs ./test/package-side-effects-policy.test.mjs",
-    "test:cts-runner": "node --test ./test/cts-source-lane-runner.test.mjs",
+    "test:cts-runner": "node --test ./test/cts-source-lane-runner.test.mjs ./test/carrier-cts-wrappers.test.mjs",
     "oracle:gen": "node stress-tests/tools/gen-oracle.mjs",
     "oracle:gen:dry-run": "node stress-tests/tools/gen-oracle.mjs --dry-run",
     "playground": "node scripts/playground.mjs",
