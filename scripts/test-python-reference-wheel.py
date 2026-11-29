@@ -66,6 +66,8 @@ def main():
     for source,target in [('reference-structural-paths.json','vectors.json'),('reference-path-indexes.json','indexes.json')]:
         (dest/target).write_bytes((ROOT/'test-fixtures'/source).read_bytes())
     result=run([str(python),'-I',str(dest/'consumer.py')],cwd=dest,capture_output=True,text=True)
+    run([str(python), '-I', str(ROOT / 'scripts/test-python-node-wheel.py'), 'pure'],
+        cwd=dest, stdout=sys.stderr)
     report={'status':'pass','publication':False,'network':False,'wheel':str(wheel),'sha256':hashlib.sha256(wheel.read_bytes()).hexdigest(),'consumer':json.loads(result.stdout),'artifacts':str(dest)}
     if len(sys.argv)>1:Path(sys.argv[1]).write_text(json.dumps(report,indent=2)+'\n')
     print(json.dumps(report,indent=2))

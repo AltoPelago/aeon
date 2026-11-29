@@ -199,6 +199,7 @@ jobs:
         working-directory: .
         run: |
           python3 -m pip install --force-reinstall --no-index --no-deps --only-binary=:all: "${RUNNER_TEMP}"/aeon-native-ordering-wheel/*.whl
+          python3 -I scripts/test-python-node-wheel.py native
           python3 -m unittest discover -s implementations/rust/crates/aeon-python/tests -p 'test_*.py'
           python3 -m mypy --strict implementations/rust/crates/aeon-python/tests/typing/canonical.py
 
