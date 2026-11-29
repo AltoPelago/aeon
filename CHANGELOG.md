@@ -8,10 +8,17 @@ repositories.
 
 ## Unreleased
 
-- The TypeScript compiler accepts standalone node declarations such as
-  `<tag("hello")>`. AEON references and SANSA over portable AES use the
-  same direct child paths. Each portable node record includes its intrinsic
-  tag and metadata. TypeScript Telex writes the tag directly after the kind.
+## 0.18.0-rc.1 - 2026-11-30
+
+- TypeScript, Rust and Python accept standalone tagged-node bindings, such as
+  `<tag("hello")>`. AEON structural references and SANSA use the same direct
+  child paths. Portable AES, Telex and Film carry intrinsic node tags.
+- Prepare the coordinated TypeScript, Rust and Python candidate with published
+  AES Telex `0.4.0-rc.1` and SANSA `0.16.0-rc.1`, and regenerate the WASM
+  artifact from the locked current source.
+- Candidate conformance uses the frozen experimental node model snapshots.
+  The [migration guide](docs/migration-0.18.0.md) describes the breaking node
+  syntax, paths and carrier changes.
 
 - Core preserves generic arguments and clarifiers on datatype annotations,
   including node heads. GP now owns the datatype-specific restrictions and
