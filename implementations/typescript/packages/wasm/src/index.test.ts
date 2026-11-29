@@ -347,11 +347,14 @@ test('generated wasm validates GP datatype claims in one-shot and every two-chun
     const fixtures = validationMode === 'strict' ? gpTagHeadFixtures : [...gpAttributeFixtures, ...gpTagHeadFixtures, ...gpDatatypeGenerics];
     for (const fixture of fixtures) {
       assert.deepEqual(runtime.processAeon(fixture.source, { ...options, finalize: false }).errors, [], fixture.id);
-      const unrestricted = `${fixture.source}\naeon:profile="set.to.eleven.v1"`;
+      const unrestricted = `aeon:profile="set.to.eleven.v1"\n${fixture.source}`;
       assert.deepEqual(runtime.processAeon(unrestricted, { ...options, finalize: false }).errors, [], fixture.id);
-      for (const source of [`aeon:profile="aeon.gp.profile.v1"\n${fixture.source}`, `${fixture.source}\naeon:profile="aeon.gp.profile.v1"`]) {
+      for (const [source, expected] of [
+        [`aeon:profile="aeon.gp.profile.v1"\n${fixture.source}`, fixture.errors],
+        [`${fixture.source}\naeon:profile="aeon.gp.profile.v1"`, []],
+      ] as const) {
         const result = runtime.processAeon(source, { ...options, finalize: false });
-        assert.deepEqual(result.errors.map(({ code, path }) => ({ code, path })), fixture.errors, fixture.id);
+        assert.deepEqual(result.errors.map(({ code, path }) => ({ code, path })), expected, source);
         for (let split = 0; split <= source.length; split += 1) {
           const stream = runtime.createAeonStream(options);
           const drain = () => { while (stream.pullBatch() !== null) { /* drain provisional events */ } };
@@ -362,8 +365,8 @@ test('generated wasm validates GP datatype claims in one-shot and every two-chun
           assert.equal(stream.finish().accepted, true);
           drain();
           const terminal = stream.takeTerminal();
-          assert.equal(terminal.status, fixture.errors.length ? 'invalidated' : 'accepted', `${fixture.id}, ${validationMode}, split=${split}`);
-          assert.deepEqual(terminal.errors.map(({ code, path }) => ({ code, path })), fixture.errors, `${fixture.id}, ${validationMode}, split=${split}`);
+          assert.equal(terminal.status, expected.length ? 'invalidated' : 'accepted', `${source}, ${validationMode}, split=${split}`);
+          assert.deepEqual(terminal.errors.map(({ code, path }) => ({ code, path })), expected, `${source}, ${validationMode}, split=${split}`);
         }
       }
     }

@@ -95,7 +95,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-cts
-          ref: 3918c78b6650446da59550c2da43c87510625831
+          ref: 62f077d40f4658b1870e2bec3b1bdc078d9bc829
           path: aeonite-cts
 
       - name: Setup Python
@@ -129,4 +129,4 @@ jobs:
       - name: Installed-wheel Core CTS and pure-Python differential
         run: >-
           python scripts/check-installed-python-differential.py
-          --cts aeonite-cts/cts/core/v1/core-cts.v1.snapshot-0.6.json
+          --cts aeonite-cts/cts/core/v1/core-node-model-revision-cts.v1.snapshot-0.2.json
