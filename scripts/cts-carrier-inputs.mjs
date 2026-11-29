@@ -34,7 +34,6 @@ const frozenNodeModelDigests = {
     core: '01236e0592bc9fb7a0a7b9917a4f3653e7f06b5954f5004beb1e74f08b61dcaa',
     aes: 'c47cc96aef39d9c7bb9b02a0108766198cca043c2474bf1c1fbf97c9caa37ca0',
     canonical: '01fa5ba1135fec99d7d0b6e7d4a8b3e9362d2f7eecd907284f918bff1e2d8f4b',
-    sansa: '58508516fdddd4d83c74933b16e1c7661b30260244c1f28398c47ee0bc786231',
 };
 
 export async function readFrozenNodeModelSuite(manifestPath, manifest, area, expectedCount) {

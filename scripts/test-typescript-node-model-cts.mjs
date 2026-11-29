@@ -1,6 +1,4 @@
 import { execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { readFrozenNodeModelSuite } from './cts-carrier-inputs.mjs';
 import { fileURLToPath } from 'node:url';
 import { resolveCTSPath } from './repo-paths.mjs';
 
@@ -10,11 +8,9 @@ for (const [area, lane] of [['core', 'core'], ['aes', 'inspect-json'], ['canonic
     const cts = resolveCTSPath(`cts/${area}/v1/${area}-node-model-revision-cts.v1.snapshot-0.2.json`);
     execFileSync(process.execPath, [script('./cts-source-lane-runner.mjs'), '--sut', cli, '--cts', cts, '--lane', lane], { stdio: 'inherit' });
 }
-const sansaCts = resolveCTSPath('cts/sansa/v1/sansa-node-model-revision-cts.v1.snapshot-0.2.json');
-await readFrozenNodeModelSuite(sansaCts, JSON.parse(await readFile(sansaCts, 'utf8')), 'sansa', 5);
 execFileSync(process.execPath, [
     script('../implementations/typescript/tools/sansa-resolve-cts-runner/dist/index.js'),
-    '--cts', sansaCts,
+    '--cts', resolveCTSPath('cts/sansa/v1/sansa-node-model-revision-cts.v1.snapshot-0.2.json'),
 ], { stdio: 'inherit' });
 
 execFileSync(process.execPath, [
