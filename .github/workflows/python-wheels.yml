@@ -40,25 +40,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Checkout AES
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AltoPelago/aes
-          ref: f90ee2dea2d06b99ccadd96df716c2c27b203c21
-          path: aes
-
-      - name: Link AES beside AEON checkout
-        if: runner.os != 'Windows'
-        run: ln -s "${GITHUB_WORKSPACE}/aes" "${GITHUB_WORKSPACE}/../aes"
-
-      - name: Link AES beside AEON checkout (Windows)
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: >-
-          New-Item -ItemType Junction
-          -Path (Join-Path $env:GITHUB_WORKSPACE '../aes')
-          -Target (Join-Path $env:GITHUB_WORKSPACE 'aes')
-
       - name: Setup Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -72,9 +53,6 @@ jobs:
           rust-toolchain: 1.93.1
           target: ${{ matrix.platform.target }}
           manylinux: ${{ matrix.platform.manylinux }}
-          # manylinux only mounts github.workspace; Cargo resolves AES beside it.
-          docker-options: >-
-            -v ${{ github.workspace }}/aes:${{ github.workspace }}/../aes:ro
           working-directory: implementations/rust/crates/aeon-python
           args: >-
             --release
@@ -90,7 +68,7 @@ jobs:
           --no-index
           --only-binary=:all:
           --find-links implementations/rust/crates/aeon-python/wheelhouse
-          altopelago-aeon==0.17.0
+          altopelago-aeon==0.18.0-rc.1
 
       - name: Installed-wheel smoke suite
         run: python -m unittest discover -s implementations/rust/crates/aeon-python/tests -p "test_*.py"
@@ -117,7 +95,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-cts
-          ref: 3918c78b6650446da59550c2da43c87510625831
+          ref: 62f077d40f4658b1870e2bec3b1bdc078d9bc829
           path: aeonite-cts
 
       - name: Setup Python
@@ -151,4 +129,4 @@ jobs:
       - name: Installed-wheel Core CTS and pure-Python differential
         run: >-
           python scripts/check-installed-python-differential.py
-          --cts aeonite-cts/cts/core/v1/core-cts.v1.snapshot-0.6.json
+          --cts aeonite-cts/cts/core/v1/core-node-model-revision-cts.v1.snapshot-0.2.json

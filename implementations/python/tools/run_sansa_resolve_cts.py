@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
 from aeon.sansa import resolve_address
+from frozen_cts import read_frozen_suite
 from repo_paths import get_aeonite_cts_root
 
 
@@ -20,6 +21,12 @@ def main() -> int:
         cts_path = get_aeonite_cts_root() / "sansa" / "v1" / name
 
     manifest = read_json(cts_path)
+    frozen_stem = "sansa-node-model-revision"
+    frozen = (
+        cts_path.name == f"{frozen_stem}-cts.v1.snapshot-0.2.json"
+        or manifest.get("meta", {}).get("snapshot_id") == f"{frozen_stem}-cts-v1-snapshot-0.2"
+    )
+    frozen_suite = read_frozen_suite(cts_path, frozen_stem, manifest=manifest) if frozen else None
     passed = 0
     failed = 0
 
@@ -33,7 +40,7 @@ def main() -> int:
             print(f"FAIL {suite_id}: missing suite file", file=sys.stderr)
             continue
 
-        suite = read_json(cts_path.parent / suite_file)
+        suite = frozen_suite if frozen_suite is not None else read_json(cts_path.parent / suite_file)
         namespaces = build_namespaces(suite.get("fixtures", {}).get("namespaces", []))
         suite_title = suite.get("title", suite_ref.get("id", suite_file) if isinstance(suite_ref, dict) else suite_file)
         print(f"\n--- Suite: {suite_title} ---")

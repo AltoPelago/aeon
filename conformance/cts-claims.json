@@ -6,202 +6,124 @@
   "claim_sets": [
     {
       "implementation": "typescript",
-      "implementation_version": "0.17.0",
+      "implementation_version": "0.18.0-rc.1",
       "workspace": "implementations/typescript",
       "claims": [
         {
-          "surface": "aeos-validator",
-          "snapshot_id": "aeos-validator-cts-v1-snapshot-0.2",
-          "status": "claimed",
-          "command": "pnpm test:cts"
-        },
-        {
           "surface": "core",
-          "snapshot_id": "core-cts-v1-snapshot-0.6",
-          "status": "claimed",
-          "command": "pnpm test:cts:core"
+          "snapshot_id": "core-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "node ../../scripts/test-typescript-node-model-cts.mjs"
         },
         {
           "surface": "aes",
-          "snapshot_id": "aes-cts-v1-snapshot-0.6",
-          "status": "claimed",
-          "command": "pnpm test:cts:aes"
+          "snapshot_id": "aes-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "node ../../scripts/test-typescript-node-model-cts.mjs"
+        },
+        {
+          "surface": "canonical",
+          "snapshot_id": "canonical-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "node ../../scripts/test-typescript-node-model-cts.mjs"
+        },
+        {
+          "surface": "sansa",
+          "snapshot_id": "sansa-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "node ../../scripts/test-typescript-node-model-cts.mjs"
         },
         {
           "surface": "aes-events",
-          "snapshot_id": "aes-events-cts-v1-snapshot-0.2",
-          "status": "claimed",
+          "snapshot_id": "aes-events-tagged-node-carrier-cts-v1-snapshot-0.2",
+          "status": "experimental",
           "command": "pnpm test:cts:aes:events"
         },
         {
           "surface": "telex",
-          "snapshot_id": "telex-cts-v1-snapshot-0.2",
-          "status": "claimed",
-          "command": "pnpm test:cts:telex"
+          "snapshot_id": "telex-tagged-node-carrier-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "node ../../scripts/test-typescript-node-model-cts.mjs"
         },
         {
-          "surface": "canonical",
-          "snapshot_id": "canonical-cts-v1-snapshot-0.5",
-          "status": "claimed",
-          "command": "pnpm test:cts:canonical"
-        },
-        {
-          "surface": "sansa-aeon-address-literals",
-          "snapshot_id": "sansa-aeon-address-literals-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "pnpm test:cts:sansa:literals"
-        },
-        {
-          "surface": "sansa-resolve",
-          "snapshot_id": "sansa-resolve-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "pnpm test:cts:sansa:resolve"
-        },
-        {
-          "surface": "annotation-stream",
-          "snapshot_id": "annotation-stream-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "pnpm test:cts:annotations"
+          "surface": "film-reader",
+          "snapshot_id": "film-tagged-node-carrier-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "pnpm test:cts:film"
         }
       ]
     },
     {
       "implementation": "rust",
-      "implementation_version": "0.17.0",
+      "implementation_version": "0.18.0-rc.1",
       "workspace": "implementations/rust",
       "claims": [
         {
           "surface": "core",
-          "snapshot_id": "core-cts-v1-snapshot-0.6",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py core"
+          "snapshot_id": "core-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 tools/run_cts.py node-model-core"
         },
         {
           "surface": "aes",
-          "snapshot_id": "aes-cts-v1-snapshot-0.6",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py aes"
+          "snapshot_id": "aes-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 tools/run_cts.py node-model-aes"
         },
         {
           "surface": "canonical",
-          "snapshot_id": "canonical-cts-v1-snapshot-0.5",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py canonical"
+          "snapshot_id": "canonical-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 tools/run_cts.py node-model-canonical"
         },
         {
-          "surface": "finalize-json",
-          "snapshot_id": "finalize-json-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py finalize"
-        },
-        {
-          "surface": "inspect-json",
-          "snapshot_id": "inspect-json-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py inspect"
-        },
-        {
-          "surface": "finalize-map",
-          "snapshot_id": "finalize-map-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py finalize-map"
-        },
-        {
-          "surface": "sansa-aeon-address-literals",
-          "snapshot_id": "sansa-aeon-address-literals-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py sansa"
-        },
-        {
-          "surface": "annotation-stream",
-          "snapshot_id": "annotation-stream-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py annotations"
-        },
-        {
-          "surface": "aeos-validator",
-          "snapshot_id": "aeos-validator-cts-v1-snapshot-0.2",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py aeos"
+          "surface": "sansa",
+          "snapshot_id": "sansa-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 tools/run_cts.py node-model-sansa"
         }
       ]
     },
     {
       "implementation": "python",
-      "implementation_version": "0.17.0",
+      "implementation_version": "0.18.0-rc.1",
       "workspace": "implementations/python",
       "claims": [
         {
-          "surface": "aes-events",
-          "snapshot_id": "aes-events-cts-v1-snapshot-0.2",
-          "status": "claimed",
-          "command": "python3 -m unittest discover -s tests -p test_telex.py"
-        },
-        {
-          "surface": "telex",
-          "snapshot_id": "telex-cts-v1-snapshot-0.2",
-          "status": "claimed",
-          "command": "python3 -m unittest discover -s tests -p test_telex.py"
-        },
-        {
           "surface": "core",
-          "snapshot_id": "core-cts-v1-snapshot-0.6",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py core"
+          "snapshot_id": "core-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 tools/run_cts.py node-model-core"
         },
         {
           "surface": "aes",
-          "snapshot_id": "aes-cts-v1-snapshot-0.6",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py aes"
+          "snapshot_id": "aes-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 tools/run_cts.py node-model-aes"
         },
         {
           "surface": "canonical",
-          "snapshot_id": "canonical-cts-v1-snapshot-0.5",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py canonical"
+          "snapshot_id": "canonical-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 tools/run_cts.py node-model-canonical"
         },
         {
-          "surface": "finalize-json",
-          "snapshot_id": "finalize-json-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py finalize"
+          "surface": "sansa",
+          "snapshot_id": "sansa-node-model-revision-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 tools/run_cts.py node-model-sansa"
         },
         {
-          "surface": "inspect-json",
-          "snapshot_id": "inspect-json-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py inspect"
+          "surface": "aes-events",
+          "snapshot_id": "aes-events-tagged-node-carrier-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 -m unittest discover -s tests -p test_telex.py -k tagged_node_carrier_cts"
         },
         {
-          "surface": "finalize-map",
-          "snapshot_id": "finalize-map-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py finalize-map"
-        },
-        {
-          "surface": "sansa-aeon-address-literals",
-          "snapshot_id": "sansa-aeon-address-literals-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py sansa"
-        },
-        {
-          "surface": "sansa-resolve",
-          "snapshot_id": "sansa-resolve-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py sansa-resolve"
-        },
-        {
-          "surface": "annotation-stream",
-          "snapshot_id": "annotation-stream-cts-v1-snapshot-0.1",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py annotations"
-        },
-        {
-          "surface": "aeos-validator",
-          "snapshot_id": "aeos-validator-cts-v1-snapshot-0.2",
-          "status": "claimed",
-          "command": "python3 tools/run_cts.py aeos"
+          "surface": "telex",
+          "snapshot_id": "telex-tagged-node-carrier-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "command": "python3 -m unittest discover -s tests -p test_telex.py -k tagged_node_carrier_cts"
         }
       ]
     }

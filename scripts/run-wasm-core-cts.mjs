@@ -6,6 +6,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 
+import { readFrozenNodeModelSuite } from './cts-carrier-inputs.mjs';
 import { normalizeDatatype } from './cts-datatype.mjs';
 import { getRepoRoot, resolveCTSPath } from './repo-paths.mjs';
 
@@ -20,6 +21,10 @@ if (manifest?.meta?.sut_protocol !== 'cts.protocol.v1' || manifest?.meta?.lane !
   fail(`Manifest ${manifestPath} is not a Core cts.protocol.v1 manifest`);
 }
 
+const frozen = path.basename(manifestPath) === 'core-node-model-revision-cts.v1.snapshot-0.2.json'
+  || manifest.meta.snapshot_id === 'core-node-model-revision-cts-v1-snapshot-0.2';
+const frozenSuite = frozen ? await readFrozenNodeModelSuite(manifestPath, manifest, 'core', 12) : undefined;
+
 const repoRoot = getRepoRoot();
 const wasmPackageRoot = path.join(repoRoot, 'implementations/typescript/packages/wasm');
 const { loadAeonWasm } = await import(pathToFileURL(path.join(wasmPackageRoot, 'dist/index.js')).href);
@@ -32,15 +37,7 @@ let excluded = 0;
 
 console.log(`Running generated WASM Core CTS (${manifest.meta.snapshot_id ?? manifest.meta.version})`);
 for (const suiteRef of manifest.suites ?? []) {
-  const suitePath = path.resolve(path.dirname(manifestPath), suiteRef.file);
-  const suiteBytes = fs.readFileSync(suitePath);
-  if (suiteRef.content_sha256) {
-    const actualDigest = createHash('sha256').update(suiteBytes).digest('hex');
-    if (actualDigest !== suiteRef.content_sha256) {
-      fail(`Suite digest mismatch for ${suiteRef.file}: expected ${suiteRef.content_sha256}, got ${actualDigest}`);
-    }
-  }
-  const suite = JSON.parse(suiteBytes.toString('utf8'));
+  const suite = frozenSuite ?? readSuite(manifestPath, suiteRef);
   const excludedTests = new Set(suiteRef.exclude_tests ?? []);
   console.log(`\n--- Suite: ${suite.title} ---`);
   for (const vector of suite.tests ?? []) {
@@ -67,6 +64,18 @@ for (const suiteRef of manifest.suites ?? []) {
 console.log(`\nGenerated WASM Core CTS: pass=${passed} fail=${failed} manifest-excluded=${excluded}`);
 if (passed + failed === 0) fail('Core CTS must exercise at least one vector');
 process.exitCode = failed === 0 ? 0 : 1;
+
+function readSuite(manifestPath, suiteRef) {
+  const suitePath = path.resolve(path.dirname(manifestPath), suiteRef.file);
+  const bytes = fs.readFileSync(suitePath);
+  if (suiteRef.content_sha256) {
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    if (digest !== suiteRef.content_sha256) {
+      fail(`Suite digest mismatch for ${suiteRef.file}: expected ${suiteRef.content_sha256}, got ${digest}`);
+    }
+  }
+  return JSON.parse(bytes.toString('utf8'));
+}
 
 function runVector(runtimeValue, vector) {
   const result = runtimeValue.processAeon(String(vector.input?.source ?? ''), {

@@ -19,16 +19,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Checkout AES
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AltoPelago/aes
-          ref: f90ee2dea2d06b99ccadd96df716c2c27b203c21
-          path: aes
-
-      - name: Link AES beside AEON checkout
-        run: ln -s "${GITHUB_WORKSPACE}/aes" "${GITHUB_WORKSPACE}/../aes"
-
       - name: Require signed annotated release tag
         if: ${{ github.event_name == 'push' }}
         run: |
@@ -103,16 +93,6 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Checkout AES
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AltoPelago/aes
-          ref: f90ee2dea2d06b99ccadd96df716c2c27b203c21
-          path: aes
-
-      - name: Link AES beside AEON checkout
-        run: ln -s "${GITHUB_WORKSPACE}/aes" "${GITHUB_WORKSPACE}/../aes"
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master

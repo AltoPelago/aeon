@@ -73,7 +73,20 @@ compatibility/target/resource gates. Source metadata alone establishes no accept
 RC. Deployment is separately gated. The0.16 section below is historical guidance,
 not authority to retain its versions or provider pins for0.17.
 
-### Revised node model provider pins
+### Coordinated 0.18.0-rc.1 preparation
+
+The TypeScript, Rust and Python package lines share the `0.18.0-rc.1` release
+identifier. Python wheel and sdist metadata use the PEP 440 form
+`0.18.0rc1`. Use the SemVer form in AEON release tags. See the
+[migration guide](docs/migration-0.18.0.md).
+
+Candidate qualification uses the frozen experimental revised-node targets.
+Previous stable CTS claims remain with the published 0.17.0 tags and source.
+The native Python wheel uses the locked Rust graph and has an installed-wheel
+Core CTS check. The pure Python reference wheel has its own local artifact
+checks and remains outside the native PyPI publication.
+
+#### Revised node model provider pins
 
 The Rust workspace and fuzz lock select `altopelago-aes-telex` `0.4.0-rc.1`
 and `altopelago-sansa-runtime` `0.16.0-rc.1` from crates.io. The TypeScript

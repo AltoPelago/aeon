@@ -151,7 +151,7 @@ jobs:
       - name: CTS claim validation
         working-directory: .
         env:
-          AEONITE_CTS_ROOT: ${{ github.workspace }}/aeonite-cts/cts
+          AEONITE_CTS_ROOT: ${{ github.workspace }}/node-model-cts/cts
         run: npm run validate:cts-claims
 
       - name: Setup Python for reference tests
@@ -201,9 +201,14 @@ jobs:
 
       - name: Install and test native Python wheel
         working-directory: .
+        env:
+          AEONITE_CTS_ROOT: ${{ github.workspace }}/node-model-cts/cts
         run: |
           python3 -m pip install --force-reinstall --no-index --no-deps --only-binary=:all: "${RUNNER_TEMP}"/aeon-native-ordering-wheel/*.whl
           python3 -I scripts/test-python-node-wheel.py native
+          node scripts/cts-source-lane-runner.mjs \
+            --sut implementations/rust/crates/aeon-python/tests/installed_wheel_cts_sut.py \
+            --cts "${AEONITE_CTS_ROOT}/core/v1/core-node-model-revision-cts.v1.snapshot-0.2.json" --lane core
           python3 -m unittest discover -s implementations/rust/crates/aeon-python/tests -p 'test_*.py'
           python3 -m mypy --strict implementations/rust/crates/aeon-python/tests/typing/canonical.py
 
