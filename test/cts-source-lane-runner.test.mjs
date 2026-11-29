@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -110,4 +111,36 @@ test('Core runner separates backtick clarifier payload from surrounding layout',
   assert.match(output, /raw-escaped-backtick: PASS/u);
   assert.match(output, /raw-multiline-spacing: FAIL\n   - bindings\[0\]\.datatype mismatch/u);
   assert.match(output, /raw-escaped-backtick-spacing: FAIL\n   - bindings\[0\]\.datatype mismatch/u);
+});
+
+test('frozen node-model source lane rejects changed and empty suites before running the SUT', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aeon-frozen-source-lane-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const manifestPath = join(dir, 'core-node-model-revision-cts.v1.snapshot-0.2.json');
+  const suiteFile = 'snapshots/0.2/node-model-revision.json';
+  const suite = JSON.stringify({ id: 'core-node-model-revision', tests: [] });
+  mkdirSync(join(dir, 'snapshots', '0.2'), { recursive: true });
+  writeFileSync(join(dir, suiteFile), suite);
+  const manifest = {
+    meta: {
+      sut_protocol: 'cts.protocol.v1',
+      status: 'experimental',
+      snapshot_id: 'core-node-model-revision-cts-v1-snapshot-0.2',
+      specification_revision: '7fd63f608aaa5925af21a49e5285ddc29f6910e6',
+      expected_test_count: 12,
+    },
+    suites: [{ id: 'core-node-model-revision', file: suiteFile, content_sha256: '0'.repeat(64) }],
+  };
+  const run = () => {
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+    const result = spawnSync(process.execPath, [runner, '--sut', join(dir, 'missing.mjs'),
+      '--cts', manifestPath, '--lane', 'core'], { encoding: 'utf8', timeout: 10_000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 3, result.stdout + result.stderr);
+    assert.doesNotMatch(result.stdout, /Running CORE CTS/);
+    return result.stderr;
+  };
+  assert.match(run(), /suite digest differs/);
+  manifest.suites[0].content_sha256 = createHash('sha256').update(suite).digest('hex');
+  assert.match(run(), /0 !== 12/);
 });

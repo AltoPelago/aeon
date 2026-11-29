@@ -28,3 +28,21 @@ export async function readCtsSuite(manifestPath, suiteRef, requireDigest) {
     }
     return JSON.parse(bytes.toString('utf8'));
 }
+
+export async function readFrozenNodeModelSuite(manifestPath, manifest, area, expectedCount) {
+    assert.equal(path.basename(manifestPath), `${area}-node-model-revision-cts.v1.snapshot-0.2.json`);
+    assert.equal(manifest.meta.snapshot_id, `${area}-node-model-revision-cts-v1-snapshot-0.2`);
+    assert.equal(manifest.meta.status, 'experimental');
+    assert.equal(manifest.meta.specification_revision, '7fd63f608aaa5925af21a49e5285ddc29f6910e6');
+    assert.equal(manifest.meta.expected_test_count, expectedCount);
+    assert.equal(manifest.suites.length, 1);
+    const [suiteRef] = manifest.suites;
+    assert.equal(suiteRef.id, `${area}-node-model-revision`);
+    assert.equal(suiteRef.file, 'snapshots/0.2/node-model-revision.json');
+    assert.deepEqual(suiteRef.exclude_tests ?? [], []);
+    const suite = await readCtsSuite(manifestPath, suiteRef, true);
+    assert.equal(suite.id, suiteRef.id);
+    assert.equal(suite.tests.length, expectedCount);
+    assert.equal(new Set(suite.tests.map(test => test.id)).size, expectedCount, 'Frozen CTS case IDs must be unique');
+    return suite;
+}

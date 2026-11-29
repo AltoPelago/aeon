@@ -21,7 +21,6 @@ rust-version = "1.93.1"
 version = "0.17.0"
 
 [workspace.dependencies]
-# Tagged-node development provider; switch to its coordinated registry release before publication.
 aes-telex = { package = "altopelago-aes-telex", version = "=0.4.0-rc.1" }
 aeon-sdk = { package = "altopelago-aeon", path = "crates/aeon-sdk", version = "0.17.0" }
 aeon-aeos = { package = "altopelago-aeon-aeos", path = "crates/aeon-aeos", version = "0.17.0" }
@@ -32,7 +31,6 @@ aeon-core = { package = "altopelago-aeon-core", path = "crates/aeon-core", versi
 aeon-document = { package = "altopelago-aeon-document", path = "crates/aeon-document", version = "0.17.0" }
 aeon-finalize = { package = "altopelago-aeon-finalize", path = "crates/aeon-finalize", version = "0.17.0" }
 aeon-wasm = { path = "crates/aeon-wasm", version = "0.17.0" }
-# Tagged-node development provider; switch to its coordinated registry release before publication.
 sansa-runtime = { package = "altopelago-sansa-runtime", version = "=0.16.0-rc.1" }
 sha2 = "0.11.0"
 
