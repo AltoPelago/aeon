@@ -34,8 +34,8 @@ if (result.errors.length === 0) {
 Generic arguments must be recursive datatype descriptors, never tagged numeric
 or string literals. For example, `custom<1.0>` is invalid while
 `custom<child[9007199254740993]>[2.0000000000000001]` preserves exact clarifier
-strings. The Film reader in this checkout runs the tagged-node development
-CTS. The published Film 0.4 reader target is verified with the pre-revision
+strings. The Film reader and AES-events validator in this checkout run the frozen
+tagged-node experimental CTS snapshots at 0.2. The published Film 0.4 reader target is verified with the pre-revision
 source pinned in the historical CI lanes. TypeScript exposes a Film reader.
 
 Film syntax inspection and incremental progress remain provisional and can
