@@ -1,5 +1,6 @@
 import type { Span } from '@altopelago/aeon-lexer';
 import type { Document, Binding, Value, ObjectNode, ListNode } from '@altopelago/aeon-parser';
+import { formatMemberSegment } from './path-format.js';
 
 /**
  * Canonical path to a binding
@@ -52,12 +53,7 @@ export function formatPath(path: CanonicalPath): string {
                 result = '$';
                 break;
             case 'member':
-                // Check if key needs escaping
-                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(segment.key)) {
-                    result += `.${segment.key}`;
-                } else {
-                    result += `.[${JSON.stringify(segment.key)}]`;
-                }
+                result += formatMemberSegment(segment.key);
                 break;
             case 'index':
                 result += `[${segment.index}]`;
@@ -79,12 +75,7 @@ export function formatNormalizedPath(path: CanonicalPath): string {
                 result = '$';
                 break;
             case 'member':
-                if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(segment.key)) {
-                    result += `.${segment.key}`;
-                } else {
-                    const quoted = `[${JSON.stringify(segment.key)}]`;
-                    result += `.${quoted}`;
-                }
+                result += formatMemberSegment(segment.key);
                 break;
             case 'index':
                 result += '.*';
