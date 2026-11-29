@@ -113,7 +113,7 @@ test('Core runner separates backtick clarifier payload from surrounding layout',
   assert.match(output, /raw-escaped-backtick-spacing: FAIL\n   - bindings\[0\]\.datatype mismatch/u);
 });
 
-test('frozen node-model source lane rejects changed and empty suites before running the SUT', (t) => {
+test('frozen node-model source lane rejects changed and rehashed suites before running the SUT', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'aeon-frozen-source-lane-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const manifestPath = join(dir, 'core-node-model-revision-cts.v1.snapshot-0.2.json');
@@ -129,7 +129,7 @@ test('frozen node-model source lane rejects changed and empty suites before runn
       specification_revision: '7fd63f608aaa5925af21a49e5285ddc29f6910e6',
       expected_test_count: 12,
     },
-    suites: [{ id: 'core-node-model-revision', file: suiteFile, content_sha256: '0'.repeat(64) }],
+    suites: [{ id: 'core-node-model-revision', file: suiteFile, content_sha256: '01236e0592bc9fb7a0a7b9917a4f3653e7f06b5954f5004beb1e74f08b61dcaa' }],
   };
   const run = () => {
     writeFileSync(manifestPath, JSON.stringify(manifest));
@@ -142,5 +142,5 @@ test('frozen node-model source lane rejects changed and empty suites before runn
   };
   assert.match(run(), /suite digest differs/);
   manifest.suites[0].content_sha256 = createHash('sha256').update(suite).digest('hex');
-  assert.match(run(), /0 !== 12/);
+  assert.match(run(), /manifest digest differs from the frozen authority/);
 });

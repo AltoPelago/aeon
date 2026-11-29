@@ -61,6 +61,13 @@ async function main() {
         assert.equal(manifest.meta.snapshot_id, frozenTaggedId);
         assert.equal(filename, frozenTaggedFilename);
         assert.equal(manifest.meta.expected_test_count, 3);
+        assert.equal(manifest.suites.length, 1);
+        const [suiteRef] = manifest.suites;
+        assert.equal(suiteRef.file, 'snapshots/0.2/tagged-node-carriers.json');
+        assert.deepEqual(suiteRef.exclude_tests ?? [], []);
+        assert.equal(suiteRef.content_sha256,
+            '2017c6c54ffffdd8d4cf8535e76519b0e43063b27de830e3c1b76aafaae51cdd',
+            'Telex manifest digest differs from the frozen authority');
     }
 
     let passed = 0;

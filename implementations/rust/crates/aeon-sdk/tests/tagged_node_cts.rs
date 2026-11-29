@@ -32,7 +32,13 @@ fn resolves_the_shared_tagged_node_addresses() {
     let suites = manifest["suites"].as_array().expect("manifest suites");
     assert_eq!(suites.len(), 1);
     let suite_ref = &suites[0];
-    let path = suite_ref["file"].as_str().expect("suite file");
+    let path = "snapshots/0.2/node-model-revision.json";
+    assert_eq!(suite_ref["file"], path);
+    assert_eq!(
+        suite_ref["content_sha256"],
+        "58508516fdddd4d83c74933b16e1c7661b30260244c1f28398c47ee0bc786231",
+        "SANSA manifest digest differs from the frozen authority"
+    );
     let bytes = std::fs::read(directory.join(path)).expect("frozen SANSA suite");
     let digest: String = Sha256::digest(&bytes)
         .iter()
