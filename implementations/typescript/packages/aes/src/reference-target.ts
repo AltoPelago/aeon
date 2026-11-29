@@ -1,6 +1,7 @@
 import type { Attribute, AttributeValue, ReferencePathSegment, Value } from '@altopelago/aeon-parser';
 import type { AssignmentEvent } from './events.js';
-import { formatPath, type CanonicalPath } from './paths.js';
+import type { CanonicalPath } from './paths.js';
+import { formatMemberSegment } from './path-format.js';
 
 export function canonicalPathFromReferenceSegments(segments: readonly ReferencePathSegment[]): CanonicalPath {
     // CanonicalPath currently models only root/member/index segments.
@@ -19,32 +20,17 @@ export function canonicalPathFromReferenceSegments(segments: readonly ReferenceP
 }
 
 export function formatReferenceTargetPath(segments: readonly ReferencePathSegment[]): string {
-    let out = '';
-    let emittedRoot = false;
-
+    let out = '$';
     for (const segment of segments) {
-        if (!emittedRoot) {
-            out = '$';
-            emittedRoot = true;
-        }
-
         if (typeof segment === 'number') {
             out += `[${segment}]`;
-            continue;
+        } else if (typeof segment === 'string') {
+            out += formatMemberSegment(segment);
+        } else {
+            out += `.@${formatMemberSegment(segment.key)}`;
         }
-
-        if (typeof segment === 'string') {
-            const canonical = formatPath({ segments: [{ type: 'root' }, { type: 'member', key: segment }] });
-            out += canonical.slice(1); // remove leading $
-            continue;
-        }
-
-        const key = segment.key;
-        const canonical = formatPath({ segments: [{ type: 'root' }, { type: 'member', key }] });
-        out += `.@${canonical.slice(1)}`;
     }
-
-    return emittedRoot ? out : '$';
+    return out;
 }
 
 

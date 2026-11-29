@@ -15,6 +15,13 @@ describe('Reference target formatting', () => {
         assert.strictEqual(formatReferenceTargetPath([0]), '$[0]');
     });
 
+    it('preserves quoted member and attribute escaping alongside indices', () => {
+        assert.strictEqual(
+            formatReferenceTargetPath(['', 'x.y', 2, { type: 'attr', key: 'a"b' }]),
+            '$.[""].["x.y"][2].@.["a\\"b"]'
+        );
+    });
+
     it('formats attribute reference segments', () => {
         assert.strictEqual(
             formatReferenceTargetPath(['a', { type: 'attr', key: 'meta' }, { type: 'attr', key: 'x.y' }]),

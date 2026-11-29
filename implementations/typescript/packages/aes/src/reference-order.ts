@@ -25,7 +25,7 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
     claims: readonly ReferenceClaim[];
 } {
     const targets = new Map<string, ReferenceTarget>();
-    const candidates = new Map<string, { path: Path; plane: string; target: ReferenceTarget }>();
+    const candidates = new Map<string, { path: Path; key: string; plane: string; target: ReferenceTarget }>();
     const payloads = new Map<string, { event: AssignmentEvent; index: number }>();
     const retainedByPlane = new Map<string, Set<Value>>();
     const claims: ReferenceClaim[] = [];
@@ -80,7 +80,7 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
         const key = formatReferenceTargetPath(path);
         const candidateKey = `${plane}\0${key}`;
         if (targetable && !candidates.has(candidateKey)) {
-            candidates.set(candidateKey, { path, plane, target: { ordinal, eventIndex, value: targetValue } });
+            candidates.set(candidateKey, { path, key, plane, target: { ordinal, eventIndex, value: targetValue } });
         }
         ordinal += 1;
         if (!descend) return;
@@ -111,19 +111,22 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
         const retained = retainedByPlane.get(plane) ?? new Set<Value>();
         retained.add(event.value);
         retainedByPlane.set(plane, retained);
-        const segments = event.path.segments;
-        const path = segments.flatMap<ReferencePathSegment>(segment =>
-            segment.type === 'root' ? [] : [segment.type === 'member' ? segment.key : segment.index]);
+        const path: ReferencePathSegment[] = [];
+        for (const segment of event.path.segments) {
+            if (segment.type !== 'root') path.push(segment.type === 'member' ? segment.key : segment.index);
+        }
         headed(event.value, path, event.annotations, true, path, false);
     }
-    for (const { path, plane, target } of candidates.values()) {
-        for (let length = path.length; length > 0; length -= 1) {
-            const payload = payloads.get(formatReferenceTargetPath(path.slice(0, length)));
-            if (!payload) continue;
-            if ((payload.event.sourcePlane ?? 'body') === plane && payload.index === target.eventIndex) {
-                targets.set(formatReferenceTargetPath(path), target);
-            }
-            break;
+    for (const { path, key, plane, target } of candidates.values()) {
+        if (path.length === 0) continue;
+        // An emitted payload usually owns its own occurrence. Metadata still
+        // finds the nearest emitted owner via the structural prefix.
+        let payload = payloads.get(key);
+        for (let length = path.length - 1; !payload && length > 0; length -= 1) {
+            payload = payloads.get(formatReferenceTargetPath(path.slice(0, length)));
+        }
+        if (payload && (payload.event.sourcePlane ?? 'body') === plane && payload.index === target.eventIndex) {
+            targets.set(key, target);
         }
     }
     // The legacy resolver also permits subpaths of non-emitted list/tuple
