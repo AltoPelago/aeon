@@ -8,6 +8,15 @@ repositories.
 
 ## Unreleased
 
+## 0.18.1 - 2026-12-01
+
+- Allow an explicitly empty quoted node tag in TypeScript, Rust, Python, and
+  WASM. A named node uses the empty-string key. Indexed nodes keep their usual
+  positions. Canonical AEON writes a childless empty-tag node as `<"">`.
+- Preserve the empty `tag` field in portable records using SANSA 0.16.1 and
+  AES Telex 0.4.1. Readers on the 0.18.0 contract reject the new form. Upgrade
+  readers before emitting it to shared stores.
+
 ## 0.18.0 - 2026-11-30
 
 - Prepare the stable TypeScript, Rust and Python releases of the intrinsic

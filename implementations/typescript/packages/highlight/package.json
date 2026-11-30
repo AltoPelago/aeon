@@ -1,6 +1,6 @@
 {
   "name": "@altopelago/aeon-highlight",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "description": "Lexer-backed AEON highlighting, optional browser code block and themes.",
   "license": "MIT",
   "type": "module",
