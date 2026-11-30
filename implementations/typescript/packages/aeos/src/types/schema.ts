@@ -12,6 +12,9 @@ export interface AttributeConstraintsV1 extends ConstraintsV1 {}
 export interface ConstraintsV1 {
     /** Path must exist in AES */
     readonly required?: boolean;
+    readonly selector_contract?: 'aeos.selector-required.v1';
+    readonly find_at_least?: number;
+    readonly find_at_most?: number;
 
     /** Expected literal kind (StringLiteral, IntegerLiteral, etc.) */
     readonly type?: string;
@@ -212,6 +215,9 @@ export interface ResourcePolicyV1 {
  */
 export const KNOWN_CONSTRAINT_KEYS: ReadonlySet<string> = new Set([
     'required',
+    'selector_contract',
+    'find_at_least',
+    'find_at_most',
     'type',
     'any_of',
     'nullable',

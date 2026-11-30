@@ -21,6 +21,7 @@ export const ErrorCodes = {
     // Schema errors (Phase 3)
     RULE_MISSING_PATH: 'rule_missing_path',
     DUPLICATE_RULE_PATH: 'duplicate_rule_path',
+    SELECTOR_CARDINALITY_MISMATCH: 'selector_cardinality_mismatch',
     UNKNOWN_CONSTRAINT_KEY: 'unknown_constraint_key',
     INVALID_SCHEMA_POLICY: 'invalid_schema_policy',
     INVALID_REFERENCE_CONSTRAINT: 'invalid_reference_constraint',

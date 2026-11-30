@@ -5,6 +5,7 @@
  */
 
 import type { SchemaV1, SchemaRule } from '../types/schema.js';
+import { requiredSelectorParts, SELECTOR_COUNT_MAX, SELECTOR_REQUIRED_CONTRACT } from './selectorRequired.js';
 import { hasUnknownConstraintKeys } from '../types/schema.js';
 import type { DiagContext } from '../diag/emit.js';
 import { createDiag, emitError } from '../diag/emit.js';
@@ -354,8 +355,22 @@ function validateConstraintTree(
     schema: SchemaV1,
     rulePath: string,
     constraints: Record<string, unknown>,
-    ctx: DiagContext
+    ctx: DiagContext,
+    selector?: string,
 ): boolean {
+    const { selector_contract, find_at_least, find_at_most } = constraints;
+    if (selector_contract !== undefined || find_at_least !== undefined || find_at_most !== undefined) {
+        const validBound = (value: unknown) => value === undefined ||
+            (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= SELECTOR_COUNT_MAX);
+        if (selector === undefined ||
+            (selector_contract !== undefined && selector_contract !== SELECTOR_REQUIRED_CONTRACT) ||
+            !validBound(find_at_least) || !validBound(find_at_most) ||
+            (typeof find_at_least === 'number' && typeof find_at_most === 'number' && find_at_least > find_at_most) ||
+            (selector_contract === SELECTOR_REQUIRED_CONTRACT && constraints.required === true && !requiredSelectorParts(selector))) {
+            emitError(ctx, createDiag(rulePath, null, 'Invalid selector contract, required suffix, or match bounds', ErrorCodes.INVALID_SCHEMA_POLICY));
+            return false;
+        }
+    }
     if (hasUnknownConstraintKeys(constraints)) {
         emitError(ctx, createDiag(
             rulePath,
@@ -713,7 +728,7 @@ export function buildRuleIndex(schema: SchemaV1, ctx: DiagContext): RuleIndex {
             continue;
         }
 
-        if (!validateConstraintTree(schema, ruleKey, rule.constraints as Record<string, unknown>, ctx)) {
+        if (!validateConstraintTree(schema, ruleKey, rule.constraints as Record<string, unknown>, ctx, hasSelector ? rule.selector : undefined)) {
             continue;
         }
 

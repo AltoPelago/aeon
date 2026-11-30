@@ -15,7 +15,8 @@ import type {
     SchemaRule,
     SchemaV1,
 } from './types/schema.js';
-import { normalizeNumericBound } from './util/numericBounds.js';
+import { SELECTOR_COUNT_MAX } from './rules/selectorRequired.js';
+import { compareNumericValues, normalizeNumericBound } from './util/numericBounds.js';
 
 type JsonLike = null | boolean | number | string | readonly JsonLike[] | { readonly [key: string]: JsonLike };
 type UnknownRecord = Record<string, unknown>;
@@ -496,16 +497,25 @@ function prepareNumericBoundEvents(events: readonly AssignmentEvent[]): readonly
     return events.map((event) => ({ ...event, value: prepareNumericBoundValue(event.value) }));
 }
 
-function prepareNumericBoundValue(value: AeonValue): AeonValue {
+function prepareNumericBoundValue(value: AeonValue, ruleConstraints = false): AeonValue {
     switch (value.type) {
         case 'TypedValue':
-            return { ...value, value: prepareNumericBoundValue(value.value) };
+            return { ...value, value: prepareNumericBoundValue(value.value, ruleConstraints) };
         case 'ObjectNode':
             return {
                 ...value,
                 bindings: value.bindings.map((binding) => {
+                    if (ruleConstraints && (binding.key === 'find_at_least' || binding.key === 'find_at_most')) {
+                        const literal = binding.value;
+                        const count = literal.type === 'NumberLiteral' ? Number(literal.value) : NaN;
+                        if (literal.type !== 'NumberLiteral' || !Number.isInteger(count) || count < 0 ||
+                            count > SELECTOR_COUNT_MAX || compareNumericValues(literal.value, String(count)) !== 0) {
+                            throw new SchemaCodecError(`${binding.key} must be an integer from 0 through ${SELECTOR_COUNT_MAX}`);
+                        }
+                        return binding;
+                    }
                     if (binding.key !== 'min_value' && binding.key !== 'max_value') {
-                        return { ...binding, value: prepareNumericBoundValue(binding.value) };
+                        return { ...binding, value: prepareNumericBoundValue(binding.value, binding.key === 'constraints') };
                     }
                     if (binding.value.type !== 'NumberLiteral') {
                         throw new SchemaCodecError(`${binding.key} in AEOS source must be an AEON number literal, not a string`);
@@ -528,9 +538,9 @@ function prepareNumericBoundValue(value: AeonValue): AeonValue {
             };
         case 'ListNode':
         case 'TupleLiteral':
-            return { ...value, elements: value.elements.map(prepareNumericBoundValue) };
+            return { ...value, elements: value.elements.map((entry) => prepareNumericBoundValue(entry)) };
         case 'NodeLiteral':
-            return { ...value, children: value.children.map(prepareNumericBoundValue) };
+            return { ...value, children: value.children.map((entry) => prepareNumericBoundValue(entry)) };
         default:
             return value;
     }

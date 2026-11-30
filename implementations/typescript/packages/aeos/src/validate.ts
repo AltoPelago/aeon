@@ -12,6 +12,7 @@ import { createDiag, createDiagContext, emitError, emitWarning } from './diag/em
 import { ErrorCodes } from './diag/codes.js';
 import { spanToTuple } from './types/spans.js';
 import { buildRuleIndex, type RuleIndex } from './rules/schemaIndex.js';
+import { requiredSelectorParts, SELECTOR_COUNT_MAX, SELECTOR_REQUIRED_CONTRACT } from './rules/selectorRequired.js';
 import { checkPresence } from './rules/presence.js';
 import { checkTypes } from './rules/typeCheck.js';
 import { checkReferenceForms } from './rules/referenceForm.js';
@@ -826,29 +827,48 @@ function expandSelectorRules(
     identityState: IdentitySelectorState,
 ): RuleIndex {
     const expanded = new Map(ruleIndex);
+    const requiredPrefixes = new Map<string, ReadonlySet<string>>();
     for (const rule of schema.rules) {
         if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
         if (typeof rule.path === 'string' && rule.path.length > 0) continue;
-        const resolvedPaths = resolveSansaSelectorPathSet(rule.selector, eventsByPath, ctx, identityState);
+        const { required, selector_contract, find_at_least, find_at_most } = rule.constraints;
+        const each = required === true && selector_contract === SELECTOR_REQUIRED_CONTRACT;
+        const parts = each ? requiredSelectorParts(rule.selector) : null;
+        const selection = parts?.prefix ?? rule.selector;
+        const resolvedPaths = (parts && requiredPrefixes.get(selection)) ||
+            resolveSansaSelectorPathSet(selection, eventsByPath, ctx, identityState);
         if (resolvedPaths === null) continue;
-        let matched = false;
-        for (const actualPath of resolvedPaths) {
-            matched = true;
+        if (parts) requiredPrefixes.set(selection, resolvedPaths);
+        const propertySelector = identityState.propertySelectors.has(selection);
+        let count = 0;
+        for (const path of resolvedPaths) {
             expansionBudget.count += 1;
             if (expansionBudget.count > resourcePolicy.max_selector_expansions) {
                 emitResourceError(ctx, rule.selector, `Selector expansion count exceeds max_selector_expansions ${resourcePolicy.max_selector_expansions}`);
                 return expanded;
             }
+            const actualPath = parts ? path + parts.suffix : path;
+            if (parts && (!eventsByPath.has(actualPath) || (propertySelector && !identityState.originalPaths?.has(actualPath)))) {
+                emitError(ctx, createDiag(actualPath, null, `Missing required field: ${actualPath}`, ErrorCodes.MISSING_REQUIRED_FIELD));
+                continue;
+            }
+            count++;
             if (!expanded.has(actualPath)) {
                 expanded.set(actualPath, { ...rule, path: actualPath });
-            } else if (identityState.propertySelectors.has(rule.selector)) {
+            } else if (propertySelector) {
                 // Selection caching never removes a matching rule's constraints.
                 const layer = identityState.propertyRuleCounts.get(actualPath) ?? 0;
                 identityState.propertyRuleCounts.set(actualPath, layer + 1);
                 (identityState.propertyRuleBatches[layer] ??= new Map()).set(actualPath, {...rule, path: actualPath});
             }
         }
-        if (!matched && rule.constraints.required === true) {
+        if ((find_at_least !== undefined || find_at_most !== undefined) &&
+            (count < (find_at_least ?? 0) || count > (find_at_most ?? SELECTOR_COUNT_MAX))) {
+            emitError(ctx, createDiag(rule.selector, null,
+                `Selector found ${count} matches outside ${find_at_least ?? 0} through ${find_at_most ?? SELECTOR_COUNT_MAX}`,
+                ErrorCodes.SELECTOR_CARDINALITY_MISMATCH));
+        }
+        if (count === 0 && required === true && !each) {
             emitError(ctx, createDiag(
                 rule.selector,
                 null,
