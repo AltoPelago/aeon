@@ -323,3 +323,142 @@ fn nested_partial_attributes_keep_actual_occurrences() {
         }
     }
 }
+
+#[test]
+fn mixed_selector_contracts_share_property_checks_without_losing_sparse_matches() {
+    let records = [
+        TelexRecord::new(vec![
+            ("path".into(), "$.items".into()),
+            ("kind".into(), "ObjectNode".into()),
+        ]),
+        TelexRecord::new(vec![
+            ("path".into(), "$.items.parent.email".into()),
+            ("kind".into(), "NumberLiteral".into()),
+            ("value".into(), "1".into()),
+        ]),
+    ];
+    let selector = r#"$.items.*&key("parent").email"#;
+    let marked = json!({"selector": selector, "constraints": {"selector_contract": SELECTOR_REQUIRED_CONTRACT, "required": true}});
+    let legacy =
+        json!({"selector": selector, "constraints": {"type": "StringLiteral", "find_at_least": 1}});
+    for rules in [[marked.clone(), legacy.clone()], [legacy, marked]] {
+        let schema = serde_json::from_value(json!({
+            "world": "closed", "resource_policy": {"max_property_inspections": 1},
+            "rules": [{"path": "$.items", "constraints": {}}, rules[0], rules[1]],
+        }))
+        .expect("schema");
+        let result = validate_telex_records(&records, Some(schema), ValidationOptions::default());
+        assert_eq!(result.errors.len(), 1, "{result:?}");
+        assert_eq!(result.errors[0].code, "type_mismatch");
+        assert_eq!(
+            result.errors[0].path.as_deref(),
+            Some("$.items.parent.email")
+        );
+    }
+}
+
+#[test]
+fn portable_counts_and_required_fields_ignore_hydrated_positions() {
+    let records = [
+        TelexRecord::new(vec![
+            ("path".into(), "$.contacts".into()),
+            ("kind".into(), "ListNode".into()),
+        ]),
+        TelexRecord::new(vec![
+            ("path".into(), "$.contacts[2]".into()),
+            ("kind".into(), "ObjectNode".into()),
+        ]),
+        TelexRecord::new(vec![
+            ("path".into(), "$.contacts[2].email".into()),
+            ("kind".into(), "StringLiteral".into()),
+            ("value".into(), "present".into()),
+        ]),
+    ];
+    let schema = serde_json::from_value(json!({
+        "rules": [
+            {"selector": "$.contacts.*", "constraints": {"find_at_least": 1, "find_at_most": 1}},
+            {"selector": "$.contacts.*.email", "constraints": {"required": true, "selector_contract": SELECTOR_REQUIRED_CONTRACT}},
+        ],
+    })).expect("schema");
+    let result = validate_telex_records(&records, Some(schema), ValidationOptions::default());
+    assert!(result.ok, "{result:?}");
+}
+
+#[test]
+fn a_missing_field_does_not_skip_independent_property_rules_in_closed_world() {
+    let records = [
+        TelexRecord::new(vec![
+            ("path".into(), "$.items".into()),
+            ("kind".into(), "ObjectNode".into()),
+        ]),
+        TelexRecord::new(vec![
+            ("path".into(), "$.items.alice".into()),
+            ("kind".into(), "ObjectNode".into()),
+        ]),
+        TelexRecord::new(vec![
+            ("path".into(), "$.items.bob".into()),
+            ("kind".into(), "ObjectNode".into()),
+        ]),
+        TelexRecord::new(vec![
+            ("path".into(), "$.items.bob.email".into()),
+            ("kind".into(), "NumberLiteral".into()),
+            ("value".into(), "12".into()),
+        ]),
+    ];
+    let marked = json!({"selector": r#"$.items.*&key("alice").email"#, "constraints": {"required": true, "selector_contract": SELECTOR_REQUIRED_CONTRACT}});
+    let ordinary = json!({"selector": r#"$.items.*&key("bob").email"#, "constraints": {"type": "StringLiteral"}});
+    for rules in [[marked.clone(), ordinary.clone()], [ordinary, marked]] {
+        let schema = serde_json::from_value(json!({
+            "world": "closed",
+            "rules": [
+                {"path": "$.items", "constraints": {}},
+                {"path": "$.items.alice", "constraints": {}},
+                {"path": "$.items.bob", "constraints": {}},
+                rules[0], rules[1],
+            ],
+        }))
+        .expect("schema");
+        let result = validate_telex_records(&records, Some(schema), ValidationOptions::default());
+        let found = result
+            .errors
+            .iter()
+            .map(|error| (error.code.as_str(), error.path.as_deref()))
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            found,
+            BTreeSet::from([
+                ("missing_required_field", Some("$.items.alice.email")),
+                ("type_mismatch", Some("$.items.bob.email")),
+            ])
+        );
+    }
+}
+
+#[test]
+fn marked_rule_checks_and_counts_existing_leaf_below_a_scaffold() {
+    let records = [
+        TelexRecord::new(vec![
+            ("path".into(), "$.contacts".into()),
+            ("kind".into(), "ListNode".into()),
+        ]),
+        TelexRecord::new(vec![
+            ("path".into(), "$.contacts[2].email".into()),
+            ("kind".into(), "NumberLiteral".into()),
+            ("value".into(), "12".into()),
+        ]),
+    ];
+    let schema = serde_json::from_value(json!({"rules": [
+        {"selector": "$.contacts.*.email", "constraints": {
+            "required": true, "selector_contract": SELECTOR_REQUIRED_CONTRACT,
+            "type": "StringLiteral", "find_at_least": 1,
+        }},
+    ]}))
+    .expect("schema");
+    let result = validate_telex_records(&records, Some(schema), ValidationOptions::default());
+    assert_eq!(result.errors.len(), 1, "{result:?}");
+    assert_eq!(result.errors[0].code, "type_mismatch");
+    assert_eq!(
+        result.errors[0].path.as_deref(),
+        Some("$.contacts[2].email")
+    );
+}

@@ -4,8 +4,9 @@ use std::path::{Path, PathBuf};
 
 use aeon_aeos::{
     AesEvent, AesSourcePlane, AttributeEntry as AeosAttributeEntry, EventPath, EventValue,
-    OffsetOnly, PathSegmentInput, ReferencePathSegment, ResultEnvelope, Schema, SpanInput,
-    ValidationEnvelope, ValidationOptions, validate,
+    OffsetOnly, PathSegmentInput, ReferencePathSegment, ResultEnvelope, SELECTOR_COUNT_KEYS,
+    SELECTOR_COUNT_MAX, Schema, SpanInput, ValidationEnvelope, ValidationOptions,
+    invalid_json_selector_counts, is_selector_count_literal, selector_count, validate,
     validate_telex_records as validate_aeos_telex_records,
 };
 use aeon_core::{
@@ -16,7 +17,7 @@ use aeon_core::{
 };
 use aeon_finalize::{
     FinalizeOptions, FinalizePortableJsonOptions, MaterializeError, finalize_into,
-    finalize_portable_json,
+    finalize_json_with_number_check, finalize_portable_json,
 };
 use aes_telex::{
     encode_telex_with_projection_and_limits, parse_telex_with_limits,
@@ -417,8 +418,10 @@ fn load_schema_str_with_label(
         let parsed: JsonValue = serde_json::from_str(source).map_err(|error| {
             AeonLoadError::SchemaLoad(format!("failed to parse schema {label}: {error}"))
         })?;
-        return normalize_legacy_schema_contract_value(parsed, label)
-            .map_err(AeonLoadError::SchemaLoad);
+        let schema = normalize_legacy_schema_contract_value(parsed, label)
+            .map_err(AeonLoadError::SchemaLoad)?;
+        check_json_selector_counts(source, &schema, label)?;
+        return Ok(schema);
     }
 
     let compiled = compile(
@@ -433,9 +436,30 @@ fn load_schema_str_with_label(
             "Schema contract AEON file failed to parse: {label}"
         )));
     }
-    let document: JsonValue =
-        finalize_into(&compiled.events, FinalizeOptions::default()).map_err(AeonLoadError::from)?;
-    if !has_aeos_schema_root(&compiled.events) {
+    let has_aeos_root = has_aeos_schema_root(&compiled.events);
+    let check = if has_aeos_root {
+        check_aeos_schema_number
+    } else {
+        check_legacy_schema_number
+    };
+    let finalized =
+        finalize_json_with_number_check(&compiled.events, FinalizeOptions::default(), check);
+    if let Some(error) = finalized
+        .meta
+        .errors
+        .iter()
+        .find(|error| error.code == "FINALIZE_NUMBER_CHECK")
+    {
+        return Err(AeonLoadError::SchemaLoad(format!(
+            "Selector match bounds must be integers from 0 through {SELECTOR_COUNT_MAX}: {label}: {}",
+            error.message
+        )));
+    }
+    if !finalized.meta.errors.is_empty() {
+        return Err(MaterializeError::Finalize(finalized.meta).into());
+    }
+    let document = finalized.document;
+    if !has_aeos_root {
         return normalize_legacy_schema_contract_value(document, label)
             .map_err(AeonLoadError::SchemaLoad);
     }
@@ -451,6 +475,46 @@ fn load_schema_str_with_label(
         })?;
     normalize_aeos_schema_value(JsonValue::Object(aeos_root), label)
         .map_err(AeonLoadError::SchemaLoad)
+}
+
+fn check_json_selector_counts(
+    source: &str,
+    schema: &Schema,
+    label: &str,
+) -> Result<(), AeonLoadError> {
+    let invalid = invalid_json_selector_counts(source, schema, false).map_err(|error| {
+        AeonLoadError::SchemaLoad(format!("failed to inspect schema {label}: {error}"))
+    })?;
+    if let Some((_, key)) = invalid.first() {
+        return Err(AeonLoadError::SchemaLoad(format!(
+            "{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {label}"
+        )));
+    }
+    Ok(())
+}
+
+fn check_aeos_schema_number(path: &str, raw: &str) -> bool {
+    check_selector_count_path(path, "$.aeos.rules[", raw)
+}
+
+fn check_legacy_schema_number(path: &str, raw: &str) -> bool {
+    check_selector_count_path(path, "$.rules[", raw)
+}
+
+fn check_selector_count_path(path: &str, prefix: &str, raw: &str) -> bool {
+    let Some((index, key)) = path
+        .strip_prefix(prefix)
+        .and_then(|path| path.split_once("].constraints."))
+    else {
+        return true;
+    };
+    if !index.is_empty()
+        && index.bytes().all(|byte| byte.is_ascii_digit())
+        && SELECTOR_COUNT_KEYS.contains(&key)
+    {
+        return is_selector_count_literal(raw);
+    }
+    true
 }
 
 fn has_aeos_schema_root(events: &[AssignmentEvent]) -> bool {
@@ -707,6 +771,16 @@ fn project_constraints(
         format!("Schema rule '{owner}' must define constraints as an object: {file}")
     })?;
     let mut projected: JsonMap<String, JsonValue> = object.clone();
+    for key in SELECTOR_COUNT_KEYS {
+        if projected
+            .get(key)
+            .is_some_and(|value| selector_count(value).is_none())
+        {
+            return Err(format!(
+                "{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file}"
+            ));
+        }
+    }
     if let Some(path_selector) = projected.remove("reference_target_path") {
         if projected.contains_key("reference_target_pattern") {
             return Err(format!(
@@ -1266,6 +1340,124 @@ mod tests {
                 .and_then(JsonValue::as_str),
             Some(r"^\$\.people\[\d+\]\.age$")
         );
+    }
+
+    #[test]
+    fn selector_presence_schema_uses_exact_counts_from_cloned_source() {
+        let schema_source = r#"
+            defaults = {required = true, selector_contract = "aeos.selector-required.v1", find_at_least = 1.0}
+            aeos:schema = {
+                id = "example.contacts"
+                version = "1"
+                rules:list<object> = [{selector:sansa = $.contacts.*.email, constraints = ~defaults}]
+            }
+        "#;
+        for invalid in ["1e-400", "1.00000000000000000001", "\"1\""] {
+            let source = schema_source.replace("1.0", invalid);
+            assert!(load_schema_str(&source).is_err(), "{invalid}");
+        }
+        let schema = load_schema_str(schema_source).expect("cloned constraints");
+        let compiled = compile(
+            r#"contacts = [{email = "alice@example.com"}, {name = "Bob"}]"#,
+            CompileOptions::default(),
+        );
+        assert!(compiled.errors.is_empty());
+        let result = validate(&ValidationEnvelope {
+            aes: assignment_events_to_aeos(&compiled.events),
+            schema: Some(schema),
+            options: ValidationOptions::default(),
+        });
+        assert_eq!(result.errors.len(), 1);
+        assert_eq!(result.errors[0].code, "missing_required_field");
+        assert_eq!(
+            result.errors[0].path.as_deref(),
+            Some("$.contacts[1].email")
+        );
+        assert_eq!(result.errors[0].span, None);
+    }
+
+    #[test]
+    fn selector_presence_budget_checks_contacts_in_resolver_order() {
+        let contacts = (0..12)
+            .map(|i| {
+                if i == 2 {
+                    r#"{name = "Bob"}"#
+                } else {
+                    r#"{email = "present"}"#
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let compiled = compile(
+            &format!("contacts = [{contacts}]"),
+            CompileOptions::default(),
+        );
+        assert!(compiled.errors.is_empty());
+        let schema = serde_json::from_value(json!({
+            "resource_policy": {"max_selector_expansions": 4},
+            "rules": [{"selector": "$.contacts.*.email", "constraints": {
+                "required": true, "selector_contract": "aeos.selector-required.v1",
+            }}],
+        }))
+        .expect("schema");
+        let result = validate(&ValidationEnvelope {
+            aes: assignment_events_to_aeos(&compiled.events),
+            schema: Some(schema),
+            options: ValidationOptions::default(),
+        });
+        let errors = result
+            .errors
+            .iter()
+            .map(|error| (error.code.as_str(), error.path.as_deref()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            errors,
+            [
+                ("missing_required_field", Some("$.contacts[2].email")),
+                ("invalid_schema_policy", Some("$.contacts.*.email")),
+            ]
+        );
+    }
+
+    #[test]
+    fn selector_presence_keeps_value_constraints_when_rules_overlap() {
+        let compiled = compile("contacts = [{email = 12}]", CompileOptions::default());
+        assert!(compiled.errors.is_empty());
+        let marked = json!({"selector": "$.contacts.*.email", "constraints": {
+            "required": true, "selector_contract": "aeos.selector-required.v1", "type": "StringLiteral",
+        }});
+        let exact = json!({"path": "$.contacts[0].email", "constraints": {}});
+        let legacy = json!({"selector": "$.contacts.*.email", "constraints": {"required": true}});
+        for rules in [
+            [exact, marked.clone()],
+            [legacy.clone(), marked.clone()],
+            [marked, legacy],
+        ] {
+            let schema = serde_json::from_value(json!({"rules":rules})).expect("schema");
+            let result = validate(&ValidationEnvelope {
+                aes: assignment_events_to_aeos(&compiled.events),
+                schema: Some(schema),
+                options: ValidationOptions::default(),
+            });
+            assert_eq!(result.errors.len(), 1, "{result:?}");
+            assert_eq!(result.errors[0].code, "type_mismatch");
+            assert_eq!(
+                result.errors[0].path.as_deref(),
+                Some("$.contacts[0].email")
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_json_source_preserves_exact_count_admission() {
+        let source = r#"{"schema_id":"contacts","schema_version":"1","rules":[{"selector":"$.contacts.*","constraints":{"find_at_least":BOUND}}]}"#;
+        for bound in ["1e-400", "1.00000000000000000001"] {
+            let result = load_schema_str(&source.replace("BOUND", bound));
+            assert!(
+                matches!(result, Err(AeonLoadError::SchemaLoad(message)) if message.contains("find_at_least"))
+            );
+        }
+        assert!(load_schema_str(&source.replace("BOUND", "1.0")).is_ok());
     }
 
     #[test]

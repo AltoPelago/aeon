@@ -109,8 +109,10 @@ pub struct FinalizeMapResult {
     pub meta: FinalizeMeta,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+type NumberCheck = fn(&str, &str) -> bool;
+
 struct MaterializationTracker {
+    check_number: Option<NumberCheck>,
     max_materialized_weight: Option<usize>,
     max_reference_depth: Option<usize>,
     materialized_weight: usize,
@@ -121,6 +123,7 @@ struct MaterializationTracker {
 impl MaterializationTracker {
     fn new(max_materialized_weight: Option<usize>, max_reference_depth: Option<usize>) -> Self {
         Self {
+            check_number: None,
             max_materialized_weight,
             max_reference_depth,
             materialized_weight: 0,
@@ -189,11 +192,31 @@ pub fn from_aeon_str<T: DeserializeOwned>(
 
 #[must_use]
 pub fn finalize_json(events: &[AssignmentEvent], options: FinalizeOptions) -> FinalizeJsonResult {
+    finalize_json_inner(events, options, None)
+}
+
+/// Check parsed number lexemes at their output paths, before JSON coercion.
+/// Cloned values are checked at the receiving path.
+#[must_use]
+pub fn finalize_json_with_number_check(
+    events: &[AssignmentEvent],
+    options: FinalizeOptions,
+    check_number: fn(&str, &str) -> bool,
+) -> FinalizeJsonResult {
+    finalize_json_inner(events, options, Some(check_number))
+}
+
+fn finalize_json_inner(
+    events: &[AssignmentEvent],
+    options: FinalizeOptions,
+    check_number: Option<NumberCheck>,
+) -> FinalizeJsonResult {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     let mut active_paths = BTreeSet::new();
     let mut tracker =
         MaterializationTracker::new(options.max_materialized_weight, options.max_reference_depth);
+    tracker.check_number = check_number;
     let projection = Projection::new(options.materialization, options.include_paths.clone());
     let path_values = index_event_values(events);
 
@@ -704,7 +727,20 @@ fn value_to_json_with_active_key(
     let result = match value {
         Value::TypedValue { .. } => unreachable!("typed values are unwrapped before finalization"),
         Value::StringLiteral { value, .. } => JsonValue::String(value.clone()),
-        Value::NumberLiteral { raw } => parse_number(raw, path, mode, errors, warnings),
+        Value::NumberLiteral { raw } => {
+            if tracker.check_number.is_some_and(|check| !check(path, raw)) {
+                errors.push(
+                    Diagnostic::new(
+                        "FINALIZE_NUMBER_CHECK",
+                        format!("Numeric literal is not admitted at '{path}'"),
+                    )
+                    .at_path(path),
+                );
+                JsonValue::Null
+            } else {
+                parse_number(raw, path, mode, errors, warnings)
+            }
+        }
         Value::InfinityLiteral { raw, span } => {
             let diag = Diagnostic::new(
                 "FINALIZE_JSON_PROFILE_INFINITY",

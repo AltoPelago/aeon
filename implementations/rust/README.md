@@ -132,6 +132,10 @@ Current CLI status:
 - `inspect --telex [--include-headers]` for AEON-to-Telex export
 - `telex decode`, `telex canonicalize`, and `telex materialize`
 
+The AEOS candidate supports per-parent selector presence with
+`selector_contract = "aeos.selector-required.v1"` and inclusive selector match bounds from 0 through 2,147,483,647.
+Unmarked `required` rules continue to require at least one match. The Rust SDK and native Python extension use this validator.
+
 Implementation note:
 
 - AEOS reference-form behavior is part of shared conformance.

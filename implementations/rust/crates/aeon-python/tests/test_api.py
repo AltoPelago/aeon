@@ -316,6 +316,25 @@ class CompileTests(unittest.TestCase):
         with self.assertRaises(aeon.AeonLoadError):
             loaded.require_ok()
 
+    def test_selector_presence_schema_file_on_native_source_and_telex(self) -> None:
+        source = 'contacts = [{email = "alice@example.com"}, {name = "Bob"}]'
+        schema = """defaults = {required = true, selector_contract = "aeos.selector-required.v1", find_at_least = 1.0}
+        aeos:schema = {
+            id = "example.contacts"
+            version = "1"
+            rules:list<object> = [{selector:sansa = $.contacts.*.email, constraints = ~defaults}]
+        }"""
+        with TemporaryDirectory() as directory:
+            path = Path(directory, "contacts.aeos")
+            path.write_text(schema, encoding="utf-8")
+            for result in (aeon.load_text(source, schema_file=path),
+                           aeon.load_telex_text(aeon.compile_to_telex(source), schema_file=path)):
+                self.assertEqual([(e["code"], e["path"], e["span"]) for e in result.validation_errors],
+                                 [("missing_required_field", "$.contacts[1].email", None)])
+            path.write_text(schema.replace("1.0", "1e-400"), encoding="utf-8")
+            rejected = aeon.load_text(source, schema_file=path)
+            self.assertIn("find_at_least", rejected.schema_error or "")
+
     def test_aeos_child_identity_selectors_preserve_source_and_telex_targets(self) -> None:
         source = 'items=[\\first\\={name\\label\\="hello"}, \\second\\={name="world"}]'
         selector = '$.items.\\first\\.\\label\\'
