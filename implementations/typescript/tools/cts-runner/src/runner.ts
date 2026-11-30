@@ -203,12 +203,18 @@ export class CTSRunner {
         const used = new Set<number>();
 
         for (const exp of expected) {
-            const idx = actual.findIndex((a, i) => {
-                if (used.has(i)) return false;
-                return (exact ? a.path === exp.path : normalizePath(a.path) === normalizePath(exp.path))
-                    && a.code === exp.code
-                    && a.phase === exp.phase;
-            });
+            const matchesSignature = (value: typeof exp, index: number) => !used.has(index) &&
+                (exact ? value.path === exp.path : normalizePath(value.path) === normalizePath(exp.path)) &&
+                value.code === exp.code && value.phase === exp.phase;
+            const matchesSpan = (value: typeof exp) => {
+                const span = exp.span;
+                return span === null ? value.span === null :
+                    Array.isArray(value.span) && (!exact || value.span.length === 2) &&
+                    value.span[0] === span[0] && value.span[1] === span[1];
+            };
+            const exactIndex = exact ? actual.findIndex((value, index) =>
+                matchesSignature(value, index) && matchesSpan(value)) : -1;
+            const idx = exactIndex >= 0 ? exactIndex : actual.findIndex(matchesSignature);
 
             if (idx === -1) {
                 failures.push(`Missing expected ${kind}: ${exp.code} at ${exp.path}`);
@@ -218,13 +224,8 @@ export class CTSRunner {
             used.add(idx);
             const match = actual[idx];
 
-            if (match && (exact || exp.span !== null)) {
-                const sameSpan = exp.span === null
-                    ? match.span === null
-                    : Array.isArray(match.span) && (!exact || match.span.length === 2) && match.span[0] === exp.span[0] && match.span[1] === exp.span[1];
-                if (!sameSpan) {
-                    failures.push(`Span mismatch for ${kind} ${exp.code} at ${exp.path}: expected ${JSON.stringify(exp.span)}, got ${JSON.stringify(match.span)}`);
-                }
+            if (match && (exact || exp.span !== null) && !matchesSpan(match)) {
+                failures.push(`Span mismatch for ${kind} ${exp.code} at ${exp.path}: expected ${JSON.stringify(exp.span)}, got ${JSON.stringify(match.span)}`);
             }
         }
 

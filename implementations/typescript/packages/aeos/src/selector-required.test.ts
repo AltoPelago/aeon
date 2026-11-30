@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { encodeTelex, formatPath, PARTIAL_AES_PROFILE, type TelexRecord } from '@altopelago/aeon-aes';
 import { compile, compileToTelex } from '@altopelago/aeon-core';
 import { SELECTOR_REQUIRED_CONTRACT } from './rules/selectorRequired.js';
 import { parseSchemaSource, schemaToAeon } from './schema-codec.js';
-import { validateTelex } from './telex.js';
+import { validateTelex, validateTelexRecords } from './telex.js';
 import type { ConstraintsV1 } from './types/schema.js';
 import { validate } from './validate.js';
 
@@ -158,4 +159,34 @@ schema = {
 `;
     const constraints = parseSchemaSource(source).rules[0]?.constraints;
     assert.equal(constraints?.find_at_least, 1);
+});
+
+test('legacy selectors still traverse sparse AES parents alongside marked rules', () => {
+    const source = compile('contacts = [{email = "Alice"}]');
+    const leaves = source.events.filter(event => formatPath(event.path) === '$.contacts[0].email');
+    assert.equal(leaves.length, 1);
+    const marked = { selector, constraints: required };
+    const legacy = { selector, constraints: { required: true, find_at_least: 1 } };
+    for (const rules of [[marked, legacy], [legacy, marked]]) {
+        assert.equal(validate(leaves, { rules }).ok, true);
+    }
+});
+
+test('mixed portable property rules retain matches through sparse scaffold parents', () => {
+    const selector = '$.items.*&key("parent").email';
+    const records: TelexRecord[] = [
+        { path: '$.items', kind: 'ObjectNode' },
+        { path: '$.items.parent.email', kind: 'NumberLiteral', value: '1' },
+    ];
+    const wire = encodeTelex(records, { profile: PARTIAL_AES_PROFILE });
+    const marked = { selector, constraints: required };
+    const legacy = { selector, constraints: { type: 'StringLiteral', find_at_least: 1 } };
+    for (const rules of [[marked, legacy], [legacy, marked]]) {
+        const options = { resource_policy: { max_property_inspections: 1 }, rules };
+        for (const result of [validateTelexRecords(records, options), validateTelex(wire, options)]) {
+            assert.deepEqual(result.errors.map(({ code, path }) => [code, path]), [
+                ['type_mismatch', '$.items.parent.email'],
+            ]);
+        }
+    }
 });

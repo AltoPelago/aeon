@@ -95,10 +95,15 @@ type AeosSansaResolveBinding = {
     attributeSpace?: AeosSansaResolveBinding;
 };
 
+type SelectorPathMatches = {
+    actual: ReadonlySet<string>;
+    withScaffolds: ReadonlySet<string>;
+};
+
 type IdentitySelectorState = {
     limit: number;
     inspections: number;
-    cache: Map<string, ReadonlySet<string> | null>;
+    cache: Map<string, SelectorPathMatches | null>;
     namespace?: SansaResolveNamespace<AeosSansaResolveBinding>;
     propertyNamespace?: SansaResolveNamespace<AeosSansaResolveBinding>;
     propertyTopology: boolean;
@@ -607,9 +612,9 @@ function validateBody(
     }
     const identityState: IdentitySelectorState = {limit: resourcePolicy.max_identity_inspections, inspections: 0, cache: new Map(), propertyTopology, originalPaths: propertyTopology ? new Set(aes.flatMap(event => typeof event.path === 'string' ? [event.path] : [])) : undefined, propertyLimit: resourcePolicy.max_property_inspections, propertyInspections: 0, propertySelectors: new Set(), propertyRuleBatches: [], propertyRuleCounts: new Map()};
     const selectorExpansionBudget = { count: 0, incompleteCandidate: false };
-    const requiredSelectorMatches = new Map<string, ReadonlySet<string>>();
+    const plannedSelectorMatches = new Map<SchemaRule, ReadonlySet<string>>();
     const expandedRuleIndex = expandSelectorRules(
-        ruleIndex, schema, eventsByPath, ctx, resourcePolicy, selectorExpansionBudget, identityState, requiredSelectorMatches,
+        ruleIndex, schema, eventsByPath, ctx, resourcePolicy, selectorExpansionBudget, identityState, plannedSelectorMatches,
     );
     if (selectorExpansionBudget.incompleteCandidate) {
         return createFailingEnvelope(ctx.errors, ctx.warnings, {});
@@ -621,7 +626,7 @@ function validateBody(
     checkPresence(effectiveRuleIndex, boundPaths, ctx);
     checkWorldPolicy(
         schema, aes as readonly { key?: string; path?: unknown; span?: unknown }[],
-        boundPaths, eventsByPath, ctx, identityState, requiredSelectorMatches,
+        boundPaths, eventsByPath, ctx, identityState, plannedSelectorMatches,
     );
 
     const ruleBatches = [effectiveRuleIndex, ...identityState.propertyRuleBatches.map(batch =>
@@ -761,7 +766,7 @@ function checkWorldPolicy(
     eventsByPath: ReadonlyMap<string, EventInfo>,
     ctx: ReturnType<typeof createDiagContext>,
     identityState: IdentitySelectorState,
-    requiredSelectorMatches: ReadonlyMap<string, ReadonlySet<string>>,
+    plannedSelectorMatches: ReadonlyMap<SchemaRule, ReadonlySet<string>>,
 ): void {
     if ((schema.world ?? 'open') !== 'closed') return;
 
@@ -774,7 +779,7 @@ function checkWorldPolicy(
             continue;
         }
         if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
-        let matched = requiredSelectorMatches.get(rule.selector);
+        let matched = plannedSelectorMatches.get(rule);
         if (matched === undefined) {
             if (!selectorMatches.has(rule.selector)) {
                 selectorMatches.set(rule.selector, resolveSansaSelectorPathSet(rule.selector, eventsByPath, ctx, identityState));
@@ -840,7 +845,7 @@ function expandSelectorRules(
     resourcePolicy: Required<ResourcePolicyV1>,
     expansionBudget: { count: number; incompleteCandidate: boolean },
     identityState: IdentitySelectorState,
-    requiredSelectorMatches: Map<string, ReadonlySet<string>>,
+    plannedSelectorMatches: Map<SchemaRule, ReadonlySet<string>>,
 ): RuleIndex {
     const expanded = new Map(ruleIndex);
     const requiredParts = new Map<string, NonNullable<ReturnType<typeof requiredSelectorParts>>>();
@@ -852,20 +857,19 @@ function expandSelectorRules(
         if (parts) requiredParts.set(selector, parts);
     }
     const requiredPrefixes = new Map<string, ReadonlySet<string>>();
+    const ordinaryMatches = new Map<string, ReadonlySet<string>>();
     for (const rule of schema.rules) {
         if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
         if (typeof rule.path === 'string' && rule.path.length > 0) continue;
         const { required, selector_contract, find_at_least, find_at_most } = rule.constraints;
         const each = required === true && selector_contract === SELECTOR_REQUIRED_CONTRACT;
-        // Both contracts use the same existing field matches when the authored selector is shared.
         const parts = requiredParts.get(rule.selector);
         const selection = parts?.prefix ?? rule.selector;
-        const previousMatches = parts ? requiredSelectorMatches.get(rule.selector) : undefined;
-        const cachedFields = each ? undefined : previousMatches;
+        const cachedFields = parts && !each ? ordinaryMatches.get(rule.selector) : undefined;
         const resolvedPaths = cachedFields ?? (parts ? requiredPrefixes.get(selection) : undefined) ??
-            resolveSansaSelectorPathSet(selection, eventsByPath, ctx, identityState, rule.selector);
-        const fields = parts && previousMatches === undefined ? new Set<string>() : undefined;
-        if (fields) requiredSelectorMatches.set(rule.selector, fields);
+            resolveSansaSelectorPathSet(selection, eventsByPath, ctx, identityState, rule.selector, parts !== undefined);
+        const fields = parts && !cachedFields ? new Set<string>() : undefined;
+        if (parts) plannedSelectorMatches.set(rule, cachedFields ?? fields!);
         if (resolvedPaths === null) continue;
         if (parts && !cachedFields) requiredPrefixes.set(selection, resolvedPaths);
         const propertySelector = identityState.propertySelectors.has(selection);
@@ -873,6 +877,8 @@ function expandSelectorRules(
             eventsByPath.has(path) && (!propertySelector || identityState.originalPaths?.has(path) === true);
         let count = 0;
         for (const path of resolvedPaths) {
+            // Existing selectors may traverse scaffold parents in sparse AES.
+            if (each && !fieldExists(path)) continue;
             const actualPath = parts && !cachedFields ? path + parts.suffix : path;
             if (!each && parts && !cachedFields && !fieldExists(actualPath)) continue;
             expansionBudget.count += 1;
@@ -896,6 +902,7 @@ function expandSelectorRules(
                 (identityState.propertyRuleBatches[layer] ??= new Map()).set(actualPath, {...rule, path: actualPath});
             }
         }
+        if (!each && fields) ordinaryMatches.set(rule.selector, fields);
         if ((find_at_least !== undefined || find_at_most !== undefined) &&
             (count < (find_at_least ?? 0) || count > (find_at_most ?? SELECTOR_COUNT_MAX))) {
             emitError(ctx, createDiag(rule.selector, null,
@@ -1063,6 +1070,7 @@ function resolveSansaSelectorPathSet(
     ctx: ReturnType<typeof createDiagContext>,
     identityState: IdentitySelectorState,
     diagnosticPath = selector,
+    includeScaffolds = false,
 ): ReadonlySet<string> | null {
     const parsed = selector.includes('\\') || selector.includes('&') ? parseAddress(selector) : undefined;
     const hasIdentity = parsed?.ok === true && parsed.address.selectors.some(s => s.type === 'childIdentity');
@@ -1075,7 +1083,10 @@ function resolveSansaSelectorPathSet(
     // A failed validation cannot gain guarantees; stop further new property work.
     // Syntax and resource-policy preflight has already run for the whole schema.
     const cached = hasIdentity || hasProperty;
-    if (cached && identityState.cache.has(selector)) return identityState.cache.get(selector)!;
+    if (cached && identityState.cache.has(selector)) {
+        const matches = identityState.cache.get(selector);
+        return (includeScaffolds ? matches?.withScaffolds : matches?.actual) ?? null;
+    }
     if (hasProperty && ctx.errors.length > 0) return null;
     const namespace = hasProperty
         ? (identityState.propertyNamespace ??= createAeosSansaResolveNamespace(eventsByPath, identityState, true))
@@ -1098,9 +1109,18 @@ function resolveSansaSelectorPathSet(
         return null;
     }
 
-    const paths = new Set(result.bindings.map((binding) => binding.path).filter((path) => eventsByPath.has(path) && (!hasProperty || identityState.originalPaths?.has(path) === true)));
-    if (cached) identityState.cache.set(selector, paths);
-    return paths;
+    const actual = new Set<string>();
+    const scaffolds: string[] = [];
+    for (const { path } of result.bindings) {
+        if (eventsByPath.has(path) && (!hasProperty || identityState.originalPaths?.has(path) === true)) {
+            actual.add(path);
+        } else if (cached || includeScaffolds) {
+            scaffolds.push(path);
+        }
+    }
+    const withScaffolds = scaffolds.length > 0 ? new Set([...actual, ...scaffolds]) : actual;
+    if (cached) identityState.cache.set(selector, { actual, withScaffolds });
+    return includeScaffolds ? withScaffolds : actual;
 }
 
 function createAeosSansaResolveNamespace(
