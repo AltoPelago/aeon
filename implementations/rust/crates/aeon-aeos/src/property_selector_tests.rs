@@ -433,3 +433,32 @@ fn a_missing_field_does_not_skip_independent_property_rules_in_closed_world() {
         );
     }
 }
+
+#[test]
+fn marked_rule_checks_and_counts_existing_leaf_below_a_scaffold() {
+    let records = [
+        TelexRecord::new(vec![
+            ("path".into(), "$.contacts".into()),
+            ("kind".into(), "ListNode".into()),
+        ]),
+        TelexRecord::new(vec![
+            ("path".into(), "$.contacts[2].email".into()),
+            ("kind".into(), "NumberLiteral".into()),
+            ("value".into(), "12".into()),
+        ]),
+    ];
+    let schema = serde_json::from_value(json!({"rules": [
+        {"selector": "$.contacts.*.email", "constraints": {
+            "required": true, "selector_contract": SELECTOR_REQUIRED_CONTRACT,
+            "type": "StringLiteral", "find_at_least": 1,
+        }},
+    ]}))
+    .expect("schema");
+    let result = validate_telex_records(&records, Some(schema), ValidationOptions::default());
+    assert_eq!(result.errors.len(), 1, "{result:?}");
+    assert_eq!(result.errors[0].code, "type_mismatch");
+    assert_eq!(
+        result.errors[0].path.as_deref(),
+        Some("$.contacts[2].email")
+    );
+}

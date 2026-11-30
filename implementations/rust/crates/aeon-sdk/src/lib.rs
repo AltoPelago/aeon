@@ -6,7 +6,7 @@ use aeon_aeos::{
     AesEvent, AesSourcePlane, AttributeEntry as AeosAttributeEntry, EventPath, EventValue,
     OffsetOnly, PathSegmentInput, ReferencePathSegment, ResultEnvelope, SELECTOR_COUNT_KEYS,
     SELECTOR_COUNT_MAX, Schema, SpanInput, ValidationEnvelope, ValidationOptions,
-    is_selector_count_literal, selector_count, validate,
+    invalid_json_selector_counts, is_selector_count_literal, selector_count, validate,
     validate_telex_records as validate_aeos_telex_records,
 };
 use aeon_core::{
@@ -482,44 +482,13 @@ fn check_json_selector_counts(
     schema: &Schema,
     label: &str,
 ) -> Result<(), AeonLoadError> {
-    if !schema.rules.iter().any(|rule| {
-        SELECTOR_COUNT_KEYS
-            .iter()
-            .any(|key| rule.constraints.get(*key).is_some())
-    }) {
-        return Ok(());
-    }
-
-    use serde_json::value::RawValue;
-    use std::collections::BTreeMap;
-
-    #[derive(serde::Deserialize)]
-    struct RawSchema<'a> {
-        #[serde(borrow)]
-        rules: Vec<RawRule<'a>>,
-    }
-
-    #[derive(serde::Deserialize)]
-    struct RawRule<'a> {
-        #[serde(borrow)]
-        constraints: BTreeMap<String, &'a RawValue>,
-    }
-
-    let raw: RawSchema<'_> = serde_json::from_str(source).map_err(|error| {
+    let invalid = invalid_json_selector_counts(source, schema, false).map_err(|error| {
         AeonLoadError::SchemaLoad(format!("failed to inspect schema {label}: {error}"))
     })?;
-    for rule in raw.rules {
-        for key in SELECTOR_COUNT_KEYS {
-            if rule
-                .constraints
-                .get(key)
-                .is_some_and(|value| !is_selector_count_literal(value.get()))
-            {
-                return Err(AeonLoadError::SchemaLoad(format!(
-                    "{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {label}"
-                )));
-            }
-        }
+    if let Some((_, key)) = invalid.first() {
+        return Err(AeonLoadError::SchemaLoad(format!(
+            "{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {label}"
+        )));
     }
     Ok(())
 }

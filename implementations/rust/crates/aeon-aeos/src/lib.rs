@@ -1163,13 +1163,20 @@ fn portable_span(span: Option<&str>) -> Option<SpanInput> {
 }
 
 pub fn validate_cts_payload(payload: &str) -> Result<String, String> {
-    let envelope: ValidationEnvelope =
+    let mut envelope: ValidationEnvelope =
         serde_json::from_str(payload).map_err(|_| String::from("Invalid JSON input"))?;
 
     if envelope.options.mode != "v1" {
         return Err(format!("Unsupported mode: {}", envelope.options.mode));
     }
 
+    if let Some(schema) = &mut envelope.schema {
+        for (index, key) in invalid_json_selector_counts(payload, schema, true)
+            .map_err(|_| String::from("Invalid JSON input"))?
+        {
+            schema.rules[index].constraints[key] = JsonValue::Null;
+        }
+    }
     let result = validate(&envelope);
     serde_json::to_string_pretty(&result)
         .map_err(|error| format!("Failed to encode result: {error}"))
@@ -3678,6 +3685,57 @@ pub fn is_selector_count_literal(raw: &str) -> bool {
         })
 }
 
+/// Find schema count literals that JSON conversion would silently round into range.
+pub fn invalid_json_selector_counts(
+    source: &str,
+    schema: &Schema,
+    envelope: bool,
+) -> Result<Vec<(usize, &'static str)>, serde_json::Error> {
+    use serde_json::value::RawValue;
+    type RawObject<'a> = BTreeMap<String, &'a RawValue>;
+
+    let mut counts = Vec::new();
+    for (index, rule) in schema.rules.iter().enumerate() {
+        for key in SELECTOR_COUNT_KEYS {
+            if let Some(value) = rule.constraints.get(key)
+                && value.is_f64()
+                && selector_count(value).is_some()
+            {
+                counts.push((index, key));
+            }
+        }
+    }
+    if counts.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let invalid_shape = || {
+        serde_json::Error::io(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "JSON schema does not match the supplied validated shape",
+        ))
+    };
+    let root: RawObject<'_> = serde_json::from_str(source)?;
+    let schema = if envelope {
+        serde_json::from_str(root.get("schema").ok_or_else(invalid_shape)?.get())?
+    } else {
+        root
+    };
+    let rules: Vec<&RawValue> =
+        serde_json::from_str(schema.get("rules").ok_or_else(invalid_shape)?.get())?;
+    let mut invalid = Vec::new();
+    for (index, key) in counts {
+        let rule: RawObject<'_> =
+            serde_json::from_str(rules.get(index).ok_or_else(invalid_shape)?.get())?;
+        let constraints: RawObject<'_> =
+            serde_json::from_str(rule.get("constraints").ok_or_else(invalid_shape)?.get())?;
+        if !is_selector_count_literal(constraints.get(key).ok_or_else(invalid_shape)?.get()) {
+            invalid.push((index, key));
+        }
+    }
+    Ok(invalid)
+}
+
 fn match_count_range(constraints: &serde_json::Map<String, JsonValue>) -> Option<(usize, usize)> {
     let lower = constraints
         .get("find_at_least")
@@ -3829,14 +3887,12 @@ fn expand_selector_rules(
         let mut fields = Vec::new();
         let mut count = 0;
         for parent in resolved_paths.iter() {
-            if each && !field_exists(parent) {
-                continue;
-            }
+            let require_field = each && field_exists(parent);
             let actual_path = match parts {
                 Some((_, suffix)) if cached_fields.is_none() => format!("{parent}{suffix}"),
                 _ => parent.clone(),
             };
-            if !each
+            if !require_field
                 && (candidate || (parts.is_some() && cached_fields.is_none()))
                 && !field_exists(&actual_path)
             {
@@ -3856,7 +3912,7 @@ fn expand_selector_rules(
                 expansion.incomplete_candidate = parts.is_some();
                 return expanded;
             }
-            if each && !field_exists(&actual_path) {
+            if require_field && !field_exists(&actual_path) {
                 emit_selector_diagnostic(ctx, &actual_path, "missing_required_field");
                 identity_state.selector_check_errors += 1;
                 continue;
@@ -5373,6 +5429,19 @@ impl SpanInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cts_json_payload_does_not_round_fractional_counts() {
+        let source = r#"{"aes":[],"options":{"mode":"v1"},"schema":{"rules":[{"selector":"$.contacts.*","constraints":{"find_at_least":BOUND}}]}}"#;
+        for bound in ["1e-400", "1.00000000000000000001"] {
+            let output =
+                validate_cts_payload(&source.replace("BOUND", bound)).expect("validation result");
+            let result: JsonValue = serde_json::from_str(&output).expect("result JSON");
+            assert_eq!(result["ok"], false);
+            assert_eq!(result["errors"][0]["code"], "invalid_schema_policy");
+            assert_eq!(result["errors"][0]["path"], "$.contacts.*");
+        }
+    }
 
     #[test]
     fn symbolic_literals_are_string_like_for_form_constraints() {
