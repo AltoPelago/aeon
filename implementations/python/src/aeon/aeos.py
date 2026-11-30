@@ -6,13 +6,16 @@ import re
 from ._compat import dataclass
 from ._radix import radix_digit_value, resolve_radix_base_from_datatype
 from .sansa import parse_address as parse_sansa_address, resolve_consumer_address as resolve_sansa_address
-from .sansa import resolve_address as resolve_property_address
+from .sansa import render_address as render_sansa_address, resolve_address as resolve_property_address
 from ._sansa_properties import valid_limit as valid_property_limit
 from ._sansa_properties import SansaPropertyAccessError
 
 
 KNOWN_CONSTRAINT_KEYS = {
     "required",
+    "selector_contract",
+    "find_at_least",
+    "find_at_most",
     "type",
     "any_of",
     "nullable",
@@ -48,6 +51,10 @@ KNOWN_CONSTRAINT_KEYS = {
     "attributes",
     "closed_attributes",
 }
+
+SELECTOR_REQUIRED_CONTRACT = "aeos.selector-required.v1"
+SELECTOR_COUNT_MAX = 2_147_483_647
+SELECTOR_COUNT_KEYS = ("find_at_least", "find_at_most")
 
 MAX_SCHEMA_REGEX_LENGTH = 512
 PORTABLE_REGEX_ESCAPES = set("0bBdDfnrsStvwW\\^$.|?*+()[]{}-")
@@ -211,6 +218,7 @@ ERROR_CODES = {
     "duplicate_binding": "duplicate_binding",
     "rule_missing_path": "rule_missing_path",
     "duplicate_rule_path": "duplicate_rule_path",
+    "selector_cardinality_mismatch": "selector_cardinality_mismatch",
     "unknown_constraint_key": "unknown_constraint_key",
     "invalid_schema_policy": "invalid_schema_policy",
     "invalid_reference_constraint": "invalid_reference_constraint",
@@ -350,13 +358,17 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
                       "property_topology": property_topology,
                       "original_paths": frozenset(record["path"] for record in portable_records if isinstance(record.get("path"), str)) if portable_records is not None else None, "property_limit": resource_policy["max_property_inspections"],
                       "property_counter": {"inspections": 0}, "property_namespace": None,
-                      "property_selectors": set(), "property_rule_batches": [], "property_rule_counts": {}}
+                      "property_selectors": set(), "selector_rule_batches": [], "selector_rule_counts": {},
+                      "selector_check_errors": 0}
     expansion_budget = {"count": 0}
-    expanded_rule_index = expand_selector_rules(rule_index, schema, events_by_path, ctx, resource_policy, expansion_budget, identity_state)
+    planned_matches = {}
+    expanded_rule_index = expand_selector_rules(rule_index, schema, events_by_path, ctx, resource_policy, expansion_budget, identity_state, planned_matches)
+    if expansion_budget.get("incomplete_candidate"):
+        return {"ok": False, "errors": ctx.errors, "warnings": ctx.warnings, "guarantees": {}}
     effective_rule_index = merge_datatype_rules(expanded_rule_index, schema.get("datatype_rules"), events_by_path)
     check_presence(effective_rule_index, bound_paths, ctx)
     batches = [effective_rule_index] + [merge_datatype_rules(batch, schema.get("datatype_rules"), events_by_path, selected_only=True)
-                                       for batch in identity_state["property_rule_batches"]]
+                                       for batch in identity_state["selector_rule_batches"]]
     for batch_index, batch in enumerate(batches):
         check_reference_forms(schema if batch_index == 0 else {**schema, "reference_policy": "allow"}, batch, events_by_path, ctx)
         effective_events_by_path = resolve_reference_form_events(batch, events_by_path, resource_policy, ctx, selected_only=batch_index > 0)
@@ -381,7 +393,7 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
         check_string_form(selected_rule_index, effective_events_by_path, ctx)
         check_patterns(selected_rule_index, effective_events_by_path, ctx)
         check_attribute_constraints(selected_rule_index, effective_events_by_path, schema.get("datatype_rules"), ctx)
-    check_world_policy(schema, aes, bound_paths, events_by_path, ctx, identity_state)
+    check_world_policy(schema, aes, bound_paths, events_by_path, ctx, identity_state, planned_matches)
 
     if ctx.errors:
         return {
@@ -740,7 +752,7 @@ def build_rule_index(schema: dict[str, object], ctx: DiagContext) -> dict[str, d
         rule_path = path if has_path else selector
         assert isinstance(rule_path, str)
         if not has_path:
-            validate_constraint_tree(schema, rule_path, constraints, ctx)
+            validate_constraint_tree(schema, rule_path, constraints, ctx, selector_rule=True)
             continue
         if not validate_constraint_tree(schema, path, constraints, ctx):
             continue
@@ -751,7 +763,76 @@ def build_rule_index(schema: dict[str, object], ctx: DiagContext) -> dict[str, d
     return index
 
 
-def validate_constraint_tree(schema: dict[str, object], path: str, constraints: dict[str, object], ctx: DiagContext) -> bool:
+def selector_count(value: object) -> int | None:
+    if type(value) in {int, float} and 0 <= value <= SELECTOR_COUNT_MAX and value == int(value):
+        return int(value)
+    return None
+
+
+def is_selector_count_literal(raw: str) -> bool:
+    raw = raw.replace("_", "")
+    try:
+        count = selector_count(float(raw))
+    except ValueError:
+        return False
+    return count is not None and compare_decimal_literals(raw, str(count)) == 0
+
+
+def invalid_json_selector_counts(source: str, schema: dict[str, object], *, envelope: bool = False):
+    rules = schema.get("rules")
+    if not isinstance(rules, list):
+        return
+    numbers = []
+    for index, rule in enumerate(rules):
+        constraints = rule.get("constraints") if isinstance(rule, dict) else None
+        if isinstance(constraints, dict):
+            for key in SELECTOR_COUNT_KEYS:
+                value = constraints.get(key)
+                if type(value) is float and selector_count(value) is not None:
+                    numbers.append((index, key))
+    if not numbers:
+        return
+    raw = json.loads(source, parse_float=str)
+    raw_rules = (raw["schema"] if envelope else raw)["rules"]
+    for index, key in numbers:
+        if not is_selector_count_literal(raw_rules[index]["constraints"][key]):
+            yield index, key
+
+
+def required_selector_parts(selector: str) -> tuple[str, str] | None:
+    parsed = parse_sansa_address(selector)
+    if not parsed.get("ok") or parsed["address"]["root"]["kind"] != "absolute":
+        return None
+    address = parsed["address"]
+    steps = address["selectors"]
+    split = len(steps)
+    while split and steps[split - 1]["type"] in {"member", "position", "attributeSpace"}:
+        split -= 1
+    if split == 0 or split == len(steps):
+        return None
+    prefix = render_sansa_address({**address, "selectors": steps[:split], "isExact": False})
+    suffix = []
+    for step in steps[split:]:
+        if step["type"] == "member":
+            suffix.append(format_sansa_member_selector(step["name"]))
+        elif step["type"] == "position":
+            suffix.append(f"[{step['index']}]")
+        else:
+            suffix.append(".@")
+    return prefix, "".join(suffix)
+
+
+def validate_constraint_tree(schema: dict[str, object], path: str, constraints: dict[str, object], ctx: DiagContext, *, selector_rule: bool = False) -> bool:
+    if "selector_contract" in constraints or any(key in constraints for key in SELECTOR_COUNT_KEYS):
+        marker = constraints.get("selector_contract")
+        bounds = [selector_count(constraints[key]) if key in constraints else default
+                  for key, default in zip(SELECTOR_COUNT_KEYS, (0, SELECTOR_COUNT_MAX))]
+        if (not selector_rule or ("selector_contract" in constraints and marker != SELECTOR_REQUIRED_CONTRACT)
+                or None in bounds or bounds[0] > bounds[1]
+                or (marker == SELECTOR_REQUIRED_CONTRACT and constraints.get("required") is True
+                    and required_selector_parts(path) is None)):
+            emit_error(ctx, create_diag(path, None, "Invalid selector contract, required suffix, or match bounds", ERROR_CODES["invalid_schema_policy"]))
+            return False
     if any(key not in KNOWN_CONSTRAINT_KEYS for key in constraints.keys()):
         emit_error(ctx, create_diag(path, None, f"Unknown constraint key in rule for path: {path}", ERROR_CODES["unknown_constraint_key"]))
         return False
@@ -1363,6 +1444,7 @@ def check_world_policy(
     events_by_path: dict[str, dict[str, object]],
     ctx: DiagContext,
     identity_state: dict,
+    planned_matches: dict[int, set[str]],
 ) -> None:
     if str(schema.get("world", "open")) != "closed":
         return
@@ -1371,27 +1453,23 @@ def check_world_policy(
     if not isinstance(rules, list):
         return
 
-    allowed_rules = {
-        ("path", path)
-        for rule in rules
-        if isinstance(rule, dict)
-        for path in [rule.get("path")]
-        if isinstance(path, str)
-    }
-    allowed_rules.update(
-        {
-            ("selector", selector)
-            for rule in rules
-            if isinstance(rule, dict)
-            for selector in [rule.get("selector")]
-            if isinstance(selector, str)
-        }
-    )
-
-    selector_matches: dict[str, set[str] | None] = {}
-    for kind, allowed_path in allowed_rules:
-        if kind == "selector" and allowed_path not in selector_matches:
-            selector_matches[allowed_path] = resolve_sansa_selector_path_set(allowed_path, events_by_path, ctx, identity_state)
+    allowed_paths = set()
+    resolved_selectors = set()
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict):
+            continue
+        path = rule.get("path")
+        selector = rule.get("selector")
+        if isinstance(path, str) and path:
+            allowed_paths.add(path)
+        elif isinstance(selector, str) and selector:
+            if index in planned_matches:
+                allowed_paths.update(planned_matches[index])
+            elif selector not in resolved_selectors:
+                resolved_selectors.add(selector)
+                matches = resolve_sansa_selector_path_set(selector, events_by_path, ctx, identity_state)
+                if matches:
+                    allowed_paths.update(matches)
 
     for event in aes:
         key = event.get("key")
@@ -1403,10 +1481,7 @@ def check_world_policy(
         path = format_canonical_path(event.get("path"))
         if path not in bound_paths:
             continue
-        if any(
-            path in (selector_matches.get(allowed_path) or set()) if kind == "selector" else matches_allowed_path(path, allowed_path)
-            for kind, allowed_path in allowed_rules
-        ):
+        if path in allowed_paths:
             continue
         emit_error(
             ctx,
@@ -1483,58 +1558,138 @@ def expand_selector_rules(
     resource_policy: dict[str, int],
     expansion_budget: dict[str, int],
     identity_state: dict,
+    planned_matches: dict[int, set[str]],
 ) -> dict[str, dict[str, object]]:
     expanded = dict(rule_index)
     rules = schema.get("rules")
     if not isinstance(rules, list):
         return expanded
+    parts_by_selector = {}
     for rule in rules:
+        if not isinstance(rule, dict) or not isinstance(rule.get("selector"), str):
+            continue
+        selector = rule["selector"]
+        constraints = rule.get("constraints", {})
+        if selector not in parts_by_selector and is_per_parent_rule(constraints):
+            parts = required_selector_parts(selector)
+            if parts is not None:
+                parts_by_selector[selector] = parts
+    prefixes = {}
+    ordinary_matches = {}
+    candidate_reads = {}
+    primary_candidates = set()
+
+    def add_batch(path: str, rule: dict[str, object]) -> None:
+        counts = identity_state["selector_rule_counts"]
+        layer = counts.get(path, 0)
+        counts[path] = layer + 1
+        batches = identity_state["selector_rule_batches"]
+        if layer == len(batches):
+            batches.append({})
+        batches[layer][path] = rule
+
+    for index, rule in enumerate(rules):
         if not isinstance(rule, dict):
             continue
         selector = rule.get("selector")
-        path = rule.get("path")
-        if not isinstance(selector, str) or not selector:
+        if not isinstance(selector, str) or not selector or rule.get("path"):
             continue
-        if isinstance(path, str) and path:
-            continue
-        resolved_paths = resolve_sansa_selector_path_set(selector, events, ctx, identity_state)
+        constraints = rule.get("constraints", {})
+        each = is_per_parent_rule(constraints)
+        counted = any(key in constraints for key in SELECTOR_COUNT_KEYS)
+        candidate = counted or "selector_contract" in constraints
+        parts = parts_by_selector.get(selector)
+        selection = parts[0] if parts else selector
+        cached_fields = ordinary_matches.get((selector, candidate)) if parts and not each else None
+        if cached_fields is not None:
+            resolved_paths = cached_fields
+        elif parts and selection in prefixes:
+            resolved_paths = prefixes[selection]
+        elif not parts and candidate and selection in candidate_reads:
+            resolved_paths = candidate_reads[selection]
+        else:
+            resolved_paths = resolve_sansa_selector_path_set(
+                selection, events, ctx, identity_state, diagnostic_path=selector, include_scaffolds=parts is not None,
+            )
+            if parts:
+                prefixes[selection] = resolved_paths
+            elif candidate:
+                candidate_reads[selection] = resolved_paths
+        fields = cached_fields if cached_fields is not None else set()
+        if parts or candidate:
+            planned_matches[index] = fields
         if resolved_paths is None:
             continue
-        matched = False
-        for actual_path in resolved_paths:
-            matched = True
-            expansion_budget["count"] = expansion_budget.get("count", 0) + 1
+        property_selector = selection in identity_state["property_selectors"]
+        original_paths = identity_state["original_paths"] if candidate or property_selector else None
+
+        def field_exists(path: str) -> bool:
+            return path in events and (original_paths is None or path in original_paths)
+        count = 0
+        for parent in resolved_paths:
+            require_field = each and field_exists(parent)
+            actual_path = parent + parts[1] if parts and cached_fields is None else parent
+            if not require_field and (candidate or (parts and cached_fields is None)) and not field_exists(actual_path):
+                continue
+            expansion_budget["count"] += 1
             if expansion_budget["count"] > resource_policy["max_selector_expansions"]:
                 emit_resource_error(ctx, selector, f"Selector expansion count exceeds max_selector_expansions {resource_policy['max_selector_expansions']}")
+                expansion_budget["incomplete_candidate"] = parts is not None or candidate
                 return expanded
+            if require_field and not field_exists(actual_path):
+                emit_error(ctx, create_diag(actual_path, None, f"Missing required field: {actual_path}", ERROR_CODES["missing_required_field"]))
+                identity_state["selector_check_errors"] += 1
+                continue
+            count += 1
+            if (parts or candidate) and cached_fields is None:
+                fields.add(actual_path)
+            actual_rule = {**rule, "path": actual_path}
             if actual_path not in expanded:
-                expanded[actual_path] = {**rule, "path": actual_path}
-            elif selector in identity_state["property_selectors"]:
-                layer = identity_state["property_rule_counts"].get(actual_path, 0)
-                identity_state["property_rule_counts"][actual_path] = layer + 1
-                batches = identity_state["property_rule_batches"]
-                if layer == len(batches):
-                    batches.append({})
-                batches[layer][actual_path] = {**rule, "path": actual_path}
-        constraints = rule.get("constraints")
-        if not matched and isinstance(constraints, dict) and constraints.get("required") is True:
+                expanded[actual_path] = actual_rule
+                if candidate:
+                    primary_candidates.add(actual_path)
+            elif not candidate and actual_path in primary_candidates:
+                add_batch(actual_path, expanded[actual_path])
+                expanded[actual_path] = actual_rule
+                primary_candidates.remove(actual_path)
+            elif candidate or property_selector:
+                add_batch(actual_path, actual_rule)
+        if parts and not each:
+            ordinary_matches[(selector, candidate)] = fields
+        if counted:
+            lower = constraints.get("find_at_least", 0)
+            upper = constraints.get("find_at_most", SELECTOR_COUNT_MAX)
+            if not lower <= count <= upper:
+                emit_error(ctx, create_diag(selector, None, f"Selector found {count} matches outside {lower} through {upper}", ERROR_CODES["selector_cardinality_mismatch"]))
+                identity_state["selector_check_errors"] += 1
+        if count == 0 and not each and constraints.get("required") is True:
             emit_error(ctx, create_diag(selector, None, f"Missing required field: {selector}", ERROR_CODES["missing_required_field"]))
     return expanded
 
 
-def resolve_sansa_selector_path_set(selector: str, events: dict[str, dict[str, object]], ctx: DiagContext, identity_state: dict) -> set[str] | None:
+def is_per_parent_rule(constraints: dict[str, object]) -> bool:
+    return constraints.get("required") is True and constraints.get("selector_contract") == SELECTOR_REQUIRED_CONTRACT
+
+
+def resolve_sansa_selector_path_set(
+    selector: str, events: dict[str, dict[str, object]], ctx: DiagContext, identity_state: dict,
+    *, diagnostic_path: str | None = None, include_scaffolds: bool = False,
+) -> set[str] | tuple[str, ...] | None:
+    diagnostic_path = diagnostic_path if diagnostic_path is not None else selector
     parsed = parse_sansa_address(selector) if "\\" in selector or "&" in selector else {}
     has_property = parsed.get("ok") and any(s.get("type") == "propertyFilter" for s in parsed["address"]["selectors"])
     if has_property:
         identity_state["property_selectors"].add(selector)
     if has_property and not identity_state["property_topology"]:
-        emit_error(ctx, create_diag(selector, None, "Property selectors require the portable AES/Telex validation entry point", ERROR_CODES["invalid_schema_policy"]))
+        emit_error(ctx, create_diag(diagnostic_path, None, "Property selectors require the portable AES/Telex validation entry point", ERROR_CODES["invalid_schema_policy"]))
         return None
     has_identity = parsed.get("ok") and any(s.get("type") == "childIdentity" for s in parsed["address"]["selectors"])
     cached = has_identity or has_property
     if cached and selector in identity_state["cache"]:
-        return identity_state["cache"][selector]
-    if has_property and ctx.errors:
+        matches = identity_state["cache"][selector]
+        return matches[include_scaffolds] if matches is not None else None
+    # Field and count diagnostics do not prevent independent selectors from resolving.
+    if has_property and len(ctx.errors) > identity_state["selector_check_errors"]:
         return None
     if has_property:
         if identity_state["property_namespace"] is None:
@@ -1555,24 +1710,29 @@ def resolve_sansa_selector_path_set(selector: str, events: dict[str, dict[str, o
         first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else None
         message = first.get("message") if isinstance(first, dict) else None
         detail = f"Invalid or unsupported SANSA selector: {message}" if isinstance(message, str) else f"Invalid or unsupported SANSA selector: {selector}"
-        emit_error(ctx, create_diag(selector, None, detail, ERROR_CODES["invalid_schema_policy"]))
+        emit_error(ctx, create_diag(diagnostic_path, None, detail, ERROR_CODES["invalid_schema_policy"]))
         if cached:
             identity_state["cache"][selector] = None
         return None
     bindings = result.get("bindings")
     if not isinstance(bindings, list):
         return set()
-    paths = {
+    paths = dict.fromkeys(
         path
         for binding in bindings
         if isinstance(binding, dict)
         for path in [binding.get("path") or binding.get("address")]
-        if isinstance(path, str) and path in events and (not has_property or path in identity_state["original_paths"])
-    }
+        if isinstance(path, str)
+    )
 
+    actual = set(paths).intersection(events)
+    if has_property:
+        actual.intersection_update(identity_state["original_paths"])
+    # Presence checks charge candidates in resolver order, including misses.
+    scaffolds = tuple(paths) if cached or include_scaffolds else ()
     if cached:
-        identity_state["cache"][selector] = paths
-    return paths
+        identity_state["cache"][selector] = (actual, scaffolds)
+    return scaffolds if include_scaffolds else actual
 
 
 def create_aeos_sansa_resolve_namespace(events: dict[str, dict[str, object]], identity_state: dict | None = None, with_properties=False) -> dict[str, object]:
@@ -1816,10 +1976,6 @@ def constraint_branch_matches_event(constraints: dict[str, object], event: dict[
             if isinstance(maximum, str) and compare_decimal_literals(normalized, maximum) == 1:
                 return False
     return True
-
-
-def matches_allowed_path(actual_path: str, allowed_path: str) -> bool:
-    return actual_path == allowed_path
 
 
 def resolve_terminal_reference_event(event: dict[str, object], events: dict[str, dict[str, object]], active_paths: set[str], remaining_steps: int, state: dict[str, bool]) -> dict[str, object] | None:
@@ -2313,5 +2469,7 @@ def validate_cts_payload(payload_text: str) -> str:
         raise ValueError('Missing or invalid "aes" field')
     if not isinstance(schema, dict):
         raise ValueError('Missing or invalid "schema" field')
+    for index, key in invalid_json_selector_counts(payload_text, schema, envelope=True):
+        schema["rules"][index]["constraints"][key] = None
     result = validate(aes, schema, options if isinstance(options, dict) else None)
     return json.dumps(result)

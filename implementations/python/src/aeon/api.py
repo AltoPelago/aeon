@@ -6,7 +6,10 @@ from pathlib import Path
 import re
 
 from ._compat import dataclass
-from .aeos import validate_events, validate_telex_records as validate_aeos_telex_records
+from .aeos import (
+    SELECTOR_COUNT_KEYS, SELECTOR_COUNT_MAX, invalid_json_selector_counts, is_selector_count_literal, selector_count,
+    validate_events, validate_telex_records as validate_aeos_telex_records,
+)
 from .core import CompileOptions, CompileResult, compile_source
 from .finalize import FinalizeOptions, finalize_json
 from .limits import (
@@ -351,10 +354,17 @@ def write_telex_file(
     )
 
 
+def _load_legacy_schema_json(source: str, file_label: str) -> dict[str, object]:
+    schema = normalize_legacy_schema_contract_doc(json.loads(source), file_label)
+    for _, key in invalid_json_selector_counts(source, schema):
+        raise AeonLoadError(f"{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
+    return schema
+
+
 def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, object]:
     stripped = source.lstrip()
     if stripped.startswith("{"):
-        return normalize_legacy_schema_contract_doc(json.loads(source), file_label)
+        return _load_legacy_schema_json(source, file_label)
 
     compile_result = compile_source(
         source,
@@ -363,7 +373,16 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
     if compile_result.errors:
         raise AeonLoadError(f"Schema contract AEON file failed to parse: {file_label}")
 
-    finalized = finalize_json(compile_result.events, FinalizeOptions(mode="strict"))
+    root_event = find_aeos_schema_root_event(compile_result.events)
+    root = r"\$\.aeos" if root_event is not None else r"\$"
+    count_path = re.compile(root + r"\.rules\[\d+\]\.constraints\.(find_at_least|find_at_most)")
+
+    def check_number(path: str, raw: str) -> None:
+        match = count_path.fullmatch(path)
+        if match is not None and not is_selector_count_literal(raw):
+            raise AeonLoadError(f"{match[1]} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
+
+    finalized = finalize_json(compile_result.events, FinalizeOptions(mode="strict"), observe_number=check_number)
     errors = finalized.get("meta", {}).get("errors", [])
     if isinstance(errors, list) and errors:
         raise AeonLoadError(f"Schema contract AEON file failed to finalize: {file_label}")
@@ -371,7 +390,6 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
     document = finalized.get("document")
     if not isinstance(document, dict):
         raise AeonLoadError(f"Schema file must materialize to an object document: {file_label}")
-    root_event = find_aeos_schema_root_event(compile_result.events)
     if root_event is None:
         return normalize_legacy_schema_contract_doc(document, file_label)
     aeos_root = document.get("aeos")
@@ -384,7 +402,7 @@ def load_schema_file(file_path: str | Path) -> dict[str, object]:
     path = Path(file_path)
     source = path.read_text(encoding="utf-8")
     if path.suffix.lower() == ".json":
-        return normalize_legacy_schema_contract_doc(json.loads(source), str(path))
+        return _load_legacy_schema_json(source, str(path))
     return load_schema_text(source, str(path))
 
 
@@ -562,6 +580,9 @@ def materialize_schema_v1(
 
 def project_constraints(constraints: dict[str, object], file_label: str, owner: str) -> dict[str, object]:
     projected = dict(constraints)
+    for key in SELECTOR_COUNT_KEYS:
+        if key in projected and selector_count(projected[key]) is None:
+            raise AeonLoadError(f"{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
     path_selector = projected.pop("reference_target_path", None)
     if path_selector is not None:
         if "reference_target_pattern" in projected:
