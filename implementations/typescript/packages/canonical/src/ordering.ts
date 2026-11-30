@@ -1,4 +1,4 @@
-import type { Attribute, AttributeValue, Binding, Document, ReferencePathSegment, Value } from '@altopelago/aeon-parser';
+import type { Attribute, AttributeValue, Binding, Document, ReferencePathSegment, StringLiteral, Value } from '@altopelago/aeon-parser';
 import type { Span } from '@altopelago/aeon-lexer';
 import { emitEvents, resolvePaths, type AssignmentEvent } from '@altopelago/aeon-aes';
 
@@ -224,7 +224,11 @@ function smallestEligibleOrder(scope: Scope, span: Span): readonly number[] {
 }
 
 /** Copy the parsed AST into its emission order; renderers must not re-sort it. */
-export function reorderDocument(document: Document, orders?: Orders): Document {
+export function reorderDocument(
+    document: Document,
+    orders?: Orders,
+    inspectString?: (literal: StringLiteral) => void,
+): Document {
     const legacyCompare = (a: string, b: string) => a < b ? -1 : a > b ? 1 : 0;
     function ordered<T>(identity: object, entries: readonly T[], key: (entry: T) => string): readonly T[] {
         const indices = orders?.get(identity);
@@ -251,6 +255,9 @@ export function reorderDocument(document: Document, orders?: Orders): Document {
             case 'ListNode':
             case 'TupleLiteral': return { ...payload, attributes: attributes(payload.attributes), elements: payload.elements.map(value) };
             case 'NodeLiteral': return { ...payload, attributes: attributes(payload.attributes), children: payload.children.map(value) };
+            case 'StringLiteral':
+                inspectString?.(payload);
+                return payload;
             default: return payload;
         }
     }

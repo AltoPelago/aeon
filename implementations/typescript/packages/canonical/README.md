@@ -21,6 +21,19 @@ if (result.errors.length === 0) {
 }
 ```
 
+### Advisory newline diagnostics
+
+Pass `{ warnNewlines: true }` to `canonicalize` to report one
+`CANONICAL_NON_LF_NEWLINE` advisory when a decoded string literal contains
+CRLF or bare CR. Read it from `result.warnings`, which is present when
+the advisory applies to successful canonical output. The warning includes
+the literal's source span. The option defaults to off.
+
+The check uses the decoded value after the string syntax has been applied.
+LF-only values, literal backslashes and CRLF used only between source
+statements do not trigger it. Canonical text and decoded values stay the
+same with either setting.
+
 ### Emit AEON from a plain object
 
 ```ts

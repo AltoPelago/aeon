@@ -26,6 +26,7 @@
  * - --telex        Export the portable AES stream as Telex (inspect only)
  * - --contract-registry Trusted contract registry JSON path (doctor/bind)
  * - --write        Write formatted output back to file (fmt only)
+ * - --warn-newlines  Advise on CRLF or bare CR in decoded strings (fmt only)
  * - --annotations  Include annotation stream records in inspect/bind output
  * - --annotations-only  Output only annotation stream records in inspect output
  * - --sort-annotations  Sort annotation records deterministically before output (inspect/bind)
@@ -191,6 +192,7 @@ Commands:
 
 Options:
   --write            Write formatted output back to file (fmt only)
+  --warn-newlines    Advise on CRLF or bare CR in decoded strings (fmt only)
   --contract-registry Trusted contract registry JSON path (doctor/bind)
   --json             Output as JSON (inspect/finalize)
   --portable-aes     Emit portable flat AES node projection (inspect JSON only)
@@ -370,7 +372,7 @@ function getDefaultContractRegistryPath(): string {
 }
 
 /**
- * aeon fmt [file] [--write]
+ * aeon fmt [file] [--write] [--warn-newlines]
  * Purpose: deterministic, idempotent formatting
  */
 function fmt(args: string[]): void {
@@ -381,7 +383,7 @@ function fmt(args: string[]): void {
 
     if (writeOutput && !file) {
         console.error('Error: --write requires a file path');
-        console.error('Usage: aeon fmt [file] [--write]');
+        console.error('Usage: aeon fmt [file] [--write] [--warn-newlines]');
         process.exit(2);
     }
     if (maxInputBytes === null) {
@@ -394,12 +396,19 @@ function fmt(args: string[]): void {
         process.exit(2);
     }
     const input = file ? readFileWithLimit(file, maxInputBytes) : readStdin(maxInputBytes);
-    const result = canonicalize(input, maxValueNestingDepth == null ? {} : { maxValueNestingDepth });
+    const result = canonicalize(input, {
+        warnNewlines: args.includes('--warn-newlines'),
+        ...(maxValueNestingDepth == null ? {} : { maxValueNestingDepth }),
+    });
     if (result.errors.length > 0) {
         for (const error of result.errors) {
             console.log(formatGenericErrorLine(error));
         }
         process.exit(1);
+    }
+
+    for (const warning of result.warnings ?? []) {
+        console.error(`Warning: ${warning.message} [${warning.code}] span=${formatSpan(warning.span)}`);
     }
 
     const formatted = ensureTrailingNewline(result.text);

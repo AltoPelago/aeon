@@ -63,6 +63,11 @@ ordering flag. Integrity hashing/receipt verification remains unchanged.
 - `--datatype-policy reserved_only|allow_custom` - control custom datatype acceptance
 - `--rich` - shortcut for `--datatype-policy allow_custom`
 
+Use `aeon fmt --warn-newlines [file]` to opt in to a
+`CANONICAL_NON_LF_NEWLINE` advisory. It reports a source location on stderr if
+a decoded string literal contains CRLF or bare CR. Canonical stdout, file
+output with `--write`, and the exit code stay the same with the flag enabled.
+
 ## Exit Codes
 
 - `0` - no errors

@@ -1,5 +1,5 @@
-import { tokenize, type LexerError } from '@altopelago/aeon-lexer';
-import { normalizeNumberLiteral, parse, ParserError, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue } from '@altopelago/aeon-parser';
+import { tokenize, type LexerError, type Span } from '@altopelago/aeon-lexer';
+import { normalizeNumberLiteral, parse, ParserError, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue, type StringLiteral } from '@altopelago/aeon-parser';
 import { formatReferencePath } from './reference-path.js';
 import { formatDatatypeAnnotation } from './datatype.js';
 import { emitEvents, resolvePaths, validateReferences, type EventEmissionError, type PathResolutionError, type ReferenceValidationError } from '@altopelago/aeon-aes';
@@ -28,12 +28,23 @@ const startOfInput = {
 
 export type CanonicalError = LexerError | ParserError | EventEmissionError | PathResolutionError | ReferenceValidationError | CanonicalOrderingError;
 
+export interface CanonicalWarning {
+    readonly code: 'CANONICAL_NON_LF_NEWLINE';
+    readonly severity: 'warning';
+    readonly message: string;
+    readonly span: Span;
+}
+
 export interface CanonicalResult {
     readonly text: string;
     readonly errors: readonly CanonicalError[];
+    /** Present when an enabled advisory applies to successful canonical output. */
+    readonly warnings?: readonly CanonicalWarning[];
 }
 
 export interface CanonicalizeOptions {
+    /** Report an advisory for CRLF or bare CR in a decoded string value. Defaults to false. */
+    readonly warnNewlines?: boolean;
     /** Canonical contract. Default: reference-safe-v1; lexical-v1 retains historical bytes. */
     readonly ordering?: 'lexical-v1' | 'reference-safe-v1';
     /** Maximum distinct projected dependency edges for reference-safe-v1. Default: 1,000,000. */
@@ -122,8 +133,8 @@ export function canonicalize(input: string, options: CanonicalizeOptions = {}): 
     }
 }
 
-function canonicalizeSource(input: string, options: CanonicalizeOptions): CanonicalResult {
-    input = stripLeadingBom(input);
+function canonicalizeSource(source: string, options: CanonicalizeOptions): CanonicalResult {
+    const input = stripLeadingBom(source);
     const lex = tokenize(input);
     if (lex.errors.length > 0) {
         return { text: '', errors: lex.errors };
@@ -152,8 +163,21 @@ function canonicalizeSource(input: string, options: CanonicalizeOptions): Canoni
     if (ordering !== 'lexical-v1' && ordering !== 'reference-safe-v1') {
         return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_INVALID_OPTION', 'Unknown canonical ordering contract', parsed.document.span)] };
     }
+    let warning: CanonicalWarning | undefined;
+    const inspectString = options.warnNewlines ? (literal: StringLiteral) => {
+        if (warning === undefined && literal.value.includes('\r')) {
+            warning = {
+                code: 'CANONICAL_NON_LF_NEWLINE',
+                severity: 'warning',
+                message: 'String value contains CRLF or bare CR. AEON recommends LF for portable text.',
+                span: input.length === source.length ? literal.span : restoreBomOffset(literal.span),
+            };
+        }
+    } : undefined;
+
     if (ordering === 'lexical-v1') {
-        return { text: renderDocument(reorderDocument(parsed.document)), errors: [] };
+        const text = renderDocument(reorderDocument(parsed.document, undefined, inspectString));
+        return warning === undefined ? { text, errors: [] } : { text, errors: [], warnings: [warning] };
     }
     const maxEdges = options.maxOrderingEdges ?? 1_000_000;
     if (!Number.isSafeInteger(maxEdges) || maxEdges < 0) {
@@ -166,7 +190,7 @@ function canonicalizeSource(input: string, options: CanonicalizeOptions): Canoni
     let text: string;
     try {
         const orders = referenceSafeOrders(parsed.document, maxEdges, authored.events);
-        text = renderDocument(reorderDocument(parsed.document, orders), referenceSafeFormatter);
+        text = renderDocument(reorderDocument(parsed.document, orders, inspectString), referenceSafeFormatter);
     } catch (error) {
         if (!(error instanceof CanonicalOrderingError)) throw error;
         return { text: '', errors: [error] };
@@ -178,7 +202,16 @@ function canonicalizeSource(input: string, options: CanonicalizeOptions): Canoni
         || referenceState(emitted.document, parserOptions.maxAttributeDepth).errors.length > 0) {
         return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_CONFLICT', 'Canonical output failed Core reference validation', parsed.document.span)] };
     }
-    return { text, errors: [] };
+    return warning === undefined ? { text, errors: [] } : { text, errors: [], warnings: [warning] };
+}
+
+function restoreBomOffset(span: Span): Span {
+    const shift = (position: Span['start']) => ({
+        ...position,
+        column: position.column + (position.line === 1 ? 1 : 0),
+        offset: position.offset + 1,
+    });
+    return { start: shift(span.start), end: shift(span.end) };
 }
 
 function referenceState(document: Document, maxAttributeDepth: number) {

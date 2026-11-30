@@ -501,6 +501,37 @@ describe('AEON CLI output contract', () => {
             ].join('\n')));
         });
 
+        it('keeps opt-in newline warnings on stderr without changing formatter bytes or status', async (t) => {
+            const source = String.raw`payload = "a\r\nb"` + '\r\n';
+            const regular = await runCliWithStdin(['fmt'], source);
+            const advisory = await runCliWithStdin(['fmt', '--warn-newlines'], source);
+            assert.equal(regular.code, 0);
+            assert.equal(advisory.code, regular.code);
+            assert.deepEqual(Buffer.from(advisory.stdout), Buffer.from(regular.stdout));
+            assert.equal(regular.stderr, '');
+            assert.match(advisory.stderr, /^Warning: .*\[CANONICAL_NON_LF_NEWLINE\] span=1:11-1:19\n$/u);
+
+            const clean = await runCliWithStdin(['fmt', '--warn-newlines'], String.raw`payload = "a\nb"` + '\r\n');
+            assert.equal(clean.code, 0);
+            assert.equal(clean.stderr, '');
+
+            const invalid = 'payload = "a\r\nb"';
+            const rejected = await runCliWithStdin(['fmt'], invalid);
+            assert.equal(rejected.code, 1);
+            assert.deepEqual(await runCliWithStdin(['fmt', '--warn-newlines'], invalid), rejected);
+
+            const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-fmt-newlines-'));
+            t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+            const file = path.join(directory, 'input.aeon');
+            fs.writeFileSync(file, source);
+            const written = await runCli(['fmt', file, '--warn-newlines', '--write']);
+            assert.equal(written.code, regular.code);
+            assert.equal(written.stdout, '');
+            assert.equal(written.stderr, advisory.stderr);
+            assert.deepEqual(fs.readFileSync(file), Buffer.from(regular.stdout));
+            assert.deepEqual(fs.readFileSync(`${file}.bak`), Buffer.from(source));
+        });
+
         it('fails closed when stdin exceeds --max-input-bytes', async () => {
             const { code, stdout, stderr } = await runCliWithStdin(
                 ['fmt', '--max-input-bytes', '4'],
