@@ -130,6 +130,33 @@ Native `.aeos` source uses `path:sansa` for exact targets and
 `selector:sansa` for expansion targets. The in-memory `SchemaV1` object still
 uses string `path` / `selector` fields.
 
+### Candidate selector presence and match bounds
+
+Select the candidate contract on a field rule to require the field on every
+parent matched by its selector.
+
+```aeon
+selector:sansa = $.contacts.*.email
+constraints:object = {
+  selector_contract:string = "aeos.selector-required.v1"
+  required:boolean = true
+  type:string = "StringLiteral"
+}
+```
+
+If Alice has an email and Bob has none, the rule reports
+`missing_required_field` at `$.contacts[1].email`. An empty contact list has no
+field obligations. Use a separate rule on `$.contacts.*` with
+`find_at_least:number = 1` to require at least one contact.
+
+Use `find_at_least` and `find_at_most` on selector rules when the number of
+matches matters. Each bound is inclusive and accepts integers from 0 through
+2,147,483,647. Count checks use existing paths before type checks. Existing
+unmarked rules keep the AEOS v1 behavior, where selector `required` requires
+at least one match. The candidate contract is implemented in this TypeScript
+checkout and targets independent AEOS 0.19.0 qualification.
+
+
 Numeric value bounds are native AEON numbers in `.aeos` source. The in-memory
 and portable JSON schema models retain their canonical number lexemes as
 strings, avoiding JSON and JavaScript precision loss.

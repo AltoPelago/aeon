@@ -66,6 +66,7 @@ export interface CTSTest {
     assert?: {
         no_mutation?: boolean;
         no_extra_errors?: boolean;
+        exact_diagnostics?: boolean;
         no_unlisted_guarantee_paths?: boolean;
         guarantees_may_include?: Record<string, string[]>;
     };
