@@ -432,6 +432,9 @@ test('exposes explicit empty node tags independently of incoming keys', () => {
   assert.equal(namespace.properties?.nodeTag?.(named, context), '');
   assert.equal(namespace.properties?.nodeTag?.(indexed, context), '');
   assert.equal(namespace.properties?.nodeTag?.(bindingAt(namespace, '$.object.[""]'), context), undefined);
+  assert.deepEqual(resolveAddress('$.*&tag("")', namespace).bindings, [named]);
+  assert.deepEqual(resolveAddress('$.items.*&tag("")', namespace).bindings, [indexed]);
+  assert.deepEqual(resolveAddress('$.items.*&tag(" ")', namespace).bindings, [bindingAt(namespace, '$.items[1]')]);
   assert.deepEqual(resolveAddress('$.*&key("")', namespace).bindings, [named]);
   assert.deepEqual(resolveAddress('$.items.*&key("")', namespace).bindings, []);
 });
