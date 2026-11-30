@@ -83,6 +83,22 @@ test('decodes the Film v1 specification scalar as complete portable AES', () => 
     assert.equal(filmV1IsDraft(), true);
 });
 
+test('decodes an empty quoted node tag in one-shot and incremental Film reads', () => {
+    const bytes = fromHex('4f5f5fff01000a001906242e5b22225d00');
+    const stream = decodeFilm(bytes);
+    assert.deepEqual(stream.records, [{ path: '$.[""]', kind: 'NodeLiteral', tag: '' }]);
+    for (let split = 0; split <= bytes.length; split += 1) {
+        const decoder = new IncrementalFilmDecoder();
+        assert.notEqual(decoder.push(bytes.subarray(0, split)).status, 'complete');
+        const result = decoder.push(bytes.subarray(split), { final: true });
+        assert.equal(result.status, 'complete');
+        assert.deepEqual(result.stream, stream);
+    }
+    assert.throws(() => decodeFilm(bytes.subarray(0, -1)), (error: unknown) => (
+        error instanceof FilmDecodeError && error.code === 'FILM_TRUNCATED'
+    ));
+});
+
 test('keeps syntax-only Film records provisional until AES validation', () => {
     const invalidAes = fromHex('4f5f5fff01000f00010a6e6f742d612d706174680178');
     assert.deepEqual(decodeFilmSyntax(invalidAes).records, [

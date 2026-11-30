@@ -134,7 +134,7 @@ def select(binding, context, facet, selector, index, budget):
             if kind == "Other":
                 return False, None
             value = facet["nodeTag"](binding, context)
-            if not scalar(value) or not value:
+            if not scalar(value):
                 return False, error("SANSA_RESOLVE_INVALID_PROPERTY_METADATA", index, property)
         if value is not None and not scalar(value):
             return False, error("SANSA_RESOLVE_INVALID_PROPERTY_METADATA", index, property)

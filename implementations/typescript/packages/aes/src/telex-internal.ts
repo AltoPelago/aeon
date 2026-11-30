@@ -712,8 +712,8 @@ function validateNodeTag(event, segment, limits, diagnostics, context) {
     }
     return;
   }
-  if (!Object.hasOwn(event, 'tag') || event.tag === '') {
-    diagnostics.push(diagnostic('AES_INVALID_TAG', "Kind 'NodeLiteral' requires a non-empty 'tag'", details));
+  if (!Object.hasOwn(event, 'tag')) {
+    diagnostics.push(diagnostic('AES_INVALID_TAG', "Kind 'NodeLiteral' requires 'tag'", details));
     return;
   }
   if (typeof event.tag !== 'string') return;

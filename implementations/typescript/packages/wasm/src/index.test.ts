@@ -690,6 +690,29 @@ test('WASM Telex keeps tagged node paths and rejects retired record shapes', asy
     .diagnostics.map(({ code }) => code), ['AES_UNKNOWN_KIND']);
 });
 
+test('WASM preserves explicit empty node tags in source and Telex', async () => {
+  const runtime = await loadAeonWasm(readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm')));
+  const source = '<\'\'("root")>\nitems=[<"">,<" ">]\ncopy=~$.[""][0]';
+  const result = runtime.processAeon(source, { finalizeScope: 'payload', validationMode: 'declared' });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.events.filter(event => event.valueType === 'NodeLiteral')
+    .map(event => [event.path, event.tag]), [['$.[""]', ''], ['$.items[0]', ''], ['$.items[1]', ' ']]);
+  assert.deepEqual(result.finalized.document, {
+    '': { $node: '', $children: ['root'] },
+    items: [{ $node: '', $children: [] }, { $node: ' ', $children: [] }],
+    copy: 'root',
+  });
+  assert.match(result.canonical.text, /<""\(/u);
+  assert.equal(runtime.canonicalize(result.canonical.text).text, result.canonical.text);
+
+  const telex = 'telex.aes=1\n\npath=$.[""]\nkind=NodeLiteral\ntag=\n';
+  assert.equal(runtime.canonicalizeTelex(telex), telex);
+  assert.deepEqual(runtime.materializeTelex(telex).document, { '': { $node: '', $children: [] } });
+  for (const invalid of [telex.replace('tag=\n', ''), telex.replace('$.[""]', '$.node')]) {
+    assert.deepEqual(runtime.validateTelex(invalid).diagnostics.map(({ code }) => code), ['AES_INVALID_TAG']);
+  }
+});
+
 test('exposes Core compilation without JSON finalization through generated wasm', async () => {
   const wasm = readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm'));
   const runtime = await loadAeonWasm(wasm);

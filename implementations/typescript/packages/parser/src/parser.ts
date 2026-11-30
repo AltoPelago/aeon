@@ -833,23 +833,13 @@ class Parser {
 
     private parseNodeTag(): string {
         const token = this.consumeKeyToken("Expected node tag after '<'");
-        if (token.type === TokenType.String) {
-            if (token.quote === '`') {
-                throw new SyntaxError(
-                    'Backtick-quoted node tags are not supported',
-                    token.span,
-                    'single or double quoted node tag',
-                    token.value
-                );
-            }
-            if (token.value.length === 0) {
-                throw new SyntaxError(
-                    'Quoted node tags must not be empty',
-                    token.span,
-                    'quoted node tag',
-                    token.value
-                );
-            }
+        if (token.type === TokenType.String && token.quote === '`') {
+            throw new SyntaxError(
+                'Backtick-quoted node tags are not supported',
+                token.span,
+                'single or double quoted node tag',
+                token.value
+            );
         }
         return token.value;
     }
