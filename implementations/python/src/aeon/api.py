@@ -7,7 +7,7 @@ import re
 
 from ._compat import dataclass
 from .aeos import (
-    SELECTOR_COUNT_KEYS, SELECTOR_COUNT_MAX, compare_decimal_literals, selector_count,
+    SELECTOR_COUNT_KEYS, SELECTOR_COUNT_MAX, invalid_json_selector_counts, is_selector_count_literal, selector_count,
     validate_events, validate_telex_records as validate_aeos_telex_records,
 )
 from .core import CompileOptions, CompileResult, compile_source
@@ -354,26 +354,10 @@ def write_telex_file(
     )
 
 
-def _selector_count_literal(raw: str) -> bool:
-    raw = raw.replace("_", "")
-    try:
-        count = selector_count(float(raw))
-    except ValueError:
-        return False
-    return count is not None and compare_decimal_literals(raw, str(count)) == 0
-
-
 def _load_legacy_schema_json(source: str, file_label: str) -> dict[str, object]:
     schema = normalize_legacy_schema_contract_doc(json.loads(source), file_label)
-    rules = schema["rules"]
-    if not any(any(key in rule["constraints"] for key in SELECTOR_COUNT_KEYS) for rule in rules):
-        return schema
-    exact_rules = json.loads(source, parse_float=str)["rules"]
-    for rule, exact in zip(rules, exact_rules):
-        for key in SELECTOR_COUNT_KEYS:
-            value = rule["constraints"].get(key)
-            if type(value) is float and not _selector_count_literal(exact["constraints"][key]):
-                raise AeonLoadError(f"{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
+    for _, key in invalid_json_selector_counts(source, schema):
+        raise AeonLoadError(f"{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
     return schema
 
 
@@ -395,7 +379,7 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
 
     def check_number(path: str, raw: str) -> None:
         match = count_path.fullmatch(path)
-        if match is not None and not _selector_count_literal(raw):
+        if match is not None and not is_selector_count_literal(raw):
             raise AeonLoadError(f"{match[1]} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
 
     finalized = finalize_json(compile_result.events, FinalizeOptions(mode="strict"), observe_number=check_number)

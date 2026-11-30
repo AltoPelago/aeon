@@ -1,8 +1,9 @@
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from aeon.aeos import validate_events, validate_telex, validate_telex_records
+from aeon.aeos import validate_cts_payload, validate_events, validate_telex, validate_telex_records
 from aeon.api import AeonLoadError, load_schema_file, load_schema_text
 from aeon.core import compile_source
 from aeon.telex import encode_telex
@@ -112,3 +113,22 @@ class AeosSelectorPresenceTests(unittest.TestCase):
                 load_schema_text(source.replace("BOUND", bound))
         schema = load_schema_text(source.replace("BOUND", "1.0"))
         self.assertEqual(schema["rules"][0]["constraints"]["find_at_least"], 1.0)
+
+    def test_marked_rule_counts_and_validates_existing_leaf_under_scaffold(self):
+        records = [
+            {"path": "$.contacts", "kind": "ListNode"},
+            {"path": "$.contacts[2].email", "kind": "NumberLiteral", "value": "12"},
+        ]
+        schema = load_schema_text(SCHEMA)
+        schema["rules"][0]["constraints"]["type"] = "StringLiteral"
+        wire = encode_telex(records, profile="aes.partial.v1")
+        for result in (validate_telex_records(records, schema), validate_telex(wire, schema)):
+            self.assertEqual([(d["code"], d["path"]) for d in result["errors"]],
+                             [("type_mismatch", "$.contacts[2].email")])
+
+    def test_cts_payload_rejects_raw_fractional_counts(self):
+        source = '{"aes":[],"schema":{"rules":[{"selector":"$.contacts.*","constraints":{"find_at_least":BOUND}}]}}'
+        for bound in ("1e-400", "1.00000000000000000001"):
+            result = json.loads(validate_cts_payload(source.replace("BOUND", bound)))
+            self.assertEqual([(d["code"], d["path"]) for d in result["errors"]],
+                             [("invalid_schema_policy", "$.contacts.*")])

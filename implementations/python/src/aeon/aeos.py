@@ -769,6 +769,36 @@ def selector_count(value: object) -> int | None:
     return None
 
 
+def is_selector_count_literal(raw: str) -> bool:
+    raw = raw.replace("_", "")
+    try:
+        count = selector_count(float(raw))
+    except ValueError:
+        return False
+    return count is not None and compare_decimal_literals(raw, str(count)) == 0
+
+
+def invalid_json_selector_counts(source: str, schema: dict[str, object], *, envelope: bool = False):
+    rules = schema.get("rules")
+    if not isinstance(rules, list):
+        return
+    numbers = []
+    for index, rule in enumerate(rules):
+        constraints = rule.get("constraints") if isinstance(rule, dict) else None
+        if isinstance(constraints, dict):
+            for key in SELECTOR_COUNT_KEYS:
+                value = constraints.get(key)
+                if type(value) is float and selector_count(value) is not None:
+                    numbers.append((index, key))
+    if not numbers:
+        return
+    raw = json.loads(source, parse_float=str)
+    raw_rules = (raw["schema"] if envelope else raw)["rules"]
+    for index, key in numbers:
+        if not is_selector_count_literal(raw_rules[index]["constraints"][key]):
+            yield index, key
+
+
 def required_selector_parts(selector: str) -> tuple[str, str] | None:
     parsed = parse_sansa_address(selector)
     if not parsed.get("ok") or parsed["address"]["root"]["kind"] != "absolute":
@@ -1594,17 +1624,16 @@ def expand_selector_rules(
             return path in events and (original_paths is None or path in original_paths)
         count = 0
         for parent in resolved_paths:
-            if each and not field_exists(parent):
-                continue
+            require_field = each and field_exists(parent)
             actual_path = parent + parts[1] if parts and cached_fields is None else parent
-            if not each and (candidate or (parts and cached_fields is None)) and not field_exists(actual_path):
+            if not require_field and (candidate or (parts and cached_fields is None)) and not field_exists(actual_path):
                 continue
             expansion_budget["count"] += 1
             if expansion_budget["count"] > resource_policy["max_selector_expansions"]:
                 emit_resource_error(ctx, selector, f"Selector expansion count exceeds max_selector_expansions {resource_policy['max_selector_expansions']}")
                 expansion_budget["incomplete_candidate"] = parts is not None
                 return expanded
-            if each and not field_exists(actual_path):
+            if require_field and not field_exists(actual_path):
                 emit_error(ctx, create_diag(actual_path, None, f"Missing required field: {actual_path}", ERROR_CODES["missing_required_field"]))
                 identity_state["selector_check_errors"] += 1
                 continue
@@ -2437,5 +2466,7 @@ def validate_cts_payload(payload_text: str) -> str:
         raise ValueError('Missing or invalid "aes" field')
     if not isinstance(schema, dict):
         raise ValueError('Missing or invalid "schema" field')
+    for index, key in invalid_json_selector_counts(payload_text, schema, envelope=True):
+        schema["rules"][index]["constraints"][key] = None
     result = validate(aes, schema, options if isinstance(options, dict) else None)
     return json.dumps(result)
