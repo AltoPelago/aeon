@@ -1266,7 +1266,8 @@ class Parser {
     }
 
     private recordStringSpan(value: string, span: Span): void {
-        if (this.trackNonLfStrings && this.nonLfStringSpan === undefined && value.includes('\r')) {
+        if (this.trackNonLfStrings && this.errors.length === 0
+            && this.nonLfStringSpan === undefined && value.includes('\r')) {
             this.nonLfStringSpan = span;
         }
     }
