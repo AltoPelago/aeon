@@ -34,7 +34,8 @@ The development AEOS property-selector profile is available through
 Inspect the returned `.validation` separately from finalisation, especially for
 node values outside the strict JSON profile. Native-source `load_text` and
 `load_file` retain their property-selector denial. The portable profile uses
-explicit node-head paths and a private validation-wide inspection allowance;
+intrinsic node tags, direct child paths, and a private validation-wide
+inspection allowance;
 see the [profile and target boundaries](../../../../docs/aeos-property-selectors.md).
 The loader's existing schema-contract format retains its resource-policy
 restriction, so this API uses the default allowance.
