@@ -323,3 +323,36 @@ fn nested_partial_attributes_keep_actual_occurrences() {
         }
     }
 }
+
+#[test]
+fn mixed_selector_contracts_share_property_checks_without_losing_sparse_matches() {
+    let records = [
+        TelexRecord::new(vec![
+            ("path".into(), "$.items".into()),
+            ("kind".into(), "ObjectNode".into()),
+        ]),
+        TelexRecord::new(vec![
+            ("path".into(), "$.items.parent.email".into()),
+            ("kind".into(), "NumberLiteral".into()),
+            ("value".into(), "1".into()),
+        ]),
+    ];
+    let selector = r#"$.items.*&key("parent").email"#;
+    let marked = json!({"selector": selector, "constraints": {"selector_contract": SELECTOR_REQUIRED_CONTRACT, "required": true}});
+    let legacy =
+        json!({"selector": selector, "constraints": {"type": "StringLiteral", "find_at_least": 1}});
+    for rules in [[marked.clone(), legacy.clone()], [legacy, marked]] {
+        let schema = serde_json::from_value(json!({
+            "world": "closed", "resource_policy": {"max_property_inspections": 1},
+            "rules": [{"path": "$.items", "constraints": {}}, rules[0], rules[1]],
+        }))
+        .expect("schema");
+        let result = validate_telex_records(&records, Some(schema), ValidationOptions::default());
+        assert_eq!(result.errors.len(), 1, "{result:?}");
+        assert_eq!(result.errors[0].code, "type_mismatch");
+        assert_eq!(
+            result.errors[0].path.as_deref(),
+            Some("$.items.parent.email")
+        );
+    }
+}

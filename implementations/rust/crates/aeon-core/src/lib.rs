@@ -56,7 +56,8 @@ pub use sansa::{
     QualifierArgument, QualifierExpression, QualifierTerm, SANSA_MAX_POSITION_INDEX, SansaAddress,
     SansaParseError, SansaPropertyName, SansaResolveBinding, SansaResolveDiagnostic,
     SansaResolveNamespace, SansaResolveOptions, SansaResolveOutput, SansaRoot, SansaSelector,
-    parse_address as parse_sansa_address, resolve_address as resolve_sansa_address,
+    parse_address as parse_sansa_address, render_address as render_sansa_address,
+    resolve_address as resolve_sansa_address,
     resolve_parsed_address as resolve_parsed_sansa_address,
 };
 pub use validation::is_reserved_datatype_name;

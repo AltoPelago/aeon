@@ -1,6 +1,7 @@
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::LazyLock;
 
 use regex::Regex;
@@ -20,8 +21,8 @@ use aes_telex::{
 
 use aeon_core::{
     RadixBaseResolution, SansaResolveBinding, SansaResolveNamespace, SansaResolveOptions,
-    SansaSelector, parse_sansa_address, radix_digit_value, resolve_radix_base_from_datatype,
-    resolve_sansa_address,
+    SansaRoot, SansaSelector, parse_sansa_address, radix_digit_value, render_sansa_address,
+    resolve_radix_base_from_datatype, resolve_sansa_address,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -50,6 +51,10 @@ fn default_mode() -> String {
 fn default_trailing_separator_policy() -> String {
     String::from("off")
 }
+
+const SELECTOR_REQUIRED_CONTRACT: &str = "aeos.selector-required.v1";
+pub const SELECTOR_COUNT_MAX: usize = i32::MAX as usize;
+pub const SELECTOR_COUNT_KEYS: [&str; 2] = ["find_at_least", "find_at_most"];
 
 const MAX_SCHEMA_REGEX_LENGTH: usize = 512;
 const PORTABLE_REGEX_ESCAPES: &[char] = &[
@@ -724,6 +729,9 @@ struct AttributeInfo {
 
 const KNOWN_CONSTRAINT_KEYS: &[&str] = &[
     "required",
+    "selector_contract",
+    "find_at_least",
+    "find_at_most",
     "type",
     "any_of",
     "nullable",
@@ -1386,7 +1394,7 @@ fn validate_inner(
         resource_policy.max_property_inspections,
         portable_records,
     );
-    let mut expansion_budget = 0usize;
+    let mut expansion_budget = SelectorExpansion::default();
     let expanded_rule_index = expand_selector_rules(
         &rule_index,
         schema,
@@ -1396,6 +1404,9 @@ fn validate_inner(
         &mut expansion_budget,
         &mut identity_state,
     );
+    if expansion_budget.incomplete_candidate {
+        return finalize_result(ctx, &bound_paths, &events_by_path);
+    }
     let effective_rule_index = merge_datatype_rules(
         &expanded_rule_index,
         &schema.datatype_rules,
@@ -1459,6 +1470,7 @@ fn validate_inner(
         &events_by_path,
         &mut ctx,
         &mut identity_state,
+        &expansion_budget.planned_matches,
     );
 
     finalize_result(ctx, &bound_paths, &events_by_path)
@@ -1518,7 +1530,7 @@ fn build_rule_index(schema: &Schema, ctx: &mut DiagContext) -> BTreeMap<String, 
             );
             continue;
         };
-        validate_constraint_tree(schema, &path, constraints, ctx);
+        validate_constraint_tree(schema, &path, constraints, ctx, false);
     }
 
     for rule in &schema.rules {
@@ -1610,7 +1622,7 @@ fn build_rule_index(schema: &Schema, ctx: &mut DiagContext) -> BTreeMap<String, 
             let JsonValue::Object(constraints_map) = &constraints else {
                 continue;
             };
-            validate_constraint_tree(schema, rule_path, constraints_map, ctx);
+            validate_constraint_tree(schema, rule_path, constraints_map, ctx, true);
             continue;
         }
         let path = path.expect("path checked above");
@@ -1637,7 +1649,7 @@ fn build_rule_index(schema: &Schema, ctx: &mut DiagContext) -> BTreeMap<String, 
             continue;
         };
 
-        if !validate_constraint_tree(schema, path, constraints_map, ctx) {
+        if !validate_constraint_tree(schema, path, constraints_map, ctx, false) {
             continue;
         }
 
@@ -1667,7 +1679,27 @@ fn validate_constraint_tree(
     path: &str,
     constraints: &serde_json::Map<String, JsonValue>,
     ctx: &mut DiagContext,
+    selector_rule: bool,
 ) -> bool {
+    let marker = constraints.get("selector_contract");
+    if marker.is_some()
+        || SELECTOR_COUNT_KEYS
+            .iter()
+            .any(|key| constraints.contains_key(*key))
+    {
+        let known_marker = marker.and_then(JsonValue::as_str) == Some(SELECTOR_REQUIRED_CONTRACT);
+        let bounds = match_count_range(constraints);
+        let each =
+            known_marker && constraints.get("required").and_then(JsonValue::as_bool) == Some(true);
+        if !selector_rule
+            || (marker.is_some() && !known_marker)
+            || bounds.is_none()
+            || (each && required_selector_parts(path).is_none())
+        {
+            emit_selector_diagnostic(ctx, path, "invalid_schema_policy");
+            return false;
+        }
+    }
     if constraints
         .keys()
         .any(|key| !KNOWN_CONSTRAINT_KEYS.contains(&key.as_str()))
@@ -1976,6 +2008,7 @@ fn validate_constraint_tree(
                 &format!("{path}.any_of[{index}]"),
                 branch_constraints,
                 ctx,
+                false,
             ) {
                 return false;
             }
@@ -2004,6 +2037,7 @@ fn validate_constraint_tree(
             &format_attribute_path(path, key),
             child_constraints,
             ctx,
+            false,
         ) {
             return false;
         }
@@ -3381,34 +3415,43 @@ fn check_world_policy(
     events_by_path: &BTreeMap<String, EventInfo>,
     ctx: &mut DiagContext,
     identity_state: &mut IdentitySelectorState,
+    planned_matches: &BTreeMap<usize, Rc<BTreeSet<String>>>,
 ) {
     if schema.world != "closed" {
         return;
     }
 
-    let allowed_rules = schema
-        .rules
-        .iter()
-        .filter_map(|rule| {
-            rule.path
-                .as_ref()
-                .filter(|path| !path.is_empty())
-                .map(|path| ("path", path.as_str()))
-                .or_else(|| {
-                    rule.selector
-                        .as_ref()
-                        .filter(|selector| !selector.is_empty())
-                        .map(|selector| ("selector", selector.as_str()))
-                })
-        })
-        .collect::<Vec<_>>();
-    let mut selector_matches = BTreeMap::<String, Option<BTreeSet<String>>>::new();
-    for (kind, selector) in &allowed_rules {
-        if *kind == "selector" && !selector_matches.contains_key(*selector) {
-            selector_matches.insert(
-                (*selector).to_string(),
-                resolve_sansa_selector_path_set(selector, events_by_path, ctx, identity_state),
-            );
+    let mut exact_paths = BTreeSet::new();
+    let mut ordinary_matches = BTreeMap::new();
+    let mut allowed_matches = Vec::new();
+    for (index, rule) in schema.rules.iter().enumerate() {
+        if let Some(path) = rule.path.as_deref().filter(|path| !path.is_empty()) {
+            exact_paths.insert(path);
+        } else if let Some(selector) = rule
+            .selector
+            .as_deref()
+            .filter(|selector| !selector.is_empty())
+        {
+            let matches = if let Some(matches) = planned_matches.get(&index) {
+                Some(Rc::clone(matches))
+            } else {
+                ordinary_matches
+                    .entry(selector)
+                    .or_insert_with(|| {
+                        resolve_sansa_selector_path_set(
+                            selector,
+                            events_by_path,
+                            ctx,
+                            identity_state,
+                            selector,
+                            false,
+                        )
+                    })
+                    .clone()
+            };
+            if let Some(matches) = matches {
+                allowed_matches.push(matches);
+            }
         }
     }
     for event in aes {
@@ -3419,16 +3462,10 @@ fn check_world_policy(
         }
         let path = format_canonical_path(&event.path);
         if !bound_paths.contains(&path)
-            || allowed_rules.iter().any(|(kind, allowed_path)| {
-                if *kind == "selector" {
-                    selector_matches
-                        .get(*allowed_path)
-                        .and_then(Option::as_ref)
-                        .is_some_and(|paths| paths.contains(&path))
-                } else {
-                    matches_allowed_path(&path, allowed_path)
-                }
-            })
+            || exact_paths.contains(path.as_str())
+            || allowed_matches
+                .iter()
+                .any(|matches| matches.contains(&path))
         {
             continue;
         }
@@ -3612,20 +3649,120 @@ fn resolve_reference_form_events(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[derive(Default)]
+struct SelectorExpansion {
+    count: usize,
+    incomplete_candidate: bool,
+    planned_matches: BTreeMap<usize, Rc<BTreeSet<String>>>,
+}
+
+/// Normalize a host number to the portable AEOS selector count domain.
+pub fn selector_count(value: &JsonValue) -> Option<usize> {
+    exact_selector_count(value.as_f64()?)
+}
+
+fn exact_selector_count(number: f64) -> Option<usize> {
+    ((0.0..=SELECTOR_COUNT_MAX as f64).contains(&number) && number.fract() == 0.0)
+        .then_some(number as usize)
+}
+
+/// Check the original decimal spelling before converting schema source to a host number.
+pub fn is_selector_count_literal(raw: &str) -> bool {
+    let raw = raw.replace('_', "");
+    raw.parse::<f64>()
+        .ok()
+        .and_then(exact_selector_count)
+        .is_some_and(|count| {
+            compare_decimal_literals(&raw, &count.to_string()) == Some(Ordering::Equal)
+        })
+}
+
+fn match_count_range(constraints: &serde_json::Map<String, JsonValue>) -> Option<(usize, usize)> {
+    let lower = constraints
+        .get("find_at_least")
+        .map_or(Some(0), selector_count)?;
+    let upper = constraints
+        .get("find_at_most")
+        .map_or(Some(SELECTOR_COUNT_MAX), selector_count)?;
+    (lower <= upper).then_some((lower, upper))
+}
+
+fn emit_selector_diagnostic(ctx: &mut DiagContext, path: &str, code: &str) {
+    emit_error(
+        ctx,
+        ValidationDiagnostic {
+            path: Some(path.into()),
+            code: code.into(),
+            phase: "schema_validation".into(),
+            span: None,
+        },
+    );
+}
+
+fn required_selector_parts(selector: &str) -> Option<(String, String)> {
+    let mut address = parse_sansa_address(selector).ok()?;
+    if address.root != SansaRoot::Absolute {
+        return None;
+    }
+    let split = address.selectors.iter().rposition(|step| {
+        !matches!(
+            step,
+            SansaSelector::Member { .. }
+                | SansaSelector::Position { .. }
+                | SansaSelector::AttributeSpace
+        )
+    })? + 1;
+    if split == address.selectors.len() {
+        return None;
+    }
+    let steps = address.selectors.split_off(split);
+    address.is_exact = false;
+    let mut suffix = String::new();
+    for step in steps {
+        match step {
+            SansaSelector::Member { name, .. } => suffix.push_str(&format_member_selector(&name)),
+            SansaSelector::Position { index } => suffix.push_str(&format!("[{index}]")),
+            SansaSelector::AttributeSpace => suffix.push_str(".@"),
+            _ => unreachable!("required selector suffix contains only structural steps"),
+        }
+    }
+    Some((render_sansa_address(&address), suffix))
+}
+
+fn is_per_parent_rule(constraints: &JsonValue) -> bool {
+    constraints.get("required").and_then(JsonValue::as_bool) == Some(true)
+        && constraints
+            .get("selector_contract")
+            .and_then(JsonValue::as_str)
+            == Some(SELECTOR_REQUIRED_CONTRACT)
+}
+
 fn expand_selector_rules(
     rule_index: &BTreeMap<String, JsonValue>,
     schema: &Schema,
     events_by_path: &BTreeMap<String, EventInfo>,
     ctx: &mut DiagContext,
     resource_policy: &ResourcePolicy,
-    expansion_budget: &mut usize,
+    expansion: &mut SelectorExpansion,
     identity_state: &mut IdentitySelectorState,
 ) -> BTreeMap<String, JsonValue> {
     let mut expanded = rule_index.clone();
+    let mut parts_by_selector = BTreeMap::new();
     for rule in &schema.rules {
+        if let Some(selector) = rule.selector.as_deref()
+            && is_per_parent_rule(&rule.constraints)
+            && !parts_by_selector.contains_key(selector)
+            && let Some(parts) = required_selector_parts(selector)
+        {
+            parts_by_selector.insert(selector, parts);
+        }
+    }
+    let mut prefixes = BTreeMap::new();
+    let mut ordinary_matches = BTreeMap::new();
+    for (rule_index, rule) in schema.rules.iter().enumerate() {
         let Some(selector) = rule
             .selector
-            .as_ref()
+            .as_deref()
             .filter(|selector| !selector.is_empty())
         else {
             continue;
@@ -3633,16 +3770,70 @@ fn expand_selector_rules(
         if rule.path.as_ref().is_some_and(|path| !path.is_empty()) {
             continue;
         }
-        let Some(resolved_paths) =
-            resolve_sansa_selector_path_set(selector, events_by_path, ctx, identity_state)
-        else {
+        let each = is_per_parent_rule(&rule.constraints);
+        let parts = parts_by_selector.get(selector);
+        let selection = parts.map_or(selector, |(prefix, _)| prefix);
+        let cached_fields = if parts.is_some() && !each {
+            ordinary_matches.get(selector)
+        } else {
+            None
+        };
+        let resolved_paths = if let Some(cached) = cached_fields {
+            Some(Rc::clone(cached))
+        } else if parts.is_some() {
+            prefixes
+                .entry(selection)
+                .or_insert_with(|| {
+                    resolve_sansa_selector_path_set(
+                        selection,
+                        events_by_path,
+                        ctx,
+                        identity_state,
+                        selector,
+                        true,
+                    )
+                })
+                .clone()
+        } else {
+            resolve_sansa_selector_path_set(
+                selection,
+                events_by_path,
+                ctx,
+                identity_state,
+                selector,
+                false,
+            )
+        };
+        let Some(resolved_paths) = resolved_paths else {
+            if parts.is_some() {
+                expansion.planned_matches.insert(rule_index, Rc::default());
+            }
             continue;
         };
-        let mut matched = false;
-        for actual_path in resolved_paths {
-            matched = true;
-            *expansion_budget += 1;
-            if *expansion_budget > resource_policy.max_selector_expansions {
+        let property_selector = identity_state.property_selectors.contains(selection);
+        let field_exists = |path: &str| {
+            events_by_path.contains_key(path)
+                && (!property_selector
+                    || identity_state
+                        .original_paths
+                        .as_ref()
+                        .is_some_and(|paths| paths.contains(path)))
+        };
+        let mut fields = BTreeSet::new();
+        let mut count = 0;
+        for parent in resolved_paths.iter() {
+            if each && !field_exists(parent) {
+                continue;
+            }
+            let actual_path = match parts {
+                Some((_, suffix)) if cached_fields.is_none() => format!("{parent}{suffix}"),
+                _ => parent.clone(),
+            };
+            if !each && parts.is_some() && cached_fields.is_none() && !field_exists(&actual_path) {
+                continue;
+            }
+            expansion.count += 1;
+            if expansion.count > resource_policy.max_selector_expansions {
                 emit_resource_error(
                     ctx,
                     selector,
@@ -3652,14 +3843,23 @@ fn expand_selector_rules(
                     ),
                     None,
                 );
+                expansion.incomplete_candidate = parts.is_some();
                 return expanded;
+            }
+            if each && !field_exists(&actual_path) {
+                emit_selector_diagnostic(ctx, &actual_path, "missing_required_field");
+                continue;
+            }
+            count += 1;
+            if parts.is_some() && cached_fields.is_none() {
+                fields.insert(actual_path.clone());
             }
             match expanded.entry(actual_path) {
                 std::collections::btree_map::Entry::Vacant(entry) => {
                     entry.insert(rule.constraints.clone());
                 }
                 std::collections::btree_map::Entry::Occupied(entry)
-                    if identity_state.property_selectors.contains(selector) =>
+                    if identity_state.property_selectors.contains(selection) =>
                 {
                     let actual_path = entry.key().clone();
                     let layer = identity_state
@@ -3676,22 +3876,31 @@ fn expand_selector_rules(
                 _ => {}
             }
         }
-        if !matched
+        if parts.is_some() {
+            let matches = cached_fields.cloned().unwrap_or_else(|| Rc::new(fields));
+            if !each {
+                ordinary_matches.insert(selector, Rc::clone(&matches));
+            }
+            expansion.planned_matches.insert(rule_index, matches);
+        }
+        if let Some(constraints) = rule.constraints.as_object()
+            && SELECTOR_COUNT_KEYS
+                .iter()
+                .any(|key| constraints.contains_key(*key))
+            && let Some((lower, upper)) = match_count_range(constraints)
+            && !(lower..=upper).contains(&count)
+        {
+            emit_selector_diagnostic(ctx, selector, "selector_cardinality_mismatch");
+        }
+        if count == 0
+            && !each
             && rule
                 .constraints
                 .get("required")
                 .and_then(JsonValue::as_bool)
                 == Some(true)
         {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(selector.clone()),
-                    code: String::from("missing_required_field"),
-                    phase: String::from("schema_validation"),
-                    span: None,
-                },
-            );
+            emit_selector_diagnostic(ctx, selector, "missing_required_field");
         }
     }
     expanded
@@ -3869,15 +4078,45 @@ fn constraint_branch_matches_event(constraints: &JsonValue, event: &EventInfo) -
     true
 }
 
-fn matches_allowed_path(actual_path: &str, allowed_path: &str) -> bool {
-    actual_path == allowed_path
+// Per-validation snapshot and cache; no public Core session/counter API is needed.
+struct SelectorPathMatches {
+    actual: Rc<BTreeSet<String>>,
+    with_scaffolds: Rc<BTreeSet<String>>,
 }
 
-// Per-validation snapshot and cache; no public Core session/counter API is needed.
+impl SelectorPathMatches {
+    fn new(paths: BTreeSet<String>, actual: impl Fn(&String) -> bool) -> Self {
+        let with_scaffolds = Rc::new(paths);
+        let actual = if with_scaffolds.iter().all(&actual) {
+            Rc::clone(&with_scaffolds)
+        } else {
+            Rc::new(
+                with_scaffolds
+                    .iter()
+                    .filter(|path| actual(path))
+                    .cloned()
+                    .collect(),
+            )
+        };
+        Self {
+            actual,
+            with_scaffolds,
+        }
+    }
+
+    fn project(&self, include_scaffolds: bool) -> Rc<BTreeSet<String>> {
+        Rc::clone(if include_scaffolds {
+            &self.with_scaffolds
+        } else {
+            &self.actual
+        })
+    }
+}
+
 struct IdentitySelectorState {
     limit: usize,
     namespace: Option<IdentitySelectorNamespace>,
-    cache: BTreeMap<String, Option<BTreeSet<String>>>,
+    cache: BTreeMap<String, Option<SelectorPathMatches>>,
     property_namespace: Option<IdentitySelectorNamespace>,
     property_topology: bool,
     original_paths: Option<BTreeSet<String>>,
@@ -4123,7 +4362,9 @@ fn resolve_sansa_selector_path_set(
     events_by_path: &BTreeMap<String, EventInfo>,
     ctx: &mut DiagContext,
     identity_state: &mut IdentitySelectorState,
-) -> Option<BTreeSet<String>> {
+    diagnostic_path: &str,
+    include_scaffolds: bool,
+) -> Option<Rc<BTreeSet<String>>> {
     let has_property = selector.contains('&')
         && parse_sansa_address(selector).is_ok_and(|address| {
             address
@@ -4138,7 +4379,7 @@ fn resolve_sansa_selector_path_set(
         emit_error(
             ctx,
             ValidationDiagnostic {
-                path: Some(selector.into()),
+                path: Some(diagnostic_path.into()),
                 code: "invalid_schema_policy".into(),
                 phase: "schema_validation".into(),
                 span: None,
@@ -4148,7 +4389,7 @@ fn resolve_sansa_selector_path_set(
     }
     if has_property {
         if let Some(paths) = identity_state.cache.get(selector) {
-            return paths.clone();
+            return paths.as_ref().map(|paths| paths.project(include_scaffolds));
         }
         if !ctx.errors.is_empty() {
             return None;
@@ -4186,19 +4427,19 @@ fn resolve_sansa_selector_path_set(
             },
         );
         let paths = if result.is_ok() {
-            Some(
-                result
-                    .bindings
-                    .iter()
-                    .filter_map(|binding| namespace.rows[*binding].address.clone())
-                    .filter(|path| original_paths.is_some_and(|paths| paths.contains(path)))
-                    .collect(),
-            )
+            let paths = result
+                .bindings
+                .iter()
+                .filter_map(|binding| namespace.rows[*binding].address.clone())
+                .collect();
+            Some(SelectorPathMatches::new(paths, |path| {
+                original_paths.is_some_and(|original| original.contains(path))
+            }))
         } else {
             emit_error(
                 ctx,
                 ValidationDiagnostic {
-                    path: Some(selector.into()),
+                    path: Some(diagnostic_path.into()),
                     code: "invalid_schema_policy".into(),
                     phase: "schema_validation".into(),
                     span: None,
@@ -4206,8 +4447,9 @@ fn resolve_sansa_selector_path_set(
             );
             None
         };
-        identity_state.cache.insert(selector.into(), paths.clone());
-        return paths;
+        let selected = paths.as_ref().map(|paths| paths.project(include_scaffolds));
+        identity_state.cache.insert(selector.into(), paths);
+        return selected;
     }
     if selector.contains('\\')
         && parse_sansa_address(selector).is_ok_and(|a| {
@@ -4217,7 +4459,7 @@ fn resolve_sansa_selector_path_set(
         })
     {
         if let Some(paths) = identity_state.cache.get(selector) {
-            return paths.clone();
+            return paths.as_ref().map(|paths| paths.project(include_scaffolds));
         }
         let property_identity = identity_state
             .property_namespace
@@ -4237,19 +4479,19 @@ fn resolve_sansa_selector_path_set(
             },
         );
         let paths = if result.is_ok() {
-            Some(
-                result
-                    .bindings
-                    .iter()
-                    .filter_map(|b| ns.rows[*b].address.clone())
-                    .filter(|p| events_by_path.contains_key(p))
-                    .collect(),
-            )
+            let paths = result
+                .bindings
+                .iter()
+                .filter_map(|binding| ns.rows[*binding].address.clone())
+                .collect();
+            Some(SelectorPathMatches::new(paths, |path| {
+                events_by_path.contains_key(path)
+            }))
         } else {
             emit_error(
                 ctx,
                 ValidationDiagnostic {
-                    path: Some(selector.into()),
+                    path: Some(diagnostic_path.into()),
                     code: "invalid_schema_policy".into(),
                     phase: "schema_validation".into(),
                     span: None,
@@ -4257,8 +4499,9 @@ fn resolve_sansa_selector_path_set(
             );
             None
         };
-        identity_state.cache.insert(selector.into(), paths.clone());
-        return paths;
+        let selected = paths.as_ref().map(|paths| paths.project(include_scaffolds));
+        identity_state.cache.insert(selector.into(), paths);
+        return selected;
     }
     let namespace = create_aeos_sansa_resolve_namespace(events_by_path);
     let result = resolve_sansa_address(selector, &namespace, &SansaResolveOptions::default());
@@ -4266,7 +4509,7 @@ fn resolve_sansa_selector_path_set(
         emit_error(
             ctx,
             ValidationDiagnostic {
-                path: Some(selector.to_string()),
+                path: Some(diagnostic_path.into()),
                 code: String::from("invalid_schema_policy"),
                 phase: String::from("schema_validation"),
                 span: None,
@@ -4274,14 +4517,14 @@ fn resolve_sansa_selector_path_set(
         );
         return None;
     }
-    Some(
+    Some(Rc::new(
         result
             .bindings
             .into_iter()
             .filter_map(|binding| binding.address)
-            .filter(|path| events_by_path.contains_key(path))
+            .filter(|path| include_scaffolds || events_by_path.contains_key(path))
             .collect(),
-    )
+    ))
 }
 
 fn create_aeos_sansa_resolve_namespace(
