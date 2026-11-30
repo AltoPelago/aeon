@@ -3428,37 +3428,29 @@ fn check_world_policy(
         return;
     }
 
-    let mut exact_paths = BTreeSet::new();
-    let mut ordinary_matches = BTreeMap::new();
-    let mut allowed_matches = Vec::new();
+    let mut allowed_paths = BTreeSet::new();
+    let mut resolved_selectors = BTreeSet::new();
     for (index, rule) in schema.rules.iter().enumerate() {
-        if let Some(path) = rule.path.as_deref().filter(|path| !path.is_empty()) {
-            exact_paths.insert(path);
+        if let Some(path) = rule.path.as_ref().filter(|path| !path.is_empty()) {
+            allowed_paths.insert(path.clone());
         } else if let Some(selector) = rule
             .selector
             .as_deref()
             .filter(|selector| !selector.is_empty())
         {
-            let matches = if let Some(matches) = planned_matches.get(&index) {
-                Some(Rc::clone(matches))
-            } else {
-                ordinary_matches
-                    .entry(selector)
-                    .or_insert_with(|| {
-                        resolve_sansa_selector_path_set(
-                            selector,
-                            events_by_path,
-                            ctx,
-                            identity_state,
-                            selector,
-                            false,
-                        )
-                        .map(|paths| Rc::new(paths.iter().cloned().collect()))
-                    })
-                    .clone()
-            };
-            if let Some(matches) = matches {
-                allowed_matches.push(matches);
+            if let Some(matches) = planned_matches.get(&index) {
+                allowed_paths.extend(matches.iter().cloned());
+            } else if resolved_selectors.insert(selector)
+                && let Some(matches) = resolve_sansa_selector_path_set(
+                    selector,
+                    events_by_path,
+                    ctx,
+                    identity_state,
+                    selector,
+                    false,
+                )
+            {
+                allowed_paths.extend(matches.iter().cloned());
             }
         }
     }
@@ -3469,12 +3461,7 @@ fn check_world_policy(
             continue;
         }
         let path = format_canonical_path(&event.path);
-        if !bound_paths.contains(&path)
-            || exact_paths.contains(path.as_str())
-            || allowed_matches
-                .iter()
-                .any(|matches| matches.contains(&path))
-        {
+        if !bound_paths.contains(&path) || allowed_paths.contains(&path) {
             continue;
         }
         emit_error(
@@ -3818,6 +3805,7 @@ fn expand_selector_rules(
     }
     let mut prefixes = BTreeMap::new();
     let mut ordinary_matches = BTreeMap::new();
+    let mut candidate_reads = BTreeMap::new();
     let mut primary_candidates = BTreeSet::new();
     for (rule_index, rule) in schema.rules.iter().enumerate() {
         let Some(selector) = rule
@@ -3858,6 +3846,20 @@ fn expand_selector_rules(
                     )
                 })
                 .clone()
+        } else if candidate {
+            candidate_reads
+                .entry(selection)
+                .or_insert_with(|| {
+                    resolve_sansa_selector_path_set(
+                        selection,
+                        events_by_path,
+                        ctx,
+                        identity_state,
+                        selector,
+                        false,
+                    )
+                })
+                .clone()
         } else {
             resolve_sansa_selector_path_set(
                 selection,
@@ -3869,7 +3871,7 @@ fn expand_selector_rules(
             )
         };
         let Some(resolved_paths) = resolved_paths else {
-            if parts.is_some() && schema.world == "closed" {
+            if (parts.is_some() || candidate) && schema.world == "closed" {
                 expansion.planned_matches.insert(rule_index, Rc::default());
             }
             continue;
@@ -3909,7 +3911,7 @@ fn expand_selector_rules(
                     ),
                     None,
                 );
-                expansion.incomplete_candidate = parts.is_some();
+                expansion.incomplete_candidate = parts.is_some() || candidate;
                 return expanded;
             }
             if require_field && !field_exists(&actual_path) {
@@ -3918,7 +3920,7 @@ fn expand_selector_rules(
                 continue;
             }
             count += 1;
-            if parts.is_some() && cached_fields.is_none() {
+            if (parts.is_some() || candidate) && cached_fields.is_none() {
                 fields.push(actual_path.clone());
             }
             match expanded.entry(actual_path) {
@@ -3952,9 +3954,9 @@ fn expand_selector_rules(
                 }
             }
         }
-        if parts.is_some() {
+        if parts.is_some() || candidate {
             let matches = cached_fields.cloned().unwrap_or_else(|| Rc::new(fields));
-            if !each {
+            if parts.is_some() && !each {
                 ordinary_matches.insert((selector, candidate), Rc::clone(&matches));
             }
             if schema.world == "closed" {
