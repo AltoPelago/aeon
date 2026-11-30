@@ -1624,7 +1624,7 @@ def is_per_parent_rule(constraints: dict[str, object]) -> bool:
 def resolve_sansa_selector_path_set(
     selector: str, events: dict[str, dict[str, object]], ctx: DiagContext, identity_state: dict,
     *, diagnostic_path: str | None = None, include_scaffolds: bool = False,
-) -> set[str] | None:
+) -> set[str] | tuple[str, ...] | None:
     diagnostic_path = diagnostic_path if diagnostic_path is not None else selector
     parsed = parse_sansa_address(selector) if "\\" in selector or "&" in selector else {}
     has_property = parsed.get("ok") and any(s.get("type") == "propertyFilter" for s in parsed["address"]["selectors"])
@@ -1666,20 +1666,22 @@ def resolve_sansa_selector_path_set(
     bindings = result.get("bindings")
     if not isinstance(bindings, list):
         return set()
-    paths = {
+    paths = dict.fromkeys(
         path
         for binding in bindings
         if isinstance(binding, dict)
         for path in [binding.get("path") or binding.get("address")]
         if isinstance(path, str)
-    }
+    )
 
-    actual = paths.intersection(events)
+    actual = set(paths).intersection(events)
     if has_property:
         actual.intersection_update(identity_state["original_paths"])
+    # Presence checks charge candidates in resolver order, including misses.
+    scaffolds = tuple(paths) if cached or include_scaffolds else ()
     if cached:
-        identity_state["cache"][selector] = (actual, paths)
-    return paths if include_scaffolds else actual
+        identity_state["cache"][selector] = (actual, scaffolds)
+    return scaffolds if include_scaffolds else actual
 
 
 def create_aeos_sansa_resolve_namespace(events: dict[str, dict[str, object]], identity_state: dict | None = None, with_properties=False) -> dict[str, object]:

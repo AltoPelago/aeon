@@ -31,6 +31,13 @@ class AeosSelectorPresenceTests(unittest.TestCase):
         self.assertEqual([(d["code"], d["path"], d["span"]) for d in result["errors"]],
                          [("missing_required_field", "$.contacts[1].email", None)])
 
+    def test_bounds_charge_contacts_in_selector_order(self):
+        schema = load_schema_text(SCHEMA)
+        schema["resource_policy"] = {"max_selector_expansions": 1}
+        result = validate_events(compile_source(CONTACTS).events, schema)
+        self.assertEqual([(d["code"], d["path"]) for d in result["errors"]],
+                         [("invalid_schema_policy", "$.contacts.*.email")])
+
     def test_cloned_count_rejects_fraction_before_rounding(self):
         clone = SCHEMA.replace(
             'constraints = {required = true, selector_contract = "aeos.selector-required.v1", find_at_least = 1}',
