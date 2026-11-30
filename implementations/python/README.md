@@ -190,6 +190,10 @@ print(loaded.validation["ok"])
 PY
 ```
 
+Use `selector_contract = "aeos.selector-required.v1"` on a selector rule to require its field on every selected parent.
+The candidate `find_at_least` and `find_at_most` constraints count existing matches and accept inclusive bounds from 0 through 2,147,483,647.
+Unmarked `required` rules continue to require at least one match.
+
 Inspect only the file preamble:
 
 ```bash

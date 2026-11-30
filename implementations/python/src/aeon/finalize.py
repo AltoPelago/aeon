@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import fields, is_dataclass
 import json
 import re
-from typing import Iterable
+from typing import Callable, Iterable
 
 from ._compat import dataclass
 from ._numbers import format_clarifier
@@ -25,7 +25,10 @@ class FinalizeOptions:
     max_reference_depth: int | None = None
 
 
-def finalize_json(aes: object, options: FinalizeOptions | None = None) -> dict[str, object]:
+def finalize_json(
+    aes: object, options: FinalizeOptions | None = None,
+    *, observe_number: Callable[[str, str], None] | None = None,
+) -> dict[str, object]:
     opts = options or FinalizeOptions()
     header = opts.header if opts.header is not None else infer_header(aes)
     aes = normalize_aes_input(aes)
@@ -52,6 +55,7 @@ def finalize_json(aes: object, options: FinalizeOptions | None = None) -> dict[s
         materialized_weight_cache={},
         active_clone_paths=[],
         active_paths=[],
+        observe_number=observe_number,
     )
 
     payload = payload_to_json(aes, ctx, opts.scope, header)
@@ -139,6 +143,7 @@ class JsonContext:
     materialized_weight_cache: dict[str, int]
     active_clone_paths: list[str]
     active_paths: list[str]
+    observe_number: Callable[[str, str], None] | None = None
 
     def emit(self, level: str, code: str, message: str, path: str | None = None, span: object = None) -> None:
         target = self.errors if level == "error" else self.warnings
@@ -310,6 +315,8 @@ def value_to_json(value: object, ctx: JsonContext, path: str, datatype: object =
 
 def number_to_json(value: dict[str, object], ctx: JsonContext, path: str) -> object:
     raw = str(value.get("value", ""))
+    if ctx.observe_number is not None:
+        ctx.observe_number(path, raw)
     try:
         number = float(raw) if any(char in raw for char in ".eE") else int(raw, 10)
     except ValueError:

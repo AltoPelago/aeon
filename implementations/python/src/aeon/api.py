@@ -6,7 +6,10 @@ from pathlib import Path
 import re
 
 from ._compat import dataclass
-from .aeos import validate_events, validate_telex_records as validate_aeos_telex_records
+from .aeos import (
+    SELECTOR_COUNT_KEYS, SELECTOR_COUNT_MAX, compare_decimal_literals, selector_count,
+    validate_events, validate_telex_records as validate_aeos_telex_records,
+)
 from .core import CompileOptions, CompileResult, compile_source
 from .finalize import FinalizeOptions, finalize_json
 from .limits import (
@@ -363,7 +366,22 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
     if compile_result.errors:
         raise AeonLoadError(f"Schema contract AEON file failed to parse: {file_label}")
 
-    finalized = finalize_json(compile_result.events, FinalizeOptions(mode="strict"))
+    root_event = find_aeos_schema_root_event(compile_result.events)
+    root = r"\$\.aeos" if root_event is not None else r"\$"
+    count_path = re.compile(root + r"\.rules\[\d+\]\.constraints\.(find_at_least|find_at_most)")
+
+    def check_number(path: str, raw: str) -> None:
+        match = count_path.fullmatch(path)
+        if match is not None:
+            raw = raw.replace("_", "")
+            try:
+                count = selector_count(float(raw))
+            except ValueError:
+                count = None
+            if count is None or compare_decimal_literals(raw, str(count)) != 0:
+                raise AeonLoadError(f"{match[1]} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
+
+    finalized = finalize_json(compile_result.events, FinalizeOptions(mode="strict"), observe_number=check_number)
     errors = finalized.get("meta", {}).get("errors", [])
     if isinstance(errors, list) and errors:
         raise AeonLoadError(f"Schema contract AEON file failed to finalize: {file_label}")
@@ -371,7 +389,6 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
     document = finalized.get("document")
     if not isinstance(document, dict):
         raise AeonLoadError(f"Schema file must materialize to an object document: {file_label}")
-    root_event = find_aeos_schema_root_event(compile_result.events)
     if root_event is None:
         return normalize_legacy_schema_contract_doc(document, file_label)
     aeos_root = document.get("aeos")
@@ -562,6 +579,9 @@ def materialize_schema_v1(
 
 def project_constraints(constraints: dict[str, object], file_label: str, owner: str) -> dict[str, object]:
     projected = dict(constraints)
+    for key in SELECTOR_COUNT_KEYS:
+        if key in projected and selector_count(projected[key]) is None:
+            raise AeonLoadError(f"{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
     path_selector = projected.pop("reference_target_path", None)
     if path_selector is not None:
         if "reference_target_pattern" in projected:
