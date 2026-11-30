@@ -114,3 +114,48 @@ test('closed-world coverage reuses marked selector matches at the exact property
         ['invalid_schema_policy', propertySelector],
     ]);
 });
+
+test('mixed contracts share a property selector while applying each rule', () => {
+    const selector = '$.people.*&key("alice").email';
+    const source = 'people = {alice = {email = "a@example.com"}}';
+    const perParent = { selector, constraints: required };
+    const legacy = { selector, constraints: { type: 'StringLiteral', required: true } };
+    const telex = compileToTelex(source).telex!;
+    for (const world of ['open', 'closed'] as const) {
+        for (const rules of [[perParent, legacy], [legacy, perParent]]) {
+            assert.equal(validateTelex(telex, {
+                world,
+                resource_policy: { max_property_inspections: 1 },
+                rules: [{ path: '$.people', constraints: {} }, { path: '$.people.alice', constraints: {} }, ...rules],
+            }).ok, true);
+        }
+    }
+});
+
+test('an incomplete presence selection does not reject otherwise allowed bindings', () => {
+    const source = 'contacts = [{email = "alice@example.com"}, {email = "bob@example.com"}]';
+    const result = validate(compile(source).events, {
+        world: 'closed',
+        resource_policy: { max_selector_expansions: 1 },
+        rules: [
+            { selector, constraints: required },
+            { path: '$.contacts', constraints: {} },
+            { path: '$.contacts[0]', constraints: {} },
+            { path: '$.contacts[1]', constraints: {} },
+        ],
+    });
+    assert.deepEqual(result.errors.map(({ code, path }) => [code, path]), [['invalid_schema_policy', selector]]);
+});
+
+test('invalid count literals under an unused schema root do not affect the selected root', () => {
+    const source = `
+aeos:schema = {
+  rules:list<object> = [{selector:sansa = $.contacts.*, constraints = {find_at_least = 1}}]
+}
+schema = {
+  rules = [{selector = "$.contacts.*", constraints = {find_at_least = 1e-400}}]
+}
+`;
+    const constraints = parseSchemaSource(source).rules[0]?.constraints;
+    assert.equal(constraints?.find_at_least, 1);
+});

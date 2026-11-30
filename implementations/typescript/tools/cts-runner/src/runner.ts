@@ -205,7 +205,7 @@ export class CTSRunner {
         for (const exp of expected) {
             const idx = actual.findIndex((a, i) => {
                 if (used.has(i)) return false;
-                return normalizePath(a.path) === normalizePath(exp.path)
+                return (exact ? a.path === exp.path : normalizePath(a.path) === normalizePath(exp.path))
                     && a.code === exp.code
                     && a.phase === exp.phase;
             });
@@ -221,7 +221,7 @@ export class CTSRunner {
             if (match && (exact || exp.span !== null)) {
                 const sameSpan = exp.span === null
                     ? match.span === null
-                    : Array.isArray(match.span) && match.span[0] === exp.span[0] && match.span[1] === exp.span[1];
+                    : Array.isArray(match.span) && (!exact || match.span.length === 2) && match.span[0] === exp.span[0] && match.span[1] === exp.span[1];
                 if (!sameSpan) {
                     failures.push(`Span mismatch for ${kind} ${exp.code} at ${exp.path}: expected ${JSON.stringify(exp.span)}, got ${JSON.stringify(match.span)}`);
                 }

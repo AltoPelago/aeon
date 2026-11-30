@@ -38,7 +38,7 @@ export interface FinalizeOptions {
     readonly header?: FinalizeHeader;
     readonly maxMaterializedWeight?: number;
     readonly maxReferenceDepth?: number;
-    /** Observe a JSON number's original decimal spelling at its materialized path. */
+    /** Observe a parsed decimal value and its source path before JSON numeric coercion. */
     readonly observeNumberLiteral?: (path: string, value: string) => void;
 }
 

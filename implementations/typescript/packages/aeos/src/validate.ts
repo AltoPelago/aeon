@@ -606,11 +606,14 @@ function validateBody(
         return createFailingEnvelope(ctx.errors, ctx.warnings, {});
     }
     const identityState: IdentitySelectorState = {limit: resourcePolicy.max_identity_inspections, inspections: 0, cache: new Map(), propertyTopology, originalPaths: propertyTopology ? new Set(aes.flatMap(event => typeof event.path === 'string' ? [event.path] : [])) : undefined, propertyLimit: resourcePolicy.max_property_inspections, propertyInspections: 0, propertySelectors: new Set(), propertyRuleBatches: [], propertyRuleCounts: new Map()};
-    const selectorExpansionBudget = { count: 0 };
-    const requiredSelectorMatches = new Map<SchemaRule, ReadonlySet<string>>();
+    const selectorExpansionBudget = { count: 0, incompleteCandidate: false };
+    const requiredSelectorMatches = new Map<string, ReadonlySet<string>>();
     const expandedRuleIndex = expandSelectorRules(
         ruleIndex, schema, eventsByPath, ctx, resourcePolicy, selectorExpansionBudget, identityState, requiredSelectorMatches,
     );
+    if (selectorExpansionBudget.incompleteCandidate) {
+        return createFailingEnvelope(ctx.errors, ctx.warnings, {});
+    }
     const effectiveRuleIndex = mergeDatatypeRules(expandedRuleIndex, schema.datatype_rules, eventsByPath);
 
     // Phase 4: Presence checks (required fields)
@@ -758,7 +761,7 @@ function checkWorldPolicy(
     eventsByPath: ReadonlyMap<string, EventInfo>,
     ctx: ReturnType<typeof createDiagContext>,
     identityState: IdentitySelectorState,
-    requiredSelectorMatches: ReadonlyMap<SchemaRule, ReadonlySet<string>>,
+    requiredSelectorMatches: ReadonlyMap<string, ReadonlySet<string>>,
 ): void {
     if ((schema.world ?? 'open') !== 'closed') return;
 
@@ -771,7 +774,7 @@ function checkWorldPolicy(
             continue;
         }
         if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
-        let matched = requiredSelectorMatches.get(rule);
+        let matched = requiredSelectorMatches.get(rule.selector);
         if (matched === undefined) {
             if (!selectorMatches.has(rule.selector)) {
                 selectorMatches.set(rule.selector, resolveSansaSelectorPathSet(rule.selector, eventsByPath, ctx, identityState));
@@ -835,35 +838,50 @@ function expandSelectorRules(
     eventsByPath: ReadonlyMap<string, EventInfo>,
     ctx: ReturnType<typeof createDiagContext>,
     resourcePolicy: Required<ResourcePolicyV1>,
-    expansionBudget: { count: number },
+    expansionBudget: { count: number; incompleteCandidate: boolean },
     identityState: IdentitySelectorState,
-    requiredSelectorMatches: Map<SchemaRule, ReadonlySet<string>>,
+    requiredSelectorMatches: Map<string, ReadonlySet<string>>,
 ): RuleIndex {
     const expanded = new Map(ruleIndex);
+    const requiredParts = new Map<string, NonNullable<ReturnType<typeof requiredSelectorParts>>>();
+    for (const rule of schema.rules) {
+        const { selector, constraints } = rule;
+        if (selector === undefined || requiredParts.has(selector)) continue;
+        if (constraints.required !== true || constraints.selector_contract !== SELECTOR_REQUIRED_CONTRACT) continue;
+        const parts = requiredSelectorParts(selector);
+        if (parts) requiredParts.set(selector, parts);
+    }
     const requiredPrefixes = new Map<string, ReadonlySet<string>>();
     for (const rule of schema.rules) {
         if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
         if (typeof rule.path === 'string' && rule.path.length > 0) continue;
         const { required, selector_contract, find_at_least, find_at_most } = rule.constraints;
         const each = required === true && selector_contract === SELECTOR_REQUIRED_CONTRACT;
-        const parts = each ? requiredSelectorParts(rule.selector) : null;
-        const fields = parts ? new Set<string>() : undefined;
-        if (fields) requiredSelectorMatches.set(rule, fields);
+        // Both contracts use the same existing field matches when the authored selector is shared.
+        const parts = requiredParts.get(rule.selector);
         const selection = parts?.prefix ?? rule.selector;
-        const resolvedPaths = (parts && requiredPrefixes.get(selection)) ||
+        const previousMatches = parts ? requiredSelectorMatches.get(rule.selector) : undefined;
+        const cachedFields = each ? undefined : previousMatches;
+        const resolvedPaths = cachedFields ?? (parts ? requiredPrefixes.get(selection) : undefined) ??
             resolveSansaSelectorPathSet(selection, eventsByPath, ctx, identityState, rule.selector);
+        const fields = parts && previousMatches === undefined ? new Set<string>() : undefined;
+        if (fields) requiredSelectorMatches.set(rule.selector, fields);
         if (resolvedPaths === null) continue;
-        if (parts) requiredPrefixes.set(selection, resolvedPaths);
+        if (parts && !cachedFields) requiredPrefixes.set(selection, resolvedPaths);
         const propertySelector = identityState.propertySelectors.has(selection);
+        const fieldExists = (path: string) =>
+            eventsByPath.has(path) && (!propertySelector || identityState.originalPaths?.has(path) === true);
         let count = 0;
         for (const path of resolvedPaths) {
+            const actualPath = parts && !cachedFields ? path + parts.suffix : path;
+            if (!each && parts && !cachedFields && !fieldExists(actualPath)) continue;
             expansionBudget.count += 1;
             if (expansionBudget.count > resourcePolicy.max_selector_expansions) {
                 emitResourceError(ctx, rule.selector, `Selector expansion count exceeds max_selector_expansions ${resourcePolicy.max_selector_expansions}`);
+                expansionBudget.incompleteCandidate = parts !== undefined;
                 return expanded;
             }
-            const actualPath = parts ? path + parts.suffix : path;
-            if (parts && (!eventsByPath.has(actualPath) || (propertySelector && !identityState.originalPaths?.has(actualPath)))) {
+            if (each && !fieldExists(actualPath)) {
                 emitError(ctx, createDiag(actualPath, null, `Missing required field: ${actualPath}`, ErrorCodes.MISSING_REQUIRED_FIELD));
                 continue;
             }
