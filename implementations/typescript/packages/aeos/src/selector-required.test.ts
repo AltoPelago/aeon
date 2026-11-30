@@ -81,3 +81,36 @@ test('one rule checks 5,000 contacts and charges missing fields to the budget', 
     assert.equal(limited.ok, false);
     assert.match(limited.errors[0]!.message, /max_selector_expansions/);
 });
+
+test('schema-source clones retain the exact lexeme of match bounds', () => {
+    const cloned = (bound: string) => `
+defaults = {find_at_least:number = ${bound}}
+aeos:schema = {
+  rules:list<object> = [{
+    selector:sansa = $.contacts.*
+    constraints = ~defaults
+  }]
+}
+`;
+    assert.throws(() => parseSchemaSource(cloned('1e-400')), /find_at_least must be an integer/);
+    assert.throws(() => parseSchemaSource(cloned('1.00000000000000000001')), /find_at_least must be an integer/);
+    assert.equal(parseSchemaSource(cloned('1.0')).rules[0]?.constraints.find_at_least, 1);
+});
+
+test('closed-world coverage reuses marked selector matches at the exact property budget', () => {
+    const propertySelector = '$.people.*&key("alice").email';
+    const source = 'people = {alice = {email = "a@example.com"}}';
+    const schema = {
+        world: 'closed' as const,
+        resource_policy: { max_property_inspections: 1 },
+        rules: [
+            { path: '$.people', constraints: {} },
+            { path: '$.people.alice', constraints: {} },
+            { selector: propertySelector, constraints: required },
+        ],
+    };
+    assert.equal(validateTelex(compileToTelex(source).telex!, schema).ok, true);
+    assert.deepEqual(validate(compile(source).events, { ...schema, world: 'open' }).errors.map(({ code, path }) => [code, path]), [
+        ['invalid_schema_policy', propertySelector],
+    ]);
+});

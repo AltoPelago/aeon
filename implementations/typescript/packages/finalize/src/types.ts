@@ -38,6 +38,8 @@ export interface FinalizeOptions {
     readonly header?: FinalizeHeader;
     readonly maxMaterializedWeight?: number;
     readonly maxReferenceDepth?: number;
+    /** Observe a JSON number's original decimal spelling at its materialized path. */
+    readonly observeNumberLiteral?: (path: string, value: string) => void;
 }
 
 export type FinalizeScope = 'full' | 'header' | 'payload';

@@ -46,6 +46,17 @@ export function parseSchemaSource(source: string, options: SchemaCodecOptions = 
         mode: 'strict',
         scope: 'payload',
         ...options.finalizeOptions,
+        observeNumberLiteral(path, literal) {
+            const bound = /^\$(?:\.payload)?(?:\.(?:aeos|schema))?\.rules\[\d+\]\.constraints\.(find_at_least|find_at_most)$/.exec(path);
+            if (bound) {
+                const count = Number(literal.replaceAll('_', ''));
+                checkSelectorCount(bound[1]!, count);
+                if (compareNumericValues(literal, String(count)) !== 0) {
+                    throw new SchemaCodecError(`${bound[1]} must be an integer from 0 through ${SELECTOR_COUNT_MAX}`);
+                }
+            }
+            options.finalizeOptions?.observeNumberLiteral?.(path, literal);
+        },
         ...(compiled.header ? { header: compiled.header } : {}),
     });
     const errors = finalized.meta?.errors ?? [];
@@ -213,6 +224,9 @@ function normalizeRule(input: unknown, label: string): SchemaRule {
         throw new SchemaCodecError(`Schema rule ${label} must define an object 'constraints'`);
     }
     const constraints = normalizeConstraints(input.constraints, `${label}.constraints`);
+    for (const key of ['find_at_least', 'find_at_most'] as const) {
+        if (constraints[key] !== undefined) checkSelectorCount(key, constraints[key]);
+    }
     const identity = {
         ...(declarationId === undefined ? {} : { declaration_id: declarationId }),
         ...(lineageId === undefined ? {} : { lineage_id: lineageId }),
@@ -223,6 +237,12 @@ function normalizeRule(input: unknown, label: string): SchemaRule {
         return { ...identity, path: canonicalAddress(path, 'path'), constraints };
     }
     return { ...identity, selector: canonicalAddress(selector!, 'selector'), constraints };
+}
+
+function checkSelectorCount(key: string, count: unknown): void {
+    if (typeof count !== 'number' || !Number.isInteger(count) || count < 0 || count > SELECTOR_COUNT_MAX) {
+        throw new SchemaCodecError(`${key} must be an integer from 0 through ${SELECTOR_COUNT_MAX}`);
+    }
 }
 
 const EVOLUTION_KINDS: ReadonlySet<SchemaEvolutionKindV1> = new Set([
@@ -497,25 +517,16 @@ function prepareNumericBoundEvents(events: readonly AssignmentEvent[]): readonly
     return events.map((event) => ({ ...event, value: prepareNumericBoundValue(event.value) }));
 }
 
-function prepareNumericBoundValue(value: AeonValue, ruleConstraints = false): AeonValue {
+function prepareNumericBoundValue(value: AeonValue): AeonValue {
     switch (value.type) {
         case 'TypedValue':
-            return { ...value, value: prepareNumericBoundValue(value.value, ruleConstraints) };
+            return { ...value, value: prepareNumericBoundValue(value.value) };
         case 'ObjectNode':
             return {
                 ...value,
                 bindings: value.bindings.map((binding) => {
-                    if (ruleConstraints && (binding.key === 'find_at_least' || binding.key === 'find_at_most')) {
-                        const literal = binding.value;
-                        const count = literal.type === 'NumberLiteral' ? Number(literal.value) : NaN;
-                        if (literal.type !== 'NumberLiteral' || !Number.isInteger(count) || count < 0 ||
-                            count > SELECTOR_COUNT_MAX || compareNumericValues(literal.value, String(count)) !== 0) {
-                            throw new SchemaCodecError(`${binding.key} must be an integer from 0 through ${SELECTOR_COUNT_MAX}`);
-                        }
-                        return binding;
-                    }
                     if (binding.key !== 'min_value' && binding.key !== 'max_value') {
-                        return { ...binding, value: prepareNumericBoundValue(binding.value, binding.key === 'constraints') };
+                        return { ...binding, value: prepareNumericBoundValue(binding.value) };
                     }
                     if (binding.value.type !== 'NumberLiteral') {
                         throw new SchemaCodecError(`${binding.key} in AEOS source must be an AEON number literal, not a string`);
@@ -538,9 +549,9 @@ function prepareNumericBoundValue(value: AeonValue, ruleConstraints = false): Ae
             };
         case 'ListNode':
         case 'TupleLiteral':
-            return { ...value, elements: value.elements.map((entry) => prepareNumericBoundValue(entry)) };
+            return { ...value, elements: value.elements.map(prepareNumericBoundValue) };
         case 'NodeLiteral':
-            return { ...value, children: value.children.map((entry) => prepareNumericBoundValue(entry)) };
+            return { ...value, children: value.children.map(prepareNumericBoundValue) };
         default:
             return value;
     }

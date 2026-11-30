@@ -607,13 +607,19 @@ function validateBody(
     }
     const identityState: IdentitySelectorState = {limit: resourcePolicy.max_identity_inspections, inspections: 0, cache: new Map(), propertyTopology, originalPaths: propertyTopology ? new Set(aes.flatMap(event => typeof event.path === 'string' ? [event.path] : [])) : undefined, propertyLimit: resourcePolicy.max_property_inspections, propertyInspections: 0, propertySelectors: new Set(), propertyRuleBatches: [], propertyRuleCounts: new Map()};
     const selectorExpansionBudget = { count: 0 };
-    const expandedRuleIndex = expandSelectorRules(ruleIndex, schema, eventsByPath, ctx, resourcePolicy, selectorExpansionBudget, identityState);
+    const requiredSelectorMatches = new Map<SchemaRule, ReadonlySet<string>>();
+    const expandedRuleIndex = expandSelectorRules(
+        ruleIndex, schema, eventsByPath, ctx, resourcePolicy, selectorExpansionBudget, identityState, requiredSelectorMatches,
+    );
     const effectiveRuleIndex = mergeDatatypeRules(expandedRuleIndex, schema.datatype_rules, eventsByPath);
 
     // Phase 4: Presence checks (required fields)
     const boundPaths = new Set(eventsByPath.keys());
     checkPresence(effectiveRuleIndex, boundPaths, ctx);
-    checkWorldPolicy(schema, aes as readonly { key?: string; path?: unknown; span?: unknown }[], boundPaths, eventsByPath, ctx, identityState);
+    checkWorldPolicy(
+        schema, aes as readonly { key?: string; path?: unknown; span?: unknown }[],
+        boundPaths, eventsByPath, ctx, identityState, requiredSelectorMatches,
+    );
 
     const ruleBatches = [effectiveRuleIndex, ...identityState.propertyRuleBatches.map(batch =>
         mergeDatatypeRules(batch, schema.datatype_rules, eventsByPath, true))];
@@ -752,29 +758,35 @@ function checkWorldPolicy(
     eventsByPath: ReadonlyMap<string, EventInfo>,
     ctx: ReturnType<typeof createDiagContext>,
     identityState: IdentitySelectorState,
+    requiredSelectorMatches: ReadonlyMap<SchemaRule, ReadonlySet<string>>,
 ): void {
     if ((schema.world ?? 'open') !== 'closed') return;
 
-    const allowedRules = schema.rules
-        .map((rule) => typeof rule.path === 'string' && rule.path.length > 0
-            ? { kind: 'path' as const, value: rule.path }
-            : typeof rule.selector === 'string' && rule.selector.length > 0
-                ? { kind: 'selector' as const, value: rule.selector }
-                : null)
-        .filter((rule): rule is { kind: 'path' | 'selector'; value: string } => rule !== null);
+    const exactPaths = new Set<string>();
     const selectorMatches = new Map<string, ReadonlySet<string> | null>();
-    for (const rule of allowedRules) {
-        if (rule.kind !== 'selector' || selectorMatches.has(rule.value)) continue;
-        selectorMatches.set(rule.value, resolveSansaSelectorPathSet(rule.value, eventsByPath, ctx, identityState));
+    const matchedSets = new Set<ReadonlySet<string>>();
+    for (const rule of schema.rules) {
+        if (typeof rule.path === 'string' && rule.path.length > 0) {
+            exactPaths.add(rule.path);
+            continue;
+        }
+        if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
+        let matched = requiredSelectorMatches.get(rule);
+        if (matched === undefined) {
+            if (!selectorMatches.has(rule.selector)) {
+                selectorMatches.set(rule.selector, resolveSansaSelectorPathSet(rule.selector, eventsByPath, ctx, identityState));
+            }
+            matched = selectorMatches.get(rule.selector) ?? undefined;
+        }
+        if (matched) matchedSets.add(matched);
     }
+    const selectorPaths = [...matchedSets];
     for (const event of aes) {
         const key = typeof event.key === 'string' ? event.key : '';
         if (event.sourcePlane === 'header' || (event.sourcePlane === undefined && key.startsWith('aeon:'))) continue;
         const path = formatCanonicalPathLocal(event.path);
         if (!boundPaths.has(path)) continue;
-        if (allowedRules.some((rule) => rule.kind === 'selector'
-            ? selectorMatches.get(rule.value)?.has(path) === true
-            : matchesAllowedPath(path, rule.value))) continue;
+        if (exactPaths.has(path) || selectorPaths.some(matches => matches.has(path))) continue;
         emitError(ctx, createDiag(
             path,
             toTupleLocal(event.span),
@@ -825,6 +837,7 @@ function expandSelectorRules(
     resourcePolicy: Required<ResourcePolicyV1>,
     expansionBudget: { count: number },
     identityState: IdentitySelectorState,
+    requiredSelectorMatches: Map<SchemaRule, ReadonlySet<string>>,
 ): RuleIndex {
     const expanded = new Map(ruleIndex);
     const requiredPrefixes = new Map<string, ReadonlySet<string>>();
@@ -834,9 +847,11 @@ function expandSelectorRules(
         const { required, selector_contract, find_at_least, find_at_most } = rule.constraints;
         const each = required === true && selector_contract === SELECTOR_REQUIRED_CONTRACT;
         const parts = each ? requiredSelectorParts(rule.selector) : null;
+        const fields = parts ? new Set<string>() : undefined;
+        if (fields) requiredSelectorMatches.set(rule, fields);
         const selection = parts?.prefix ?? rule.selector;
         const resolvedPaths = (parts && requiredPrefixes.get(selection)) ||
-            resolveSansaSelectorPathSet(selection, eventsByPath, ctx, identityState);
+            resolveSansaSelectorPathSet(selection, eventsByPath, ctx, identityState, rule.selector);
         if (resolvedPaths === null) continue;
         if (parts) requiredPrefixes.set(selection, resolvedPaths);
         const propertySelector = identityState.propertySelectors.has(selection);
@@ -853,6 +868,7 @@ function expandSelectorRules(
                 continue;
             }
             count++;
+            fields?.add(actualPath);
             if (!expanded.has(actualPath)) {
                 expanded.set(actualPath, { ...rule, path: actualPath });
             } else if (propertySelector) {
@@ -1028,13 +1044,14 @@ function resolveSansaSelectorPathSet(
     eventsByPath: ReadonlyMap<string, EventInfo>,
     ctx: ReturnType<typeof createDiagContext>,
     identityState: IdentitySelectorState,
+    diagnosticPath = selector,
 ): ReadonlySet<string> | null {
     const parsed = selector.includes('\\') || selector.includes('&') ? parseAddress(selector) : undefined;
     const hasIdentity = parsed?.ok === true && parsed.address.selectors.some(s => s.type === 'childIdentity');
     const hasProperty = parsed?.ok === true && parsed.address.selectors.some(s => s.type === 'propertyFilter');
     if (hasProperty) identityState.propertySelectors.add(selector);
     if (hasProperty && !identityState.propertyTopology) {
-        emitError(ctx, createDiag(selector, null, 'Property selectors require the portable AES/Telex validation entry point', ErrorCodes.INVALID_SCHEMA_POLICY));
+        emitError(ctx, createDiag(diagnosticPath, null, 'Property selectors require the portable AES/Telex validation entry point', ErrorCodes.INVALID_SCHEMA_POLICY));
         return null;
     }
     // A failed validation cannot gain guarantees; stop further new property work.
@@ -1054,9 +1071,9 @@ function resolveSansaSelectorPathSet(
     if (!result.ok) {
         const first = result.errors[0];
         emitError(ctx, createDiag(
-            selector,
+            diagnosticPath,
             null,
-            first ? `Invalid or unsupported SANSA selector: ${first.message}` : `Invalid or unsupported SANSA selector: ${selector}`,
+            first ? `Invalid or unsupported SANSA selector: ${first.message}` : `Invalid or unsupported SANSA selector: ${diagnosticPath}`,
             ErrorCodes.INVALID_SCHEMA_POLICY,
         ));
         if (cached) identityState.cache.set(selector, null);

@@ -65,6 +65,7 @@ type JsonContext = {
     projection: ProjectionState;
     projectedArrayIndices?: WeakMap<JsonValue[], ReadonlyMap<number, number>>;
     activeClonePaths: string[];
+    observeNumberLiteral?: FinalizeOptions['observeNumberLiteral'];
 };
 
 const RESERVED_OBJECT_KEYS = new Set(['@', '$', '$node', '$children', '__proto__', 'constructor', 'prototype']);
@@ -133,6 +134,7 @@ function finalizeJsonInternal(
         ...(projection.projected && referenceStrategy === 'link-pointers'
             ? { projectedArrayIndices: new WeakMap<JsonValue[], ReadonlyMap<number, number>>() } : {}),
         activeClonePaths: [],
+        ...(options.observeNumberLiteral ? { observeNumberLiteral: options.observeNumberLiteral } : {}),
     };
     const payload = payloadToJson(aes, ctx, projection, scope, options.header);
     const header = headerToJson(options.header, ctx, projection, scope);
@@ -259,6 +261,7 @@ function valueToJson(
         case 'StringLiteral':
             return value.value;
         case 'NumberLiteral': {
+            ctx.observeNumberLiteral?.(path, value.value);
             const normalized = value.value.replace(/_/g, '');
             const numeric = Number(normalized);
             if (Number.isNaN(numeric)) {

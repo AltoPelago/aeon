@@ -113,11 +113,16 @@ export class CTSRunner {
             failures.push(`Status mismatch: expected ok=${test.expected.ok}, got ok=${actual.ok}`);
         }
 
-        // Expected errors subset check
-        const errorDiff = this.compareErrors(test.expected.errors, actual.errors);
-        failures.push(...errorDiff);
-        const warningDiff = this.compareWarnings(test.expected.warnings, actual.warnings);
-        failures.push(...warningDiff);
+        const exactDiagnostics = strict && test.assert?.exact_diagnostics === true;
+        for (const kind of ['error', 'warning'] as const) {
+            const field = kind === 'error' ? 'errors' : 'warnings';
+            const expected = test.expected[field];
+            const received = actual[field];
+            failures.push(...this.compareDiagnostics(kind, expected, received, exactDiagnostics));
+            if (exactDiagnostics && received.length !== expected.length) {
+                failures.push(`Unexpected ${field} count: got ${received.length}, expected ${expected.length}`);
+            }
+        }
 
         // Optional: extra errors strictness
         if (strict && test.assert?.no_extra_errors) {
@@ -188,24 +193,11 @@ export class CTSRunner {
         return null;
     }
 
-    private compareErrors(
-        expected: Array<{ path: string; code: string; phase: string; span: Span }>,
-        actual: Array<{ path: string; code: string; phase: string; span: Span }>
-    ): string[] {
-        return this.compareDiagnostics('error', expected, actual);
-    }
-
-    private compareWarnings(
-        expected: Array<{ path: string; code: string; phase: string; span: Span }>,
-        actual: Array<{ path: string; code: string; phase: string; span: Span }>
-    ): string[] {
-        return this.compareDiagnostics('warning', expected, actual);
-    }
-
     private compareDiagnostics(
         kind: 'error' | 'warning',
         expected: Array<{ path: string; code: string; phase: string; span: Span }>,
-        actual: Array<{ path: string; code: string; phase: string; span: Span }>
+        actual: Array<{ path: string; code: string; phase: string; span: Span }>,
+        exact: boolean,
     ): string[] {
         const failures: string[] = [];
         const used = new Set<number>();
@@ -226,10 +218,11 @@ export class CTSRunner {
             used.add(idx);
             const match = actual[idx];
 
-            if (match && exp.span !== null) {
-                if (match.span === null) {
-                    failures.push(`Span mismatch for ${kind} ${exp.code} at ${exp.path}: expected ${JSON.stringify(exp.span)}, got null`);
-                } else if (match.span[0] !== exp.span[0] || match.span[1] !== exp.span[1]) {
+            if (match && (exact || exp.span !== null)) {
+                const sameSpan = exp.span === null
+                    ? match.span === null
+                    : Array.isArray(match.span) && match.span[0] === exp.span[0] && match.span[1] === exp.span[1];
+                if (!sameSpan) {
                     failures.push(`Span mismatch for ${kind} ${exp.code} at ${exp.path}: expected ${JSON.stringify(exp.span)}, got ${JSON.stringify(match.span)}`);
                 }
             }
