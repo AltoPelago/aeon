@@ -8,6 +8,25 @@ from altopelago.aeon import pytonic
 
 
 class EmptyKeyIntegrationTests(unittest.TestCase):
+    def test_empty_node_tags_survive_native_source_telex_and_query(self):
+        source = "<''(\"root\")>\nitems=[<\"\">,<\" \">]\ncopy=~$.[\"\"][0]"
+        canonical = aeon.canonicalize(source)
+        self.assertEqual(canonical, aeon.canonicalize(canonical))
+        self.assertNotIn("<''", canonical)
+        wire = aeon.compile_to_telex(canonical)
+        self.assertIn(b'path=$.[""]\nkind=NodeLiteral\ntag=\n', wire)
+        source_document = aeon.load_text(canonical).require_ok().document
+        self.assertEqual(source_document, aeon.load_telex_text(wire).require_ok().document)
+        self.assertEqual({"$node": "", "$children": ["root"]}, source_document[""])
+        doc = pytonic.loads(canonical)
+        for query, address in [
+            ('from $.*&tag("")\nselect .', '$.[""]'),
+            ('from $.items.*&tag("")\nselect .', '$.items[0]'),
+        ]:
+            result = doc.query(query)
+            self.assertTrue(result.ok, result.errors)
+            self.assertEqual([address], [row.candidate.address for row in result.results])
+
     def test_empty_reference_targets_survive_source_and_telex(self):
         source = '""={""="İ😀"}\ncopy=~[""].[""]'
         for result in [aeon.load_text(source), aeon.load_telex_text(aeon.compile_to_telex(source).decode())]:

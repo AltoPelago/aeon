@@ -602,8 +602,6 @@ class Parser:
         self.skip_layout()
         tag_token = self.consume_key_token("Expected node tag after '<'")
         tag = self.key_from_token(tag_token)
-        if not tag:
-            raise SyntaxError("Node tags must not be empty", tag_token.span)
         head_start = tag_token.span.start
         head_end = tag_token.span.end
         self.skip_layout()

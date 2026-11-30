@@ -424,6 +424,21 @@ test('keeps node metadata, intrinsic tag and direct child on their own occurrenc
   assert.equal(content.value, 'hello');
 });
 
+test('exposes explicit empty node tags independently of incoming keys', () => {
+  const { namespace } = readAeonNamespace('<"">\nobject = { "" = 1 }\nitems = [<"">, <" ">]');
+  const named = bindingAt(namespace, '$.[""]');
+  const indexed = bindingAt(namespace, '$.items[0]');
+  const context = { scopeRoot: namespace.root, evaluationRoot: namespace.root };
+  assert.equal(namespace.properties?.nodeTag?.(named, context), '');
+  assert.equal(namespace.properties?.nodeTag?.(indexed, context), '');
+  assert.equal(namespace.properties?.nodeTag?.(bindingAt(namespace, '$.object.[""]'), context), undefined);
+  assert.deepEqual(resolveAddress('$.*&tag("")', namespace).bindings, [named]);
+  assert.deepEqual(resolveAddress('$.items.*&tag("")', namespace).bindings, [indexed]);
+  assert.deepEqual(resolveAddress('$.items.*&tag(" ")', namespace).bindings, [bindingAt(namespace, '$.items[1]')]);
+  assert.deepEqual(resolveAddress('$.*&key("")', namespace).bindings, [named]);
+  assert.deepEqual(resolveAddress('$.items.*&key("")', namespace).bindings, []);
+});
+
 test('exact SANSA paths and symbolic AEON references target the same children', () => {
   const { namespace } = readAeonNamespace(`<tag("first", "second")>
 clone = ~tag[0]

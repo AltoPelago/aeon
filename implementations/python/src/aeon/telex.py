@@ -816,8 +816,8 @@ def _validate_node_tag(
         if "tag" in event:
             diagnostics.append(_diagnostic("AES_UNEXPECTED_TAG", f"Kind '{kind}' must not carry 'tag'", **context, field="tag"))
         return
-    if not isinstance(tag, str) or not tag or any(0xD800 <= ord(char) <= 0xDFFF for char in tag):
-        diagnostics.append(_diagnostic("AES_INVALID_TAG", "Kind 'NodeLiteral' requires a non-empty Unicode scalar 'tag'", **context, field="tag"))
+    if not isinstance(tag, str) or any(0xD800 <= ord(char) <= 0xDFFF for char in tag):
+        diagnostics.append(_diagnostic("AES_INVALID_TAG", "Kind 'NodeLiteral' requires a Unicode scalar 'tag'", **context, field="tag"))
         return
     _validate_codepoint_limit("max_key_segment_codepoints", tag, limits.max_key_segment_codepoints, diagnostics, context, "tag")
     if details is not None and details.segments:

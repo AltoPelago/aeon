@@ -647,7 +647,7 @@ impl DocumentBuilder {
         let address = full_address(plane_name, &event_address);
         let invalid_node = match event.kind {
             "NodeLiteral" => {
-                event.tag.as_deref().is_none_or(str::is_empty)
+                event.tag.is_none()
                     || event.value.is_some()
                     || final_name
                         .as_deref()

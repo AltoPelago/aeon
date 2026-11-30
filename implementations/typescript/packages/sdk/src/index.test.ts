@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { loadAeonicLimits } from '@altopelago/aeon-core';
+import { canonicalize } from '@altopelago/aeon-canonical';
 import {
   aeonToTelex,
   indexEventsByPath,
@@ -55,6 +56,64 @@ test('materializes intrinsic tags and their direct children through the Film SDK
     ] },
     copy: { $node: '🌊', $children: ['child'] },
   });
+});
+
+test('preserves empty quoted node tags through canonical source and Telex', () => {
+  const source = `<''("root")>
+object = { <""()> }
+host@{<""("attribute")>} = 1
+items = [<"">, <"">, <" ">]
+clone = ~$.[""][0]
+pointer = ~>host.@.[""][0]`;
+  const canonical = canonicalize(source);
+  assert.deepEqual(canonical.errors, []);
+  assert.match(canonical.text, /<""\(\s*"root"\s*\)>/u);
+  assert.match(canonical.text, /object = \{\s*<"">\s*\}/u);
+  assert.equal(canonicalize(canonical.text).text, canonical.text);
+
+  const sourceDocument = readAeonChecked(canonical.text, { finalize: { mode: 'loose' } }).finalized.document;
+  const { telex, compile } = aeonToTelex(canonical.text);
+  assert.deepEqual(compile.errors, []);
+  assert.ok(telex);
+  assert.match(telex, /kind=NodeLiteral\ntag=\n/u);
+
+  const { records, finalized } = readTelexDocumentChecked(telex, { finalize: { mode: 'loose' } });
+  const tagPaths = new Map(records.filter(record => record.kind === 'NodeLiteral')
+    .map(record => [record.path, record.tag]));
+  assert.deepEqual(tagPaths, new Map([
+    ['$.[""]', ''], ['$.object.[""]', ''], ['$.host.@.[""]', ''],
+    ['$.items[0]', ''], ['$.items[1]', ''], ['$.items[2]', ' '],
+  ]));
+  assert.equal(records.find(record => record.path === '$.clone')?.value, '$.[""][0]');
+  assert.equal(records.find(record => record.path === '$.pointer')?.value, '$.host.@.[""][0]');
+  assert.deepEqual(finalized.document, sourceDocument);
+  assert.deepEqual(finalized.document[''], { $node: '', $children: ['root'] });
+  assert.deepEqual(finalized.document.items, [
+    { $node: '', $children: [] }, { $node: '', $children: [] }, { $node: ' ', $children: [] },
+  ]);
+});
+
+test('shares the empty node binding key with ordinary bindings in named scopes', () => {
+  for (const source of ['<"">\n"" = 1', 'object = { "" = 1, <""> }', 'host@{<"">, <"">} = 1']) {
+    assert.deepEqual(readAeon(source).compile.errors.map(error => error.code), ['DUPLICATE_KEY']);
+  }
+  for (const source of ['<>', '<``>']) {
+    assert.deepEqual(readAeon(source).compile.errors.map(error => error.code), ['SYNTAX_ERROR']);
+  }
+});
+
+test('requires a present node tag in Telex and enforces named key agreement', () => {
+  for (const [record, code] of [
+    ['path=$.[""]\nkind=NodeLiteral', 'AES_INVALID_TAG'],
+    ['path=$.named\nkind=NodeLiteral\ntag=', 'AES_INVALID_TAG'],
+    ['path=$.[""]\nkind=NodeLiteral\ntag=named', 'AES_INVALID_TAG'],
+    ['path=$.[""]\nkind=StringLiteral\ntag=\nvalue=x', 'AES_UNEXPECTED_TAG'],
+  ]) {
+    for (const profile of ['', 'profile=aes.partial.v1\n']) {
+      const result = readTelex(`telex.aes=1\n${profile}\n${record}\n`);
+      assert.deepEqual(result.validation.diagnostics.map(diagnostic => diagnostic.code), [code]);
+    }
+  }
 });
 
 test('applies the common structural limits document to Film reads', () => {

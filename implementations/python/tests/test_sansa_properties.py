@@ -411,7 +411,6 @@ class ActualDocumentProperties(unittest.TestCase):
         root = {}
         for read, error in (
             (lambda b, c: None, "SANSA_RESOLVE_INVALID_PROPERTY_METADATA"),
-            (lambda b, c: "", "SANSA_RESOLVE_INVALID_PROPERTY_METADATA"),
             (lambda b, c: {}, "SANSA_RESOLVE_INVALID_PROPERTY_METADATA"),
             (broken, "SANSA_RESOLVE_PROPERTY_ADAPTER_ERROR"),
         ):

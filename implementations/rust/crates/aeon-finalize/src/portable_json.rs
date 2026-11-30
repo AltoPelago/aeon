@@ -386,10 +386,7 @@ fn materialize_node(
     output_path: &str,
 ) -> JsonValue {
     let mut object = Map::new();
-    let Some(tag) = ctx.records[indexed.record]
-        .get("tag")
-        .filter(|tag| !tag.is_empty())
-    else {
+    let Some(tag) = ctx.records[indexed.record].get("tag") else {
         report(
             ctx,
             "A node record requires an intrinsic tag".to_owned(),

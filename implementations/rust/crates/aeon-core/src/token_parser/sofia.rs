@@ -1045,17 +1045,7 @@ impl<'tokens, 'state> Parser<'tokens, 'state> {
                 if self.peek().quote == Some('`') {
                     return Err(self.error_at_current("Backtick strings are not valid node tags"));
                 }
-                let token = self.advance();
-                let tag = decode_quoted_token(token)?;
-                if tag.is_empty() {
-                    return Err(Diagnostic::new(
-                        "SYNTAX_ERROR",
-                        "Empty quoted node tags are not valid",
-                    )
-                    .at_path("$")
-                    .with_span(token.span));
-                }
-                Ok(tag)
+                decode_quoted_token(self.advance())
             }
             _ => Err(self.error_at_current("Expected node tag")),
         }
@@ -4353,11 +4343,6 @@ literal = ~true.off"#;
                 "Expected `>` after node children",
             ),
             ("<>", "SYNTAX_ERROR", "Expected node tag"),
-            (
-                "<\"\">",
-                "SYNTAX_ERROR",
-                "Empty quoted node tags are not valid",
-            ),
             (
                 "<`root`>",
                 "SYNTAX_ERROR",

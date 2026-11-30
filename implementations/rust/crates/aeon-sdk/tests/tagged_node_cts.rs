@@ -13,6 +13,55 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 #[test]
+fn empty_node_tags_survive_rust_telex_and_sansa() {
+    let source = concat!(
+        "<''(\"root\")>\nhost@{<\"\">}=1\n",
+        "items=[<\"\">,<\" \">]\ncopy=~$.[\"\"][0]\n",
+    );
+    let exported = aeon_to_telex(source, CompileToTelexOptions::default());
+    assert!(
+        exported.compile.errors.is_empty(),
+        "{:?}",
+        exported.compile.errors
+    );
+    let wire = exported.telex.expect("empty node tags must export");
+    assert!(wire.contains("path=$.[\"\"]\nkind=NodeLiteral\ntag=\n"));
+    let imported = load_telex_str::<Value>(&wire, TelexLoadOptions::default())
+        .expect("empty node tags must materialize");
+    assert_eq!(
+        imported.document[""],
+        json!({"$node": "", "$children": ["root"]})
+    );
+    assert_eq!(imported.document["copy"], "root");
+    assert_eq!(imported.document["items"][0]["$node"], "");
+
+    let namespace = AeonSansaNamespace::compile(
+        source,
+        CompileOptions::default(),
+        AeonSansaScope::Payload,
+        AeonNumericMaterialization::Lossless,
+    )
+    .expect("empty node tags must make an indexed document");
+    for (query, expected) in [
+        ("$.*&tag(\"\")", vec!["$.[\"\"]"]),
+        ("$.host.@.*&tag(\"\")", vec!["$.host.@.[\"\"]"]),
+        ("$.items.*&tag(\"\")", vec!["$.items[0]"]),
+        ("$.items.*&key(\"\")", vec![]),
+    ] {
+        let result = namespace.resolve_address(query, &Default::default());
+        assert!(result.is_ok(), "{query}: {:?}", result.errors);
+        assert_eq!(
+            result
+                .bindings
+                .iter()
+                .map(|binding| binding.address())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires the shared tagged-node CTS; use tools/run_cts.py node-model-sansa"]
 fn resolves_the_shared_tagged_node_addresses() {
     let root = PathBuf::from(std::env::var_os("AEONITE_CTS_ROOT").expect("CTS root"));
