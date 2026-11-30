@@ -50,6 +50,23 @@ test('reports opt-in newlines from decoded string values while preserving canoni
     }
 });
 
+test('reports decoded strings in simple and nested datatype clarifiers without changing canonical output', () => {
+    const cases = [
+        [String.raw`field:sep["a\r\nb"] = ^a.b`, String.raw`"a\r\nb"`],
+        [String.raw`field:list<sep["a\rb"]> = [^a.b]`, String.raw`"a\rb"`],
+        [String.raw`field@{note:sep["a\r\nb"] = ^a.b} = 1`, String.raw`"a\r\nb"`],
+    ] as const;
+    for (const [source, literal] of cases) {
+        const disabled = canonicalize(source);
+        const { warnings, ...enabled } = canonicalize(source, { warnNewlines: true });
+        assert.deepEqual(disabled.errors, [], source);
+        assert.deepEqual(enabled, disabled);
+        const warning = warnings?.[0];
+        assert.ok(warning, source);
+        assert.equal(source.slice(warning.span.start.offset, warning.span.end.offset), literal);
+    }
+});
+
 test('reports one source-located advisory and ignores non-value keys and invalid input', () => {
     const nested = '\uFEFF' + String.raw`a@{note = "nested\r\nvalue"} = [<tag("child\rvalue")>]`;
     const result = canonicalize(nested, { warnNewlines: true });

@@ -9,6 +9,7 @@ This document is the single source of truth for the AEON CLI’s observable beha
 The CLI MUST support these commands:
 
 - `aeon check <file>`
+- `aeon fmt [file] [--write] [--warn-newlines]`
 - `aeon inspect <file>`
 - `aeon inspect <file> --json`
 - `aeon inspect <file> --json --annotations`
@@ -37,7 +38,8 @@ Exit codes are stable and MUST be:
 
 ## 3) Output Streams
 
-- Human-readable output MUST be written to `stdout`.
+- Human-readable output MUST be written to `stdout` except for the formatter advisory and CLI usage errors.
+- `fmt --warn-newlines` may emit one source-located advisory on `stderr` after successful canonicalization. It MUST preserve canonical output bytes and the exit status and MUST NOT write the advisory to `stdout`. The option defaults to off.
 - Fatal CLI usage errors (exit code `2`) MUST be written to `stderr`.
 
 ## 4) Core Semantics

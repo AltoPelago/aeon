@@ -1,5 +1,5 @@
 import { tokenize, type LexerError, type Span } from '@altopelago/aeon-lexer';
-import { normalizeNumberLiteral, parse, ParserError, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue, type StringLiteral } from '@altopelago/aeon-parser';
+import { normalizeNumberLiteral, parse, ParserError, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue } from '@altopelago/aeon-parser';
 import { formatReferencePath } from './reference-path.js';
 import { formatDatatypeAnnotation } from './datatype.js';
 import { emitEvents, resolvePaths, validateReferences, type EventEmissionError, type PathResolutionError, type ReferenceValidationError } from '@altopelago/aeon-aes';
@@ -148,7 +148,9 @@ function canonicalizeSource(source: string, options: CanonicalizeOptions): Canon
         maxDatatypeComponents: options.maxDatatypeComponents ?? 64,
         ...(options.maxValueNestingDepth !== undefined ? { maxValueNestingDepth: options.maxValueNestingDepth } : {}),
     };
-    const parsed = parse(lex.tokens, parserOptions);
+    const parsed = parse(lex.tokens, options.warnNewlines
+        ? { ...parserOptions, trackNonLfStrings: true }
+        : parserOptions);
     if (parsed.errors.length > 0) {
         return { text: '', errors: parsed.errors };
     }
@@ -163,20 +165,16 @@ function canonicalizeSource(source: string, options: CanonicalizeOptions): Canon
     if (ordering !== 'lexical-v1' && ordering !== 'reference-safe-v1') {
         return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_INVALID_OPTION', 'Unknown canonical ordering contract', parsed.document.span)] };
     }
-    let warning: CanonicalWarning | undefined;
-    const inspectString = options.warnNewlines ? (literal: StringLiteral) => {
-        if (warning === undefined && literal.value.includes('\r')) {
-            warning = {
-                code: 'CANONICAL_NON_LF_NEWLINE',
-                severity: 'warning',
-                message: 'String value contains CRLF or bare CR. AEON recommends LF for portable text.',
-                span: input.length === source.length ? literal.span : restoreBomOffset(literal.span),
-            };
-        }
-    } : undefined;
+    const span = parsed.nonLfStringSpan;
+    const warning: CanonicalWarning | undefined = span === undefined ? undefined : {
+        code: 'CANONICAL_NON_LF_NEWLINE',
+        severity: 'warning',
+        message: 'String value contains CRLF or bare CR. AEON recommends LF for portable text.',
+        span: input.length === source.length ? span : restoreBomOffset(span),
+    };
 
     if (ordering === 'lexical-v1') {
-        const text = renderDocument(reorderDocument(parsed.document, undefined, inspectString));
+        const text = renderDocument(reorderDocument(parsed.document));
         return warning === undefined ? { text, errors: [] } : { text, errors: [], warnings: [warning] };
     }
     const maxEdges = options.maxOrderingEdges ?? 1_000_000;
@@ -190,7 +188,7 @@ function canonicalizeSource(source: string, options: CanonicalizeOptions): Canon
     let text: string;
     try {
         const orders = referenceSafeOrders(parsed.document, maxEdges, authored.events);
-        text = renderDocument(reorderDocument(parsed.document, orders, inspectString), referenceSafeFormatter);
+        text = renderDocument(reorderDocument(parsed.document, orders), referenceSafeFormatter);
     } catch (error) {
         if (!(error instanceof CanonicalOrderingError)) throw error;
         return { text: '', errors: [error] };

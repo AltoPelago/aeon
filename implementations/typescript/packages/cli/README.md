@@ -65,7 +65,7 @@ ordering flag. Integrity hashing/receipt verification remains unchanged.
 
 Use `aeon fmt --warn-newlines [file]` to opt in to a
 `CANONICAL_NON_LF_NEWLINE` advisory. It reports a source location on stderr if
-a decoded string literal contains CRLF or bare CR. Canonical stdout, file
+a decoded string literal or datatype string clarifier contains CRLF or bare CR. Canonical stdout, file
 output with `--write`, and the exit code stay the same with the flag enabled.
 
 ## Exit Codes
