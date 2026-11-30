@@ -47,10 +47,10 @@ Recommended branch shapes:
 
 Examples:
 
-- `release/typescript/0.18.0-rc.1`
-- `release/rust/0.18.0-rc.1`
-- `release/python/0.18.0-rc.1`
-- `hotfix/typescript/0.18.0-rc.1`
+- `release/typescript/0.18.0`
+- `release/rust/0.18.0`
+- `release/python/0.18.0`
+- `hotfix/typescript/0.18.0`
 
 ## Tagging strategy
 
@@ -58,9 +58,9 @@ Use implementation-specific tags instead of a single repo-wide version tag.
 
 Examples:
 
-- `typescript/v0.18.0-rc.1`
-- `rust/v0.18.0-rc.1`
-- `python/v0.18.0-rc.1`
+- `typescript/v0.18.0`
+- `rust/v0.18.0`
+- `python/v0.18.0`
 
 This keeps the release history honest about what was actually shipped.
 
