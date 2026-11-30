@@ -1453,25 +1453,23 @@ def check_world_policy(
     if not isinstance(rules, list):
         return
 
-    exact_paths = set()
-    selector_matches = {}
-    allowed_matches = []
+    allowed_paths = set()
+    resolved_selectors = set()
     for index, rule in enumerate(rules):
         if not isinstance(rule, dict):
             continue
         path = rule.get("path")
         selector = rule.get("selector")
         if isinstance(path, str) and path:
-            exact_paths.add(path)
+            allowed_paths.add(path)
         elif isinstance(selector, str) and selector:
             if index in planned_matches:
-                matches = planned_matches[index]
-            else:
-                if selector not in selector_matches:
-                    selector_matches[selector] = resolve_sansa_selector_path_set(selector, events_by_path, ctx, identity_state)
-                matches = selector_matches[selector]
-            if matches:
-                allowed_matches.append(matches)
+                allowed_paths.update(planned_matches[index])
+            elif selector not in resolved_selectors:
+                resolved_selectors.add(selector)
+                matches = resolve_sansa_selector_path_set(selector, events_by_path, ctx, identity_state)
+                if matches:
+                    allowed_paths.update(matches)
 
     for event in aes:
         key = event.get("key")
@@ -1483,7 +1481,7 @@ def check_world_policy(
         path = format_canonical_path(event.get("path"))
         if path not in bound_paths:
             continue
-        if path in exact_paths or any(path in matches for matches in allowed_matches):
+        if path in allowed_paths:
             continue
         emit_error(
             ctx,
@@ -1578,6 +1576,7 @@ def expand_selector_rules(
                 parts_by_selector[selector] = parts
     prefixes = {}
     ordinary_matches = {}
+    candidate_reads = {}
     primary_candidates = set()
 
     def add_batch(path: str, rule: dict[str, object]) -> None:
@@ -1606,14 +1605,18 @@ def expand_selector_rules(
             resolved_paths = cached_fields
         elif parts and selection in prefixes:
             resolved_paths = prefixes[selection]
+        elif candidate and selection in candidate_reads:
+            resolved_paths = candidate_reads[selection]
         else:
             resolved_paths = resolve_sansa_selector_path_set(
                 selection, events, ctx, identity_state, diagnostic_path=selector, include_scaffolds=parts is not None,
             )
             if parts:
                 prefixes[selection] = resolved_paths
+            elif candidate:
+                candidate_reads[selection] = resolved_paths
         fields = cached_fields if cached_fields is not None else set()
-        if parts:
+        if parts or candidate:
             planned_matches[index] = fields
         if resolved_paths is None:
             continue
@@ -1631,14 +1634,14 @@ def expand_selector_rules(
             expansion_budget["count"] += 1
             if expansion_budget["count"] > resource_policy["max_selector_expansions"]:
                 emit_resource_error(ctx, selector, f"Selector expansion count exceeds max_selector_expansions {resource_policy['max_selector_expansions']}")
-                expansion_budget["incomplete_candidate"] = parts is not None
+                expansion_budget["incomplete_candidate"] = parts is not None or candidate
                 return expanded
             if require_field and not field_exists(actual_path):
                 emit_error(ctx, create_diag(actual_path, None, f"Missing required field: {actual_path}", ERROR_CODES["missing_required_field"]))
                 identity_state["selector_check_errors"] += 1
                 continue
             count += 1
-            if parts and cached_fields is None:
+            if (parts or candidate) and cached_fields is None:
                 fields.add(actual_path)
             actual_rule = {**rule, "path": actual_path}
             if actual_path not in expanded:
