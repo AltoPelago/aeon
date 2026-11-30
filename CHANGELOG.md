@@ -8,6 +8,14 @@ repositories.
 
 ## Unreleased
 
+## 0.18.0 - 2026-11-30
+
+- Prepare the stable TypeScript, Rust and Python releases of the intrinsic
+  tagged-node model using AES Telex `0.4.0` and SANSA `0.16.0`.
+- Retain the frozen experimental CTS scope and regenerate the WASM package.
+  See the [migration guide](docs/migration-0.18.0.md) for typed nodes,
+  direct child paths and carrier migration.
+
 ## 0.18.0-rc.1 - 2026-11-30
 
 - TypeScript, Rust and Python accept standalone tagged-node bindings, such as

@@ -73,7 +73,20 @@ compatibility/target/resource gates. Source metadata alone establishes no accept
 RC. Deployment is separately gated. The0.16 section below is historical guidance,
 not authority to retain its versions or provider pins for0.17.
 
-### Coordinated 0.18.0-rc.1 preparation
+### Coordinated 0.18.0 stable preparation
+
+The TypeScript, Rust and native Python distributions use `0.18.0`.
+The stable build pins AES Telex `0.4.0` and SANSA `0.16.0`.
+Use the same frozen experimental revised-node snapshots and retain the
+per-host claims in the release manifest. See the
+[migration guide](docs/migration-0.18.0.md).
+
+After independent review and merge, run the three non-publishing release
+workflows and full native wheel matrix at exact main. Signed publication
+follows in Rust, native Python and npm order. Verify the exact registry
+artifacts in clean consumers before updating downstream pins.
+
+### Historical 0.18.0-rc.1 preparation
 
 The TypeScript, Rust and Python package lines share the `0.18.0-rc.1` release
 identifier. Python wheel and sdist metadata use the PEP 440 form
@@ -87,10 +100,6 @@ Core CTS check. The pure Python reference wheel has its own local artifact
 checks and remains outside the native PyPI publication.
 
 #### Revised node model provider pins
-
-The 0.18.0-rc.1 release used the provider RCs listed below. The
-current workspace pins the published stable AES Telex 0.4.0 and SANSA
-0.16.0 providers for the next AEON release.
 
 The RC Rust workspace and fuzz lock selected `altopelago-aes-telex` `0.4.0-rc.1`
 and `altopelago-sansa-runtime` `0.16.0-rc.1` from crates.io. The TypeScript
