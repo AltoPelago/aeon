@@ -88,9 +88,13 @@ checks and remains outside the native PyPI publication.
 
 #### Revised node model provider pins
 
-The Rust workspace and fuzz lock select `altopelago-aes-telex` `0.4.0-rc.1`
+The 0.18.0-rc.1 release used the provider RCs listed below. The
+current workspace pins the published stable AES Telex 0.4.0 and SANSA
+0.16.0 providers for the next AEON release.
+
+The RC Rust workspace and fuzz lock selected `altopelago-aes-telex` `0.4.0-rc.1`
 and `altopelago-sansa-runtime` `0.16.0-rc.1` from crates.io. The TypeScript
-workspace selects `@altopelago/sansa` `0.16.0-rc.1` from npm. The TypeScript
+workspace selected `@altopelago/sansa` `0.16.0-rc.1` from npm. The TypeScript
 AES implementation ships from this workspace.
 
 The combined checks use the [frozen CTS revision](https://github.com/aeonite-org/aeonite-cts/tree/62f077d40f4658b1870e2bec3b1bdc078d9bc829/cts).

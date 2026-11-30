@@ -27,8 +27,8 @@ importers:
         specifier: workspace:*
         version: link:../finalize
       '@altopelago/sansa':
-        specifier: 0.16.0-rc.1
-        version: 0.16.0-rc.1
+        specifier: 0.16.0
+        version: 0.16.0
     devDependencies:
       '@altopelago/aeon-lexer':
         specifier: workspace:*
@@ -155,8 +155,8 @@ importers:
         specifier: workspace:*
         version: link:../lexer
       '@altopelago/sansa':
-        specifier: 0.16.0-rc.1
-        version: 0.16.0-rc.1
+        specifier: 0.16.0
+        version: 0.16.0
 
   packages/profiles:
     dependencies:
@@ -203,8 +203,8 @@ importers:
         specifier: workspace:*
         version: link:../finalize
       '@altopelago/sansa':
-        specifier: 0.16.0-rc.1
-        version: 0.16.0-rc.1
+        specifier: 0.16.0
+        version: 0.16.0
 
   packages/sdk-internal:
     dependencies:
@@ -221,8 +221,8 @@ importers:
         specifier: workspace:*
         version: link:../annotation-stream
       '@altopelago/sansa':
-        specifier: 0.16.0-rc.1
-        version: 0.16.0-rc.1
+        specifier: 0.16.0
+        version: 0.16.0
 
   packages/transport: {}
 
@@ -302,8 +302,8 @@ importers:
   tools/sansa-resolve-cts-runner:
     dependencies:
       '@altopelago/sansa':
-        specifier: 0.16.0-rc.1
-        version: 0.16.0-rc.1
+        specifier: 0.16.0
+        version: 0.16.0
     devDependencies:
       '@types/node':
         specifier: ^26.6.6
@@ -311,8 +311,8 @@ importers:
 
 packages:
 
-  '@altopelago/sansa@0.16.0-rc.1':
-    resolution: {integrity: sha512-x+DwZe4+wDykqjgCvg8u6uB00lV+HUruxsM9j4VlANK4KBLjGPERE5wGMXTaTgCdvq7vBCsSYEKSu3m4R8AaTQ==}
+  '@altopelago/sansa@0.16.0':
+    resolution: {integrity: sha512-cjyqsLfZtCrd6EsQApWj7vgijxSXZJ3pWVYWlzW5i7+SVqx408gRtExbLMWXcjugYKlfAikjjq/dRFu2I4BhlA==}
     engines: {node: '>=20.0.0'}
     hasBin: true
 
@@ -466,7 +466,7 @@ packages:
 
 snapshots:
 
-  '@altopelago/sansa@0.16.0-rc.1': {}
+  '@altopelago/sansa@0.16.0': {}
 
   '@types/node@26.6.6':
     dependencies:
