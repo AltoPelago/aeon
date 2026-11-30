@@ -122,9 +122,12 @@ class AeosSelectorPresenceTests(unittest.TestCase):
         schema = load_schema_text(SCHEMA)
         schema["rules"][0]["constraints"]["type"] = "StringLiteral"
         wire = encode_telex(records, profile="aes.partial.v1")
-        for result in (validate_telex_records(records, schema), validate_telex(wire, schema)):
-            self.assertEqual([(d["code"], d["path"]) for d in result["errors"]],
-                             [("type_mismatch", "$.contacts[2].email")])
+        marked = schema["rules"][0]
+        count = {"selector": "$.contacts.*", "constraints": {"find_at_most": 0}}
+        for rules in ([marked], [count, marked], [marked, count]):
+            for result in (validate_telex_records(records, {"rules": rules}), validate_telex(wire, {"rules": rules})):
+                self.assertEqual([(d["code"], d["path"]) for d in result["errors"]],
+                                 [("type_mismatch", "$.contacts[2].email")])
 
     def test_cts_payload_rejects_raw_fractional_counts(self):
         source = '{"aes":[],"schema":{"rules":[{"selector":"$.contacts.*","constraints":{"find_at_least":BOUND}}]}}'

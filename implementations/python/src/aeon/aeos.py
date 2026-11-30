@@ -1605,7 +1605,7 @@ def expand_selector_rules(
             resolved_paths = cached_fields
         elif parts and selection in prefixes:
             resolved_paths = prefixes[selection]
-        elif candidate and selection in candidate_reads:
+        elif not parts and candidate and selection in candidate_reads:
             resolved_paths = candidate_reads[selection]
         else:
             resolved_paths = resolve_sansa_selector_path_set(
