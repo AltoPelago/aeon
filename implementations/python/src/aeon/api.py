@@ -354,10 +354,33 @@ def write_telex_file(
     )
 
 
+def _selector_count_literal(raw: str) -> bool:
+    raw = raw.replace("_", "")
+    try:
+        count = selector_count(float(raw))
+    except ValueError:
+        return False
+    return count is not None and compare_decimal_literals(raw, str(count)) == 0
+
+
+def _load_legacy_schema_json(source: str, file_label: str) -> dict[str, object]:
+    schema = normalize_legacy_schema_contract_doc(json.loads(source), file_label)
+    rules = schema["rules"]
+    if not any(any(key in rule["constraints"] for key in SELECTOR_COUNT_KEYS) for rule in rules):
+        return schema
+    exact_rules = json.loads(source, parse_float=str)["rules"]
+    for rule, exact in zip(rules, exact_rules):
+        for key in SELECTOR_COUNT_KEYS:
+            value = rule["constraints"].get(key)
+            if type(value) is float and not _selector_count_literal(exact["constraints"][key]):
+                raise AeonLoadError(f"{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
+    return schema
+
+
 def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, object]:
     stripped = source.lstrip()
     if stripped.startswith("{"):
-        return normalize_legacy_schema_contract_doc(json.loads(source), file_label)
+        return _load_legacy_schema_json(source, file_label)
 
     compile_result = compile_source(
         source,
@@ -372,14 +395,8 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
 
     def check_number(path: str, raw: str) -> None:
         match = count_path.fullmatch(path)
-        if match is not None:
-            raw = raw.replace("_", "")
-            try:
-                count = selector_count(float(raw))
-            except ValueError:
-                count = None
-            if count is None or compare_decimal_literals(raw, str(count)) != 0:
-                raise AeonLoadError(f"{match[1]} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
+        if match is not None and not _selector_count_literal(raw):
+            raise AeonLoadError(f"{match[1]} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
 
     finalized = finalize_json(compile_result.events, FinalizeOptions(mode="strict"), observe_number=check_number)
     errors = finalized.get("meta", {}).get("errors", [])
@@ -401,7 +418,7 @@ def load_schema_file(file_path: str | Path) -> dict[str, object]:
     path = Path(file_path)
     source = path.read_text(encoding="utf-8")
     if path.suffix.lower() == ".json":
-        return normalize_legacy_schema_contract_doc(json.loads(source), str(path))
+        return _load_legacy_schema_json(source, str(path))
     return load_schema_text(source, str(path))
 
 

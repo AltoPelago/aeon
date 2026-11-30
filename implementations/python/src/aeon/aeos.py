@@ -358,7 +358,8 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
                       "property_topology": property_topology,
                       "original_paths": frozenset(record["path"] for record in portable_records if isinstance(record.get("path"), str)) if portable_records is not None else None, "property_limit": resource_policy["max_property_inspections"],
                       "property_counter": {"inspections": 0}, "property_namespace": None,
-                      "property_selectors": set(), "property_rule_batches": [], "property_rule_counts": {}}
+                      "property_selectors": set(), "selector_rule_batches": [], "selector_rule_counts": {},
+                      "selector_check_errors": 0}
     expansion_budget = {"count": 0}
     planned_matches = {}
     expanded_rule_index = expand_selector_rules(rule_index, schema, events_by_path, ctx, resource_policy, expansion_budget, identity_state, planned_matches)
@@ -367,7 +368,7 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
     effective_rule_index = merge_datatype_rules(expanded_rule_index, schema.get("datatype_rules"), events_by_path)
     check_presence(effective_rule_index, bound_paths, ctx)
     batches = [effective_rule_index] + [merge_datatype_rules(batch, schema.get("datatype_rules"), events_by_path, selected_only=True)
-                                       for batch in identity_state["property_rule_batches"]]
+                                       for batch in identity_state["selector_rule_batches"]]
     for batch_index, batch in enumerate(batches):
         check_reference_forms(schema if batch_index == 0 else {**schema, "reference_policy": "allow"}, batch, events_by_path, ctx)
         effective_events_by_path = resolve_reference_form_events(batch, events_by_path, resource_policy, ctx, selected_only=batch_index > 0)
@@ -1547,6 +1548,17 @@ def expand_selector_rules(
                 parts_by_selector[selector] = parts
     prefixes = {}
     ordinary_matches = {}
+    primary_candidates = set()
+
+    def add_batch(path: str, rule: dict[str, object]) -> None:
+        counts = identity_state["selector_rule_counts"]
+        layer = counts.get(path, 0)
+        counts[path] = layer + 1
+        batches = identity_state["selector_rule_batches"]
+        if layer == len(batches):
+            batches.append({})
+        batches[layer][path] = rule
+
     for index, rule in enumerate(rules):
         if not isinstance(rule, dict):
             continue
@@ -1555,9 +1567,11 @@ def expand_selector_rules(
             continue
         constraints = rule.get("constraints", {})
         each = is_per_parent_rule(constraints)
+        counted = any(key in constraints for key in SELECTOR_COUNT_KEYS)
+        candidate = counted or "selector_contract" in constraints
         parts = parts_by_selector.get(selector)
         selection = parts[0] if parts else selector
-        cached_fields = ordinary_matches.get(selector) if parts and not each else None
+        cached_fields = ordinary_matches.get((selector, candidate)) if parts and not each else None
         if cached_fields is not None:
             resolved_paths = cached_fields
         elif parts and selection in prefixes:
@@ -1574,7 +1588,7 @@ def expand_selector_rules(
         if resolved_paths is None:
             continue
         property_selector = selection in identity_state["property_selectors"]
-        original_paths = identity_state["original_paths"] if property_selector else None
+        original_paths = identity_state["original_paths"] if candidate or property_selector else None
 
         def field_exists(path: str) -> bool:
             return path in events and (original_paths is None or path in original_paths)
@@ -1583,7 +1597,7 @@ def expand_selector_rules(
             if each and not field_exists(parent):
                 continue
             actual_path = parent + parts[1] if parts and cached_fields is None else parent
-            if parts and not each and cached_fields is None and not field_exists(actual_path):
+            if not each and (candidate or (parts and cached_fields is None)) and not field_exists(actual_path):
                 continue
             expansion_budget["count"] += 1
             if expansion_budget["count"] > resource_policy["max_selector_expansions"]:
@@ -1592,26 +1606,30 @@ def expand_selector_rules(
                 return expanded
             if each and not field_exists(actual_path):
                 emit_error(ctx, create_diag(actual_path, None, f"Missing required field: {actual_path}", ERROR_CODES["missing_required_field"]))
+                identity_state["selector_check_errors"] += 1
                 continue
             count += 1
             if parts and cached_fields is None:
                 fields.add(actual_path)
+            actual_rule = {**rule, "path": actual_path}
             if actual_path not in expanded:
-                expanded[actual_path] = {**rule, "path": actual_path}
-            elif property_selector:
-                layer = identity_state["property_rule_counts"].get(actual_path, 0)
-                identity_state["property_rule_counts"][actual_path] = layer + 1
-                batches = identity_state["property_rule_batches"]
-                if layer == len(batches):
-                    batches.append({})
-                batches[layer][actual_path] = {**rule, "path": actual_path}
+                expanded[actual_path] = actual_rule
+                if candidate:
+                    primary_candidates.add(actual_path)
+            elif not candidate and actual_path in primary_candidates:
+                add_batch(actual_path, expanded[actual_path])
+                expanded[actual_path] = actual_rule
+                primary_candidates.remove(actual_path)
+            elif candidate or property_selector:
+                add_batch(actual_path, actual_rule)
         if parts and not each:
-            ordinary_matches[selector] = fields
-        if any(key in constraints for key in SELECTOR_COUNT_KEYS):
+            ordinary_matches[(selector, candidate)] = fields
+        if counted:
             lower = constraints.get("find_at_least", 0)
             upper = constraints.get("find_at_most", SELECTOR_COUNT_MAX)
             if not lower <= count <= upper:
                 emit_error(ctx, create_diag(selector, None, f"Selector found {count} matches outside {lower} through {upper}", ERROR_CODES["selector_cardinality_mismatch"]))
+                identity_state["selector_check_errors"] += 1
         if count == 0 and not each and constraints.get("required") is True:
             emit_error(ctx, create_diag(selector, None, f"Missing required field: {selector}", ERROR_CODES["missing_required_field"]))
     return expanded
@@ -1638,7 +1656,8 @@ def resolve_sansa_selector_path_set(
     if cached and selector in identity_state["cache"]:
         matches = identity_state["cache"][selector]
         return matches[include_scaffolds] if matches is not None else None
-    if has_property and ctx.errors:
+    # Field and count diagnostics do not prevent independent selectors from resolving.
+    if has_property and len(ctx.errors) > identity_state["selector_check_errors"]:
         return None
     if has_property:
         if identity_state["property_namespace"] is None:

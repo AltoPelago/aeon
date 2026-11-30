@@ -64,3 +64,51 @@ class AeosSelectorPresenceTests(unittest.TestCase):
             for result in (validate_telex_records(records, schema), validate_telex(wire, schema)):
                 self.assertEqual([(d["code"], d["path"]) for d in result["errors"]],
                                  [("type_mismatch", "$.items.parent.email")])
+
+    def test_sparse_portable_contact_list_counts_only_original_positions(self):
+        records = [
+            {"path": "$.contacts", "kind": "ListNode"},
+            {"path": "$.contacts[2]", "kind": "ObjectNode"},
+            {"path": "$.contacts[2].email", "kind": "StringLiteral", "value": "present"},
+        ]
+        schema = load_schema_text(SCHEMA)
+        schema["rules"].append({"selector": "$.contacts.*", "constraints": {"find_at_least": 1, "find_at_most": 1}})
+        wire = encode_telex(records, profile="aes.partial.v1")
+        for result in (validate_telex_records(records, schema), validate_telex(wire, schema)):
+            self.assertTrue(result["ok"], result["errors"])
+
+    def test_exact_and_legacy_rules_do_not_mask_marked_value_constraints(self):
+        marked = load_schema_text(SCHEMA)["rules"][0]
+        marked["constraints"]["type"] = "StringLiteral"
+        exact = {"path": "$.contacts[0].email", "constraints": {}}
+        legacy = {"selector": "$.contacts.*.email", "constraints": {"required": True}}
+        events = compile_source("contacts = [{email = 12}]").events
+        for rules in ([exact, marked], [legacy, marked], [marked, legacy]):
+            result = validate_events(events, {"rules": rules})
+            self.assertEqual([(d["code"], d["path"]) for d in result["errors"]],
+                             [("type_mismatch", "$.contacts[0].email")])
+
+    def test_missing_required_field_keeps_independent_closed_world_property_matches(self):
+        records = [
+            {"path": "$.items", "kind": "ObjectNode"},
+            {"path": "$.items.alice", "kind": "ObjectNode"},
+            {"path": "$.items.bob", "kind": "ObjectNode"},
+            {"path": "$.items.bob.email", "kind": "NumberLiteral", "value": "12"},
+        ]
+        containers = [{"path": record["path"], "constraints": {}} for record in records[:-1]]
+        required = {"selector": '$.items.*&key("alice").email',
+                    "constraints": {"required": True, "selector_contract": "aeos.selector-required.v1"}}
+        ordinary = {"selector": '$.items.*&key("bob").email', "constraints": {"type": "StringLiteral"}}
+        for fields in ([required, ordinary], [ordinary, required]):
+            result = validate_telex_records(records, {"world": "closed", "rules": [*containers, *fields]})
+            self.assertEqual({(d["code"], d["path"]) for d in result["errors"]}, {
+                ("missing_required_field", "$.items.alice.email"), ("type_mismatch", "$.items.bob.email"),
+            })
+
+    def test_raw_json_counts_reject_fraction_before_rounding(self):
+        source = '{"schema_id":"contacts","schema_version":"1","rules":[{"selector":"$.contacts.*","constraints":{"find_at_least":BOUND}}]}'
+        for bound in ("1e-400", "1.00000000000000000001"):
+            with self.assertRaisesRegex(AeonLoadError, "find_at_least"):
+                load_schema_text(source.replace("BOUND", bound))
+        schema = load_schema_text(source.replace("BOUND", "1.0"))
+        self.assertEqual(schema["rules"][0]["constraints"]["find_at_least"], 1.0)
