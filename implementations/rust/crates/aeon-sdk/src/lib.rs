@@ -418,8 +418,10 @@ fn load_schema_str_with_label(
         let parsed: JsonValue = serde_json::from_str(source).map_err(|error| {
             AeonLoadError::SchemaLoad(format!("failed to parse schema {label}: {error}"))
         })?;
-        return normalize_legacy_schema_contract_value(parsed, label)
-            .map_err(AeonLoadError::SchemaLoad);
+        let schema = normalize_legacy_schema_contract_value(parsed, label)
+            .map_err(AeonLoadError::SchemaLoad)?;
+        check_json_selector_counts(source, &schema, label)?;
+        return Ok(schema);
     }
 
     let compiled = compile(
@@ -473,6 +475,53 @@ fn load_schema_str_with_label(
         })?;
     normalize_aeos_schema_value(JsonValue::Object(aeos_root), label)
         .map_err(AeonLoadError::SchemaLoad)
+}
+
+fn check_json_selector_counts(
+    source: &str,
+    schema: &Schema,
+    label: &str,
+) -> Result<(), AeonLoadError> {
+    if !schema.rules.iter().any(|rule| {
+        SELECTOR_COUNT_KEYS
+            .iter()
+            .any(|key| rule.constraints.get(*key).is_some())
+    }) {
+        return Ok(());
+    }
+
+    use serde_json::value::RawValue;
+    use std::collections::BTreeMap;
+
+    #[derive(serde::Deserialize)]
+    struct RawSchema<'a> {
+        #[serde(borrow)]
+        rules: Vec<RawRule<'a>>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct RawRule<'a> {
+        #[serde(borrow)]
+        constraints: BTreeMap<String, &'a RawValue>,
+    }
+
+    let raw: RawSchema<'_> = serde_json::from_str(source).map_err(|error| {
+        AeonLoadError::SchemaLoad(format!("failed to inspect schema {label}: {error}"))
+    })?;
+    for rule in raw.rules {
+        for key in SELECTOR_COUNT_KEYS {
+            if rule
+                .constraints
+                .get(key)
+                .is_some_and(|value| !is_selector_count_literal(value.get()))
+            {
+                return Err(AeonLoadError::SchemaLoad(format!(
+                    "{key} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {label}"
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 fn check_aeos_schema_number(path: &str, raw: &str) -> bool {
@@ -1356,6 +1405,90 @@ mod tests {
             Some("$.contacts[1].email")
         );
         assert_eq!(result.errors[0].span, None);
+    }
+
+    #[test]
+    fn selector_presence_budget_checks_contacts_in_resolver_order() {
+        let contacts = (0..12)
+            .map(|i| {
+                if i == 2 {
+                    r#"{name = "Bob"}"#
+                } else {
+                    r#"{email = "present"}"#
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let compiled = compile(
+            &format!("contacts = [{contacts}]"),
+            CompileOptions::default(),
+        );
+        assert!(compiled.errors.is_empty());
+        let schema = serde_json::from_value(json!({
+            "resource_policy": {"max_selector_expansions": 4},
+            "rules": [{"selector": "$.contacts.*.email", "constraints": {
+                "required": true, "selector_contract": "aeos.selector-required.v1",
+            }}],
+        }))
+        .expect("schema");
+        let result = validate(&ValidationEnvelope {
+            aes: assignment_events_to_aeos(&compiled.events),
+            schema: Some(schema),
+            options: ValidationOptions::default(),
+        });
+        let errors = result
+            .errors
+            .iter()
+            .map(|error| (error.code.as_str(), error.path.as_deref()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            errors,
+            [
+                ("missing_required_field", Some("$.contacts[2].email")),
+                ("invalid_schema_policy", Some("$.contacts.*.email")),
+            ]
+        );
+    }
+
+    #[test]
+    fn selector_presence_keeps_value_constraints_when_rules_overlap() {
+        let compiled = compile("contacts = [{email = 12}]", CompileOptions::default());
+        assert!(compiled.errors.is_empty());
+        let marked = json!({"selector": "$.contacts.*.email", "constraints": {
+            "required": true, "selector_contract": "aeos.selector-required.v1", "type": "StringLiteral",
+        }});
+        let exact = json!({"path": "$.contacts[0].email", "constraints": {}});
+        let legacy = json!({"selector": "$.contacts.*.email", "constraints": {"required": true}});
+        for rules in [
+            [exact, marked.clone()],
+            [legacy.clone(), marked.clone()],
+            [marked, legacy],
+        ] {
+            let schema = serde_json::from_value(json!({"rules":rules})).expect("schema");
+            let result = validate(&ValidationEnvelope {
+                aes: assignment_events_to_aeos(&compiled.events),
+                schema: Some(schema),
+                options: ValidationOptions::default(),
+            });
+            assert_eq!(result.errors.len(), 1, "{result:?}");
+            assert_eq!(result.errors[0].code, "type_mismatch");
+            assert_eq!(
+                result.errors[0].path.as_deref(),
+                Some("$.contacts[0].email")
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_json_source_preserves_exact_count_admission() {
+        let source = r#"{"schema_id":"contacts","schema_version":"1","rules":[{"selector":"$.contacts.*","constraints":{"find_at_least":BOUND}}]}"#;
+        for bound in ["1e-400", "1.00000000000000000001"] {
+            let result = load_schema_str(&source.replace("BOUND", bound));
+            assert!(
+                matches!(result, Err(AeonLoadError::SchemaLoad(message)) if message.contains("find_at_least"))
+            );
+        }
+        assert!(load_schema_str(&source.replace("BOUND", "1.0")).is_ok());
     }
 
     #[test]

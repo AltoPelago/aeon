@@ -1414,7 +1414,7 @@ fn validate_inner(
     );
     check_presence(&effective_rule_index, &bound_paths, &mut ctx);
     let mut batches = vec![effective_rule_index];
-    for batch in std::mem::take(&mut identity_state.property_rule_batches) {
+    for batch in std::mem::take(&mut identity_state.selector_rule_batches) {
         batches.push(merge_datatype_rules_inner(
             &batch,
             &schema.datatype_rules,
@@ -3446,6 +3446,7 @@ fn check_world_policy(
                             selector,
                             false,
                         )
+                        .map(|paths| Rc::new(paths.iter().cloned().collect()))
                     })
                     .clone()
             };
@@ -3759,6 +3760,7 @@ fn expand_selector_rules(
     }
     let mut prefixes = BTreeMap::new();
     let mut ordinary_matches = BTreeMap::new();
+    let mut primary_candidates = BTreeSet::new();
     for (rule_index, rule) in schema.rules.iter().enumerate() {
         let Some(selector) = rule
             .selector
@@ -3771,10 +3773,14 @@ fn expand_selector_rules(
             continue;
         }
         let each = is_per_parent_rule(&rule.constraints);
+        let counted = SELECTOR_COUNT_KEYS
+            .iter()
+            .any(|key| rule.constraints.get(*key).is_some());
+        let candidate = counted || rule.constraints.get("selector_contract").is_some();
         let parts = parts_by_selector.get(selector);
         let selection = parts.map_or(selector, |(prefix, _)| prefix);
         let cached_fields = if parts.is_some() && !each {
-            ordinary_matches.get(selector)
+            ordinary_matches.get(&(selector, candidate))
         } else {
             None
         };
@@ -3805,21 +3811,22 @@ fn expand_selector_rules(
             )
         };
         let Some(resolved_paths) = resolved_paths else {
-            if parts.is_some() {
+            if parts.is_some() && schema.world == "closed" {
                 expansion.planned_matches.insert(rule_index, Rc::default());
             }
             continue;
         };
         let property_selector = identity_state.property_selectors.contains(selection);
+        let original_paths = if candidate || property_selector {
+            identity_state.original_paths.as_ref()
+        } else {
+            None
+        };
         let field_exists = |path: &str| {
             events_by_path.contains_key(path)
-                && (!property_selector
-                    || identity_state
-                        .original_paths
-                        .as_ref()
-                        .is_some_and(|paths| paths.contains(path)))
+                && original_paths.is_none_or(|paths| paths.contains(path))
         };
-        let mut fields = BTreeSet::new();
+        let mut fields = Vec::new();
         let mut count = 0;
         for parent in resolved_paths.iter() {
             if each && !field_exists(parent) {
@@ -3829,7 +3836,10 @@ fn expand_selector_rules(
                 Some((_, suffix)) if cached_fields.is_none() => format!("{parent}{suffix}"),
                 _ => parent.clone(),
             };
-            if !each && parts.is_some() && cached_fields.is_none() && !field_exists(&actual_path) {
+            if !each
+                && (candidate || (parts.is_some() && cached_fields.is_none()))
+                && !field_exists(&actual_path)
+            {
                 continue;
             }
             expansion.count += 1;
@@ -3848,49 +3858,62 @@ fn expand_selector_rules(
             }
             if each && !field_exists(&actual_path) {
                 emit_selector_diagnostic(ctx, &actual_path, "missing_required_field");
+                identity_state.selector_check_errors += 1;
                 continue;
             }
             count += 1;
             if parts.is_some() && cached_fields.is_none() {
-                fields.insert(actual_path.clone());
+                fields.push(actual_path.clone());
             }
             match expanded.entry(actual_path) {
                 std::collections::btree_map::Entry::Vacant(entry) => {
+                    if candidate {
+                        primary_candidates.insert(entry.key().clone());
+                    }
                     entry.insert(rule.constraints.clone());
                 }
-                std::collections::btree_map::Entry::Occupied(entry)
-                    if identity_state.property_selectors.contains(selection) =>
-                {
-                    let actual_path = entry.key().clone();
-                    let layer = identity_state
-                        .property_rule_counts
-                        .entry(actual_path.clone())
-                        .or_default();
-                    if *layer == identity_state.property_rule_batches.len() {
-                        identity_state.property_rule_batches.push(BTreeMap::new());
+                std::collections::btree_map::Entry::Occupied(mut entry) => {
+                    let path = entry.key();
+                    let additional = if !candidate && primary_candidates.remove(path) {
+                        let path = path.clone();
+                        Some((path, entry.insert(rule.constraints.clone())))
+                    } else if candidate || property_selector {
+                        Some((path.clone(), rule.constraints.clone()))
+                    } else {
+                        None
+                    };
+                    if let Some((path, constraints)) = additional {
+                        let layer = identity_state
+                            .selector_rule_counts
+                            .entry(path.clone())
+                            .or_default();
+                        if *layer == identity_state.selector_rule_batches.len() {
+                            identity_state.selector_rule_batches.push(BTreeMap::new());
+                        }
+                        identity_state.selector_rule_batches[*layer].insert(path, constraints);
+                        *layer += 1;
                     }
-                    identity_state.property_rule_batches[*layer]
-                        .insert(actual_path, rule.constraints.clone());
-                    *layer += 1;
                 }
-                _ => {}
             }
         }
         if parts.is_some() {
             let matches = cached_fields.cloned().unwrap_or_else(|| Rc::new(fields));
             if !each {
-                ordinary_matches.insert(selector, Rc::clone(&matches));
+                ordinary_matches.insert((selector, candidate), Rc::clone(&matches));
             }
-            expansion.planned_matches.insert(rule_index, matches);
+            if schema.world == "closed" {
+                expansion
+                    .planned_matches
+                    .insert(rule_index, Rc::new(matches.iter().cloned().collect()));
+            }
         }
-        if let Some(constraints) = rule.constraints.as_object()
-            && SELECTOR_COUNT_KEYS
-                .iter()
-                .any(|key| constraints.contains_key(*key))
+        if counted
+            && let Some(constraints) = rule.constraints.as_object()
             && let Some((lower, upper)) = match_count_range(constraints)
             && !(lower..=upper).contains(&count)
         {
             emit_selector_diagnostic(ctx, selector, "selector_cardinality_mismatch");
+            identity_state.selector_check_errors += 1;
         }
         if count == 0
             && !each
@@ -4079,32 +4102,38 @@ fn constraint_branch_matches_event(constraints: &JsonValue, event: &EventInfo) -
 }
 
 // Per-validation snapshot and cache; no public Core session/counter API is needed.
+/// Keep resolver order for candidate budgets and deduplicate by exact AES path.
+fn collect_selector_paths<'a>(paths: impl Iterator<Item = &'a str>) -> Rc<Vec<String>> {
+    let mut seen = BTreeSet::new();
+    Rc::new(
+        paths
+            .filter(|path| seen.insert(*path))
+            .map(str::to_owned)
+            .collect(),
+    )
+}
+
 struct SelectorPathMatches {
-    actual: Rc<BTreeSet<String>>,
-    with_scaffolds: Rc<BTreeSet<String>>,
+    actual: Rc<Vec<String>>,
+    with_scaffolds: Rc<Vec<String>>,
 }
 
 impl SelectorPathMatches {
-    fn new(paths: BTreeSet<String>, actual: impl Fn(&String) -> bool) -> Self {
-        let with_scaffolds = Rc::new(paths);
-        let actual = if with_scaffolds.iter().all(&actual) {
-            Rc::clone(&with_scaffolds)
+    fn new(paths: Rc<Vec<String>>, actual: impl Fn(&str) -> bool) -> Self {
+        let present = if paths.is_sorted() && paths.iter().all(|path| actual(path)) {
+            Rc::clone(&paths)
         } else {
-            Rc::new(
-                with_scaffolds
-                    .iter()
-                    .filter(|path| actual(path))
-                    .cloned()
-                    .collect(),
-            )
+            let mut present: Vec<_> = paths.iter().filter(|path| actual(path)).cloned().collect();
+            present.sort_unstable();
+            Rc::new(present)
         };
         Self {
-            actual,
-            with_scaffolds,
+            actual: present,
+            with_scaffolds: paths,
         }
     }
 
-    fn project(&self, include_scaffolds: bool) -> Rc<BTreeSet<String>> {
+    fn project(&self, include_scaffolds: bool) -> Rc<Vec<String>> {
         Rc::clone(if include_scaffolds {
             &self.with_scaffolds
         } else {
@@ -4123,8 +4152,9 @@ struct IdentitySelectorState {
     portable_tags: BTreeMap<String, String>,
     property_limit: usize,
     property_selectors: BTreeSet<String>,
-    property_rule_batches: Vec<BTreeMap<String, JsonValue>>,
-    property_rule_counts: BTreeMap<String, usize>,
+    selector_rule_batches: Vec<BTreeMap<String, JsonValue>>,
+    selector_rule_counts: BTreeMap<String, usize>,
+    selector_check_errors: usize,
 }
 impl IdentitySelectorState {
     fn new(limit: usize, property_limit: usize, portable_records: Option<&[TelexRecord]>) -> Self {
@@ -4152,8 +4182,9 @@ impl IdentitySelectorState {
                 .collect(),
             property_limit,
             property_selectors: BTreeSet::new(),
-            property_rule_batches: Vec::new(),
-            property_rule_counts: BTreeMap::new(),
+            selector_rule_batches: Vec::new(),
+            selector_rule_counts: BTreeMap::new(),
+            selector_check_errors: 0,
         }
     }
 }
@@ -4364,7 +4395,7 @@ fn resolve_sansa_selector_path_set(
     identity_state: &mut IdentitySelectorState,
     diagnostic_path: &str,
     include_scaffolds: bool,
-) -> Option<Rc<BTreeSet<String>>> {
+) -> Option<Rc<Vec<String>>> {
     let has_property = selector.contains('&')
         && parse_sansa_address(selector).is_ok_and(|address| {
             address
@@ -4391,7 +4422,7 @@ fn resolve_sansa_selector_path_set(
         if let Some(paths) = identity_state.cache.get(selector) {
             return paths.as_ref().map(|paths| paths.project(include_scaffolds));
         }
-        if !ctx.errors.is_empty() {
+        if ctx.errors.len() > identity_state.selector_check_errors {
             return None;
         }
         let used_identity = identity_state
@@ -4427,11 +4458,12 @@ fn resolve_sansa_selector_path_set(
             },
         );
         let paths = if result.is_ok() {
-            let paths = result
-                .bindings
-                .iter()
-                .filter_map(|binding| namespace.rows[*binding].address.clone())
-                .collect();
+            let paths = collect_selector_paths(
+                result
+                    .bindings
+                    .iter()
+                    .filter_map(|binding| namespace.rows[*binding].address.as_deref()),
+            );
             Some(SelectorPathMatches::new(paths, |path| {
                 original_paths.is_some_and(|original| original.contains(path))
             }))
@@ -4479,11 +4511,12 @@ fn resolve_sansa_selector_path_set(
             },
         );
         let paths = if result.is_ok() {
-            let paths = result
-                .bindings
-                .iter()
-                .filter_map(|binding| ns.rows[*binding].address.clone())
-                .collect();
+            let paths = collect_selector_paths(
+                result
+                    .bindings
+                    .iter()
+                    .filter_map(|binding| ns.rows[*binding].address.as_deref()),
+            );
             Some(SelectorPathMatches::new(paths, |path| {
                 events_by_path.contains_key(path)
             }))
@@ -4517,14 +4550,18 @@ fn resolve_sansa_selector_path_set(
         );
         return None;
     }
-    Some(Rc::new(
-        result
-            .bindings
-            .into_iter()
-            .filter_map(|binding| binding.address)
-            .filter(|path| include_scaffolds || events_by_path.contains_key(path))
-            .collect(),
-    ))
+    let paths = result
+        .bindings
+        .iter()
+        .filter_map(|binding| binding.address.as_deref());
+    if include_scaffolds {
+        Some(collect_selector_paths(paths))
+    } else {
+        let existing: BTreeSet<_> = paths
+            .filter(|path| events_by_path.contains_key(*path))
+            .collect();
+        Some(Rc::new(existing.into_iter().map(str::to_owned).collect()))
+    }
 }
 
 fn create_aeos_sansa_resolve_namespace(
