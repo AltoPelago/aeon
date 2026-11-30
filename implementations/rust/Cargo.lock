@@ -134,18 +134,18 @@ dependencies = [
 
 [[package]]
 name = "altopelago-aes-telex"
-version = "0.4.0-rc.1"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb4187d5fd417ed697eea9d3deb731523ba60639a05fac7201772d43531ecf4b"
+checksum = "1a43e318790b9f931fc7bbc047c228bcab757f0a65eb9def3ccbacbaa15e1115"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "altopelago-sansa-runtime"
-version = "0.16.0-rc.1"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c13498738795064e3481cd3e7af5ee15006f46af81da12b29d4be7596985e45f"
+checksum = "b971fca7455212d5f68847cee2e7d81deba2ffcf9acac4ee69353a38a3b5389f"
 
 [[package]]
 name = "base64ct"
