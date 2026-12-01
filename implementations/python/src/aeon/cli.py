@@ -323,7 +323,7 @@ def fmt(args: list[str]) -> int:
         print("Error: Invalid value for --max-input-bytes (expected a non-negative integer)", file=sys.stderr)
         return 2
     max_value_nesting_depth = numeric_flag_value(args, "--max-value-nesting-depth")
-    options = CanonicalizeOptions()
+    options = CanonicalizeOptions(warn_newlines="--warn-newlines" in args)
     if max_value_nesting_depth is not None:
         options.max_value_nesting_depth = max_value_nesting_depth
     elif "--max-value-nesting-depth" in args:
@@ -346,6 +346,16 @@ def fmt(args: list[str]) -> int:
         for error in result.errors:
             print(f"[{error.code}] {error.message}")
         return 1
+    if sys.stderr is not None:
+        for warning in result.warnings:
+            start, end = warning.span.start, warning.span.end
+            try:
+                sys.stderr.write(
+                    f"Warning: {warning.message} [{warning.code}] "
+                    f"span={start.line}:{start.column}-{end.line}:{end.column}\n"
+                )
+            except (OSError, ValueError):
+                pass
     formatted = ensure_trailing_newline(result.text)
     if write_output:
         Path(file_arg).write_text(formatted, encoding="utf-8")
@@ -501,7 +511,7 @@ def numeric_flag_value(args: list[str], flag: str) -> int | None:
 
 def print_help() -> None:
     print(
-        "Usage: aeon-python fmt [file] [--write] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
+        "Usage: aeon-python fmt [file] [--write] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
     )
 
 

@@ -40,13 +40,21 @@ from .ast import (
 from .errors import AeonError, CanonicalOrderingError
 from .lexer import tokenize
 from .parser import parse_tokens
-from .spans import Span
+from .spans import Position, Span
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalWarning:
+    code: str
+    message: str
+    span: Span
 
 
 @dataclass(slots=True)
 class CanonicalResult:
     text: str
     errors: list[AeonError]
+    warnings: tuple[CanonicalWarning, ...] = ()
 
 
 @dataclass(slots=True)
@@ -60,11 +68,10 @@ class CanonicalizeOptions:
     ordering: str = "reference-safe-v1"
     max_ordering_edges: int = 1_000_000
     max_value_nesting_depth: int = 256
+    warn_newlines: bool = False
 
 
 def _zero_span() -> Span:
-    from .spans import Position
-
     pos = Position(line=1, column=1, offset=0)
     return Span(start=pos, end=pos)
 
@@ -79,6 +86,7 @@ DEFAULT_HEADER = {
 
 def canonicalize(source: str, options: CanonicalizeOptions | None = None) -> CanonicalResult:
     effective = options or CanonicalizeOptions()
+    has_bom = source.startswith("\ufeff")
     source = strip_leading_bom(source)
     lex_result = tokenize(source)
     if lex_result.errors:
@@ -94,6 +102,7 @@ def canonicalize(source: str, options: CanonicalizeOptions | None = None) -> Can
             max_datatype_components=effective.max_datatype_components,
             max_value_nesting_depth=effective.max_value_nesting_depth,
             allow_literal_word_headers=effective.ordering != "lexical-v1",
+            track_non_lf_strings=effective.warn_newlines,
         )
         if parse_result.errors or parse_result.document is None:
             return CanonicalResult(text="", errors=[error for error in parse_result.errors if isinstance(error, AeonError)])
@@ -104,12 +113,28 @@ def canonicalize(source: str, options: CanonicalizeOptions | None = None) -> Can
         if effective.ordering == "reference-safe-v1":
             from ._canonical_ordering import canonicalize_document
 
-            return canonicalize_document(parse_result.document, effective)
-        return CanonicalResult(text=render_document(parse_result.document), errors=[])
+            result = canonicalize_document(parse_result.document, effective)
+        else:
+            result = CanonicalResult(text=render_document(parse_result.document), errors=[])
+        span = parse_result.non_lf_string_span
+        if not result.errors and span is not None:
+            result.warnings = (CanonicalWarning(
+                code="CANONICAL_NON_LF_NEWLINE",
+                message="String value contains CRLF or bare CR. AEON recommends LF for portable text.",
+                span=restore_bom_offset(span) if has_bom else span,
+            ),)
+        return result
     except RecursionError:
         return CanonicalResult(text="", errors=[AeonError(
             "Canonicalization exceeded the Python stack limit", _zero_span(), "UNSAFE_MAX_NESTING_DEPTH"
         )])
+
+
+def restore_bom_offset(span: Span) -> Span:
+    def shift(position: Position) -> Position:
+        return Position(position.line, position.column + (position.line == 1), position.offset + 1)
+
+    return Span(shift(span.start), shift(span.end))
 
 
 def strip_leading_bom(source: str) -> str:

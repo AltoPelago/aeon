@@ -1,8 +1,10 @@
 """Public Python facade for the native Rust AEON engine."""
 
 from ._api import (
+    CanonicalWarning,
     canonicalize,
     canonicalize_telex,
+    canonicalize_with_newline_warnings,
     compile,
     compile_to_telex,
     load_file,
@@ -18,6 +20,7 @@ from . import pytonic
 __all__ = (
     "AeonError",
     "AeonLoadError",
+    "CanonicalWarning",
     "CompileError",
     "CompileResult",
     "Diagnostic",
@@ -30,6 +33,7 @@ __all__ = (
     "TelexError",
     "canonicalize",
     "canonicalize_telex",
+    "canonicalize_with_newline_warnings",
     "compile",
     "compile_to_telex",
     "load_file",

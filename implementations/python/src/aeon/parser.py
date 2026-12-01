@@ -73,6 +73,7 @@ PARSER_STACK_SAFE_MAX_NESTING_DEPTH = 512
 class ParseResult:
     document: Document | None
     errors: list[Exception]
+    non_lf_string_span: Span | None = None
 
 
 class Parser:
@@ -88,6 +89,7 @@ class Parser:
         max_value_nesting_depth: int = 256,
         *,
         allow_literal_word_headers: bool = True,
+        track_non_lf_strings: bool = False,
     ) -> None:
         self.source = source
         self.tokens = tokens
@@ -99,6 +101,8 @@ class Parser:
         self.max_attribute_depth = max_attribute_depth
         self.max_value_nesting_depth = max_value_nesting_depth
         self.allow_literal_word_headers = allow_literal_word_headers
+        self.track_non_lf_strings = track_non_lf_strings
+        self.non_lf_string_span: Span | None = None
         self.current_nesting_depth = 0
         self.errors: list[Exception] = []
         self.deferred_errors: list[Exception] = []
@@ -111,7 +115,11 @@ class Parser:
     def parse(self) -> ParseResult:
         try:
             document = self.parse_document()
-            return ParseResult(document=document, errors=self.errors)
+            return ParseResult(
+                document=document,
+                errors=self.errors,
+                non_lf_string_span=None if self.errors else self.non_lf_string_span,
+            )
         except AeonError as error:
             self.errors.append(error)
             return ParseResult(document=None, errors=self.errors)
@@ -396,6 +404,8 @@ class Parser:
                 if len(clarifiers) > self.max_clarifier_values:
                     raise ClarifierValuesExceededError(len(clarifiers), self.max_clarifier_values, token.span)
                 self.count_datatype_component(components, token.span)
+                if token.kind == "STRING":
+                    self.observe_string(token.value, token.span)
                 self.skip_layout()
                 if self.check("RBRACKET"):
                     break
@@ -710,6 +720,16 @@ class Parser:
     def parse_path(self) -> list[ReferencePathSegment]:
         return ReferenceCursor(self).read_path()
 
+    def observe_string(self, value: str, span: Span) -> None:
+        if (
+            self.track_non_lf_strings
+            and self.non_lf_string_span is None
+            and not self.errors
+            and not self.deferred_errors
+            and "\r" in value
+        ):
+            self.non_lf_string_span = span
+
     def parse_literal(self) -> Value:
         token = self.peek()
         if token.kind == "IDENT" and token.value == "Infinity":
@@ -730,6 +750,7 @@ class Parser:
             return self.parse_null_literal()
         if token.kind == "STRING":
             self.advance()
+            self.observe_string(token.value, token.span)
             return StringLiteral(value=token.value, raw=token.value, delimiter=cast(str, token.quote), span=token.span)
         if token.kind == "NUMBER":
             self.advance()
@@ -838,12 +859,15 @@ class Parser:
 
         token = self.advance()
         raw_value = token.value
+        value = apply_trimticks(raw_value)
+        span = Span(start=start_token.span.start, end=token.span.end)
+        self.observe_string(value, span)
         return StringLiteral(
-            value=apply_trimticks(raw_value),
+            value=value,
             raw=raw_value,
             delimiter="`",
             trimticks={"rawValue": raw_value},
-            span=Span(start=start_token.span.start, end=token.span.end),
+            span=span,
         )
 
     def key_from_token(self, token: Token) -> str:
@@ -928,6 +952,7 @@ def parse_tokens(
     max_nesting_depth: int = 256,
     *,
     allow_literal_word_headers: bool = True,
+    track_non_lf_strings: bool = False,
 ) -> ParseResult:
     effective_clarifier_values = max_separator_depth if max_clarifier_values is None else max_clarifier_values
     effective_value_nesting_depth = max_nesting_depth if max_value_nesting_depth is None else max_value_nesting_depth
@@ -951,6 +976,7 @@ def parse_tokens(
         max_attribute_depth=max_attribute_depth,
         max_value_nesting_depth=effective_value_nesting_depth,
         allow_literal_word_headers=allow_literal_word_headers,
+        track_non_lf_strings=track_non_lf_strings,
     ).parse()
 
 

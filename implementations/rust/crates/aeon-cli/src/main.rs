@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -13,7 +13,10 @@ use aeon_aeos::{
 use aeon_annotations::{extract_annotations, sort_annotations};
 #[cfg(test)]
 use aeon_canonical::canonicalize;
-use aeon_canonical::{CanonicalizeOptions, canonicalize_with_options};
+use aeon_canonical::{
+    CanonicalWarning, CanonicalizeOptions, canonicalize_with_newline_warnings,
+    canonicalize_with_options,
+};
 use aeon_core::{
     AssignmentEvent, AttributeValue, BehaviorMode, CompileOptions, DatatypePolicy, Diagnostic,
     ExportTelexOptions, NullLiteralMode, PathSegment, PortableAesCompatibilityEvent,
@@ -1735,7 +1738,7 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
     let file = find_file(args, &["--max-input-bytes", "--max-value-nesting-depth"]);
     if write_output && file.is_none() {
         return Err(String::from(
-            "Error: --write requires a file path\nUsage: aeon fmt [file] [--write]",
+            "Error: --write requires a file path\nUsage: aeon fmt [file] [--write] [--warn-newlines]",
         ));
     }
     let source = match file {
@@ -1751,7 +1754,13 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
         }
     };
 
-    let (code, output) = format_source_for_cli(&source, max_input_bytes, max_value_nesting_depth)?;
+    let warn_newlines = args.iter().any(|arg| arg == "--warn-newlines");
+    let (code, output, warning) = format_source_for_cli(
+        &source,
+        max_input_bytes,
+        max_value_nesting_depth,
+        warn_newlines,
+    )?;
     if code != ExitCode::SUCCESS {
         if output.starts_with("Input size ") {
             eprintln!("{output}");
@@ -1761,6 +1770,19 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
         return Ok(code);
     }
 
+    if let Some(warning) = warning {
+        let span = warning.span;
+        let _ = writeln!(
+            io::stderr().lock(),
+            "Warning: {} [{}] span={}:{}-{}:{}",
+            warning.message,
+            warning.code,
+            span.start.line,
+            span.start.column,
+            span.end.line,
+            span.end.column,
+        );
+    }
     if write_output && let Some(path) = file {
         if source != output {
             write_file_with_backup(&path, &output)?;
@@ -1776,13 +1798,15 @@ fn format_source_for_cli(
     source: &str,
     max_input_bytes: Option<usize>,
     max_value_nesting_depth: Option<usize>,
-) -> Result<(ExitCode, String), String> {
+    warn_newlines: bool,
+) -> Result<(ExitCode, String, Option<CanonicalWarning>), String> {
     if let Some(limit) = max_input_bytes {
         let actual = source.len();
         if actual > limit {
             return Ok((
                 ExitCode::from(1),
                 format!("Input size {actual} bytes exceeds configured limit of {limit} bytes"),
+                None,
             ));
         }
     }
@@ -1790,7 +1814,11 @@ fn format_source_for_cli(
     if let Some(limit) = max_value_nesting_depth {
         options.limits.max_value_nesting_depth = limit;
     }
-    let result = canonicalize_with_options(source, &options);
+    let (result, warning) = if warn_newlines {
+        canonicalize_with_newline_warnings(source, &options)
+    } else {
+        (canonicalize_with_options(source, &options), None)
+    };
     if !result.errors.is_empty() {
         return Ok((
             ExitCode::from(1),
@@ -1800,9 +1828,10 @@ fn format_source_for_cli(
                 .map(format_error_line)
                 .collect::<Vec<_>>()
                 .join("\n"),
+            None,
         ));
     }
-    Ok((ExitCode::SUCCESS, result.text))
+    Ok((ExitCode::SUCCESS, result.text, warning))
 }
 
 fn doctor(args: &[String]) -> Result<ExitCode, String> {
@@ -2857,7 +2886,9 @@ fn print_help() {
     println!(
         "  integrity sign <file> --private-key <path> [--json|--write] [--replace] [--include-bytes] [--include-checksum] [--receipt <path>]"
     );
-    println!("  fmt [file] [--write] [--max-input-bytes <n>] [--max-value-nesting-depth <n>]");
+    println!(
+        "  fmt [file] [--write] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>]"
+    );
     println!("  cts-adapter");
 }
 
@@ -6116,7 +6147,7 @@ mod tests {
         ])
         .expect_err("usage error");
         assert!(result.contains("Error: --write requires a file path"));
-        assert!(result.contains("Usage: aeon fmt [file] [--write]"));
+        assert!(result.contains("Usage: aeon fmt [file] [--write] [--warn-newlines]"));
     }
 
     #[test]
@@ -6140,8 +6171,8 @@ mod tests {
 
     #[test]
     fn fmt_stdin_contract_output_matches_simple_document() {
-        let (code, output) =
-            format_source_for_cli("b = 1\na = 2\n", None, None).expect("fmt result");
+        let (code, output, _) =
+            format_source_for_cli("b = 1\na = 2\n", None, None, false).expect("fmt result");
         assert_eq!(code, ExitCode::SUCCESS);
         let expected = [
             "aeon:header = {",
@@ -6160,8 +6191,8 @@ mod tests {
 
     #[test]
     fn fmt_output_for_shorthand_mode_matches_positive_canonical_contract() {
-        let (code, output) =
-            format_source_for_cli("aeon:mode = \"transport\"\na = {}\n", None, None)
+        let (code, output, _) =
+            format_source_for_cli("aeon:mode = \"transport\"\na = {}\n", None, None, false)
                 .expect("fmt result");
         assert_eq!(code, ExitCode::SUCCESS);
         assert_eq!(
@@ -6179,7 +6210,8 @@ mod tests {
                         1E6\n\
                         1_000e-3\n\
                       ]\n";
-        let (code, output) = format_source_for_cli(source, None, None).expect("fmt result");
+        let (code, output, _) =
+            format_source_for_cli(source, None, None, false).expect("fmt result");
         assert_eq!(code, ExitCode::SUCCESS);
         assert_eq!(
             output,
@@ -6190,7 +6222,8 @@ mod tests {
     #[test]
     fn fmt_rejects_invalid_infinity_spellings() {
         for source in ["a = +Infinity\n", "a = +NaN\n"] {
-            let (code, output) = format_source_for_cli(source, None, None).expect("fmt result");
+            let (code, output, _) =
+                format_source_for_cli(source, None, None, false).expect("fmt result");
             assert_eq!(code, ExitCode::from(1), "{source}");
             // The default writer now reports the native Core parser diagnostic.
             assert!(
@@ -6228,7 +6261,8 @@ mod tests {
 
     #[test]
     fn fmt_invalid_input_emits_structured_error_lines() {
-        let (code, output) = format_source_for_cli("a = {\n", None, None).expect("fmt result");
+        let (code, output, _) =
+            format_source_for_cli("a = {\n", None, None, false).expect("fmt result");
         assert_eq!(code, ExitCode::from(1));
         let lines = normalize(&output)
             .split('\n')

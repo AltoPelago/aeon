@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from os import PathLike
 from pathlib import Path
 from typing import Any, Literal
@@ -48,11 +49,7 @@ def canonicalize(
     lexical-v1 retains historical behavior and bytes.
     """
 
-    if ordering not in ("lexical-v1", "reference-safe-v1"):
-        raise ValueError("unknown canonical ordering")
-    for name, value in (("max_ordering_edges", max_ordering_edges), ("max_attribute_depth", max_attribute_depth)):
-        if type(value) is not int or not 0 <= value <= 2**53 - 1:
-            raise ValueError(f"{name} must be a non-negative safe integer (not bool)")
+    _validate_canonical_options(ordering, max_ordering_edges, max_attribute_depth)
 
     try:
         ok, payload = _native.canonicalize_native(source, ordering, max_ordering_edges, max_attribute_depth)
@@ -61,6 +58,44 @@ def canonicalize(
     if ok:
         return payload.decode("utf-8")
     raise CompileError(_diagnostic(item) for item in json.loads(payload))
+
+
+@dataclass(frozen=True, slots=True)
+class CanonicalWarning:
+    code: str
+    message: str
+    span: Span
+
+
+def canonicalize_with_newline_warnings(
+    source: str,
+    *,
+    ordering: Literal["lexical-v1", "reference-safe-v1"] = "reference-safe-v1",
+    max_ordering_edges: int = 1_000_000,
+    max_attribute_depth: int = 1,
+) -> tuple[str, CanonicalWarning | None]:
+    """Return canonical text and an optional advisory for a decoded CRLF or bare CR."""
+    _validate_canonical_options(ordering, max_ordering_edges, max_attribute_depth)
+    try:
+        ok, payload, warning = _native.canonicalize_with_newline_warnings_native(
+            source, ordering, max_ordering_edges, max_attribute_depth,
+        )
+    except RuntimeError as error:
+        raise NativeError(str(error)) from error
+    if not ok:
+        raise CompileError(_diagnostic(item) for item in json.loads(payload))
+    if warning is None:
+        return payload.decode("utf-8"), None
+    data = json.loads(warning)
+    return payload.decode("utf-8"), CanonicalWarning(data["code"], data["message"], _span(data["span"]))
+
+
+def _validate_canonical_options(ordering: str, max_ordering_edges: int, max_attribute_depth: int) -> None:
+    if ordering not in ("lexical-v1", "reference-safe-v1"):
+        raise ValueError("unknown canonical ordering")
+    for name, value in (("max_ordering_edges", max_ordering_edges), ("max_attribute_depth", max_attribute_depth)):
+        if type(value) is not int or not 0 <= value <= 2**53 - 1:
+            raise ValueError(f"{name} must be a non-negative safe integer (not bool)")
 
 
 def canonicalize_telex(source: str | bytes) -> str:

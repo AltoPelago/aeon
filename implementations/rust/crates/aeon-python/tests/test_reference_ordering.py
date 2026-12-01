@@ -12,6 +12,24 @@ ROOT = Path(__file__).resolve().parents[5]
 
 
 class ReferenceOrderingTests(unittest.TestCase):
+    def test_newline_advisory_preserves_native_text_and_errors(self):
+        literal = r'"é\r\nvalue"'
+        source = '\ufeff' + rf'field:list<sep[{literal}]> = [^a.b]'
+        for ordering in ('lexical-v1', 'reference-safe-v1'):
+            text, warning = aeon.canonicalize_with_newline_warnings(source, ordering=ordering)
+            self.assertEqual(text, aeon.canonicalize(source, ordering=ordering))
+            self.assertIsInstance(warning, aeon.CanonicalWarning)
+            self.assertEqual(warning.code, 'CANONICAL_NON_LF_NEWLINE')
+            self.assertEqual(source.encode('utf-8')[warning.span.start.offset:warning.span.end.offset].decode(), literal)
+        clean = r'payload="a\\r\\nb"'
+        self.assertEqual(aeon.canonicalize_with_newline_warnings(clean), (aeon.canonicalize(clean), None))
+        invalid = 'payload="a\\rb"\nmissing=~unknown'
+        with self.assertRaises(aeon.CompileError) as baseline:
+            aeon.canonicalize(invalid)
+        with self.assertRaises(aeon.CompileError) as enabled:
+            aeon.canonicalize_with_newline_warnings(invalid)
+        self.assertEqual(baseline.exception.diagnostics, enabled.exception.diagnostics)
+
     def canonical(self, source, **options):
         return aeon.canonicalize(source, ordering="reference-safe-v1", **options)
 
