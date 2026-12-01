@@ -86,6 +86,15 @@ workflows and full native wheel matrix at exact main. Signed publication
 follows in Rust, native Python and npm order. Verify the exact registry
 artifacts in clean consumers before updating downstream pins.
 
+### AEOS 0.19 candidate conformance
+
+The TypeScript workspace command `pnpm test:cts` qualifies the breaking AEOS 0.19
+selector presence rules against the pinned
+[0.19 candidate CTS](https://github.com/aeonite-org/aeonite-cts/blob/0ee32e52bcc31b75f25cee0e08744ee29f0a03c8/cts/aeos/v1/aeos-validator-cts.0.19.next.json).
+CI runs this candidate in strict mode. The published AEOS v1 snapshot remains
+the authority for the earlier behavior. The AEOS candidate version tracks
+the validator contract independently of the AEON language and package versions.
+
 ### Historical 0.18.0-rc.1 preparation
 
 The TypeScript, Rust and Python package lines share the `0.18.0-rc.1` release

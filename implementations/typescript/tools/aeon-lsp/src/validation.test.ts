@@ -84,15 +84,16 @@ test('validates against a trusted registry schema and surfaces schema errors', (
     assert.ok(diagnostics.some((diag) => diag.code === 'missing_required_field'));
 });
 
-test('validates against trusted native aeos schema documents with SANSA selectors', () => {
+test('validates required fields per parent in trusted native aeos schemas', t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-lsp-validation-'));
+    t.after(() => fs.rmSync(dir, {recursive: true, force: true}));
     const schemaPath = writeFile(dir, 'schema.aeos', [
         'aeos:schema = {',
         '  id:string = "aeon.demo.schema.v1"',
         '  version:string = "1"',
         '  rules:list<object> = [',
         '    {',
-        '      selector:sansa = $.app.port',
+        '      selector:sansa = $.apps.*.port',
         '      constraints:object = {',
         '        type:string = "NumberLiteral"',
         '        required:boolean = true',
@@ -113,12 +114,13 @@ test('validates against trusted native aeos schema documents with SANSA selector
         }],
     }, null, 2));
 
-    const diagnostics = getConfiguredDiagnostics('app = { name = "demo" }\n', null, {
-        contractRegistry: registryPath,
-        schema: 'aeon.demo.schema.v1',
-    });
+    const config = {contractRegistry: registryPath, schema: 'aeon.demo.schema.v1'};
+    assert.deepEqual(getConfiguredDiagnostics('apps = [{ port = 443 }, { port = 8443 }]\n', null, config), []);
 
-    assert.ok(diagnostics.some((diag) => diag.code === 'missing_required_field'));
+    const diagnostics = getConfiguredDiagnostics('apps = [{ port = 443 }, { name = "demo" }]\n', null, config);
+    assert.equal(diagnostics.length, 1);
+    assert.equal(diagnostics[0]!.code, 'missing_required_field');
+    assert.equal(diagnostics[0]!.message, 'Missing required field: $.apps[1].port');
 });
 
 test('accepts datatype_rules in schema contracts and enforces gp-style numeric semantics', () => {
@@ -232,8 +234,9 @@ test('trusted schema identity selectors retain source diagnostic targets and pat
     const schemaPath = writeFile(dir, 'identity.json', '{}');
     const registryPath = path.join(dir, 'registry.json');
     const check = (field: 'selector' | 'path', type: string) => {
+        const constraints = field === 'selector' ? {type, find_at_least: 1} : {type, required: true};
         fs.writeFileSync(schemaPath, JSON.stringify({schema_id: 'identity', schema_version: '1',
-            rules: [{[field]: selector, constraints: {type, required: true}}]}));
+            rules: [{[field]: selector, constraints}]}));
         fs.writeFileSync(registryPath, JSON.stringify({contracts: [{id: 'identity', kind: 'schema', version: '1',
             path: './identity.json', sha256: sha256(schemaPath), status: 'active'}]}));
         return getConfiguredDiagnostics(source, null, {contractRegistry: registryPath, schema: 'identity'});

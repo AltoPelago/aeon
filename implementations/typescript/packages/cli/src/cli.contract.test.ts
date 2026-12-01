@@ -1384,7 +1384,7 @@ describe('AEON CLI output contract', () => {
                 '    {',
                 '      selector:sansa = $.app.port',
                 '      constraints:object = {',
-                '        required:boolean = true',
+                '        find_at_least:int = 1',
                 '        type:string = "IntegerLiteral"',
                 '      }',
                 '    }',
@@ -1396,7 +1396,7 @@ describe('AEON CLI output contract', () => {
             const schema: SchemaV1 = {
                 rules: [
                     { path: '$.app.name', constraints: { required: true, type: 'StringLiteral' } },
-                    { selector: '$.app.port', constraints: { required: true, type: 'IntegerLiteral' } },
+                    { selector: '$.app.port', constraints: { find_at_least: 1, type: 'IntegerLiteral' } },
                 ],
             };
             const expected = runTypedRuntime<unknown>(input, { schema, mode: 'strict' });
