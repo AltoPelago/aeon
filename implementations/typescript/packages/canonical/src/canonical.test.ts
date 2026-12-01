@@ -10,6 +10,82 @@ test('canonicalizes Telex independently of AEON source canonicalization', () => 
     assert.equal(result, 'telex.aes=1\n\npath=$.answer\nkind=StringLiteral\nvalue=A\n');
 });
 
+test('reports opt-in newlines from decoded string values while preserving canonical bytes', () => {
+    const cases = [
+        [String.raw`"a\nb"`, 'a\nb', false],
+        [String.raw`"a\r\nb"`, 'a\r\nb', true],
+        [String.raw`"a\rb"`, 'a\rb', true],
+        [String.raw`"a\nb\r\nc\rd"`, 'a\nb\r\nc\rd', true],
+        [String.raw`"a\\r\\nb"`, String.raw`a\r\nb`, false],
+        ['`a\r\nb`', 'a\r\nb', true],
+        ['>`\n    a\n    b\n`', 'a\nb', false],
+        ['>`\r\n    a\r\n    b\r\n`', '\r\n    a\r\n    b\r', true],
+        ['>`\r    a\r    b\r`', '\r    a\r    b\r', true],
+    ] as const;
+
+    for (const ordering of ['reference-safe-v1', 'lexical-v1'] as const) {
+        for (const [literal, decoded, warns] of cases) {
+            const source = `z = 1\r\npayload = ${literal}\r\n`;
+            const disabled = canonicalize(source, { ordering });
+            const enabled = canonicalize(source, { ordering, warnNewlines: true });
+            const { warnings, ...output } = enabled;
+
+            assert.deepEqual(disabled.errors, [], source);
+            assert.deepEqual(output, disabled, source);
+            assert.equal(warnings?.length ?? 0, Number(warns), source);
+            if (warns) {
+                const warning = warnings?.[0];
+                assert.ok(warning);
+                assert.equal(warning.code, 'CANONICAL_NON_LF_NEWLINE', source);
+                assert.equal(warning.severity, 'warning');
+                assert.equal(source.slice(warning.span.start.offset, warning.span.end.offset), literal);
+            }
+
+            const replay = canonicalize(output.text, { ordering, warnNewlines: true });
+            assert.equal(replay.text, output.text, source);
+            const binding = parse(tokenize(output.text).tokens).document?.bindings.find(item => item.key === 'payload');
+            assert.ok(binding?.value.type === 'StringLiteral', source);
+            assert.equal(binding.value.value, decoded, source);
+        }
+    }
+});
+
+test('reports decoded strings in simple and nested datatype clarifiers without changing canonical output', () => {
+    const cases = [
+        [String.raw`field:sep["a\r\nb"] = ^a.b`, String.raw`"a\r\nb"`],
+        [String.raw`field:list<sep["a\rb"]> = [^a.b]`, String.raw`"a\rb"`],
+        [String.raw`field@{note:sep["a\r\nb"] = ^a.b} = 1`, String.raw`"a\r\nb"`],
+    ] as const;
+    for (const [source, literal] of cases) {
+        const disabled = canonicalize(source);
+        const { warnings, ...enabled } = canonicalize(source, { warnNewlines: true });
+        assert.deepEqual(disabled.errors, [], source);
+        assert.deepEqual(enabled, disabled);
+        const warning = warnings?.[0];
+        assert.ok(warning, source);
+        assert.equal(source.slice(warning.span.start.offset, warning.span.end.offset), literal);
+    }
+});
+
+test('reports one source-located advisory and ignores non-value keys and invalid input', () => {
+    const nested = '\uFEFF' + String.raw`a@{note = "nested\r\nvalue"} = [<tag("child\rvalue")>]`;
+    const result = canonicalize(nested, { warnNewlines: true });
+    assert.deepEqual(result.errors, []);
+    assert.equal(result.warnings?.length, 1);
+    const warning = result.warnings?.[0];
+    assert.ok(warning);
+    assert.equal(nested.slice(warning.span.start.offset, warning.span.end.offset), String.raw`"nested\r\nvalue"`);
+
+    const key = String.raw`"empty\rkey" = "value"`;
+    assert.deepEqual(canonicalize(key, { warnNewlines: true }), canonicalize(key));
+
+    for (const source of ['payload = "a\r\nb"', String.raw`payload = "a\rb"` + '\nmissing = ~unknown']) {
+        const disabled = canonicalize(source);
+        assert.ok(disabled.errors.length > 0, source);
+        assert.deepEqual(canonicalize(source, { warnNewlines: true }), disabled, source);
+    }
+});
+
 test('preserves structural identities on attribute-entry and node heads', () => {
     const result = canonicalize(String.raw`<tag\NODE\@{source\META\:string = "user"}>`);
 

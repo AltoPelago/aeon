@@ -56,6 +56,8 @@ import { normalizeNumberLiteral, formatClarifierValue } from './number.js';
  * Parser options
  */
 export interface ParserOptions {
+    /** Track the source span of the first decoded string value containing CR. Defaults to false. */
+    readonly trackNonLfStrings?: boolean;
     /** Maximum nesting depth for attribute heads (default: 1) */
     readonly maxAttributeDepth?: number;
     /** Maximum clarifier values on one datatype descriptor (default: 1). */
@@ -80,6 +82,7 @@ export interface ParserOptions {
 export interface ParseResult {
     readonly document: Document | null;
     readonly errors: readonly ParserError[];
+    readonly nonLfStringSpan?: Span;
 }
 
 /**
@@ -89,6 +92,8 @@ const emptyParserTokens: readonly Token[] = Object.freeze([]);
 
 class Parser {
     private tokens: readonly Token[];
+    private readonly trackNonLfStrings: boolean;
+    private nonLfStringSpan: Span | undefined;
     private readonly maxAttributeDepth: number;
     private readonly maxClarifierValues: number;
     private readonly maxGenericDepth: number;
@@ -103,6 +108,7 @@ class Parser {
 
     constructor(tokens: readonly Token[], options: ParserOptions = {}) {
         this.tokens = tokens;
+        this.trackNonLfStrings = options.trackNonLfStrings ?? false;
         this.maxAttributeDepth = options.maxAttributeDepth ?? 1;
         this.maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1;
         this.maxGenericDepth = options.maxGenericDepth ?? 1;
@@ -125,6 +131,9 @@ class Parser {
             return {
                 document,
                 errors: this.errors,
+                ...(this.nonLfStringSpan && this.errors.length === 0
+                    ? { nonLfStringSpan: this.nonLfStringSpan }
+                    : {}),
             };
         } catch (e) {
             if (e instanceof ParserError) {
@@ -611,6 +620,7 @@ class Parser {
         const token = this.peek();
         if (token.type === TokenType.String) {
             this.advance();
+            this.recordStringSpan(token.value, token.span);
             return token.value;
         }
         if (token.type === TokenType.Number) {
@@ -1255,7 +1265,15 @@ class Parser {
         }
     }
 
+    private recordStringSpan(value: string, span: Span): void {
+        if (this.trackNonLfStrings && this.errors.length === 0
+            && this.nonLfStringSpan === undefined && value.includes('\r')) {
+            this.nonLfStringSpan = span;
+        }
+    }
+
     private createStringLiteral(token: Token): StringLiteral {
+        this.recordStringSpan(token.value, token.span);
         return {
             type: 'StringLiteral',
             value: token.value,
@@ -1279,16 +1297,19 @@ class Parser {
 
         const token = this.advance();
         const rawValue = token.value;
+        const value = applyTrimticks(rawValue);
+        const span = createSpan(startToken.span.start, token.span.end);
+        this.recordStringSpan(value, span);
 
         return {
             type: 'StringLiteral',
-            value: applyTrimticks(rawValue),
+            value,
             raw: rawValue,
             delimiter: '`',
             trimticks: {
                 rawValue,
             },
-            span: createSpan(startToken.span.start, token.span.end),
+            span,
         };
     }
 
