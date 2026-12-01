@@ -233,7 +233,7 @@ test('committed WASM standalone and process defaults are reference-safe with exp
 });
 
 test('committed WASM reports one opt-in newline advisory without changing canonical results', async () => {
-  const runtime = await loadAeonWasm();
+  const runtime = await loadAeonWasm(readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm')));
   const literal = '"é\\r\\nvalue"';
   const source = '\uFEFF' + 'field:list<sep[' + literal + ']> = [^a.b]\r\npayload = "other\\rvalue"';
   const options = { warnNewlines: true };
