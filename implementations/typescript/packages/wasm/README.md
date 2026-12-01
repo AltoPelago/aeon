@@ -108,6 +108,11 @@ use the tagged-node grammar. The reference-safe contract applies the ordering
 and metadata limits. `processAeon` uses reference-safe ordering before profile
 validation and materialization.
 
+Pass `{ warnNewlines: true }` to the standalone `canonicalize` API to report the
+first decoded string or string clarifier containing CRLF or bare CR. When present,
+the source-located advisory appears in `result.warnings`, with the same
+canonical text and errors as the default call.
+
 PR CI checks the current committed binary against the tagged-node Core and
 Canonical CTS. The frozen pre-revision checkout runs the historical canonical
 CTS 0.4 and TypeScript parity corpus. The browser smoke page exercises the

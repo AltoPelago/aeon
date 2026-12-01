@@ -3,7 +3,10 @@ use std::hint::black_box;
 use std::num::NonZeroUsize;
 
 use aeon_annotations::{AnnotationRecord, AnnotationTarget, extract_annotations, sort_annotations};
-use aeon_canonical::{CanonicalOrdering, CanonicalizeOptions, canonicalize_with_options};
+use aeon_canonical::{
+    CanonicalOrdering, CanonicalizeOptions, canonicalize_with_newline_warnings,
+    canonicalize_with_options,
+};
 use aeon_core::{
     AssignmentEvent, AttributeValue, BehaviorMode, CanonicalPath, CompileOptions, DatatypePolicy,
     Diagnostic, EffectiveTelexConfiguration, HeaderFields, NullLiteralMode, ReferenceSegment,
@@ -27,6 +30,7 @@ use wasm_bindgen::prelude::*;
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct CanonicalRequestOptions {
     ordering: String,
+    warn_newlines: bool,
     // Explicit WASM-width limits, also enforced in native boundary tests.
     max_ordering_edges: u32,
     max_attribute_depth: u32,
@@ -36,6 +40,7 @@ impl Default for CanonicalRequestOptions {
     fn default() -> Self {
         Self {
             ordering: String::from("reference-safe-v1"),
+            warn_newlines: false,
             max_ordering_edges: 1_000_000,
             max_attribute_depth: 1,
         }
@@ -342,18 +347,27 @@ pub fn canonicalize_aeon_json(source: &str, options_json: &str) -> Result<String
             ));
         }
     };
-    let result = canonicalize_with_options(
-        source,
-        &CanonicalizeOptions {
-            ordering,
-            max_ordering_edges: options.max_ordering_edges as usize,
-            limits: aeon_core::AeonCompileLimits {
-                max_attribute_depth: options.max_attribute_depth as usize,
-                ..aeon_core::AeonCompileLimits::default()
-            },
+    let canonical_options = CanonicalizeOptions {
+        ordering,
+        max_ordering_edges: options.max_ordering_edges as usize,
+        limits: aeon_core::AeonCompileLimits {
+            max_attribute_depth: options.max_attribute_depth as usize,
+            ..aeon_core::AeonCompileLimits::default()
         },
-    );
-    serde_json::to_string(&json!({"text": result.text, "errors": diagnostics_json(&result.errors)}))
+    };
+    let (result, warning) = if options.warn_newlines {
+        canonicalize_with_newline_warnings(source, &canonical_options)
+    } else {
+        (canonicalize_with_options(source, &canonical_options), None)
+    };
+    let mut payload = json!({"text": result.text, "errors": diagnostics_json(&result.errors)});
+    if let Some(warning) = warning {
+        payload["warnings"] = json!([{
+            "code": warning.code, "severity": "warning", "message": warning.message,
+            "span": span_json(&warning.span),
+        }]);
+    }
+    serde_json::to_string(&payload)
         .map_err(|error| format!("failed to serialize canonical response: {error}"))
 }
 

@@ -232,6 +232,29 @@ test('committed WASM standalone and process defaults are reference-safe with exp
   assert.deepEqual(await canonicalize('d=3\nc=2\nb=~c\na=1', options), result);
 });
 
+test('committed WASM reports one opt-in newline advisory without changing canonical results', async () => {
+  const runtime = await loadAeonWasm(readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm')));
+  const literal = '"é\\r\\nvalue"';
+  const source = '\uFEFF' + 'field:list<sep[' + literal + ']> = [^a.b]\r\npayload = "other\\rvalue"';
+  const options = { warnNewlines: true };
+  const { warnings, ...result } = runtime.canonicalize(source, options);
+  assert.deepEqual(result, runtime.canonicalize(source));
+  assert.deepEqual(result.errors, []);
+  assert.equal(warnings?.length, 1);
+  const warning = warnings?.[0];
+  assert.ok(warning);
+  assert.equal(warning.code, 'CANONICAL_NON_LF_NEWLINE');
+  assert.equal(warning.severity, 'warning');
+  const bytes = Buffer.from(source);
+  assert.equal(bytes.subarray(warning.span.start.offset, warning.span.end.offset).toString(), literal);
+  assert.deepEqual(await canonicalize(source, options), { ...result, warnings });
+  assert.equal(runtime.canonicalize(result.text, options).text, result.text);
+  for (const control of ['payload="a\\nb"\r\n', 'payload="a\\rb"\nmissing=~unknown']) {
+    assert.deepEqual(runtime.canonicalize(control, options), runtime.canonicalize(control));
+  }
+  assert.throws(() => runtime.canonicalize(source, { warnNewlines: 1 } as unknown as CanonicalizeOptions), TypeError);
+});
+
 test('committed WASM canonical source and ordering failures have no partial text', async () => {
   const runtime = await loadAeonWasm(readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm')));
   for (const [source, code] of [['a=~z\nz=1', 'FORWARD_REFERENCE'], ['a=~missing', 'MISSING_REFERENCE_TARGET'], ['a=~a', 'SELF_REFERENCE']]) {

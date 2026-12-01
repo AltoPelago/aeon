@@ -71,6 +71,14 @@ cd implementations/python
 ./bin/aeon-python inspect ../../stress-tests/full/full-feature-stress.aeon --json
 ```
 
+Use `./bin/aeon-python fmt --warn-newlines [file]` to report one source-located
+advisory on stderr when a successfully formatted decoded string or string
+clarifier contains CRLF or bare CR. The command keeps its existing text-input
+behavior, including Python's newline translation when reading files. For
+in-memory input, call `aeon.canonical.canonicalize` with
+`CanonicalizeOptions(warn_newlines=True)` and read `result.warnings`. The opt-in
+setting leaves canonical bytes, stdout and exit status unchanged.
+
 Finalize compiled events to a JSON-like document:
 
 ```bash

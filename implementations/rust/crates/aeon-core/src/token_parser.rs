@@ -462,19 +462,31 @@ pub(crate) fn parse_document_from_tokens_recovery_with_implementation(
     limits: ParserLimits,
     implementation: ParserImplementation,
 ) -> ParseRecoveryResult {
+    parse_document_from_tokens_recovery_with_observation(input, limits, implementation, false).0
+}
+
+pub(crate) fn parse_document_from_tokens_recovery_with_observation(
+    input: &str,
+    limits: ParserLimits,
+    implementation: ParserImplementation,
+    observe_newlines: bool,
+) -> (ParseRecoveryResult, Option<Span>) {
     let mut lexed = tokenize_for_implementation(input, implementation);
     if !lexed.errors.is_empty() {
-        return ParseRecoveryResult {
-            bindings: Vec::new(),
-            errors: lexed.errors.into_iter().map(lex_error_diagnostic).collect(),
-        };
+        return (
+            ParseRecoveryResult {
+                bindings: Vec::new(),
+                errors: lexed.errors.into_iter().map(lex_error_diagnostic).collect(),
+            },
+            None,
+        );
     }
     if implementation == ParserImplementation::Sofia
         && lexed.tokens.capacity() > lexed.tokens.len().saturating_add(lexed.tokens.len() / 5)
     {
         lexed.tokens.shrink_to_fit();
     }
-    parse_tokenized_document_recovery(&lexed.tokens, limits, implementation)
+    parse_tokenized_document_recovery(&lexed.tokens, limits, implementation, observe_newlines)
 }
 
 fn tokenize_for_implementation(
@@ -512,23 +524,30 @@ fn parse_tokenized_document_recovery(
     tokens: &[Token],
     limits: ParserLimits,
     implementation: ParserImplementation,
-) -> ParseRecoveryResult {
-    match implementation {
-        ParserImplementation::Baseline => {
-            TokenParser::new(tokens, limits).parse_document_recovery()
+    observe_newlines: bool,
+) -> (ParseRecoveryResult, Option<Span>) {
+    if implementation == ParserImplementation::Baseline {
+        return (
+            TokenParser::new(tokens, limits).parse_document_recovery(),
+            None,
+        );
+    }
+    let (outcome, newline_span) =
+        sofia::parse_document_recovery_with_observation(tokens, limits, observe_newlines);
+    match outcome {
+        sofia::ParseOutcome::Recovered { bindings, errors } => {
+            (ParseRecoveryResult { bindings, errors }, newline_span)
         }
-        ParserImplementation::Sofia => match sofia::parse_document_recovery(tokens, limits) {
-            sofia::ParseOutcome::Recovered { bindings, errors } => {
-                ParseRecoveryResult { bindings, errors }
-            }
-            sofia::ParseOutcome::Failed(error) => ParseRecoveryResult {
+        sofia::ParseOutcome::Failed(error) => (
+            ParseRecoveryResult {
                 bindings: Vec::new(),
                 errors: vec![error],
             },
-            sofia::ParseOutcome::Parsed(_) => {
-                unreachable!("recovery Sofia parsing returned a strict product")
-            }
-        },
+            None,
+        ),
+        sofia::ParseOutcome::Parsed(_) => {
+            unreachable!("recovery Sofia parsing returned a strict product")
+        }
     }
 }
 

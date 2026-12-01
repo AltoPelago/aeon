@@ -1,4 +1,6 @@
 export interface CanonicalizeOptions {
+  /** Report an advisory for CRLF or bare CR in decoded strings. Defaults to false. */
+  warnNewlines?: boolean;
   /** Defaults to reference-safe-v1. lexical-v1 uses lexical ordering with the current grammar. */
   ordering?: 'lexical-v1' | 'reference-safe-v1';
   /** Distinct projected dependency edges; non-negative uint32. Default: 1,000,000. */
@@ -11,9 +13,17 @@ export interface CanonicalDiagnostic extends Omit<Diagnostic, 'phase'> {
   phase: string | null;
 }
 
+export interface CanonicalWarning {
+  code: 'CANONICAL_NON_LF_NEWLINE';
+  severity: 'warning';
+  message: string;
+  span: NonNullable<Diagnostic['span']>;
+}
+
 export interface CanonicalResult {
   text: string;
   errors: CanonicalDiagnostic[];
+  warnings?: CanonicalWarning[];
 }
 
 export interface ProcessOptions {
@@ -362,12 +372,15 @@ function canonicalOptions(options: CanonicalizeOptions): Required<CanonicalizeOp
     throw new TypeError('canonical options must be an object');
   }
   for (const key of Object.keys(options)) {
-    if (!['ordering', 'maxOrderingEdges', 'maxAttributeDepth'].includes(key)) {
+    if (!['ordering', 'maxOrderingEdges', 'maxAttributeDepth', 'warnNewlines'].includes(key)) {
       throw new TypeError(`unknown canonical option ${key}`);
     }
   }
   // Snapshot once: inherited options/getters cannot differ from serialized data.
-  const { ordering = 'reference-safe-v1', maxOrderingEdges = 1_000_000, maxAttributeDepth = 1 } = options;
+  const { ordering = 'reference-safe-v1', maxOrderingEdges = 1_000_000, maxAttributeDepth = 1, warnNewlines = false } = options;
+  if (typeof warnNewlines !== 'boolean') {
+    throw new TypeError('warnNewlines must be a boolean');
+  }
   if (ordering !== 'lexical-v1' && ordering !== 'reference-safe-v1') {
     throw new RangeError('unknown canonical ordering');
   }
@@ -376,7 +389,7 @@ function canonicalOptions(options: CanonicalizeOptions): Required<CanonicalizeOp
       throw new RangeError(`${name} must be a non-negative uint32 integer`);
     }
   }
-  return { ordering, maxOrderingEdges, maxAttributeDepth };
+  return { ordering, maxOrderingEdges, maxAttributeDepth, warnNewlines };
 }
 
 export async function createAeonStream(

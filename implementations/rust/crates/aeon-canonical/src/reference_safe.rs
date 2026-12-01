@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use aeon_core::{AeonCompileLimits, AttributeValue, Diagnostic, ReferenceSegment, Span};
 
-use super::{AttributeEntry, Binding, CanonicalResult, NodeValue, NullMode, Value};
+use super::{
+    AttributeEntry, Binding, CanonicalResult, CanonicalWarning, NodeValue, NullMode, Value,
+};
 
 /// Identifies canonical source bytes; integrity event hashing is independent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -42,25 +44,49 @@ impl Default for CanonicalizeOptions {
 
 #[must_use]
 pub fn canonicalize_with_options(source: &str, options: &CanonicalizeOptions) -> CanonicalResult {
-    match canonicalize_source(source, options) {
-        Ok(text) => CanonicalResult {
-            text,
-            errors: Vec::new(),
-        },
-        Err(errors) => CanonicalResult {
-            text: String::new(),
-            errors,
-        },
+    canonicalize_result(source, options, false).0
+}
+
+/// Canonicalize source and optionally return one advisory for a non-LF newline
+/// in a decoded string. Failed canonicalization returns no advisory.
+#[must_use]
+pub fn canonicalize_with_newline_warnings(
+    source: &str,
+    options: &CanonicalizeOptions,
+) -> (CanonicalResult, Option<CanonicalWarning>) {
+    canonicalize_result(source, options, true)
+}
+
+fn canonicalize_result(
+    source: &str,
+    options: &CanonicalizeOptions,
+    observe_newlines: bool,
+) -> (CanonicalResult, Option<CanonicalWarning>) {
+    match canonicalize_source(source, options, observe_newlines) {
+        Ok((text, span)) => (CanonicalResult { text, errors: Vec::new() }, span.map(|span| CanonicalWarning {
+            code: "CANONICAL_NON_LF_NEWLINE",
+            message: "String value contains CRLF or bare CR. AEON recommends LF for portable text.",
+            span,
+        })),
+        Err(errors) => (CanonicalResult { text: String::new(), errors }, None),
     }
 }
 
 fn canonicalize_source(
     source: &str,
     options: &CanonicalizeOptions,
-) -> Result<String, Vec<Diagnostic>> {
-    let (mut header, mut body) = {
-        let authored = aeon_core::parse_document(source, &options.limits)?;
-        convert_document(&authored).map_err(|error| vec![error])?
+    observe_newlines: bool,
+) -> Result<(String, Option<Span>), Vec<Diagnostic>> {
+    let ((mut header, mut body), newline_span) = {
+        let (authored, span) = if observe_newlines {
+            aeon_core::parse_document_with_newline_span(source, &options.limits)?
+        } else {
+            (aeon_core::parse_document(source, &options.limits)?, None)
+        };
+        (
+            convert_document(&authored).map_err(|error| vec![error])?,
+            span,
+        )
     };
     let lexical = options.ordering == CanonicalOrdering::LexicalV1;
     if let Some(header) = header.as_mut() {
@@ -68,9 +94,9 @@ fn canonicalize_source(
     }
     prepare_bindings(&mut body, lexical).map_err(|error| vec![error])?;
     if lexical {
-        return Ok(super::render_document(
-            header.unwrap_or_else(super::default_header),
-            body,
+        return Ok((
+            super::render_document(header.unwrap_or_else(super::default_header), body),
+            newline_span,
         ));
     }
     {
@@ -105,7 +131,7 @@ fn canonicalize_source(
             "Canonical output failed Core reference validation",
         )]);
     }
-    Ok(text)
+    Ok((text, newline_span))
 }
 
 type DocumentParts = (Option<Vec<Binding>>, Vec<Binding>);
@@ -961,6 +987,53 @@ fn apply_value(value: &mut Value, orders: &Orders) -> Result<(), Diagnostic> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn newline_warnings_preserve_canonical_results_and_point_to_the_first_decoded_string() {
+        let options = CanonicalizeOptions::default();
+        let samples = [
+            ("z=1\r\npayload=\"a\\nb\"\r\n", None),
+            (r#"payload="a\\r\\nb""#, None),
+            (r#"payload="a\nb\r\nc\rd""#, Some(r#""a\nb\r\nc\rd""#)),
+            ("payload=`a\r\nb`", Some("`a\r\nb`")),
+            ("payload=>`\n    a\n    b\n`", None),
+            (
+                "payload=>`\r\n    a\r\n    b\r\n`",
+                Some(">`\r\n    a\r\n    b\r\n`"),
+            ),
+            (r#"field:list<sep["a\rb"]> = [^a.b]"#, Some(r#""a\rb""#)),
+            (
+                "\u{feff}a@{note=\"é\\rvalue\"}=[<tag(\"child\\rvalue\")>]",
+                Some(r#""é\rvalue""#),
+            ),
+            (r#""key\r" = "payload""#, None),
+        ];
+        for (source, expected) in samples {
+            let (result, warning) = canonicalize_with_newline_warnings(source, &options);
+            assert_eq!(result, canonicalize_with_options(source, &options));
+            assert!(result.errors.is_empty(), "{source:?}: {:?}", result.errors);
+            assert_eq!(
+                warning.as_ref().map(|warning| {
+                    assert_eq!(warning.code, "CANONICAL_NON_LF_NEWLINE");
+                    &source[warning.span.start.offset..warning.span.end.offset]
+                }),
+                expected,
+                "{source:?}"
+            );
+            assert_eq!(
+                canonicalize_with_newline_warnings(&result.text, &options)
+                    .0
+                    .text,
+                result.text
+            );
+        }
+        for source in ["payload=\"a\r\nb\"", "payload=\"a\\rb\"\nmissing=~unknown"] {
+            let (result, warning) = canonicalize_with_newline_warnings(source, &options);
+            assert_eq!(result, canonicalize_with_options(source, &options));
+            assert!(!result.errors.is_empty());
+            assert!(warning.is_none());
+        }
+    }
 
     fn legacy(source: &str) -> CanonicalResult {
         canonicalize_with_options(

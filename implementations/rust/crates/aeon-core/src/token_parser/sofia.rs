@@ -39,11 +39,28 @@ pub(super) fn parse_document(tokens: &[Token], limits: ParserLimits) -> ParseOut
         .expect("one-shot Sofia tokens contain exactly one final EOF")
 }
 
+#[cfg(any(test, feature = "sofia-fuzz"))]
 pub(super) fn parse_document_recovery(tokens: &[Token], limits: ParserLimits) -> ParseOutcome {
+    parse_document_recovery_with_observation(tokens, limits, false).0
+}
+
+pub(super) fn parse_document_recovery_with_observation(
+    tokens: &[Token],
+    limits: ParserLimits,
+    observe_newlines: bool,
+) -> (ParseOutcome, Option<Span>) {
     let mut session = ParserSession::new(limits, true);
-    session
+    if observe_newlines {
+        session.state.newline_observation = Some(Box::default());
+    }
+    let outcome = session
         .finish_tokens(Cow::Borrowed(tokens))
-        .expect("one-shot Sofia tokens contain exactly one final EOF")
+        .expect("one-shot Sofia tokens contain exactly one final EOF");
+    let span = session
+        .state
+        .newline_observation
+        .and_then(|observation| observation.span);
+    (outcome, span)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -574,6 +591,11 @@ pub(super) fn fuzz_incremental_session(data: &[u8], limits: ParserLimits) {
     ));
 }
 
+#[derive(Clone, Default)]
+struct NewlineObservation {
+    span: Option<Span>,
+}
+
 #[derive(Clone)]
 struct ParserState {
     current: usize,
@@ -587,6 +609,7 @@ struct ParserState {
     current_datatype_components: usize,
     structural_identities: HashSet<String>,
     recovery: bool,
+    newline_observation: Option<Box<NewlineObservation>>,
 }
 
 impl ParserState {
@@ -603,6 +626,7 @@ impl ParserState {
             current_datatype_components: 0,
             structural_identities: HashSet::new(),
             recovery,
+            newline_observation: None,
         }
     }
 }
@@ -725,13 +749,24 @@ impl<'tokens, 'state> Parser<'tokens, 'state> {
         &UNAVAILABLE_TOKEN
     }
 
+    fn observe_string(&mut self, value: &str, span: Span) {
+        if let Some(observation) = self.newline_observation.as_mut()
+            && observation.span.is_none()
+            && value.as_bytes().contains(&b'\r')
+        {
+            observation.span = Some(span);
+        }
+    }
+
     fn parse_scalar(&mut self) -> Result<Option<Value>, Diagnostic> {
         let token = self.peek();
         match token.kind {
             TokenKind::String => {
                 let token = self.advance();
+                let value = decode_quoted_token(token)?;
+                self.observe_string(&value, token.span);
                 Ok(Some(Value::StringLiteral {
-                    value: decode_quoted_token(token)?,
+                    value,
                     raw: token.text[1..token.text.len() - 1].to_string(),
                     delimiter: token.quote.unwrap_or('"'),
                     trimticks: None,
@@ -929,15 +964,24 @@ impl<'tokens, 'state> Parser<'tokens, 'state> {
     }
 
     fn parse_trimtick(&mut self) -> Result<Option<Value>, Diagnostic> {
-        self.advance();
+        let start = self.advance().span.start;
         if !self.check(TokenKind::String) || self.peek().quote != Some('`') {
             return Err(
                 self.error_at_current("Trimtick marker must be followed by a backtick string")
             );
         }
-        let raw = decode_quoted_token(self.advance())?;
+        let token = self.advance();
+        let raw = decode_quoted_token(token)?;
+        let value = apply_trimticks(&raw);
+        self.observe_string(
+            &value,
+            Span {
+                start,
+                end: token.span.end,
+            },
+        );
         Ok(Some(Value::StringLiteral {
-            value: apply_trimticks(&raw),
+            value,
             raw: raw.clone(),
             delimiter: '`',
             trimticks: Some(TrimtickMetadata { raw_value: raw }),
@@ -1774,6 +1818,7 @@ impl DocumentFrame {
     ) -> Result<Self, Diagnostic> {
         parser.current_value_nesting_depth = 0;
         if parser.recovery {
+            parser.newline_observation = None;
             // Depth admission can reject a node before consuming its opener.
             // Resume after the rejected token rather than treating it as a new binding.
             if error.code == "NESTING_DEPTH_EXCEEDED"
@@ -1801,6 +1846,7 @@ impl DocumentFrame {
             return Step::Failed(error);
         }
         parser.current_value_nesting_depth = 0;
+        parser.newline_observation = None;
         self.errors.push(error);
         parser.synchronize_to_next_binding();
         parser.skip_newlines();
@@ -2788,6 +2834,16 @@ impl DatatypeFrame {
                 }
                 if let Err(error) = parser.count_datatype_component(token.span) {
                     return Step::Failed(error);
+                }
+                if token.kind == TokenKind::String
+                    && parser
+                        .newline_observation
+                        .as_ref()
+                        .is_some_and(|observation| observation.span.is_none())
+                    && token.text.contains(['\\', '\r'])
+                    && let Ok(decoded) = decode_quoted_token(&token)
+                {
+                    parser.observe_string(&decoded, token.span);
                 }
                 self.phase = DatatypePhase::ClarifierDelimiter { count };
                 Step::Continue(Frame::Datatype(self))

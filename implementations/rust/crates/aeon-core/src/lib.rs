@@ -25,7 +25,7 @@ use std::env;
 use std::fmt;
 use std::sync::Arc;
 
-pub use document::parse_document;
+pub use document::{parse_document, parse_document_with_newline_span};
 pub use engine::{
     Compiler, CompilerConfig, CompilerError, CompilerOperation, CompilerProgress, CompilerState,
     EventBatch, EventBatches, SourceRetention,

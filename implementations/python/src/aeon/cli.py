@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -316,6 +318,23 @@ def telex(args: list[str]) -> int:
     return 0 if validation["valid"] and not errors else 1
 
 
+def _write_fmt_advisory(message: str) -> None:
+    stderr = sys.stderr
+    if stderr is None:
+        return
+    try:
+        try:
+            fd = stderr.fileno()
+        except (AttributeError, io.UnsupportedOperation):
+            stderr.write(message)
+        else:
+            # A failed buffered write can be retried during interpreter shutdown
+            # and turn a successful formatter exit into an I/O failure.
+            os.write(fd, message.encode(stderr.encoding or "utf-8", errors="backslashreplace"))
+    except (OSError, ValueError):
+        pass
+
+
 def fmt(args: list[str]) -> int:
     write_output = "--write" in args
     max_input_bytes = numeric_flag_value(args, "--max-input-bytes")
@@ -323,7 +342,7 @@ def fmt(args: list[str]) -> int:
         print("Error: Invalid value for --max-input-bytes (expected a non-negative integer)", file=sys.stderr)
         return 2
     max_value_nesting_depth = numeric_flag_value(args, "--max-value-nesting-depth")
-    options = CanonicalizeOptions()
+    options = CanonicalizeOptions(warn_newlines="--warn-newlines" in args)
     if max_value_nesting_depth is not None:
         options.max_value_nesting_depth = max_value_nesting_depth
     elif "--max-value-nesting-depth" in args:
@@ -346,6 +365,12 @@ def fmt(args: list[str]) -> int:
         for error in result.errors:
             print(f"[{error.code}] {error.message}")
         return 1
+    for warning in result.warnings:
+        start, end = warning.span.start, warning.span.end
+        _write_fmt_advisory(
+            f"Warning: {warning.message} [{warning.code}] "
+            f"span={start.line}:{start.column}-{end.line}:{end.column}\n"
+        )
     formatted = ensure_trailing_newline(result.text)
     if write_output:
         Path(file_arg).write_text(formatted, encoding="utf-8")
@@ -501,7 +526,7 @@ def numeric_flag_value(args: list[str], flag: str) -> int | None:
 
 def print_help() -> None:
     print(
-        "Usage: aeon-python fmt [file] [--write] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
+        "Usage: aeon-python fmt [file] [--write] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
     )
 
 

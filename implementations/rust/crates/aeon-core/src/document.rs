@@ -7,10 +7,10 @@ use crate::flatten::flatten_document;
 use crate::header::lower_header;
 use crate::resource_limits::{validate_event_path_limits, validate_source_resource_limits};
 use crate::token_parser::{
-    ParserImplementation, ParserLimits, parse_document_from_tokens_recovery_with_implementation,
+    ParserImplementation, ParserLimits, parse_document_from_tokens_recovery_with_observation,
 };
 use crate::validation::validate_duplicate_object_member_keys;
-use crate::{AeonCompileLimits, Binding, CanonicalPath, Diagnostic, format_path};
+use crate::{AeonCompileLimits, Binding, CanonicalPath, Diagnostic, Span, format_path};
 
 /// Parse an authored document, checking syntax, header layout, duplicate keys,
 /// and the supplied structural/resource limits. On failure, no partial AST is
@@ -45,16 +45,34 @@ pub fn parse_document(
     parse_with_implementation(input, limits, ParserImplementation::Sofia)
 }
 
+/// Parse an authored document and return the first string literal or string
+/// clarifier span whose decoded value contains a carriage return.
+pub fn parse_document_with_newline_span(
+    input: &str,
+    limits: &AeonCompileLimits,
+) -> Result<(Vec<Binding>, Option<Span>), Vec<Diagnostic>> {
+    parse_with_observation(input, limits, ParserImplementation::Sofia, true)
+}
+
 fn parse_with_implementation(
     input: &str,
     limits: &AeonCompileLimits,
     implementation: ParserImplementation,
 ) -> Result<Vec<Binding>, Vec<Diagnostic>> {
+    parse_with_observation(input, limits, implementation, false).map(|(bindings, _)| bindings)
+}
+
+fn parse_with_observation(
+    input: &str,
+    limits: &AeonCompileLimits,
+    implementation: ParserImplementation,
+    observe_newlines: bool,
+) -> Result<(Vec<Binding>, Option<Span>), Vec<Diagnostic>> {
     let options = limits.compile_options();
     if let Some(error) = crate::input_size_diagnostic(input, &options) {
         return Err(vec![error]);
     }
-    let parsed = parse_document_from_tokens_recovery_with_implementation(
+    let (parsed, newline_span) = parse_document_from_tokens_recovery_with_observation(
         input,
         ParserLimits::new(
             limits.max_value_nesting_depth,
@@ -65,6 +83,7 @@ fn parse_with_implementation(
             limits.max_datatype_components,
         ),
         implementation,
+        observe_newlines,
     );
     if !parsed.errors.is_empty() {
         return Err(parsed.errors);
@@ -112,7 +131,7 @@ fn parse_with_implementation(
         )]);
     }
     drop(lowered);
-    Ok(bindings)
+    Ok((bindings, newline_span))
 }
 
 #[cfg(test)]

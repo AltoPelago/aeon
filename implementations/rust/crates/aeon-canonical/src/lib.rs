@@ -7,12 +7,23 @@ use aeon_core::{Diagnostic, Span, normalize_number_literal};
 pub use aes_telex::{canonicalize_telex, canonicalize_telex_with_limits};
 
 mod reference_safe;
-pub use reference_safe::{CanonicalOrdering, CanonicalizeOptions, canonicalize_with_options};
+pub use reference_safe::{
+    CanonicalOrdering, CanonicalizeOptions, canonicalize_with_newline_warnings,
+    canonicalize_with_options,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanonicalResult {
     pub text: String,
     pub errors: Vec<Diagnostic>,
+}
+
+/// A non-fatal advisory produced while canonicalizing authored source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CanonicalWarning {
+    pub code: &'static str,
+    pub message: &'static str,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

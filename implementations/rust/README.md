@@ -214,6 +214,12 @@ independent writers; the parity corpus covers large integers, decimals and
 exponents, including nested datatype descriptors. Authority/default promotion
 remains a separate review gate.
 
+For an opt-in newline advisory, call `canonicalize_with_newline_warnings` for
+the usual result and an optional warning with the source span of the first
+decoded string or string clarifier containing CRLF or bare CR. The Rust
+formatter enables this with `aeon-rust fmt --warn-newlines` and writes the
+advisory to stderr. Canonical bytes and exit status are independent of the flag.
+
 ## CTS
 
 Run the revised node model candidate lanes for Core, portable AES, canonical

@@ -5,7 +5,8 @@ use aeon_aeos::{
     ResultEnvelope, ValidationEnvelope, ValidationOptions, validate, validate_telex_records,
 };
 use aeon_canonical::{
-    CanonicalOrdering, CanonicalizeOptions, canonicalize_telex, canonicalize_with_options,
+    CanonicalOrdering, CanonicalWarning, CanonicalizeOptions, canonicalize_telex,
+    canonicalize_with_newline_warnings, canonicalize_with_options,
 };
 use aeon_core::{
     BehaviorMode, CompileOptions, CompileResult as CoreCompileResult, DatatypePolicy,
@@ -470,6 +471,54 @@ fn canonicalize_native(
     max_ordering_edges: usize,
     max_attribute_depth: usize,
 ) -> PyResult<(bool, Py<PyBytes>)> {
+    let (ok, payload, _) = canonicalize_native_result(
+        py,
+        source,
+        ordering,
+        max_ordering_edges,
+        max_attribute_depth,
+        false,
+    )?;
+    Ok((ok, payload))
+}
+
+type CanonicalWarningPayload = (bool, Py<PyBytes>, Option<Py<PyBytes>>);
+
+#[pyfunction(signature = (source, ordering="reference-safe-v1", max_ordering_edges=1_000_000, max_attribute_depth=1))]
+fn canonicalize_with_newline_warnings_native(
+    py: Python<'_>,
+    source: &str,
+    ordering: &str,
+    max_ordering_edges: usize,
+    max_attribute_depth: usize,
+) -> PyResult<CanonicalWarningPayload> {
+    let (ok, payload, warning) = canonicalize_native_result(
+        py,
+        source,
+        ordering,
+        max_ordering_edges,
+        max_attribute_depth,
+        true,
+    )?;
+    let warning = warning
+        .map(|warning| {
+            let encoded = serde_json::to_vec(&serde_json::json!({
+            "code": warning.code, "message": warning.message, "span": span_record(&warning.span),
+        })).map_err(|error| PyRuntimeError::new_err(error.to_string()))?;
+            Ok::<_, PyErr>(PyBytes::new(py, &encoded).unbind())
+        })
+        .transpose()?;
+    Ok((ok, payload, warning))
+}
+
+fn canonicalize_native_result(
+    py: Python<'_>,
+    source: &str,
+    ordering: &str,
+    max_ordering_edges: usize,
+    max_attribute_depth: usize,
+    warn_newlines: bool,
+) -> PyResult<(bool, Py<PyBytes>, Option<CanonicalWarning>)> {
     let ordering = match ordering {
         "lexical-v1" => CanonicalOrdering::LexicalV1,
         "reference-safe-v1" => CanonicalOrdering::ReferenceSafeV1,
@@ -491,11 +540,15 @@ fn canonicalize_native(
         },
     };
     let source = source.to_owned();
-    let (ok, encoded) = py
+    let (ok, encoded, warning) = py
         .detach(move || {
-            let result = canonicalize_with_options(&source, &options);
+            let (result, warning) = if warn_newlines {
+                canonicalize_with_newline_warnings(&source, &options)
+            } else {
+                (canonicalize_with_options(&source, &options), None)
+            };
             if result.errors.is_empty() {
-                return Ok((true, result.text.into_bytes()));
+                return Ok((true, result.text.into_bytes(), warning));
             }
             serde_json::to_vec(
                 &result
@@ -504,11 +557,11 @@ fn canonicalize_native(
                     .map(diagnostic_record)
                     .collect::<Vec<_>>(),
             )
-            .map(|payload| (false, payload))
+            .map(|payload| (false, payload, None))
             .map_err(|error| format!("failed to serialize canonical diagnostics: {error}"))
         })
         .map_err(PyRuntimeError::new_err)?;
-    Ok((ok, PyBytes::new(py, &encoded).unbind()))
+    Ok((ok, PyBytes::new(py, &encoded).unbind(), warning))
 }
 
 #[pyfunction]
@@ -720,6 +773,10 @@ fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(compile_telex, module)?)?;
     module.add_function(wrap_pyfunction!(compile_telex_profile, module)?)?;
     module.add_function(wrap_pyfunction!(canonicalize_native, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        canonicalize_with_newline_warnings_native,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(canonicalize_telex_native, module)?)?;
     module.add_function(wrap_pyfunction!(load_json, module)?)?;
     module.add_function(wrap_pyfunction!(load_telex_json, module)?)?;

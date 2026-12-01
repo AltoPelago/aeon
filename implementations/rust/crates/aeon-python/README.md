@@ -207,6 +207,12 @@ WASM process output use the new default; integrity event hashing and receipt
 verification remain unchanged. Keep hashes/signatures tied to their original
 canonical contract rather than silently recanonicalizing stored payloads.
 
+Call `aeon.canonicalize_with_newline_warnings(source)` to receive
+`(text, warning)`. The optional `CanonicalWarning` includes the code, message and
+source span of the first decoded string or string clarifier containing CRLF or
+bare CR. It shares the canonical bytes, options and error behavior of
+`aeon.canonicalize(source)`.
+
 ## Local development
 
 Create and activate a virtual environment, install maturin, and then run:

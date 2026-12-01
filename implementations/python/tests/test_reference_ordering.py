@@ -23,6 +23,37 @@ CTS = Path(os.environ.get("AEONITE_CTS_ROOT", ROOT.parents[3] / "aeonite-org/aeo
 
 
 class ReferenceOrderingTests(unittest.TestCase):
+    def test_newline_advisory_preserves_canonical_bytes_and_locates_the_first_string(self):
+        cases = (
+            ('z=1\r\npayload="a\\nb"\r\n', None),
+            (r'payload="a\\r\\nb"', None),
+            ('payload=`a\r\nb`', '`a\r\nb`'),
+            ('payload=>`\r\n    a\r\n    b\r\n`', '>`\r\n    a\r\n    b\r\n`'),
+            (r'field:list<sep["a\rb"]> = [^a.b]', r'"a\rb"'),
+            ('\ufeff' + r'a@{note="é\rvalue"}=[<tag("child\rvalue")>]', r'"é\rvalue"'),
+        )
+        for source, literal in cases:
+            with self.subTest(source=source):
+                default = self.canonical(source)
+                enabled = self.canonical(source, warn_newlines=True)
+                self.assertEqual(enabled.text, default.text)
+                self.assertEqual(enabled.errors, [])
+                self.assertEqual(default.warnings, ())
+                self.assertEqual(len(enabled.warnings), int(literal is not None))
+                if literal is not None:
+                    warning, = enabled.warnings
+                    self.assertEqual(warning.code, "CANONICAL_NON_LF_NEWLINE")
+                    self.assertEqual(source[warning.span.start.offset:warning.span.end.offset], literal)
+                self.assertEqual(self.canonical(enabled.text, warn_newlines=True).text, enabled.text)
+
+        for source in ('payload="a\r\nb"', 'payload="a\\rb"\nmissing=~unknown'):
+            default = self.canonical(source)
+            enabled = self.canonical(source, warn_newlines=True)
+            self.assertTrue(enabled.errors)
+            self.assertEqual(enabled.text, default.text)
+            self.assertEqual([error.code for error in enabled.errors], [error.code for error in default.errors])
+            self.assertEqual(enabled.warnings, ())
+
     def canonical(self, source, **options):
         return canonicalize(source, CanonicalizeOptions(ordering="reference-safe-v1", **options))
 
