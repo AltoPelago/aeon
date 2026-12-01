@@ -338,7 +338,7 @@ fn mixed_selector_contracts_share_property_checks_without_losing_sparse_matches(
         ]),
     ];
     let selector = r#"$.items.*&key("parent").email"#;
-    let marked = json!({"selector": selector, "constraints": {"selector_contract": SELECTOR_REQUIRED_CONTRACT, "required": true}});
+    let marked = json!({"selector": selector, "constraints": {"required": true}});
     let legacy =
         json!({"selector": selector, "constraints": {"type": "StringLiteral", "find_at_least": 1}});
     for rules in [[marked.clone(), legacy.clone()], [legacy, marked]] {
@@ -377,9 +377,10 @@ fn portable_counts_and_required_fields_ignore_hydrated_positions() {
     let schema = serde_json::from_value(json!({
         "rules": [
             {"selector": "$.contacts.*", "constraints": {"find_at_least": 1, "find_at_most": 1}},
-            {"selector": "$.contacts.*.email", "constraints": {"required": true, "selector_contract": SELECTOR_REQUIRED_CONTRACT}},
+            {"selector": "$.contacts.*.email", "constraints": {"required": true}},
         ],
-    })).expect("schema");
+    }))
+    .expect("schema");
     let result = validate_telex_records(&records, Some(schema), ValidationOptions::default());
     assert!(result.ok, "{result:?}");
 }
@@ -405,7 +406,8 @@ fn a_missing_field_does_not_skip_independent_property_rules_in_closed_world() {
             ("value".into(), "12".into()),
         ]),
     ];
-    let marked = json!({"selector": r#"$.items.*&key("alice").email"#, "constraints": {"required": true, "selector_contract": SELECTOR_REQUIRED_CONTRACT}});
+    let marked =
+        json!({"selector": r#"$.items.*&key("alice").email"#, "constraints": {"required": true}});
     let ordinary = json!({"selector": r#"$.items.*&key("bob").email"#, "constraints": {"type": "StringLiteral"}});
     for rules in [[marked.clone(), ordinary.clone()], [ordinary, marked]] {
         let schema = serde_json::from_value(json!({
@@ -449,7 +451,7 @@ fn marked_rule_checks_and_counts_existing_leaf_below_a_scaffold() {
     ];
     let schema = serde_json::from_value(json!({"rules": [
         {"selector": "$.contacts.*.email", "constraints": {
-            "required": true, "selector_contract": SELECTOR_REQUIRED_CONTRACT,
+            "required": true,
             "type": "StringLiteral", "find_at_least": 1,
         }},
     ]}))

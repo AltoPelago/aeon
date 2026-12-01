@@ -787,7 +787,7 @@
             "selector": "$.v.@.*&key(\"a\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -920,7 +920,7 @@
             "selector": "$.v.@.*&key(\"\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -1053,7 +1053,7 @@
             "selector": "$.v.@.*&key(\"é\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -1186,7 +1186,7 @@
             "selector": "$.v.@.*&key(\"a\\nb\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -1286,7 +1286,7 @@
             "selector": "$.v.@.*&key(\"a\")",
             "constraints": {
               "type": "StringLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -1339,7 +1339,7 @@
             "selector": "$.v.@.*&key(\"missing\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -1348,7 +1348,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "missing_required_field",
+            "code": "selector_cardinality_mismatch",
             "path": "$.v.@.*&key(\"missing\")"
           }
         ]
@@ -1555,7 +1555,7 @@
             "selector": "$.v.@.*&key(\"h\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -1564,7 +1564,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "missing_required_field",
+            "code": "selector_cardinality_mismatch",
             "path": "$.v.@.*&key(\"h\")"
           }
         ]

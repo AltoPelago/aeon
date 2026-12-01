@@ -31,7 +31,7 @@ class AeosChildIdentityTests(unittest.TestCase):
         from aeon.portable import export_telex
         compiled=compile_source('items=[\\first\\={name\\label\\="hello"}]')
         self.assertEqual(compiled.errors,[])
-        schema={"rules":[{"selector":"$.items.\\first\\.\\label\\","constraints":{"required":True,"type":"StringLiteral"}}]}
+        schema={"rules":[{"selector":"$.items.\\first\\.\\label\\","constraints":{"find_at_least": 1,"type":"StringLiteral"}}]}
         self.assertTrue(validate_events(compiled.events,schema)["ok"])
         wire=export_telex(compiled.events)
         self.assertTrue(validate_telex(wire,schema)["ok"])

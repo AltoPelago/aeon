@@ -132,13 +132,13 @@ uses string `path` / `selector` fields.
 
 ### Candidate selector presence and match bounds
 
-Select the candidate contract on a field rule to require the field on every
-parent matched by its selector.
+On a selector rule, `required: true` requires the field on every eligible selected parent.
+A named suffix starts at an object, an index starts at an indexed container,
+and an attribute suffix can start at a scalar.
 
 ```aeon
 selector:sansa = $.contacts.*.email
 constraints:object = {
-  selector_contract:string = "aeos.selector-required.v1"
   required:boolean = true
   type:string = "StringLiteral"
 }
@@ -151,10 +151,8 @@ field obligations. Use a separate rule on `$.contacts.*` with
 
 Use `find_at_least` and `find_at_most` on selector rules when the number of
 matches matters. Each bound is inclusive and accepts integers from 0 through
-2,147,483,647. Count checks use existing paths before type checks. Existing
-unmarked rules keep the AEOS v1 behavior, where selector `required` requires
-at least one match. The candidate contract is implemented in this TypeScript
-checkout and targets independent AEOS 0.19.0 qualification.
+2,147,483,647. Count checks use existing paths before type checks. This is a breaking change
+for AEOS 0.19.0. Use `find_at_least: 1` for a minimum of one match.
 
 
 Numeric value bounds are native AEON numbers in `.aeos` source. The in-memory

@@ -152,11 +152,11 @@ class AeosTests(unittest.TestCase):
     def test_sansa_selector_rules_apply_to_indexed_children_without_requiring_placeholder(self) -> None:
         compiled = compile_source("contact:object = { measurements:list<number> = [3, 4, 5] }")
         self.assertEqual([], compiled.errors)
-        result = validate_events(compiled.events, {"rules": [{"selector": "$.contact.measurements.*", "constraints": {"required": True, "type": "NumberLiteral"}}]})
+        result = validate_events(compiled.events, {"rules": [{"selector": "$.contact.measurements.*", "constraints": {"find_at_least": 1, "type": "NumberLiteral"}}]})
         self.assertTrue(result["ok"])
         self.assertEqual([], result["errors"])
 
-        failing = validate_events(compiled.events, {"rules": [{"selector": "$.contact.measurements.*", "constraints": {"required": True, "type": "StringLiteral"}}]})
+        failing = validate_events(compiled.events, {"rules": [{"selector": "$.contact.measurements.*", "constraints": {"find_at_least": 1, "type": "StringLiteral"}}]})
         self.assertTrue(any(error["code"] == "type_mismatch" and error["path"] == "$.contact.measurements[0]" for error in failing["errors"]))
         self.assertFalse(any(error["code"] == "missing_required_field" and error["path"] == "$.contact.measurements.*" for error in failing["errors"]))
 
@@ -172,7 +172,7 @@ class AeosTests(unittest.TestCase):
             {"path": {"segments": [{"type": "root"}, {"type": "member", "key": "page"}, {"type": "index", "index": 0}]}, "key": "0", "value": {"type": "StringLiteral", "raw": '"Intro"', "value": "Intro"}, "span": [1, 2]},
             {"path": {"segments": [{"type": "root"}, {"type": "member", "key": "page"}, {"type": "index", "index": 1}]}, "key": "1", "value": {"type": "NodeLiteral", "tag": "section", "children": []}, "span": [3, 4]},
         ]
-        result = validate(aes, {"rules": [{"selector": "$.page.*", "constraints": {"required": True, "any_of": [{"type": "StringLiteral"}, {"type": "NodeLiteral"}]}}]})
+        result = validate(aes, {"rules": [{"selector": "$.page.*", "constraints": {"find_at_least": 1, "any_of": [{"type": "StringLiteral"}, {"type": "NodeLiteral"}]}}]})
         self.assertTrue(result["ok"])
         self.assertEqual([], result["errors"])
 

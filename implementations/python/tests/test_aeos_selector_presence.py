@@ -14,7 +14,7 @@ SCHEMA = '''aeos:schema = {
     version = "1"
     rules:list<object> = [{
         selector:sansa = $.contacts.*.email
-        constraints = {required = true, selector_contract = "aeos.selector-required.v1", find_at_least = 1}
+        constraints = {required = true, find_at_least = 1}
     }]
 }'''
 CONTACTS = 'contacts = [{email = "alice@example.com"}, {name = "Bob"}]'
@@ -41,7 +41,7 @@ class AeosSelectorPresenceTests(unittest.TestCase):
 
     def test_cloned_count_rejects_fraction_before_rounding(self):
         clone = SCHEMA.replace(
-            'constraints = {required = true, selector_contract = "aeos.selector-required.v1", find_at_least = 1}',
+            'constraints = {required = true, find_at_least = 1}',
             'constraints = ~defaults',
         )
         for raw in ("1e-400", "1.00000000000000000001", '"1"'):
@@ -52,7 +52,7 @@ class AeosSelectorPresenceTests(unittest.TestCase):
 
     def test_mixed_rules_keep_legacy_matches_through_sparse_property_parents(self):
         selector = '$.items.*&key("parent").email'
-        marked = {"selector": selector, "constraints": {"required": True, "selector_contract": "aeos.selector-required.v1"}}
+        marked = {"selector": selector, "constraints": {"required": True}}
         legacy = {"selector": selector, "constraints": {"type": "StringLiteral", "find_at_least": 1}}
         records = [
             {"path": "$.items", "kind": "ObjectNode"},
@@ -98,7 +98,7 @@ class AeosSelectorPresenceTests(unittest.TestCase):
         ]
         containers = [{"path": record["path"], "constraints": {}} for record in records[:-1]]
         required = {"selector": '$.items.*&key("alice").email',
-                    "constraints": {"required": True, "selector_contract": "aeos.selector-required.v1"}}
+                    "constraints": {"required": True}}
         ordinary = {"selector": '$.items.*&key("bob").email', "constraints": {"type": "StringLiteral"}}
         for fields in ([required, ordinary], [ordinary, required]):
             result = validate_telex_records(records, {"world": "closed", "rules": [*containers, *fields]})

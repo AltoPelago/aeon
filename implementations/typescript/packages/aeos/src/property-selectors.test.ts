@@ -117,11 +117,11 @@ test('AEOS partial nodes expose authored descendants independently of scaffolds'
     const wire = encodeTelex(records, {profile: PARTIAL_AES_PROFILE});
     const missing = '$.items[0]&tag("book")';
     const schema: SchemaV1 = {rules: [
-        {selector: '$.items[0][0]&tag("book")', constraints: {type: 'NodeLiteral', required: true}},
-        {selector: missing, constraints: {required: true}},
+        {selector: '$.items[0][0]&tag("book")', constraints: {type: 'NodeLiteral', find_at_least: 1}},
+        {selector: missing, constraints: {find_at_least: 1}},
     ]};
     for (const result of [validateTelex(wire, schema), validateTelexRecords(records, schema)]) {
-        assert.deepEqual(result.errors.map(({code, path}) => ({code, path})), [{code: 'missing_required_field', path: missing}]);
+        assert.deepEqual(result.errors.map(({code, path}) => ({code, path})), [{code: 'selector_cardinality_mismatch', path: missing}]);
     }
 });
 
@@ -133,7 +133,7 @@ test('AEOS present named node attributes supply key and tag together', () => {
     ];
     const schema: SchemaV1 = {rules: [{
         selector: '$.host.@.*.@.*&key("book")&tag("book")',
-        constraints: {type: 'NodeLiteral', required: true},
+        constraints: {type: 'NodeLiteral', find_at_least: 1},
     }]};
     for (const result of [
         validateTelexRecords(records, schema),
@@ -149,8 +149,8 @@ test('AEOS property profile inspects intrinsic node tags before direct child tra
     const compiled = compile('<book("yes")>\nroot@{<leaf(1)>} = 2');
     assert.deepEqual(compiled.errors, []);
     const schema: SchemaV1 = {rules:[
-        {selector:'$.book&tag("book")[0]', constraints:{type:'NumberLiteral', required:true}},
-        {selector:'$.root.@.leaf&tag("leaf")[0]', constraints:{type:'NumberLiteral', required:true}},
+        {selector:'$.book&tag("book")[0]', constraints:{type:'NumberLiteral', find_at_least: 1}},
+        {selector:'$.root.@.leaf&tag("leaf")[0]', constraints:{type:'NumberLiteral', find_at_least: 1}},
     ]};
     const portable = projectPortableEvents(compiled.events);
     for (const result of [validateTelexRecords(portable, schema), validateTelex(encodeTelex(portable), schema)]) {
@@ -167,9 +167,9 @@ test('a scalar node child cannot satisfy a tag predicate', async () => {
     assert.deepEqual(compiled.errors, []);
     const records = projectPortableEvents(compiled.events);
     const selector = '$.book[0]&tag("book")';
-    const schema: SchemaV1 = {rules:[{selector, constraints:{required:true, type:'NodeLiteral'}}]};
+    const schema: SchemaV1 = {rules:[{selector, constraints:{find_at_least: 1, type:'NodeLiteral'}}]};
     for (const result of [validateTelexRecords(records, schema), validateTelex(encodeTelex(records), schema)]) {
-        assert.deepEqual(result.errors.map(error => [error.code, error.path]), [['missing_required_field', selector]]);
+        assert.deepEqual(result.errors.map(error => [error.code, error.path]), [['selector_cardinality_mismatch', selector]]);
         assert.deepEqual(result.guarantees, {});
     }
 });

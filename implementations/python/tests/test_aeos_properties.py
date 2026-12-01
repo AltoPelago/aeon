@@ -21,7 +21,7 @@ class AeosPropertyTests(unittest.TestCase):
         limits = {"max_attribute_depth": 2}
         wire = encode_telex(records, limits=limits)
         schema = {"rules": [
-            {"selector": "$.host.@.\\g\\", "constraints": {"required": True}},
+            {"selector": "$.host.@.\\g\\", "constraints": {"find_at_least": 1}},
             {"path": "$.host.@.glyph", "constraints": {"datatype": "node"}},
             {"path": "$.host.@.glyph.@.size", "constraints": {"datatype": "int"}},
             {"path": "$.host.@.x.@.y", "constraints": {"required": True, "datatype": "string"}},

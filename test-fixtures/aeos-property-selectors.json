@@ -2536,14 +2536,14 @@
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
               "type": "NodeLiteral",
-              "required": true
+              "find_at_least": 1
             }
           },
           {
             "selector": "$.items[1]&tag(\"chapter\")",
             "constraints": {
               "type": "NodeLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ],
@@ -2644,14 +2644,14 @@
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
               "type": "NodeLiteral",
-              "required": true
+              "find_at_least": 1
             }
           },
           {
             "selector": "$.items[1]&tag(\"chapter\")",
             "constraints": {
               "type": "NodeLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ],
@@ -2746,7 +2746,7 @@
           {
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           },
           {
@@ -2996,7 +2996,7 @@
             "selector": "$.reading.@.*&key(\"\")",
             "constraints": {
               "type": "StringLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ],
@@ -3092,13 +3092,13 @@
           {
             "selector": "$.items.\\item1\\&tag(\"book\")",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           },
           {
             "selector": "$.items.\\item2\\",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           }
         ],
@@ -3198,13 +3198,13 @@
           {
             "selector": "$.items.\\item2\\",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           },
           {
             "selector": "$.items.\\item1\\&tag(\"book\")",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           }
         ],
@@ -3304,13 +3304,13 @@
           {
             "selector": "$.items.\\item1\\&tag(\"book\")",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           },
           {
             "selector": "$.items.\\item2\\",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           }
         ],
@@ -3405,13 +3405,13 @@
           {
             "selector": "$.items.\\item2\\",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           },
           {
             "selector": "$.items.\\item1\\&tag(\"book\")",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           }
         ],

@@ -62,7 +62,7 @@
             "selector": "$.v.@.*.@.\\leaf1\\&key(\"b\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -144,7 +144,7 @@
             "selector": "$.v.@.*.@.\\leaf1\\&key(\"b\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -216,7 +216,7 @@
             "selector": "$.v.@.*.@.\\leaf1\\&key(\"b\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -288,7 +288,7 @@
             "selector": "$.v.@.*.@.\\leaf1\\&key(\"b\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -380,7 +380,7 @@
             "selector": "$.v.@.*.@.\\leaf1\\&key(\"b\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -472,7 +472,7 @@
             "selector": "$.v.@.*.@.\\leaf1\\&key(\"b\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -554,7 +554,7 @@
             "selector": "$.v.@.*.@.\\leaf1\\&key(\"b\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -636,7 +636,7 @@
             "selector": "$.v.@.*.@.\\leaf1\\&key(\"b\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -677,7 +677,7 @@
             "selector": "$.v.@.*.@.*.@.*&key(\"c\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -718,7 +718,7 @@
             "selector": "$.v.@.*.@.*.@.*&key(\"c\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -764,7 +764,7 @@
             "selector": "$.v.@.*.@.*.@.*&key(\"c\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -810,7 +810,7 @@
             "selector": "$.v.@.*.@.*.@.*&key(\"c\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -861,7 +861,7 @@
             "selector": "$.v.@.*.@.*.@.*&key(\"c\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -912,7 +912,7 @@
             "selector": "$.v.@.*.@.*.@.*&key(\"c\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -1280,7 +1280,7 @@
             "selector": "$.v.@.*&key(\"a\")",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -1293,7 +1293,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "missing_required_field",
+            "code": "selector_cardinality_mismatch",
             "path": "$.v.@.*&key(\"a\")"
           }
         ]

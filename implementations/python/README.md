@@ -198,7 +198,7 @@ print(loaded.validation["ok"])
 PY
 ```
 
-Use `selector_contract = "aeos.selector-required.v1"` on a selector rule to require its field on every selected parent.
+On selector rules, `required: true` requires the field on every eligible selected parent.
 The candidate `find_at_least` and `find_at_most` constraints count existing matches and accept inclusive bounds from 0 through 2,147,483,647.
 Unmarked `required` rules continue to require at least one match.
 
@@ -242,7 +242,7 @@ node ../../scripts/cts-source-lane-runner.mjs --sut ./bin/aeon-python --cts "$AE
 node ../../scripts/cts-source-lane-runner.mjs --sut ./bin/aeon-python --cts "$AEONITE_CTS_ROOT/aes/v1/aes-cts.v1.next.json" --lane aes
 python3.12 tools/run_sansa_resolve_cts.py --cts "$AEONITE_CTS_ROOT/sansa/v1/sansa-resolve-cts.v1.json"
 node ../typescript/tools/annotation-cts-runner/dist/index.js --sut ./bin/aeon-python --cts "$AEONITE_CTS_ROOT/annotations/v1/annotation-stream-cts.v1.json"
-node ../typescript/tools/cts-runner/dist/index.js --sut ./bin/aeon-python --cts "$AEONITE_CTS_ROOT/aeos/v1/aeos-validator-cts.v1.json"
+node ../typescript/tools/cts-runner/dist/index.js --sut ./bin/aeon-python --cts "$AEONITE_CTS_ROOT/aeos/v1/aeos-validator-cts.0.19.next.json"
 ```
 
 The sibling roots can be overridden with:

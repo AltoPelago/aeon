@@ -312,7 +312,7 @@ def main() -> int:
                 "--sut",
                 str(sut),
                 "--cts",
-                cts_manifest("aeos", "v1", "aeos-validator-cts.v1.json"),
+                cts_manifest("aeos", "v1", "aeos-validator-cts.0.19.next.json"),
             ],
         ),
         LaneCommand(
