@@ -16,7 +16,7 @@ class NativeAeosPropertyTests(unittest.TestCase):
             schema['rules'][0]['selector'] = '$.book&tag("book")[3]'
             failed = aeon.load_telex_text(aeon.compile_to_telex(source).decode(), mode='loose', schema=json.dumps(schema))
             self.assertEqual([(error['code'], error['path']) for error in failed.validation_errors],
-                             [('missing_required_field', '$.book&tag("book")[3]')])
+                             [('missing_required_field', '$.book[3]')])
 
     def test_qa_regressions_through_actual_telex_loader(self):
         fixtures = Path(__file__).resolve().parents[5] / 'test-fixtures/aeos-property-regressions.json'
@@ -47,7 +47,7 @@ class NativeAeosPropertyTests(unittest.TestCase):
 
     def test_portable_keys_and_native_boundary(self):
         source = 'value=1'
-        schema = {'schema_id':'test.properties', 'schema_version':'1', 'rules':[{'selector':'$.*&key("value")', 'constraints':{'required':True, 'type':'NumberLiteral'}}]}
+        schema = {'schema_id':'test.properties', 'schema_version':'1', 'rules':[{'selector':'$.*&key("value")', 'constraints':{'find_at_least':1, 'type':'NumberLiteral'}}]}
         wire = aeon.compile_to_telex(source).decode()
         loaded = aeon.load_telex_text(wire, schema=json.dumps(schema))
         self.assertTrue(loaded.ok, loaded.validation_errors)
@@ -67,8 +67,8 @@ class NativeAeosPropertyTests(unittest.TestCase):
     def test_portable_node_and_child_validation_targets(self):
         wire = aeon.compile_to_telex('<book("yes")>').decode()
         schema = {'schema_id':'test.property.nodes', 'schema_version':'1', 'rules':[
-            {'selector':'$.*&tag("book")', 'constraints':{'required':True, 'type':'NodeLiteral'}},
-            {'selector':'$.book[0]', 'constraints':{'required':True, 'type':'StringLiteral'}},
+            {'selector':'$.*&tag("book")', 'constraints':{'find_at_least':1, 'type':'NodeLiteral'}},
+            {'path':'$.book[0]', 'constraints':{'required':True, 'type':'StringLiteral'}},
         ]}
         loaded = aeon.load_telex_text(wire, mode='loose', schema=json.dumps(schema))
         self.assertIsNotNone(loaded.validation)
