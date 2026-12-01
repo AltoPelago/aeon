@@ -112,8 +112,9 @@ type IdentitySelectorState = {
     propertyLimit: number;
     propertyInspections: number;
     propertySelectors: Set<string>;
-    propertyRuleBatches: Map<string, SchemaRule>[];
-    propertyRuleCounts: Map<string, number>;
+    selectorRuleBatches: Map<string, SchemaRule>[];
+    selectorRuleCounts: Map<string, number>;
+    selectorCheckErrors: number;
 };
 
 function formatQuotedMemberSegment(key: unknown): string {
@@ -615,7 +616,7 @@ function validateBody(
     if (ctx.errors.length > errorCountBeforeSchemaIndex) {
         return createFailingEnvelope(ctx.errors, ctx.warnings, {});
     }
-    const identityState: IdentitySelectorState = {limit: resourcePolicy.max_identity_inspections, inspections: 0, cache: new Map(), propertyTopology, originalPaths: propertyTopology ? new Set(aes.flatMap(event => typeof event.path === 'string' ? [event.path] : [])) : undefined, propertyLimit: resourcePolicy.max_property_inspections, propertyInspections: 0, propertySelectors: new Set(), propertyRuleBatches: [], propertyRuleCounts: new Map()};
+    const identityState: IdentitySelectorState = {limit: resourcePolicy.max_identity_inspections, inspections: 0, cache: new Map(), propertyTopology, originalPaths: propertyTopology ? new Set(aes.flatMap(event => typeof event.path === 'string' ? [event.path] : [])) : undefined, propertyLimit: resourcePolicy.max_property_inspections, propertyInspections: 0, propertySelectors: new Set(), selectorRuleBatches: [], selectorRuleCounts: new Map(), selectorCheckErrors: 0};
     const selectorExpansionBudget = { count: 0, incompleteCandidate: false };
     const plannedSelectorMatches = new Map<SchemaRule, ReadonlySet<string>>();
     const expandedRuleIndex = expandSelectorRules(
@@ -634,8 +635,8 @@ function validateBody(
         boundPaths, eventsByPath, ctx, identityState, plannedSelectorMatches,
     );
 
-    const ruleBatches = [effectiveRuleIndex, ...identityState.propertyRuleBatches.map(batch =>
-        mergeDatatypeRules(batch, schema.datatype_rules, eventsByPath, true))];
+    const ruleBatches = [effectiveRuleIndex, ...identityState.selectorRuleBatches.map(batch =>
+        mergeDatatypeRules(batch, schema.datatype_rules, eventsByPath, expandedRuleIndex))];
     const checkedBatches: {rules: RuleIndex; events: ReadonlyMap<string, EventInfo>}[] = [];
     for (const [batchIndex, batch] of ruleBatches.entries()) {
         // Phase 5: Type checks (literal kind)
@@ -863,6 +864,7 @@ function expandSelectorRules(
     }
     const requiredPrefixes = new Map<string, ReadonlySet<string>>();
     const ordinaryMatches = new Map<string, ReadonlySet<string>>();
+    const primaryRequired = new Set<string>();
     for (const rule of schema.rules) {
         if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
         if (typeof rule.path === 'string' && rule.path.length > 0) continue;
@@ -895,18 +897,32 @@ function expandSelectorRules(
             }
             if (!present) {
                 emitError(ctx, createDiag(actualPath, null, `Missing required field: ${actualPath}`, ErrorCodes.MISSING_REQUIRED_FIELD));
+                identityState.selectorCheckErrors++;
                 continue;
             }
             count++;
             fields?.add(actualPath);
-            if (!expanded.has(actualPath)) {
-                expanded.set(actualPath, { ...rule, path: actualPath });
-            } else if (propertySelector) {
-                // Selection caching never removes a matching rule's constraints.
-                const layer = identityState.propertyRuleCounts.get(actualPath) ?? 0;
-                identityState.propertyRuleCounts.set(actualPath, layer + 1);
-                (identityState.propertyRuleBatches[layer] ??= new Map()).set(actualPath, {...rule, path: actualPath});
+            const existing = expanded.get(actualPath);
+            const matchedRule = { ...rule, path: actualPath };
+            if (!existing) {
+                expanded.set(actualPath, matchedRule);
+                if (each) primaryRequired.add(actualPath);
+                continue;
             }
+
+            let additional: SchemaRule;
+            if (!each && primaryRequired.delete(actualPath)) {
+                // Let the first ordinary rule keep precedence over later ordinary rules.
+                expanded.set(actualPath, matchedRule);
+                additional = existing;
+            } else if (each || propertySelector) {
+                additional = matchedRule;
+            } else {
+                continue;
+            }
+            const layer = identityState.selectorRuleCounts.get(actualPath) ?? 0;
+            identityState.selectorRuleCounts.set(actualPath, layer + 1);
+            (identityState.selectorRuleBatches[layer] ??= new Map()).set(actualPath, additional);
         }
         if (!each && fields) ordinaryMatches.set(rule.selector, fields);
         if ((find_at_least !== undefined || find_at_most !== undefined) &&
@@ -914,6 +930,7 @@ function expandSelectorRules(
             emitError(ctx, createDiag(rule.selector, null,
                 `Selector found ${count} matches outside ${find_at_least ?? 0} through ${find_at_most ?? SELECTOR_COUNT_MAX}`,
                 ErrorCodes.SELECTOR_CARDINALITY_MISMATCH));
+            identityState.selectorCheckErrors++;
         }
     }
     return expanded;
@@ -1078,14 +1095,14 @@ function resolveSansaSelectorPathSet(
         emitError(ctx, createDiag(diagnosticPath, null, 'Property selectors require the portable AES/Telex validation entry point', ErrorCodes.INVALID_SCHEMA_POLICY));
         return null;
     }
-    // A failed validation cannot gain guarantees; stop further new property work.
-    // Syntax and resource-policy preflight has already run for the whole schema.
+    // Reuse prior resolutions even after a selector or resource failure.
     const cached = hasIdentity || hasProperty;
     if (cached && identityState.cache.has(selector)) {
         const matches = identityState.cache.get(selector);
         return (includeScaffolds ? matches?.withScaffolds : matches?.actual) ?? null;
     }
-    if (hasProperty && ctx.errors.length > 0) return null;
+    // A missing field or count mismatch does not prevent resolving an independent rule.
+    if (hasProperty && ctx.errors.length > identityState.selectorCheckErrors) return null;
     const namespace = hasProperty
         ? (identityState.propertyNamespace ??= createAeosSansaResolveNamespace(eventsByPath, identityState, true))
         : hasIdentity
@@ -1395,23 +1412,28 @@ function mergeDatatypeRules(
     ruleIndex: RuleIndex,
     datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
     eventsByPath: ReadonlyMap<string, EventInfo>,
-    selectedOnly = false,
+    primaryRules?: RuleIndex,
 ): RuleIndex {
     if (!datatypeRules) return ruleIndex;
     const merged = new Map<string, SchemaRule>();
     for (const [path, rule] of ruleIndex.entries()) {
         merged.set(path, { ...rule, constraints: { ...rule.constraints } });
     }
-    const entries = selectedOnly ? [...ruleIndex.keys()].map(path => [path, eventsByPath.get(path)] as const) : eventsByPath.entries();
+    const entries = primaryRules ? [...ruleIndex.keys()].map(path => [path, eventsByPath.get(path)] as const) : eventsByPath.entries();
     for (const [path, event] of entries) {
         if (!event?.datatype) continue;
         const datatypeRule = datatypeRules[datatypeBase(event.datatype).toLowerCase()];
         if (!datatypeRule) continue;
         const existing = merged.get(path);
         const constraints = existing?.constraints ?? {};
+        const primaryConstraints = primaryRules?.get(path)?.constraints;
+        // A supplemental rule must not reinstate a default overridden by the primary rule.
+        const defaults = primaryConstraints
+            ? Object.fromEntries(Object.entries(datatypeRule).filter(([key]) => !Object.hasOwn(primaryConstraints, key)))
+            : datatypeRule;
         merged.set(path, {
             path,
-            constraints: { ...datatypeRule, ...constraints },
+            constraints: { ...defaults, ...constraints },
         });
     }
     return merged;

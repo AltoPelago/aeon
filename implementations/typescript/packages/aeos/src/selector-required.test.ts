@@ -4,7 +4,7 @@ import { encodeTelex, formatPath, PARTIAL_AES_PROFILE, type TelexRecord } from '
 import { compile, compileToTelex } from '@altopelago/aeon-core';
 import { parseSchemaSource, schemaToAeon } from './schema-codec.js';
 import { validateTelex, validateTelexRecords } from './telex.js';
-import type { ConstraintsV1 } from './types/schema.js';
+import type { ConstraintsV1, SchemaRule } from './types/schema.js';
 import { validate } from './validate.js';
 
 const selector = '$.contacts.*.email';
@@ -44,6 +44,93 @@ test('match bounds count existing fields independently of type and presence', ()
     assert.equal(validate(noContacts.events, {
         rules: [{ selector, constraints: { ...required, find_at_most: 0 } }],
     }).ok, true);
+});
+
+test('required selectors enforce their value constraints alongside exact and ordinary rules', () => {
+    const input = 'contacts = [{email = 123}]';
+    const events = compile(input).events;
+    const wire = compileToTelex(input).telex!;
+    const records: TelexRecord[] = [
+        { path: '$.contacts', kind: 'ListNode' },
+        { path: '$.contacts[0]', kind: 'ObjectNode' },
+        { path: '$.contacts[0].email', kind: 'NumberLiteral', value: '123' },
+    ];
+    const requireString: SchemaRule = { selector, constraints: { ...required, type: 'StringLiteral' } };
+    const requireNumber: SchemaRule = { selector, constraints: { ...required, type: 'NumberLiteral' } };
+    const exactNumber: SchemaRule = { path: '$.contacts[0].email', constraints: { type: 'NumberLiteral' } };
+    const ordinaryNumber: SchemaRule = { selector, constraints: { type: 'NumberLiteral' } };
+    const ordinaryString: SchemaRule = { selector, constraints: { type: 'StringLiteral' } };
+
+    for (const [first, second] of [
+        [exactNumber, requireString],
+        [ordinaryNumber, requireString],
+        [ordinaryString, requireNumber],
+        [requireNumber, requireString],
+    ] as const) {
+        for (const rules of [[first, second], [second, first]]) {
+            const schema = { rules };
+            for (const result of [validate(events, schema), validateTelex(wire, schema), validateTelexRecords(records, schema)]) {
+                assert.deepEqual(result.errors.map(({ code, path }) => [code, path]), [
+                    ['type_mismatch', '$.contacts[0].email'],
+                ]);
+            }
+        }
+    }
+    assert.equal(validate(events, { rules: [exactNumber, requireNumber] }).ok, true);
+    assert.equal(validate(events, { rules: [ordinaryNumber, ordinaryString] }).ok, true);
+});
+
+test('an overlapping required rule preserves the exact rule’s datatype override', () => {
+    const events = compile('contacts = [{email:address = "alice@example.com"}]').events;
+    const schema = {
+        datatype_rules: { address: { min_length: 100 } },
+        rules: [
+            { path: '$.contacts[0].email', constraints: { min_length: 1 } },
+            { selector, constraints: { ...required, type: 'StringLiteral' } },
+        ],
+    };
+    assert.equal(validate(events, schema).ok, true);
+});
+
+test('a selector presence or count error leaves an independent property rule active', () => {
+    const contacts = source + '\npeople = {alice = {email = 123}}';
+    const wire = compileToTelex(contacts).telex!;
+    const records: TelexRecord[] = [
+        { path: '$.contacts', kind: 'ListNode' },
+        { path: '$.contacts[0]', kind: 'ObjectNode' },
+        { path: '$.contacts[0].name', kind: 'StringLiteral', value: 'Alice' },
+        { path: '$.contacts[0].email', kind: 'StringLiteral', value: 'alice@example.com' },
+        { path: '$.contacts[1]', kind: 'ObjectNode' },
+        { path: '$.contacts[1].name', kind: 'StringLiteral', value: 'Bob' },
+        { path: '$.people', kind: 'ObjectNode' },
+        { path: '$.people.alice', kind: 'ObjectNode' },
+        { path: '$.people.alice.email', kind: 'NumberLiteral', value: '123' },
+    ];
+    const exactRules = [
+        '$.contacts', '$.contacts[0]', '$.contacts[0].name', '$.contacts[1]', '$.contacts[1].name',
+        '$.people', '$.people.alice',
+    ].map(path => ({ path, constraints: {} }));
+    const property: SchemaRule = {
+        selector: '$.people.*&key("alice").email',
+        constraints: { ...required, type: 'StringLiteral' },
+    };
+    for (const [constraints, diagnostic] of [
+        [required, ['missing_required_field', '$.contacts[1].email']],
+        [{ find_at_least: 2 }, ['selector_cardinality_mismatch', selector]],
+    ] as const) {
+        const contactRule = { selector, constraints };
+        for (const world of ['open', 'closed'] as const) {
+            for (const rules of [[contactRule, property], [property, contactRule]]) {
+                const schema = { world, rules: [...exactRules, ...rules], resource_policy: { max_property_inspections: 1 } };
+                for (const result of [validateTelex(wire, schema), validateTelexRecords(records, schema)]) {
+                    assert.deepEqual(result.errors.map(({ code, path }) => [code, path]).sort(), [
+                        diagnostic,
+                        ['type_mismatch', '$.people.alice.email'],
+                    ]);
+                }
+            }
+        }
+    }
 });
 
 test('schema admission checks selector shape, endpoint ordering and precision', () => {
