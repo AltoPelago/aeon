@@ -200,7 +200,7 @@ PY
 
 On selector rules, `required: true` requires the field on every eligible selected parent.
 The candidate `find_at_least` and `find_at_most` constraints count existing matches and accept inclusive bounds from 0 through 2,147,483,647.
-Unmarked `required` rules continue to require at least one match.
+Use `find_at_least: 1` to require at least one match.
 
 Inspect only the file preamble:
 

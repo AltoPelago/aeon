@@ -134,7 +134,7 @@ Current CLI status:
 
 The AEOS candidate supports per-parent selector presence with
 `required: true` on every eligible selected parent and inclusive selector match bounds from 0 through 2,147,483,647.
-Unmarked `required` rules continue to require at least one match. The Rust SDK and native Python extension use this validator.
+Use `find_at_least: 1` to require at least one match. The Rust SDK and native Python extension use this validator.
 
 Implementation note:
 
