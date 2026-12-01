@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { encodeTelex, formatPath, PARTIAL_AES_PROFILE, type TelexRecord } from '@altopelago/aeon-aes';
 import { compile, compileToTelex } from '@altopelago/aeon-core';
-import { SELECTOR_REQUIRED_CONTRACT } from './rules/selectorRequired.js';
 import { parseSchemaSource, schemaToAeon } from './schema-codec.js';
 import { validateTelex, validateTelexRecords } from './telex.js';
 import type { ConstraintsV1 } from './types/schema.js';
 import { validate } from './validate.js';
 
 const selector = '$.contacts.*.email';
-const required: ConstraintsV1 = { required: true, selector_contract: SELECTOR_REQUIRED_CONTRACT };
+const required: ConstraintsV1 = { required: true };
 const source = 'contacts = [{name = "Alice", email = "alice@example.com"}, {name = "Bob"}]';
 
 test('selector presence reports Bob’s missing email in source AES and Telex', () => {
@@ -28,7 +27,7 @@ test('selector presence reports Bob’s missing email in source AES and Telex', 
         ]);
     }
     assert.equal(validate(compiled.events, {
-        rules: [{ selector, constraints: { required: true } }],
+        rules: [{ selector, constraints: { find_at_least: 1 } }],
     }).ok, true);
 });
 
@@ -161,12 +160,12 @@ schema = {
     assert.equal(constraints?.find_at_least, 1);
 });
 
-test('legacy selectors still traverse sparse AES parents alongside marked rules', () => {
+test('count-only selectors and required rules still find sparse AES fields', () => {
     const source = compile('contacts = [{email = "Alice"}]');
     const leaves = source.events.filter(event => formatPath(event.path) === '$.contacts[0].email');
     assert.equal(leaves.length, 1);
     const marked = { selector, constraints: required };
-    const legacy = { selector, constraints: { required: true, find_at_least: 1 } };
+    const legacy = { selector, constraints: { find_at_least: 1 } };
     for (const rules of [[marked, legacy], [legacy, marked]]) {
         assert.equal(validate(leaves, { rules }).ok, true);
     }
@@ -189,4 +188,17 @@ test('mixed portable property rules retain matches through sparse scaffold paren
             ]);
         }
     }
+});
+
+test('the preview selector contract key is rejected', () => {
+    const schema = parseSchemaSource(`
+aeos:schema = {
+  rules:list<object> = [{
+    selector:sansa = $.contacts.*.email
+    constraints = {required = true, selector_contract = "aeos.selector-required.v1"}
+  }]
+}
+`);
+    const result = validate(compile(source).events, schema);
+    assert.equal(result.errors[0]?.code, 'unknown_constraint_key');
 });

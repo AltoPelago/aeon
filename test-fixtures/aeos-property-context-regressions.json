@@ -25,7 +25,7 @@
             "selector": "$.n&key(\"n\").*",
             "constraints": {
               "type": "NodeHead",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -60,7 +60,7 @@
             "selector": "$.n&key(\"n\")[1]",
             "constraints": {
               "type": "StringLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -69,7 +69,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "missing_required_field",
+            "code": "selector_cardinality_mismatch",
             "path": "$.n&key(\"n\")[1]"
           }
         ]
@@ -105,7 +105,7 @@
             "selector": "$.n&key(\"n\").*",
             "constraints": {
               "type": "NodeHead",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -145,7 +145,7 @@
             "selector": "$.n&key(\"n\")[1]",
             "constraints": {
               "type": "StringLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -154,7 +154,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "missing_required_field",
+            "code": "selector_cardinality_mismatch",
             "path": "$.n&key(\"n\")[1]"
           }
         ]
@@ -195,7 +195,7 @@
             "selector": "$.n&key(\"n\").*",
             "constraints": {
               "type": "NodeHead",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -240,7 +240,7 @@
             "selector": "$.n&key(\"n\")[1]",
             "constraints": {
               "type": "StringLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -249,7 +249,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "missing_required_field",
+            "code": "selector_cardinality_mismatch",
             "path": "$.n&key(\"n\")[1]"
           }
         ]
@@ -285,7 +285,7 @@
             "selector": "$.n&key(\"n\")[0].*",
             "constraints": {
               "type": "NumberLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -329,7 +329,7 @@
             "selector": "$.n&tag(\"book\")",
             "constraints": {
               "type": "NodeLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -370,7 +370,7 @@
             "selector": "$.n&tag(\"book\")",
             "constraints": {
               "type": "NodeLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -405,7 +405,7 @@
             "selector": "$.n&key(\"n\")[0][0]",
             "constraints": {
               "type": "StringLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -440,7 +440,7 @@
           {
             "selector": "$.n&key(\"n\")[0]",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -450,7 +450,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "missing_required_field",
+            "code": "selector_cardinality_mismatch",
             "path": "$.n&key(\"n\")[0]"
           }
         ]
@@ -481,7 +481,7 @@
             "selector": "$.n&tag(\"book\")",
             "constraints": {
               "type": "NodeLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -516,7 +516,7 @@
           {
             "selector": "$.n&tag(\"book\")",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -526,7 +526,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "missing_required_field",
+            "code": "selector_cardinality_mismatch",
             "path": "$.n&tag(\"book\")"
           }
         ]
@@ -551,7 +551,7 @@
           {
             "selector": "$.items&key(\"items\")[0]",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -561,7 +561,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "missing_required_field",
+            "code": "selector_cardinality_mismatch",
             "path": "$.items&key(\"items\")[0]"
           }
         ]
@@ -587,7 +587,7 @@
             "selector": "$.items&key(\"items\")[2]",
             "constraints": {
               "type": "StringLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -966,7 +966,7 @@
             "selector": "$.n&tag(\"book\")",
             "constraints": {
               "type": "NodeLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ],
@@ -1080,7 +1080,7 @@
             "selector": "$.n&tag(\"book\")",
             "constraints": {
               "type": "NodeLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ],

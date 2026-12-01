@@ -840,7 +840,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.contact.measurements.*', constraints: { required: true, type: 'NumberLiteral' } },
+                    { selector: '$.contact.measurements.*', constraints: { find_at_least: 1, type: 'NumberLiteral' } },
                 ],
             };
 
@@ -867,7 +867,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.contact.measurements.*', constraints: { required: true, type: 'NumberLiteral' } },
+                    { selector: '$.contact.measurements.*', constraints: { find_at_least: 1, type: 'NumberLiteral' } },
                 ],
             };
 
@@ -933,7 +933,7 @@ describe('validate()', () => {
                     {
                         selector: '$.page.*',
                         constraints: {
-                            required: true,
+                            find_at_least: 1,
                             any_of: [
                                 { type: 'StringLiteral' },
                                 { type: 'NodeLiteral' },
@@ -966,7 +966,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.*.contact', constraints: { required: true, type: 'ObjectNode' } },
+                    { selector: '$.*.contact', constraints: { find_at_least: 1, type: 'ObjectNode' } },
                 ],
             };
 
@@ -1109,7 +1109,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.**.contact', constraints: { required: true, type: 'StringLiteral' } },
+                    { selector: '$.**.contact', constraints: { find_at_least: 1, type: 'StringLiteral' } },
                 ],
             };
 
@@ -1209,7 +1209,7 @@ describe('validate()', () => {
             assert.strictEqual(result.errors.length, 0);
         });
 
-        it('reports a required selector when no path matches', () => {
+        it('reports an unmet match minimum when no path matches', () => {
             const aes: AES = [
                 {
                     path: { segments: [{ type: 'root' }, { type: 'member', key: 'profile' }] },
@@ -1221,13 +1221,13 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.*.contact', constraints: { required: true, type: 'ObjectNode' } },
+                    { selector: '$.*.contact', constraints: { find_at_least: 1, type: 'ObjectNode' } },
                 ],
             };
 
             const result = validate(aes, schema);
             assert.strictEqual(result.ok, false);
-            assert.ok(result.errors.some((error) => error.code === ErrorCodes.MISSING_REQUIRED_FIELD && error.path === '$.*.contact'));
+            assert.ok(result.errors.some((error) => error.code === ErrorCodes.SELECTOR_CARDINALITY_MISMATCH && error.path === '$.*.contact'));
         });
 
         it('reports unsupported SANSA local-space selectors as schema policy errors', () => {
@@ -1242,7 +1242,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.profile.<"external">', constraints: { required: true, type: 'ObjectNode' } },
+                    { selector: '$.profile.<"external">', constraints: { find_at_least: 1, type: 'ObjectNode' } },
                 ],
             };
 

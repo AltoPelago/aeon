@@ -318,7 +318,7 @@ class CompileTests(unittest.TestCase):
 
     def test_selector_presence_schema_file_on_native_source_and_telex(self) -> None:
         source = 'contacts = [{email = "alice@example.com"}, {name = "Bob"}]'
-        schema = """defaults = {required = true, selector_contract = "aeos.selector-required.v1", find_at_least = 1.0}
+        schema = """defaults = {required = true, find_at_least = 1.0}
         aeos:schema = {
             id = "example.contacts"
             version = "1"
@@ -338,7 +338,7 @@ class CompileTests(unittest.TestCase):
     def test_aeos_child_identity_selectors_preserve_source_and_telex_targets(self) -> None:
         source = 'items=[\\first\\={name\\label\\="hello"}, \\second\\={name="world"}]'
         selector = '$.items.\\first\\.\\label\\'
-        schema = {"schema_id":"com.example.identity","schema_version":"1","rules":[{"selector":selector,"constraints":{"required":True,"type":"StringLiteral"}}]}
+        schema = {"schema_id":"com.example.identity","schema_version":"1","rules":[{"selector":selector,"constraints":{"find_at_least":1,"type":"StringLiteral"}}]}
         text = json.dumps(schema)
         for load in (lambda: aeon.load_text(source,schema=text),
                      lambda: aeon.load_telex_text(aeon.compile_to_telex(source).decode(),schema=text)):

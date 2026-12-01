@@ -24,7 +24,7 @@
 // =============================================================================
 
 export { validate } from './validate.js';
-export { SELECTOR_REQUIRED_CONTRACT } from './rules/selectorRequired.js';
+export { SELECTOR_REQUIRED_PER_PARENT } from './rules/selectorRequired.js';
 export type { ValidateOptions } from './validate.js';
 export { validateTelex, validateTelexRecords } from './telex.js';
 export type { ValidateTelexOptions } from './telex.js';

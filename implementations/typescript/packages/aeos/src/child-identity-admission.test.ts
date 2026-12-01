@@ -38,7 +38,7 @@ test('source, portable and Telex identity selection preserves the same target',a
  const {validateTelex}=await import('./telex.js');
  const source='items=[\\first\\={name\\label\\="hello"}]';
  const compiled=compile(source);assert.deepEqual(compiled.errors,[]);
- const schema:SchemaV1={rules:[{selector:'$.items.\\first\\.\\label\\',constraints:{required:true,type:'StringLiteral'}}]};
+ const schema:SchemaV1={rules:[{selector:'$.items.\\first\\.\\label\\',constraints:{find_at_least:1,type:'StringLiteral'}}]};
  const portable=projectPortableEvents(compiled.events);
  assert.equal(validate(compiled.events as unknown as AES,schema).ok,true);
  assert.equal(validateTelex(encodeTelex(portable),schema).ok,true);

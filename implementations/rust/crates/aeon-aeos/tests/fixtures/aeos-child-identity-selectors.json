@@ -154,7 +154,7 @@
           {
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -513,7 +513,7 @@
           {
             "selector": "$.\\first\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -521,7 +521,7 @@
       },
       "expected": {
         "ok": false,
-        "error": "missing_required_field",
+        "error": "selector_cardinality_mismatch",
         "errorPath": "$.\\first\\"
       }
     },
@@ -678,7 +678,7 @@
           {
             "selector": "$.items.\\absent\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -686,7 +686,7 @@
       },
       "expected": {
         "ok": false,
-        "error": "missing_required_field"
+        "error": "selector_cardinality_mismatch"
       }
     },
     {
@@ -1227,7 +1227,7 @@
           {
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -2137,7 +2137,7 @@
           {
             "selector": "$.\\same\\",
             "constraints": {
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -2181,7 +2181,7 @@
           {
             "selector": "$.\\none\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -2225,7 +2225,7 @@
           {
             "selector": "$.\\none\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -2556,7 +2556,7 @@
           {
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -2619,7 +2619,7 @@
           {
             "selector": "$.value.@.\\unitId\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -2682,7 +2682,7 @@
           {
             "selector": "$.value.@.\\unitId\\.@.\\metaId\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -2745,7 +2745,7 @@
           {
             "selector": "$.value.\\unitId\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -2753,7 +2753,7 @@
       },
       "expected": {
         "ok": false,
-        "error": "missing_required_field"
+        "error": "selector_cardinality_mismatch"
       }
     },
     {
@@ -2849,7 +2849,7 @@
           {
             "selector": "$.\\nodeId\\.\\headId\\.\\childId\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -3013,7 +3013,7 @@
             "selector": "$.items.*.\\label\\",
             "constraints": {
               "type": "StringLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -3339,7 +3339,7 @@
           {
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -4312,7 +4312,7 @@
           {
             "selector": "$.items.<\"private\">.\\x\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -4661,7 +4661,7 @@
           {
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "NumberLiteral"
             }
           }
@@ -4712,7 +4712,7 @@
             "selector": "$.items.\\inlineId\\",
             "constraints": {
               "type": "StringLiteral",
-              "required": true
+              "find_at_least": 1
             }
           }
         ]
@@ -4875,7 +4875,7 @@
           {
             "selector": "$.items.\\first\\.\\label\\#string",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -5039,7 +5039,7 @@
           {
             "selector": "$.items.\\first\\.\\label\\%stringLiteral",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }
@@ -5202,7 +5202,7 @@
           {
             "selector": "$.**.\\label\\",
             "constraints": {
-              "required": true,
+              "find_at_least": 1,
               "type": "StringLiteral"
             }
           }

@@ -52,7 +52,6 @@ fn default_trailing_separator_policy() -> String {
     String::from("off")
 }
 
-const SELECTOR_REQUIRED_CONTRACT: &str = "aeos.selector-required.v1";
 pub const SELECTOR_COUNT_MAX: usize = i32::MAX as usize;
 pub const SELECTOR_COUNT_KEYS: [&str; 2] = ["find_at_least", "find_at_most"];
 
@@ -706,6 +705,7 @@ struct DiagContext {
 
 #[derive(Debug, Clone)]
 struct EventInfo {
+    fallback: bool,
     identity: Option<String>,
     value_type: String,
     datatype: Option<String>,
@@ -729,7 +729,6 @@ struct AttributeInfo {
 
 const KNOWN_CONSTRAINT_KEYS: &[&str] = &[
     "required",
-    "selector_contract",
     "find_at_least",
     "find_at_most",
     "type",
@@ -1274,6 +1273,7 @@ fn validate_inner(
 
         bound_paths.insert(path.clone());
         let info = EventInfo {
+            fallback: false,
             identity: event.structural_id.clone(),
             value_type: event.value.value_type.clone(),
             datatype: event.datatype.clone(),
@@ -1688,24 +1688,18 @@ fn validate_constraint_tree(
     ctx: &mut DiagContext,
     selector_rule: bool,
 ) -> bool {
-    let marker = constraints.get("selector_contract");
-    if marker.is_some()
+    let each =
+        selector_rule && constraints.get("required").and_then(JsonValue::as_bool) == Some(true);
+    if (each
         || SELECTOR_COUNT_KEYS
             .iter()
-            .any(|key| constraints.contains_key(*key))
+            .any(|key| constraints.contains_key(*key)))
+        && (!selector_rule
+            || match_count_range(constraints).is_none()
+            || (each && required_selector_parts(path).is_none()))
     {
-        let known_marker = marker.and_then(JsonValue::as_str) == Some(SELECTOR_REQUIRED_CONTRACT);
-        let bounds = match_count_range(constraints);
-        let each =
-            known_marker && constraints.get("required").and_then(JsonValue::as_bool) == Some(true);
-        if !selector_rule
-            || (marker.is_some() && !known_marker)
-            || bounds.is_none()
-            || (each && required_selector_parts(path).is_none())
-        {
-            emit_selector_diagnostic(ctx, path, "invalid_schema_policy");
-            return false;
-        }
+        emit_selector_diagnostic(ctx, path, "invalid_schema_policy");
+        return false;
     }
     if constraints
         .keys()
@@ -3524,6 +3518,7 @@ fn hydrate_indexed_fallback(
         events_by_path
             .entry(child_path)
             .or_insert_with(|| EventInfo {
+                fallback: true,
                 identity: element.structural_id.clone(),
                 value_type: element.value_type.clone(),
                 datatype: None,
@@ -3567,6 +3562,7 @@ fn hydrate_attribute_info_events(
         events_by_path.insert(
             attribute_path.clone(),
             EventInfo {
+                fallback: false,
                 identity: entry.identity.clone(),
                 value_type: entry.value_type.clone(),
                 datatype: entry.datatype.clone(),
@@ -3745,7 +3741,27 @@ fn emit_selector_diagnostic(ctx: &mut DiagContext, path: &str, code: &str) {
     );
 }
 
-fn required_selector_parts(selector: &str) -> Option<(String, String)> {
+#[derive(Clone, Copy)]
+enum RequiredChildSpace {
+    Member,
+    Position,
+    Attribute,
+}
+
+impl RequiredChildSpace {
+    fn admits(self, kind: &str) -> bool {
+        match self {
+            Self::Member => kind == "ObjectNode",
+            Self::Position => matches!(
+                kind,
+                "ListNode" | "ListLiteral" | "TupleLiteral" | "NodeLiteral"
+            ),
+            Self::Attribute => true,
+        }
+    }
+}
+
+fn required_selector_parts(selector: &str) -> Option<(String, String, RequiredChildSpace)> {
     let mut address = parse_sansa_address(selector).ok()?;
     if address.root != SansaRoot::Absolute {
         return None;
@@ -3758,9 +3774,18 @@ fn required_selector_parts(selector: &str) -> Option<(String, String)> {
                 | SansaSelector::AttributeSpace
         )
     })? + 1;
-    if split == address.selectors.len() {
+    if matches!(
+        address.selectors.last(),
+        Some(SansaSelector::AttributeSpace)
+    ) {
         return None;
     }
+    let child_space = match address.selectors.get(split)? {
+        SansaSelector::Member { .. } => RequiredChildSpace::Member,
+        SansaSelector::Position { .. } => RequiredChildSpace::Position,
+        SansaSelector::AttributeSpace => RequiredChildSpace::Attribute,
+        _ => unreachable!("required selector suffix contains only structural steps"),
+    };
     let steps = address.selectors.split_off(split);
     address.is_exact = false;
     let mut suffix = String::new();
@@ -3772,15 +3797,11 @@ fn required_selector_parts(selector: &str) -> Option<(String, String)> {
             _ => unreachable!("required selector suffix contains only structural steps"),
         }
     }
-    Some((render_sansa_address(&address), suffix))
+    Some((render_sansa_address(&address), suffix, child_space))
 }
 
 fn is_per_parent_rule(constraints: &JsonValue) -> bool {
     constraints.get("required").and_then(JsonValue::as_bool) == Some(true)
-        && constraints
-            .get("selector_contract")
-            .and_then(JsonValue::as_str)
-            == Some(SELECTOR_REQUIRED_CONTRACT)
 }
 
 fn expand_selector_rules(
@@ -3822,9 +3843,9 @@ fn expand_selector_rules(
         let counted = SELECTOR_COUNT_KEYS
             .iter()
             .any(|key| rule.constraints.get(*key).is_some());
-        let candidate = counted || rule.constraints.get("selector_contract").is_some();
+        let candidate = counted || each;
         let parts = parts_by_selector.get(selector);
-        let selection = parts.map_or(selector, |(prefix, _)| prefix);
+        let selection = parts.map_or(selector, |(prefix, _, _)| prefix);
         let cached_fields = if parts.is_some() && !each {
             ordinary_matches.get(&(selector, candidate))
         } else {
@@ -3889,9 +3910,15 @@ fn expand_selector_rules(
         let mut fields = Vec::new();
         let mut count = 0;
         for parent in resolved_paths.iter() {
-            let require_field = each && field_exists(parent);
+            let require_field = each
+                && field_exists(parent)
+                && parts.is_some_and(|(_, _, child_space)| {
+                    events_by_path
+                        .get(parent)
+                        .is_some_and(|info| !info.fallback && child_space.admits(&info.value_type))
+                });
             let actual_path = match parts {
-                Some((_, suffix)) if cached_fields.is_none() => format!("{parent}{suffix}"),
+                Some((_, suffix, _)) if cached_fields.is_none() => format!("{parent}{suffix}"),
                 _ => parent.clone(),
             };
             if !require_field
@@ -3972,16 +3999,6 @@ fn expand_selector_rules(
         {
             emit_selector_diagnostic(ctx, selector, "selector_cardinality_mismatch");
             identity_state.selector_check_errors += 1;
-        }
-        if count == 0
-            && !each
-            && rule
-                .constraints
-                .get("required")
-                .and_then(JsonValue::as_bool)
-                == Some(true)
-        {
-            emit_selector_diagnostic(ctx, selector, "missing_required_field");
         }
     }
     expanded
@@ -5838,7 +5855,7 @@ mod tests {
             "rules": [
               {
                 "selector": "$.contact.measurements.*",
-                "constraints": { "required": true, "type": "NumberLiteral" }
+                "constraints": { "find_at_least": 1, "type": "NumberLiteral" }
               }
             ]
           },
@@ -5850,8 +5867,8 @@ mod tests {
         assert!(envelope.errors.is_empty());
 
         let failing_payload = payload.replace(
-            "\"constraints\": { \"required\": true, \"type\": \"NumberLiteral\" }",
-            "\"constraints\": { \"required\": true, \"type\": \"StringLiteral\" }",
+            "\"constraints\": { \"find_at_least\": 1, \"type\": \"NumberLiteral\" }",
+            "\"constraints\": { \"find_at_least\": 1, \"type\": \"StringLiteral\" }",
         );
         let failing_parsed =
             validate_cts_payload(&failing_payload).expect("failing payload should validate");
@@ -5862,7 +5879,7 @@ mod tests {
                 && error.path.as_deref() == Some("$.contact.measurements[0]")
         }));
         assert!(!failing.errors.iter().any(|error| {
-            error.code == "missing_required_field"
+            error.code == "selector_cardinality_mismatch"
                 && error.path.as_deref() == Some("$.contact.measurements.*")
         }));
     }
@@ -6885,6 +6902,7 @@ mod tests {
 
         let attributes = build_attribute_info_map(&event.annotations);
         let info = EventInfo {
+            fallback: false,
             identity: event.structural_id.clone(),
             value_type: event.value.value_type.clone(),
             datatype: event.datatype.clone(),

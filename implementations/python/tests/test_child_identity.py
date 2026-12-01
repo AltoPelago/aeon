@@ -217,12 +217,12 @@ class ChildIdentityTests(unittest.TestCase):
         compiled = compile_source('group\\group1\\ = 1')
         self.assertFalse(compiled.errors)
         for selector in ('$.\\group1\\', '$.missing.\\group1\\'):
-            result = validate_events(compiled.events, {'rules': [{'selector': selector, 'constraints': {'required': True}}]})
+            result = validate_events(compiled.events, {'rules': [{'selector': selector, 'constraints': {"find_at_least": 1}}]})
             if selector == '$.\\group1\\':
                 self.assertTrue(result['ok'], result)
             else:
                 self.assertFalse(result['ok'])
-                self.assertIn('missing_required_field', [e['code'] for e in result['errors']])
+                self.assertIn('selector_cardinality_mismatch', [e['code'] for e in result['errors']])
 
     def test_reference_identity_still_rejected(self):
         for sigil in ('~', '~>'):

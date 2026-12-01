@@ -12,7 +12,7 @@ import { createDiag, createDiagContext, emitError, emitWarning } from './diag/em
 import { ErrorCodes } from './diag/codes.js';
 import { spanToTuple } from './types/spans.js';
 import { buildRuleIndex, type RuleIndex } from './rules/schemaIndex.js';
-import { requiredSelectorParts, SELECTOR_COUNT_MAX, SELECTOR_REQUIRED_CONTRACT } from './rules/selectorRequired.js';
+import { admitsRequiredChild, requiredSelectorParts, SELECTOR_COUNT_MAX } from './rules/selectorRequired.js';
 import { checkPresence } from './rules/presence.js';
 import { checkTypes } from './rules/typeCheck.js';
 import { checkReferenceForms } from './rules/referenceForm.js';
@@ -74,6 +74,7 @@ type AttributeInfo = {
 };
 
 type EventInfo = {
+    fallback?: true;
     nodeTag?: unknown;
     identity?: string;
     type: string;
@@ -426,6 +427,7 @@ function validateBody(
             const element = elements[i];
             const attributes = buildAttributeInfoMap(element?.attributes);
             const info: EventInfo = {
+                fallback: true,
                 ...(typeof element?.structuralId === 'string' ? { identity: element.structuralId } : {}),
                 ...(element?.type === 'NodeLiteral' ? {nodeTag: element.tag} : {}),
                 type: typeof element?.type === 'string' ? element.type : 'Unknown',
@@ -436,7 +438,7 @@ function validateBody(
                 ...(attributes ? { attributes } : {}),
             };
             eventsByPath.set(elementPath, info);
-            addAttributeEvents(elementPath, attributes);
+            addAttributeEvents(elementPath, attributes, true);
         }
     }
 
@@ -466,11 +468,14 @@ function validateBody(
         return mapped;
     }
 
-    function addAttributeEvents(basePath: string, attributes: ReadonlyMap<string, AttributeInfo> | undefined): void {
+    function addAttributeEvents(basePath: string, attributes: ReadonlyMap<string, AttributeInfo> | undefined, fallback?: true): void {
         if (!attributes) return;
         for (const [key, attribute] of attributes.entries()) {
             const attributePath = appendAttributePath(basePath, key);
+            const existing = eventsByPath.get(attributePath);
+            if (fallback && existing && !existing.fallback) continue;
             eventsByPath.set(attributePath, {
+                ...(fallback ? { fallback } : {}),
                 ...(attribute.identity !== undefined ? { identity: attribute.identity } : {}),
                 type: attribute.type,
                 raw: attribute.raw,
@@ -479,7 +484,7 @@ function validateBody(
                 span: attribute.span,
                 ...(attribute.attributes ? { attributes: attribute.attributes } : {}),
             });
-            addAttributeEvents(attributePath, attribute.attributes);
+            addAttributeEvents(attributePath, attribute.attributes, fallback);
         }
     }
 
@@ -852,7 +857,7 @@ function expandSelectorRules(
     for (const rule of schema.rules) {
         const { selector, constraints } = rule;
         if (selector === undefined || requiredParts.has(selector)) continue;
-        if (constraints.required !== true || constraints.selector_contract !== SELECTOR_REQUIRED_CONTRACT) continue;
+        if (constraints.required !== true) continue;
         const parts = requiredSelectorParts(selector);
         if (parts) requiredParts.set(selector, parts);
     }
@@ -861,8 +866,8 @@ function expandSelectorRules(
     for (const rule of schema.rules) {
         if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
         if (typeof rule.path === 'string' && rule.path.length > 0) continue;
-        const { required, selector_contract, find_at_least, find_at_most } = rule.constraints;
-        const each = required === true && selector_contract === SELECTOR_REQUIRED_CONTRACT;
+        const { required, find_at_least, find_at_most } = rule.constraints;
+        const each = required === true;
         const parts = requiredParts.get(rule.selector);
         const selection = parts?.prefix ?? rule.selector;
         const cachedFields = parts && !each ? ordinaryMatches.get(rule.selector) : undefined;
@@ -877,17 +882,18 @@ function expandSelectorRules(
             eventsByPath.has(path) && (!propertySelector || identityState.originalPaths?.has(path) === true);
         let count = 0;
         for (const path of resolvedPaths) {
-            // Existing selectors may traverse scaffold parents in sparse AES.
-            if (each && !fieldExists(path)) continue;
             const actualPath = parts && !cachedFields ? path + parts.suffix : path;
-            if (!each && parts && !cachedFields && !fieldExists(actualPath)) continue;
+            const present = fieldExists(actualPath);
+            const parent = each && parts ? eventsByPath.get(path) : undefined;
+            const eligible = parent && parts && !parent.fallback && fieldExists(path) && admitsRequiredChild(parent.type, parts.childSpace);
+            if (!present && !eligible) continue;
             expansionBudget.count += 1;
             if (expansionBudget.count > resourcePolicy.max_selector_expansions) {
                 emitResourceError(ctx, rule.selector, `Selector expansion count exceeds max_selector_expansions ${resourcePolicy.max_selector_expansions}`);
                 expansionBudget.incompleteCandidate = parts !== undefined;
                 return expanded;
             }
-            if (each && !fieldExists(actualPath)) {
+            if (!present) {
                 emitError(ctx, createDiag(actualPath, null, `Missing required field: ${actualPath}`, ErrorCodes.MISSING_REQUIRED_FIELD));
                 continue;
             }
@@ -908,14 +914,6 @@ function expandSelectorRules(
             emitError(ctx, createDiag(rule.selector, null,
                 `Selector found ${count} matches outside ${find_at_least ?? 0} through ${find_at_most ?? SELECTOR_COUNT_MAX}`,
                 ErrorCodes.SELECTOR_CARDINALITY_MISMATCH));
-        }
-        if (count === 0 && required === true && !each) {
-            emitError(ctx, createDiag(
-                rule.selector,
-                null,
-                `Missing required field: ${rule.selector}`,
-                ErrorCodes.MISSING_REQUIRED_FIELD
-            ));
         }
     }
     return expanded;

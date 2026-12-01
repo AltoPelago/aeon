@@ -13,7 +13,6 @@ from ._sansa_properties import SansaPropertyAccessError
 
 KNOWN_CONSTRAINT_KEYS = {
     "required",
-    "selector_contract",
     "find_at_least",
     "find_at_most",
     "type",
@@ -52,7 +51,6 @@ KNOWN_CONSTRAINT_KEYS = {
     "closed_attributes",
 }
 
-SELECTOR_REQUIRED_CONTRACT = "aeos.selector-required.v1"
 SELECTOR_COUNT_MAX = 2_147_483_647
 SELECTOR_COUNT_KEYS = ("find_at_least", "find_at_most")
 
@@ -799,7 +797,7 @@ def invalid_json_selector_counts(source: str, schema: dict[str, object], *, enve
             yield index, key
 
 
-def required_selector_parts(selector: str) -> tuple[str, str] | None:
+def required_selector_parts(selector: str) -> tuple[str, str, str] | None:
     parsed = parse_sansa_address(selector)
     if not parsed.get("ok") or parsed["address"]["root"]["kind"] != "absolute":
         return None
@@ -808,7 +806,7 @@ def required_selector_parts(selector: str) -> tuple[str, str] | None:
     split = len(steps)
     while split and steps[split - 1]["type"] in {"member", "position", "attributeSpace"}:
         split -= 1
-    if split == 0 or split == len(steps):
+    if split == 0 or split == len(steps) or steps[-1]["type"] == "attributeSpace":
         return None
     prefix = render_sansa_address({**address, "selectors": steps[:split], "isExact": False})
     suffix = []
@@ -819,19 +817,25 @@ def required_selector_parts(selector: str) -> tuple[str, str] | None:
             suffix.append(f"[{step['index']}]")
         else:
             suffix.append(".@")
-    return prefix, "".join(suffix)
+    return prefix, "".join(suffix), steps[split]["type"]
+
+
+def admits_required_child(kind: object, child_space: str) -> bool:
+    if child_space == "member":
+        return kind == "ObjectNode"
+    if child_space == "position":
+        return kind in ("ListNode", "ListLiteral", "TupleLiteral", "NodeLiteral")
+    return child_space == "attributeSpace"
 
 
 def validate_constraint_tree(schema: dict[str, object], path: str, constraints: dict[str, object], ctx: DiagContext, *, selector_rule: bool = False) -> bool:
-    if "selector_contract" in constraints or any(key in constraints for key in SELECTOR_COUNT_KEYS):
-        marker = constraints.get("selector_contract")
+    each = selector_rule and is_per_parent_rule(constraints)
+    if each or any(key in constraints for key in SELECTOR_COUNT_KEYS):
         bounds = [selector_count(constraints[key]) if key in constraints else default
                   for key, default in zip(SELECTOR_COUNT_KEYS, (0, SELECTOR_COUNT_MAX))]
-        if (not selector_rule or ("selector_contract" in constraints and marker != SELECTOR_REQUIRED_CONTRACT)
-                or None in bounds or bounds[0] > bounds[1]
-                or (marker == SELECTOR_REQUIRED_CONTRACT and constraints.get("required") is True
-                    and required_selector_parts(path) is None)):
-            emit_error(ctx, create_diag(path, None, "Invalid selector contract, required suffix, or match bounds", ERROR_CODES["invalid_schema_policy"]))
+        if (not selector_rule or None in bounds or bounds[0] > bounds[1]
+                or (each and required_selector_parts(path) is None)):
+            emit_error(ctx, create_diag(path, None, "Invalid selector required suffix or match bounds", ERROR_CODES["invalid_schema_policy"]))
             return False
     if any(key not in KNOWN_CONSTRAINT_KEYS for key in constraints.keys()):
         emit_error(ctx, create_diag(path, None, f"Unknown constraint key in rule for path: {path}", ERROR_CODES["unknown_constraint_key"]))
@@ -1597,7 +1601,7 @@ def expand_selector_rules(
         constraints = rule.get("constraints", {})
         each = is_per_parent_rule(constraints)
         counted = any(key in constraints for key in SELECTOR_COUNT_KEYS)
-        candidate = counted or "selector_contract" in constraints
+        candidate = counted or each
         parts = parts_by_selector.get(selector)
         selection = parts[0] if parts else selector
         cached_fields = ordinary_matches.get((selector, candidate)) if parts and not each else None
@@ -1627,7 +1631,9 @@ def expand_selector_rules(
             return path in events and (original_paths is None or path in original_paths)
         count = 0
         for parent in resolved_paths:
-            require_field = each and field_exists(parent)
+            parent_info = events.get(parent) if each and parts else None
+            require_field = (parent_info is not None and not parent_info.get("fallback")
+                             and field_exists(parent) and admits_required_child(parent_info["type"], parts[2]))
             actual_path = parent + parts[1] if parts and cached_fields is None else parent
             if not require_field and (candidate or (parts and cached_fields is None)) and not field_exists(actual_path):
                 continue
@@ -1662,13 +1668,11 @@ def expand_selector_rules(
             if not lower <= count <= upper:
                 emit_error(ctx, create_diag(selector, None, f"Selector found {count} matches outside {lower} through {upper}", ERROR_CODES["selector_cardinality_mismatch"]))
                 identity_state["selector_check_errors"] += 1
-        if count == 0 and not each and constraints.get("required") is True:
-            emit_error(ctx, create_diag(selector, None, f"Missing required field: {selector}", ERROR_CODES["missing_required_field"]))
     return expanded
 
 
 def is_per_parent_rule(constraints: dict[str, object]) -> bool:
-    return constraints.get("required") is True and constraints.get("selector_contract") == SELECTOR_REQUIRED_CONTRACT
+    return constraints.get("required") is True
 
 
 def resolve_sansa_selector_path_set(
@@ -2272,6 +2276,7 @@ def hydrate_indexed_fallback(base_path: str, value: dict[str, object], fallback_
         if not isinstance(element, dict):
             continue
         events_by_path[element_path] = {
+            "fallback": True,
             "type": str(element.get("type", "Unknown")),
             "structuralId": element.get("structuralId"),
             "raw": str(element.get("raw", "")) if isinstance(element.get("raw", ""), str) else "",
@@ -2280,18 +2285,20 @@ def hydrate_indexed_fallback(base_path: str, value: dict[str, object], fallback_
             "reference_path": element.get("path") if isinstance(element.get("path"), list) else None,
             "attributes": build_attribute_info_map(element.get("attributes")),
         }
-        hydrate_attribute_info_events(element_path, events_by_path[element_path].get("attributes"), events_by_path)
+        hydrate_attribute_info_events(element_path, events_by_path[element_path].get("attributes"), events_by_path, fallback=True)
 
 
-def hydrate_attribute_info_events(base_path: str, attributes: object, events_by_path: dict[str, dict[str, object]]) -> None:
+def hydrate_attribute_info_events(base_path: str, attributes: object, events_by_path: dict[str, dict[str, object]], *, fallback: bool = False) -> None:
     if not isinstance(attributes, dict):
         return
     for key, info in attributes.items():
         if not isinstance(info, dict):
             continue
         attribute_path = format_attribute_path(base_path, str(key))
-        events_by_path[attribute_path] = info
-        hydrate_attribute_info_events(attribute_path, info.get("attributes"), events_by_path)
+        if fallback and attribute_path in events_by_path and not events_by_path[attribute_path].get("fallback"):
+            continue
+        events_by_path[attribute_path] = {**info, "fallback": True} if fallback else info
+        hydrate_attribute_info_events(attribute_path, info.get("attributes"), events_by_path, fallback=fallback)
 
 
 def build_attribute_info_map(

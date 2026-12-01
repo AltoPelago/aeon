@@ -1345,7 +1345,7 @@ mod tests {
     #[test]
     fn selector_presence_schema_uses_exact_counts_from_cloned_source() {
         let schema_source = r#"
-            defaults = {required = true, selector_contract = "aeos.selector-required.v1", find_at_least = 1.0}
+            defaults = {required = true, find_at_least = 1.0}
             aeos:schema = {
                 id = "example.contacts"
                 version = "1"
@@ -1396,7 +1396,7 @@ mod tests {
         let schema = serde_json::from_value(json!({
             "resource_policy": {"max_selector_expansions": 4},
             "rules": [{"selector": "$.contacts.*.email", "constraints": {
-                "required": true, "selector_contract": "aeos.selector-required.v1",
+                "required": true,
             }}],
         }))
         .expect("schema");
@@ -1424,7 +1424,7 @@ mod tests {
         let compiled = compile("contacts = [{email = 12}]", CompileOptions::default());
         assert!(compiled.errors.is_empty());
         let marked = json!({"selector": "$.contacts.*.email", "constraints": {
-            "required": true, "selector_contract": "aeos.selector-required.v1", "type": "StringLiteral",
+            "required": true, "type": "StringLiteral",
         }});
         let exact = json!({"path": "$.contacts[0].email", "constraints": {}});
         let legacy = json!({"selector": "$.contacts.*.email", "constraints": {"required": true}});

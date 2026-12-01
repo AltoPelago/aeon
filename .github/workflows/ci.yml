@@ -84,6 +84,19 @@ jobs:
       - name: Unit tests
         run: pnpm -r --filter './packages/**' --filter './tools/**' --filter '!@altopelago/aeon-phase-fuzz' test
 
+      - name: Checkout AEOS 0.19 candidate CTS
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: aeonite-org/aeonite-cts
+          ref: 0ee32e52bcc31b75f25cee0e08744ee29f0a03c8 # Merged AEOS 0.19 selector presence CTS
+          path: aeos-candidate-cts
+          persist-credentials: false
+
+      - name: TypeScript AEOS 0.19 candidate CTS
+        env:
+          AEONITE_CTS_ROOT: ${{ github.workspace }}/aeos-candidate-cts/cts
+        run: pnpm test:cts --strict
+
       - name: Phase fuzz (CI)
         run: pnpm test:fuzz
 
