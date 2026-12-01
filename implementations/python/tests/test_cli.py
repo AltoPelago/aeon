@@ -14,6 +14,27 @@ if str(SRC) not in sys.path:
 
 
 class CliTests(unittest.TestCase):
+    def test_fmt_newline_advisory_has_no_effect_when_stderr_cannot_be_written(self) -> None:
+        command = [str(ROOT / "bin" / "aeon-python"), "fmt"]
+        source = br'payload = "hello\r\nthere"'
+        enabled = subprocess.run(
+            [*command, "--warn-newlines"], input=source, capture_output=True
+        )
+        self.assertIn(b"CANONICAL_NON_LF_NEWLINE", enabled.stderr)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            stderr_path = Path(tmpdir) / "read-only-stderr"
+            stderr_path.touch()
+            with stderr_path.open("rb") as stderr:
+                disabled = subprocess.run(command, input=source, stdout=subprocess.PIPE, stderr=stderr)
+                unavailable = subprocess.run(
+                    [*command, "--warn-newlines"], input=source, stdout=subprocess.PIPE, stderr=stderr
+                )
+        self.assertEqual(disabled.returncode, 0)
+        self.assertEqual(enabled.returncode, disabled.returncode)
+        self.assertEqual(unavailable.returncode, disabled.returncode)
+        self.assertEqual(unavailable.stdout, enabled.stdout)
+        self.assertEqual(unavailable.stdout, disabled.stdout)
+
     def test_fmt_rejects_invalid_value_nesting_limit(self) -> None:
         result = subprocess.run(
             [str(ROOT / "bin" / "aeon-python"), "fmt", "--max-value-nesting-depth", "²"],

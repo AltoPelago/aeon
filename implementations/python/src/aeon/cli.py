@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import io
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -316,6 +318,23 @@ def telex(args: list[str]) -> int:
     return 0 if validation["valid"] and not errors else 1
 
 
+def _write_fmt_advisory(message: str) -> None:
+    stderr = sys.stderr
+    if stderr is None:
+        return
+    try:
+        try:
+            fd = stderr.fileno()
+        except (AttributeError, io.UnsupportedOperation):
+            stderr.write(message)
+        else:
+            # A failed buffered write can be retried during interpreter shutdown
+            # and turn a successful formatter exit into an I/O failure.
+            os.write(fd, message.encode(stderr.encoding or "utf-8", errors="backslashreplace"))
+    except (OSError, ValueError):
+        pass
+
+
 def fmt(args: list[str]) -> int:
     write_output = "--write" in args
     max_input_bytes = numeric_flag_value(args, "--max-input-bytes")
@@ -346,16 +365,12 @@ def fmt(args: list[str]) -> int:
         for error in result.errors:
             print(f"[{error.code}] {error.message}")
         return 1
-    if sys.stderr is not None:
-        for warning in result.warnings:
-            start, end = warning.span.start, warning.span.end
-            try:
-                sys.stderr.write(
-                    f"Warning: {warning.message} [{warning.code}] "
-                    f"span={start.line}:{start.column}-{end.line}:{end.column}\n"
-                )
-            except (OSError, ValueError):
-                pass
+    for warning in result.warnings:
+        start, end = warning.span.start, warning.span.end
+        _write_fmt_advisory(
+            f"Warning: {warning.message} [{warning.code}] "
+            f"span={start.line}:{start.column}-{end.line}:{end.column}\n"
+        )
     formatted = ensure_trailing_newline(result.text)
     if write_output:
         Path(file_arg).write_text(formatted, encoding="utf-8")
