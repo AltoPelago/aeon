@@ -1,10 +1,8 @@
 # Experimental CPython positional Resolve
 
 This unpublished extension calls the experimental Rust positional host from
-CPython. Build it from the checkout. It has its own module name,
-`_aeon_sansa_positional`, and uses the parent experiment's SANSA source pin and
-lockfile. The distribution method for this experiment is a build from the
-checkout.
+CPython through the `_aeon_sansa_positional` module. Build it from the checkout
+using the parent experiment's SANSA source pin and lockfile.
 
 ```python
 from _aeon_sansa_positional import Document, parse_positional_address
@@ -42,7 +40,9 @@ A successful Resolve returns `ok`, `bindings` and `diagnostics`. A Resolve
 failure returns an empty `bindings` list and `errors`. The returned objects
 hold original Rust binding handles. Python equality compares the underlying
 document occurrence, so separate Python wrappers of the same handle compare
-equal. A `contextual_root` must come from the same document and selected plane.
+equal. Pass a native `Binding` as `contextual_root`. Other argument types raise
+`TypeError`. A contextual `?` address requires a binding from the same document
+and plane. Absolute addresses always use the document root.
 
 Pass an optional built-in `dict` as `limits` to override
 `maxPositionCandidates`, `maxPositionGroups`, or `maxPositionBufferedBindings`.
@@ -50,10 +50,10 @@ Their defaults are 10,000, 1,000, and 8,192. `maxBindings`,
 `maxPropertyInspections`, and `maxIdentityInspections` retain their independent
 meanings. Limit names and values use built-in `str` and `int` types. Invalid
 dictionary shapes or names raise `TypeError`. Invalid allowances return Resolve
-diagnostics. A `should_cancel` callback runs synchronously and must return a
-Boolean. It
-should be bounded and avoid re-entering Resolve. Python exceptions from the
-callback propagate after the Rust call stops.
+diagnostics. A `should_cancel` callback runs synchronously. Keep it bounded and
+avoid re-entering Resolve. A non-callable cancellation check produces a Resolve
+diagnostic. The callback must return a `bool`. Other return types raise
+`TypeError`. Python exceptions propagate after the Rust call stops.
 
 The experimental module exposes standalone read-only Resolve and builds
 independently of the public Python package.
