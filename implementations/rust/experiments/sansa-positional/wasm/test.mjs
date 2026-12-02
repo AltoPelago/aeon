@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const output = process.env.AEON_POSITIONAL_WASM
   ? pathToFileURL(resolve(process.env.AEON_POSITIONAL_WASM, 'index.mjs'))
   : new URL('../target/wasm-positional-web/index.mjs', import.meta.url);
 const { Binding, Document, PreparedAddress, init, parsePositionalAddress, renderPositionalAddress } = await import(output);
-assert.equal(await init(await readFile(new URL('./aeon_sansa_positional_wasm_bg.wasm', output))), undefined);
+const wasm = await readFile(new URL('./aeon_sansa_positional_wasm_bg.wasm', output));
+assert.equal(await init(wasm), undefined);
 
 const source = `
 aeon:title = "header"
@@ -44,6 +46,23 @@ function fails(result, code, details) {
   parseFails(result, code, details);
   assert.deepEqual(result.bindings, []);
 }
+
+test('generated WASM uses stable source locations for both build roots', async () => {
+  const workspace = fileURLToPath(new URL('../../../', import.meta.url));
+  const cargoHome = resolve(workspace, process.env.CARGO_HOME ?? join(homedir(), '.cargo'));
+  for (const root of [workspace, cargoHome]) {
+    const physical = await realpath(root).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+      return root;
+    });
+    for (const prefix of new Set([resolve(root), physical])) {
+      assert.equal(wasm.includes(prefix + '/'), false);
+    }
+  }
+  for (const prefix of ['/aeon-source/', '/cargo-source/']) {
+    assert.equal(wasm.includes(prefix), true);
+  }
+});
 
 test('generated WASM ranks matching children per parent in text and prepared forms', () => {
   const document = new Document(source);

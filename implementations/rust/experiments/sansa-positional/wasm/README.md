@@ -58,7 +58,7 @@ propagates after the Rust call stops. A non-boolean result raises `TypeError`.
 
 ## Build and test
 
-From `implementations/rust` with Rust 1.93.1 and Node 20 or later:
+From `implementations/rust` on Linux or macOS with Rust 1.93.1 and Node 20 or later:
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -71,4 +71,5 @@ The build uses the parent workspace's locked SANSA revision and emits the
 experiment to `experiments/sansa-positional/target/wasm-positional-web`.
 The target directory contains the generated glue, the WASM file, and the
 JavaScript entry point. Rust source locations use fixed prefixes for the
-checkout and Cargo cache.
+checkout and Cargo cache, including symlinked paths. Cargo's target-specific
+Rust flags continue to apply.
