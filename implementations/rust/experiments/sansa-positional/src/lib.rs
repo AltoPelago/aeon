@@ -147,10 +147,13 @@ impl Namespace for Adapter<'_> {
         }
         // A SANSA type filter names a base type. The graph already holds the
         // base, so a ranked visit need not clone and render a full descriptor.
-        binding.semantic_type().is_some_and(|actual| {
-            actual == expected
-                || actual[..actual.find(['<', '[']).unwrap_or(actual.len())].trim() == expected
-        })
+        binding
+            .semantic_type()
+            .and_then(|actual| actual.trim_start().strip_prefix(expected))
+            .is_some_and(|rest| {
+                let rest = rest.trim_start();
+                rest.is_empty() || rest.starts_with(['<', '['])
+            })
     }
 
     fn representation_kind(&self, binding: &Self::Binding) -> Option<String> {
@@ -209,6 +212,17 @@ impl PositionMetadata<AeonSansaBinding> for Adapter<'_> {
         Ok(binding.name().map(str::to_owned))
     }
 
+    fn matches_name(
+        &self,
+        binding: &AeonSansaBinding,
+        expected: &str,
+    ) -> PositionAdapterResult<bool> {
+        if !self.namespace.owns_binding(binding) {
+            return Err(PositionAdapterError);
+        }
+        Ok(binding.name() == Some(expected))
+    }
+
     fn index(&self, binding: &AeonSansaBinding) -> PositionAdapterResult<Option<usize>> {
         if !self.namespace.owns_binding(binding) {
             return Err(PositionAdapterError);
@@ -258,6 +272,18 @@ impl PropertyAccess for Adapter<'_> {
         self.namespace.key(binding, context)
     }
 
+    fn matches_key(
+        &self,
+        binding: &Self::Binding,
+        _context: &PropertyAccessContext<'_, Self::Binding>,
+        expected: &str,
+    ) -> Result<bool, PropertyAccessError> {
+        if !self.namespace.owns_binding(binding) {
+            return Err(PropertyAccessError::ScopeViolation);
+        }
+        Ok(binding.name() == Some(expected))
+    }
+
     fn node_kind(
         &self,
         binding: &Self::Binding,
@@ -272,5 +298,20 @@ impl PropertyAccess for Adapter<'_> {
         context: &PropertyAccessContext<'_, Self::Binding>,
     ) -> Result<Option<String>, PropertyAccessError> {
         self.namespace.node_tag(binding, context)
+    }
+
+    fn matches_node_tag(
+        &self,
+        binding: &Self::Binding,
+        _context: &PropertyAccessContext<'_, Self::Binding>,
+        expected: &str,
+    ) -> Result<bool, PropertyAccessError> {
+        if !self.namespace.owns_binding(binding) {
+            return Err(PropertyAccessError::ScopeViolation);
+        }
+        let tag = binding
+            .node_tag()
+            .ok_or(PropertyAccessError::InvalidMetadata)?;
+        Ok(tag == expected)
     }
 }

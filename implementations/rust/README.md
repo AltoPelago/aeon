@@ -63,9 +63,8 @@ The current crates include:
 - `aeon-python`
 - `aeon-wasm`
 
-The development workspace pins the tagged-node AES Telex and SANSA runtime
-providers by Git revision in `Cargo.toml` and `Cargo.lock`. The Rust packages
-require matching registry releases of those providers before publication.
+The release workspace pins the tagged-node AES Telex and SANSA runtime
+registry versions in `Cargo.toml` and `Cargo.lock`.
 The `altopelago-aeon` facade's optional `sansa` feature adapts the immutable document graph to
 stable SANSA Address, Resolve, and Query, plus experimental immutable mutation
 planning and AEON/JSON target validation. Local spaces remain under host

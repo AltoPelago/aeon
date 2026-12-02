@@ -2,7 +2,8 @@
 
 This unpublished Rust crate runs local ranks over an existing immutable
 `AeonSansaNamespace`. It accepts source or a prepared `PositionalAddress` and
-returns the original `AeonSansaBinding` handles in document order.
+returns the original `AeonSansaBinding` handles in parent-group order. Each
+group follows the document’s structural child order.
 
 ```rust
 use aeon_sansa_positional::{
@@ -25,16 +26,23 @@ assert_eq!(result.bindings[0].address(), "$.items[2]");
 
 The adapter borrows the graph's stored child order, reads at most one child
 handle per cursor advance, and looks up an ordinary index directly in the
-stored slice. Named navigation and ranges use SANSA's charged scan. The
+stored slice. Named navigation and ranges use SANSA's charged scan. Name, key, and tag
+comparisons borrow graph text. The
 contextual root must belong to the same snapshot, selected scope, and
 materialization mode. Intrinsic node tags and incoming keys use the existing
 SDK property data. The operation preserves the runtime's independent budgets
 and cooperative cancellation.
 
-This workspace patches SANSA to the merge of SANSA #76 and owns its own
-`Cargo.lock`. The release workspace continues to select its registry
+This workspace pins the SANSA source revision that supplies bounded traversal
+and checked metadata comparisons, using a separate `Cargo.lock`. The release workspace continues to select its registry
 dependencies. The experiment exposes standalone read-only Resolve. Ordinary
 AEON Resolve, Query, Mutate and stored addresses keep their existing grammar.
+
+To use the adapter from another Rust workspace, add the experiment as a path
+dependency and copy the `[patch.crates-io]` section from this crate's
+[Cargo.toml](Cargo.toml) into the consuming workspace root. Cargo applies
+dependency patches only at the workspace root. This makes the adapter and SDK
+share the same SANSA runtime types.
 
 From `implementations/rust`, run
 

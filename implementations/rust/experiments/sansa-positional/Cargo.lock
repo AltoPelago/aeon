@@ -83,7 +83,7 @@ dependencies = [
 [[package]]
 name = "altopelago-sansa-runtime"
 version = "0.16.1"
-source = "git+https://github.com/AltoPelago/sansa?rev=e927720f8ff70ca18c9d531491007c528004bb55#e927720f8ff70ca18c9d531491007c528004bb55"
+source = "git+https://github.com/AltoPelago/sansa?rev=25bfd2986ec70c5c9a43e6b3f9b2c40af3ebe6a5#25bfd2986ec70c5c9a43e6b3f9b2c40af3ebe6a5"
 
 [[package]]
 name = "block-buffer"

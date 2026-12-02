@@ -16,7 +16,7 @@ catalog = [
     <category(<product("c")>, <product("d")>)>,
     <category(<note("empty")>)>,
 ]
-group = { "" = 7, message:string = "x" }
+group = { "" = 7, message:string = "x", labels:list<string> = ["x"] }
 tagged = { <""> }
 "#;
 
@@ -86,6 +86,16 @@ fn properties_intersect_with_type_and_representation_in_document_scope() {
         &options,
     );
     addresses(&ns, selected, &["$.group.message"]);
+    addresses(
+        &ns,
+        resolve_positional_address("$.group.*#list&first", &ns, &options),
+        &["$.group.labels"],
+    );
+    addresses(
+        &ns,
+        resolve_positional_address("$.group.*#lis&first", &ns, &options),
+        &[],
+    );
     let selected = resolve_positional_address(r#"$.tagged.*&tag("")&last"#, &ns, &options);
     addresses(&ns, selected, &[r#"$.tagged.[""]"#]);
     let selected = resolve_positional_address(r#"$.group.*&key("")&first"#, &ns, &options);
@@ -285,4 +295,14 @@ fn preparation_cancellation_and_options_precede_adapter_navigation() {
         "SANSA_RESOLVE_POSITION_CANCELLED",
         None,
     );
+}
+
+#[test]
+fn regrouping_keeps_input_group_order_across_nested_nodes() {
+    let ns = namespace(
+        &document("outer = { inner = { fruit = 1 }, tail = 2 }\nafter = 3"),
+        AeonSansaScope::Payload,
+    );
+    let result = resolve_positional_address("$.**.*&last", &ns, &ResolveOptions::default());
+    addresses(&ns, result, &["$.outer.tail", "$.outer.inner.fruit"]);
 }

@@ -38,10 +38,19 @@ const typescriptFixedRelativePaths = [
   'implementations/typescript/packages/core/src/index.ts',
   'implementations/typescript/packages/wasm/pkg/package.json',
 ];
+const rustPositionalLockPath = 'implementations/rust/experiments/sansa-positional/Cargo.lock';
+const rustPositionalLockPackages = [
+  'altopelago-aeon',
+  'altopelago-aeon-aeos',
+  'altopelago-aeon-core',
+  'altopelago-aeon-document',
+  'altopelago-aeon-finalize',
+];
 const rustRelativePaths = [
   'implementations/rust/Cargo.toml',
   'implementations/rust/Cargo.lock',
   'implementations/rust/fuzz/Cargo.lock',
+  rustPositionalLockPath,
   'implementations/rust/README.md',
 ];
 const pythonRelativePaths = [
@@ -561,6 +570,13 @@ function consistencyProblems(sources, versions, { requireReleaseHeadings = true 
     ['altopelago-aeon-core'],
     versions.rust,
   );
+  cargoLockVersionProblems(
+    problems,
+    sources.get(rustPositionalLockPath),
+    rustPositionalLockPath,
+    rustPositionalLockPackages,
+    versions.rust,
+  );
   expectLiteral(problems, sources.get('implementations/rust/README.md'), `Current crate/workspace line: \`${versions.rust}\`.`, 'Rust README current line');
 
   expectLiteral(problems, sources.get('implementations/python/README.md'), `Current package line: \`${versions.python}\`.`, 'Python README current line');
@@ -660,6 +676,7 @@ function updateRust(updates, current, next) {
   });
   updateSource(updates, 'implementations/rust/Cargo.lock', (source) => replaceCargoLockVersions(source, rustLockPackages, current, next, 'implementations/rust/Cargo.lock'));
   updateSource(updates, 'implementations/rust/fuzz/Cargo.lock', (source) => replaceCargoLockVersions(source, ['altopelago-aeon-core'], current, next, 'implementations/rust/fuzz/Cargo.lock'));
+  updateSource(updates, rustPositionalLockPath, (source) => replaceCargoLockVersions(source, rustPositionalLockPackages, current, next, rustPositionalLockPath));
   updateSource(updates, 'implementations/rust/README.md', (source) => replaceLiteral(source, `Current crate/workspace line: \`${current}\`.`, `Current crate/workspace line: \`${next}\`.`, 'Rust README current line'));
   updateSource(updates, 'VERSIONING.md', (source) => {
     let result = replaceLiteral(source, `- Rust: \`${current}\``, `- Rust: \`${next}\``, 'VERSIONING Rust line');
