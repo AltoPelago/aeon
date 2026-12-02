@@ -71,6 +71,43 @@ if (result.status !== 0) {
 
 rmSync(resolve(outDir, '.gitignore'), { force: true });
 
+// wasm-bindgen 0.2.130 coalesces pending calls even when a caller supplies an
+// explicit input. Preserve that caller's result, including a rejected promise.
+const gluePath = resolve(outDir, 'aeon_wasm.js');
+const glue = readFileSync(gluePath, 'utf8');
+const initStart = 'async function __wbg_init(module_or_path) {\n    if (wasm !== undefined) return wasm;';
+const pendingGuard = '    if (__wbg_init_promise === undefined) {';
+const explicitInputs = glue.replace(
+  `${initStart}\n${pendingGuard}`,
+  `${initStart}
+    if (__wbg_init_promise !== undefined && module_or_path !== undefined) {
+        return __wbg_init_once(module_or_path);
+    }
+${pendingGuard}`,
+);
+// Check both async and sync attempts before publishing. Keep the first
+// successful instance, and roll back the temporary exports if startup throws.
+const finalize = 'function __wbg_finalize_init(instance, module) {';
+const start = '    wasm.__wbindgen_start();\n    return wasm;';
+writeFileSync(gluePath, explicitInputs.replace(
+  finalize,
+  `${finalize}
+    if (typeof instance.exports.__wbindgen_start !== 'function') {
+        throw new TypeError('WASM init input is missing the __wbindgen_start export');
+    }
+    if (wasm !== undefined) return wasm;`,
+).replace(
+  start,
+  `    try {
+        wasm.__wbindgen_start();
+        return wasm;
+    } catch (error) {
+        wasmInstance = wasmModule = wasm = undefined;
+        cachedUint8ArrayMemory0 = null;
+        throw error;
+    }`,
+), 'utf8');
+
 const wrapperManifest = JSON.parse(readFileSync(wrapperManifestPath, 'utf8'));
 if (typeof wrapperManifest.version !== 'string' || wrapperManifest.version.length === 0) {
   console.error(`WASM wrapper version is missing from ${wrapperManifestPath}.`);

@@ -15,7 +15,7 @@ export class AeonStream {
     constructor(options_json: string);
     pullBatch(): string;
     pushString(chunk: string): string;
-    push(chunk: Uint8Array): string;
+    push(chunk: Uint8Array | number[]): string;
     /**
      * Diagnostic live-retention telemetry for benchmarks and profiling.
      *
