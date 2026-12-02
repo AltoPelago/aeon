@@ -27,10 +27,8 @@ if (detected.status !== 0 || detected.stdout.trim() !== version) {
 // Rust includes source locations in the module. Replace checkout and Cargo
 // cache paths with stable labels before handing the artifact to wasm-bindgen.
 const cargoHome = resolve(rustRoot, process.env.CARGO_HOME ?? join(homedir(), '.cargo'));
-const remaps = [[rustRoot, '/aeon-source'], [cargoHome, '/cargo-source']].flatMap(([root, label]) => {
-  const physical = existsSync(root) ? realpathSync(root) : root;
-  return [...new Set([root, physical])].map(path => `--remap-path-prefix=${path}=${label}`);
-});
+const physicalCargoHome = existsSync(cargoHome) ? realpathSync(cargoHome) : cargoHome;
+const remap = (from, to) => `--remap-path-prefix=${from}=${to}`;
 const selectedRustc = process.env.RUSTC ?? process.env.CARGO_BUILD_RUSTC;
 const compiler = selectedRustc ?? (() => {
   const result = spawnSync('rustup', ['which', 'rustc'], { cwd: rustRoot, encoding: 'utf8' });
@@ -43,9 +41,12 @@ const compiler = selectedRustc ?? (() => {
 // environment variable, which would replace Cargo's target configuration.
 const cargoEnv = {
   ...process.env,
-  RUSTC: join(source, 'rustc-remap.mjs'),
+  RUSTC: join(source, 'rustc-remap.sh'),
   AEON_POSITIONAL_RUSTC: selectedRustc?.includes('/') ? resolve(rustRoot, compiler) : compiler,
-  AEON_POSITIONAL_PATH_REMAPS: JSON.stringify(remaps),
+  AEON_POSITIONAL_SOURCE_REMAP: remap(rustRoot, '/aeon-source'),
+  AEON_POSITIONAL_PHYSICAL_SOURCE_REMAP: remap(realpathSync(rustRoot), '/aeon-source'),
+  AEON_POSITIONAL_CACHE_REMAP: remap(cargoHome, '/cargo-source'),
+  AEON_POSITIONAL_PHYSICAL_CACHE_REMAP: remap(physicalCargoHome, '/cargo-source'),
 };
 
 run('cargo', [
