@@ -69,7 +69,8 @@ test('contextual roots require original handles from the selected snapshot', () 
   ]);
   assert.deepEqual(paths(payload.resolve('?&key("catalog")&first', { contextualRoot: catalog })), []);
   assert.deepEqual(paths(full.resolve('$.*&first')), ['$.header']);
-  assert.deepEqual(paths(full.resolve('$[1]&first')), ['$.body']);
+  assert.deepEqual(paths(full.resolve('$.*&last')), ['$.body']);
+  assert.deepEqual(paths(full.resolve('$[1]&first', { maxPositionCandidates: 0 })), []);
   assert.deepEqual(paths(header.resolve('$.*&first')), ['$.["aeon:title"]']);
   const forged = { ...category };
   for (const contextualRoot of [second.root, full.root, header.root, native.root, forged]) {
@@ -158,4 +159,19 @@ test('rank-free delegation and stable grammar keep their original boundaries', (
   assert.equal(evaluateQuery('from $.catalog.*&last\nselect .', sdk).ok, false);
   const unsupported = failure(host.resolve('$.absent.^&first'), 'SANSA_RESOLVE_UNSUPPORTED_POSITION');
   assert.equal(unsupported.selectorIndex, 1);
+});
+
+test('direct indexes preserve explicit matches and leave sparse gaps empty', () => {
+  const { compile } = readAeonNamespace('items = [10, 20, 30]');
+  const events = [compile.events[0]!, compile.events[3]!, compile.events[2]!];
+  const host = createAeonPositionalHost(events);
+  const items = host.root.children[0]!;
+  assert.deepEqual(items.children.map((binding) => binding.address), ['$.items[2]', '$.items[1]']);
+  assert.equal(host.resolve('?[2]&first', { contextualRoot: items, maxPositionCandidates: 1 }).bindings[0],
+    items.children[0]);
+  assert.equal(host.resolve('?[1]&first', { contextualRoot: items, maxPositionCandidates: 1 }).bindings[0],
+    items.children[1]);
+  assert.deepEqual(paths(host.resolve('?[0]&first', { contextualRoot: items, maxPositionCandidates: 0 })), []);
+  assert.deepEqual(paths(host.resolve('?[0..0]&first', { contextualRoot: items })), []);
+  assert.deepEqual(paths(host.resolve('?[0]', { contextualRoot: items })), []);
 });

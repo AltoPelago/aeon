@@ -85,7 +85,7 @@ function buildLocations(root: AeonSansaBinding): WeakMap<AeonPositionalBinding, 
 }
 
 function sparseIndexes(children: readonly AeonSansaBinding[]): ReadonlyMap<number, AeonSansaBinding> | undefined {
-  // Dense positions and unnamed ordinals can use the frozen child array directly.
+  // The frozen child array suffices when all explicit indexes match their offsets.
   if (!children.some((child, ordinal) => child.index !== undefined && child.index !== ordinal)) {
     return undefined;
   }
@@ -144,7 +144,9 @@ function positionalHost(sdk: AeonSansaNamespace): AeonPositionalHost {
       position(binding, index) {
         const record = locations.get(binding);
         if (!record) throw new Error('Position lookup requires an owned binding');
-        return record.explicitIndexes?.get(index) ?? record.binding.children[index];
+        if (record.explicitIndexes) return record.explicitIndexes.get(index);
+        const child = record.binding.children[index];
+        return child?.index === index ? child : undefined;
       },
       name: (binding) => binding.name,
       index: (binding) => binding.index,

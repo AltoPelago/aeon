@@ -19,6 +19,7 @@ if (parsed.ok) host.resolve(parsed.address);
 Use `createAeonPositionalHost` for compiled assignment events. The snapshot
 freezes binding fields and child arrays during construction, builds ancestry
 intervals for property scope, and indexes positions that are not dense.
+Exact index lookups use explicit indexes, as in the TypeScript SDK.
 Contextual roots must be original handles from this snapshot. Resolution
 borrows ordered children and metadata and uses the SANSA candidate, group,
 buffer, binding and property allowances.
