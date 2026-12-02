@@ -413,6 +413,10 @@ these tests also run in normal CI.
   `implementations/rust/experiments/sansa-positional/native-python` belongs to the
   unpublished Rust experiment workspace. Its CPython extension is built in
   source CI and is outside the released native Python wheel and Rust workspace.
+- The WASM positional Resolve experiment in
+  `implementations/rust/experiments/sansa-positional/wasm` builds from the
+  unpublished Rust experiment workspace. Source CI tests its generated web
+  module under the experiment's Cargo target directory.
 - The TypeScript positional Resolve experiment in
   `implementations/typescript/experiments/sansa-positional` is a private,
   source-only project outside the pnpm release workspace and npm publish set.

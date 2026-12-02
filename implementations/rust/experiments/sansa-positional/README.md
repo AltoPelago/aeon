@@ -53,3 +53,6 @@ cargo test --locked --manifest-path experiments/sansa-positional/Cargo.toml
 The workspace also contains a separate
 [CPython extension experiment](native-python/README.md) that calls this adapter.
 Its local build and tests use the same source pin.
+
+The [WASM experiment](wasm/README.md) uses the same host from a generated web
+module with a standalone JavaScript API.

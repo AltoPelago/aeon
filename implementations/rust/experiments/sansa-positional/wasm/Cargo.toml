@@ -1,0 +1,25 @@
+[package]
+name = "aeon-sansa-positional-wasm"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93.1"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+aeon-sansa-positional = { path = ".." }
+js-sys = "=0.3.107"
+serde_json = "1.0.150"
+wasm-bindgen = "=0.2.130"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
