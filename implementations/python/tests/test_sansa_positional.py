@@ -7,7 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from aeon.core import compile_source
 from aeon.portable import adapt_python_assignment_events_to_portable_aes
 from aeon.sansa import parse_address, render_address, resolve_address, resolve_consumer_address
-from aeon.sansa_document import namespace_from_assignment_events, namespace_from_portable_records
+from aeon import sansa_document
+from aeon.sansa_positional.document import namespace_from_assignment_events, namespace_from_portable_records
 from aeon.sansa_positional import parse_positional_address, render_positional_address, resolve_positional_address
 
 
@@ -153,12 +154,53 @@ class PositionalTests(unittest.TestCase):
         self.failure(resolve_positional_address(source, namespace), "SANSA_RESOLVE_PROPERTY_SCOPE_VIOLATION", selectorIndex=1)
         self.assertEqual(inspected, [4, 4, 4])
 
+    def test_cancellation_stops_facet_preparation_between_property_hooks(self):
+        calls = []
+
+        class Field:
+            def __init__(self, name):
+                self.name = name
+
+            def __hash__(self):
+                return hash(self.name)
+
+            def __eq__(self, name):
+                calls.append(name)
+                return self.name == name
+
+        facet = {"ordered": True}
+        props = {Field(name): lambda *_: None for name in ("scope", "key", "nodeKind", "nodeTag")}
+        namespace = {"root": {}, "positionTraversal": facet, "properties": props}
+        result = resolve_positional_address('$&tag("unused")&first', namespace, {"shouldCancel": lambda: bool(calls)})
+        self.failure(result, "SANSA_RESOLVE_POSITION_CANCELLED")
+        self.assertEqual(calls, ["scope"])
+
+    def test_opaque_child_does_not_supply_dict_metadata(self):
+        calls = []
+
+        class Handle:
+            @property
+            def __class__(self):
+                calls.append("class")
+                return dict
+
+            @property
+            def get(self):
+                calls.append("get")
+                return lambda name: "item"
+
+        child = Handle()
+        namespace = {"root": {}, "positionTraversal": {"ordered": True, "children": lambda _: iter((child,))}}
+        self.assertEqual(resolve_positional_address("$.item&first", namespace)["bindings"], [])
+        self.assertIs(resolve_positional_address("$.*&first", namespace)["bindings"][0], child)
+        self.assertEqual(calls, [])
+
     def test_denials_and_rank_free_delegation(self):
         calls = []
         namespace = {"root": lambda: calls.append("root") or {}, "children": lambda _: calls.append("legacy") or []}
         ast = parse_positional_address("$&first")["address"]
         for resolve in (resolve_address, resolve_consumer_address):
-            self.failure(resolve(ast, namespace), "SANSA_RESOLVE_INVALID_ADDRESS")
+            self.failure(resolve(ast, namespace), "SANSA_RESOLVE_UNSUPPORTED_SELECTOR")
             self.assertFalse(resolve("$&first", namespace)["ok"])
         self.assertFalse(parse_address("$&first")["ok"])
         with self.assertRaises(ValueError):
@@ -173,13 +215,27 @@ class PositionalTests(unittest.TestCase):
         self.assertTrue(resolve_positional_address("$.*", namespace, {"maxPositionGroups": 0})["ok"])
         self.assertEqual(calls, ["root", "root", "legacy"])
 
+    def test_rank_free_deep_qualifier_delegates_from_text_and_ast(self):
+        source = "$:" + "T<" * 1100 + "T" + ">" * 1100
+        namespace = {"root": {"path": "$"}}
+        ast = parse_positional_address(source)["address"]
+        for value in (source, ast):
+            self.assertIs(resolve_positional_address(value, namespace)["bindings"][0], namespace["root"])
+        with self.assertRaises(ValueError):
+            render_address(None)
+
+        # Reserializing a valid address must not hit a second, smaller AST cap.
+        broad = "$&first:" + "|".join(["T"] * 12_000)
+        broad_ast = parse_positional_address(broad)["address"]
+        self.assertEqual(render_positional_address(broad_ast), broad)
+
     def test_document_adapter_preserves_authored_order_and_handle_identity(self):
         compiled = compile_source("catalog=[[<product(1)>,<product(2)>],[<product(3)>,<product(4)>]]")
         self.assertFalse(compiled.errors, compiled.errors)
         records = adapt_python_assignment_events_to_portable_aes(compiled.events)["events"]
-        self.assertNotIn("positionTraversal", namespace_from_assignment_events(compiled.events))
-        native = namespace_from_assignment_events(compiled.events, position_traversal=True)
-        wire = namespace_from_portable_records(records, position_traversal=True)
+        self.assertNotIn("positionTraversal", sansa_document.namespace_from_assignment_events(compiled.events))
+        native = namespace_from_assignment_events(compiled.events)
+        wire = namespace_from_portable_records(records)
         for namespace in (native, wire):
             expected = [resolve_address(path, namespace)["bindings"][0] for path in ("$.catalog[0][1]", "$.catalog[1][1]")]
             namespace["root"]["children"][0]["children"].reverse()

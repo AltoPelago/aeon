@@ -62,7 +62,7 @@ def resolve_consumer_address(input, namespace, options=None):
     return _resolve_address(input, namespace, options, deny_properties=True)
 
 
-def _resolve_address(input, namespace, options=None, *, deny_properties=False):
+def _resolve_address(input, namespace, options=None, *, deny_properties=False, prepared=False):
     opts = options or {}
     parsed = parse_address(input, opts.get("parse") if isinstance(input, str) else None) if isinstance(input, str) else {"ok": True, "address": input}
     if not parsed["ok"]:
@@ -77,15 +77,15 @@ def _resolve_address(input, namespace, options=None, *, deny_properties=False):
         }
 
     if type(address.get("type")) is str and address["type"] == "SansaPositionalAddress":
-        return {"ok": False, "bindings": [], "errors": [resolve_error("SANSA_RESOLVE_INVALID_ADDRESS", "Positional addresses require standalone positional Resolve")]}
+        return {"ok": False, "bindings": [], "errors": [resolve_error("SANSA_RESOLVE_UNSUPPORTED_SELECTOR", "Positional addresses require standalone positional Resolve")]}
 
     selectors = address.get("selectors", [])
     if not isinstance(input, str) and (type(selectors) is not list or len(selectors) > 1024 or any(type(step) is not dict or type(step.get("type")) is not str for step in selectors)):
         return {"ok": False, "bindings": [], "errors": [resolve_error("SANSA_RESOLVE_INVALID_ADDRESS", "Expected data-only address AST")]}
     if not isinstance(input, str) and any(step["type"] == "localRank" for step in selectors):
-        return {"ok": False, "bindings": [], "errors": [resolve_error("SANSA_RESOLVE_INVALID_ADDRESS", "Local ranks require standalone positional Resolve")]}
+        return {"ok": False, "bindings": [], "errors": [resolve_error("SANSA_RESOLVE_UNSUPPORTED_SELECTOR", "Local ranks require standalone positional Resolve")]}
     has_properties = has_property_ast(address)
-    if has_properties and not isinstance(input, str):
+    if has_properties and not isinstance(input, str) and not prepared:
         try:
             address = normalize_property_address(address, opts.get("parse"))
             selectors = address["selectors"]
@@ -100,7 +100,7 @@ def _resolve_address(input, namespace, options=None, *, deny_properties=False):
     has_identity = may_have_identity and isinstance(selectors, list) and any(
         isinstance(selector, dict) and selector.get("type") == "childIdentity" for selector in selectors
     )
-    if has_identity and not has_properties and not isinstance(input, str):
+    if has_identity and not has_properties and not isinstance(input, str) and not prepared:
         try:
             address = normalize_identity_address(address)
         except (ValueError, TypeError, KeyError, RecursionError, UnicodeError):
@@ -197,10 +197,10 @@ def _resolve_address(input, namespace, options=None, *, deny_properties=False):
 
 
 def render_address(address: dict[str, object]) -> str:
-    if type(address.get("type")) is str and address["type"] == "SansaPositionalAddress":
-        raise ValueError("Positional addresses require the positional renderer")
     if type(address) is not dict or type(address.get("selectors")) is not list or any(type(step) is not dict or type(step.get("type")) is not str for step in address["selectors"]):
         raise ValueError("Expected data-only address AST")
+    if type(address.get("type")) is str and address["type"] == "SansaPositionalAddress":
+        raise ValueError("Positional addresses require the positional renderer")
     if has_property_ast(address):
         return render_property_address(address, {"maxPositionIndex": 9_007_199_254_740_991})
     return _render_address(address)

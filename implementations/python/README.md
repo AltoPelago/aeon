@@ -470,29 +470,29 @@ JSON-serializing deep convenience graphs.
 
 ## Experimental standalone local positional Resolve
 
-The opt-in pure-Python module `aeon.sansa_positional` provides
+The source-only Python experiment `aeon.sansa_positional` provides
 `parse_positional_address`, `render_positional_address` and
 `resolve_positional_address`. The resolver accepts source or the parser's
 `SansaPositionalAddress` AST. It ranks the filtered children of each parent
-independently, in their structural order. Use `&first`, `&last`,
+independently, in their structural order. Run it with `src` on the Python
+import path from this checkout. Release packages exclude the experiment. Use `&first`, `&last`,
 `&fromFirst(n)` or `&fromLast(n)` with one-based ranks.
 
 ```python
 from aeon.core import compile_source
-from aeon.sansa_document import namespace_from_assignment_events
+from aeon.sansa_positional.document import namespace_from_assignment_events
 from aeon.sansa_positional import resolve_positional_address
 
 compiled = compile_source("catalog=[{a=1,b=2},{a=3,b=4}]")
 assert not compiled.errors
-namespace = namespace_from_assignment_events(compiled.events, position_traversal=True)
+namespace = namespace_from_assignment_events(compiled.events)
 result = resolve_positional_address("$.catalog.*.*&last", namespace)
 assert [binding["path"] for binding in result["bindings"]] == [
     "$.catalog[0].b", "$.catalog[1].b",
 ]
 ```
 
-`namespace_from_portable_records(..., position_traversal=True)` is also
-supported. A custom ranked namespace needs a `positionTraversal` facet with
+The experimental document module also exposes `namespace_from_portable_records`. A custom ranked namespace needs a `positionTraversal` facet with
 `ordered=True` and an incremental `children(binding)` iterable for scanned
 navigation. Optional `member` and `position` hooks provide bounded single
 lookups. Each iterator advance yields an opaque binding handle. Keep

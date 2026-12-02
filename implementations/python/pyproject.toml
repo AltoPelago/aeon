@@ -20,3 +20,4 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+exclude = ["aeon.sansa_positional", "aeon.sansa_positional.*"]

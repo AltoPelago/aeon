@@ -1,6 +1,6 @@
 """Experimental, opt-in standalone SANSA Local Positional Resolve."""
-from . import _sansa_properties as properties, sansa
-from ._sansa_positional_address import FILTERS, MAX_RANK, MAX_SAFE_INTEGER, normalize, parse
+from .. import _sansa_properties as properties, sansa
+from ._address import FILTERS, MAX_RANK, MAX_SAFE_INTEGER, normalize, parse
 
 _LIMITS = {
     "maxPositionCandidates": (10_000, "CANDIDATE"),
@@ -64,9 +64,14 @@ def resolve_positional_address(source_or_address, namespace, options=None):
         return _failure(cause.issue)
     except Exception:
         return _failure(sansa.resolve_error("SANSA_RESOLVE_POSITION_ADAPTER_ERROR", "Positional Resolve host callback failed", state.index))
-    # Ordinary Resolve keeps its own behavior and does not open the positional facet.
-    ordinary_source = source_or_address if type(source_or_address) is str else address["canonical"]
-    return sansa.resolve_address(ordinary_source, namespace, options)
+    # The positional parser already validated these ordinary steps, including
+    # deeply nested qualifier data. Delegate evaluation without reparsing it.
+    ordinary = {
+        "type": "SansaAddress", "root": address["root"], "selectors": address["steps"],
+        "qualifierExpression": address["qualifierExpression"], "isExact": address["isExact"],
+        "canonical": address["canonical"],
+    }
+    return sansa._resolve_address(ordinary, namespace, options, prepared=True)
 
 
 def _failure(issue):
@@ -135,7 +140,7 @@ class _Execution:
                       limit=self.binding_limit, observed=observed)
 
     def root(self, address, namespace, options):
-        if not isinstance(namespace, dict):
+        if not issubclass(type(namespace), dict):
             self.fail("SANSA_RESOLVE_EXPECTED_NAMESPACE", "Expected SANSA resolve namespace")
         contextual = address["root"]["kind"] == "contextual"
         name = "contextualRoot" if contextual else "root"
@@ -156,7 +161,7 @@ class _Execution:
                 self.index = index
                 self.fail("SANSA_RESOLVE_UNSUPPORTED_POSITION", "The pilot does not admit this navigation selector")
         facet = self.call(namespace.get, "positionTraversal")
-        if not isinstance(facet, dict) or self.call(facet.get, "ordered") is not True:
+        if not issubclass(type(facet), dict) or self.call(facet.get, "ordered") is not True:
             self.fail("SANSA_RESOLVE_UNSUPPORTED_POSITION", "Positional Resolve requires an ordered bounded traversal facet")
         hooks = {}
 
@@ -340,7 +345,7 @@ class _Execution:
             value = self.call(hooks[hook], binding)
             if value is not None or not fallback_after_hook:
                 return value
-        if isinstance(binding, dict):
+        if issubclass(type(binding), dict):
             for field in fields:
                 value = self.call(binding.get, field)
                 if value is not None:

@@ -86,7 +86,11 @@ def prepare(namespace, selectors, checkpoint=lambda: None):
     facet = lookup("properties")
     checkpoint()
     # Hold the selected callbacks, not a mutable caller-owned facet lookup table.
-    hooks = {name: facet.get(name) for name in ("scope", "key", "nodeKind", "nodeTag")} if type(facet) is dict else {}
+    hooks = {}
+    if type(facet) is dict:
+        for name in ("scope", "key", "nodeKind", "nodeTag"):
+            hooks[name] = facet.get(name)
+            checkpoint()
     for index, selector in enumerate(selectors):
         if selector["type"] != "propertyFilter":
             continue

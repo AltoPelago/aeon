@@ -1,7 +1,6 @@
 """Preparation shared by the experimental positional parser and resolver."""
-from . import sansa
-from ._sansa_properties import MAX_CANONICAL_SCALARS
-from ._sansa_property_address import property_limit, render_property_address
+from .. import sansa
+from .._sansa_property_address import property_limit, render_property_address
 
 MAX_RANK = 1_000_000
 MAX_SOURCE_UNITS = 131_072
@@ -69,7 +68,8 @@ class _PositionalParser(sansa.AddressParser):
             length = self.index - offset
             if not length or self.input[offset] == "0" or self.peek() != ")":
                 self.fail("Expected an unsigned local rank without leading zeros or layout", "SANSA_POSITION_INVALID_RANK", offset)
-            if length > 7:
+            ceiling = str(min(MAX_RANK, self.options["maxPositionIndex"] + 1))
+            if length > len(ceiling) or (length == len(ceiling) and self.input[offset:self.index] > ceiling):
                 self.fail("Local rank exceeds the configured ceiling", "SANSA_POSITION_RANK_LIMIT_EXCEEDED", offset)
             rank = int(self.input[offset:self.index])
             self.index += 1
@@ -98,31 +98,5 @@ def parse(source, options=None):
 
 
 def normalize(address, options=None):
-    # Built-in dictionaries may contain custom keys whose equality runs code
-    # during lookup. Walk bounded plain data before accessing any named field.
-    pending = [iter((address,))]
-    inspected = 0
-    seen = set()
-    while pending:
-        for node in pending[-1]:
-            inspected += 1
-            if inspected > MAX_CANONICAL_SCALARS:
-                raise ValueError("Positional AST data limit exceeded")
-            if type(node) in (dict, list):
-                if id(node) in seen:
-                    continue
-                seen.add(id(node))
-            if type(node) is dict:
-                if len(node) > 16 or any(type(key) is not str for key in node):
-                    raise ValueError("Invalid positional AST fields")
-                pending.append(iter(node.values()))
-                break
-            if type(node) is list:
-                pending.append(iter(node))
-                break
-            if type(node) not in (int, str, bool, type(None)):
-                raise ValueError("Expected plain positional AST data")
-        else:
-            pending.pop()
     source = render_property_address(address, _parse_options(options), render_rank=_rank_text)
     return parse(source, options)
