@@ -12,9 +12,13 @@ from unittest import TestCase
 
 ADVISORY = b"CANONICAL_NON_LF_NEWLINE"
 MIXED_SOURCE = br'payload = "a\r\nb"' + b"\r\n" + br'second = "a\rb"' + b"\r\n"
+CLARIFIER = br'field:list<sep["a\rb"]> = [^a.b]'
+QUOTED_KEY = br'"a\rb" = "value"'
 VALID_CASES = (
     ("CRLF and bare CR", MIXED_SOURCE, (br'payload = "a\r\nb"', br'second = "a\rb"'), b"1:11-1:19"),
     ("bare CR", br'payload = "a\rb"' + b"\n", (br'payload = "a\rb"',), b"1:11-1:17"),
+    ("datatype string clarifier", CLARIFIER + b"\n", (CLARIFIER,), b"1:16-1:22"),
+    ("quoted property key", QUOTED_KEY + b"\n", (QUOTED_KEY,), None),
     (
         "LF, literal backslashes and CRLF layout",
         br'literal = "a\\r\\nb"' + b"\r\n" + br'payload = "a\nb"' + b"\r\n",
