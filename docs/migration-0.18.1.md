@@ -37,3 +37,36 @@ The npm comparison covers TypeScript and WASM source and Telex, plus the
 TypeScript Film reader in one-shot and incremental modes. Run the
 release checks for each native or Python artifact used in your deployment
 as well. [Release preparation](../RELEASING.md#local-preparation).
+
+## Newline advisories
+
+Use `fmt --warn-newlines` to report a source-located
+`CANONICAL_NON_LF_NEWLINE` warning on stderr for the first decoded string
+or string clarifier containing CRLF or bare CR. Formatter warnings are off by
+default. LF-only values, literal backslashes and CRLF between statements do
+not trigger the advisory. Formatters preserve the decoded value and the
+canonical bytes with either setting. The Python CLI continues to use
+Python's text input newline translation.
+
+Canonicalization APIs expose the advisory separately from the canonical
+text. Use `warnNewlines: true` in [TypeScript](../implementations/typescript/packages/canonical/README.md)
+and [WASM](../implementations/typescript/packages/wasm/README.md),
+`CanonicalizeOptions(warn_newlines=True)` in
+[pure Python](../implementations/python/README.md), or
+`canonicalize_with_newline_warnings` in [Rust](../implementations/rust/README.md)
+and [native Python](../implementations/rust/crates/aeon-python/README.md).
+
+From the repository root, pass the installed npm CLI, the
+installed Rust formatter, and the Python wheel's console script to the
+release check:
+
+```bash
+python3 scripts/test-installed-newline-clis.py --expect-version 0.18.1 \
+  "$npm_consumer/node_modules/.bin/aeon" \
+  "$rust_install/bin/aeon-rust" \
+  "$python_env/bin/aeon-python"
+```
+
+The check compares raw stdout and exit status for stdin and file inputs.
+It also checks the warning's stderr location, canonical replay, rejection of
+invalid input, and formatted bytes written to a temporary file with `--write`.

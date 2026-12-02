@@ -214,6 +214,10 @@ Film through TypeScript, for named and indexed empty tags. For a 0.18.1
 candidate that will write to existing stores, run the
 [installed 0.18.0 reader comparison](docs/migration-0.18.1.md#checking-installed-npm-readers).
 
+Run the [installed newline advisory check](docs/migration-0.18.1.md#newline-advisories)
+against the candidate npm CLI, Rust formatter and Python wheel console script.
+It checks that opting in leaves formatter output bytes and exit status intact.
+
 Historical CI runs the published Film 0.4 reader target on the pre-revision
 source, including its 103 direct decode cases and 13 positive producer
 fixtures. A release claim for the revised reader requires its own immutable

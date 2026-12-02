@@ -17,6 +17,9 @@ repositories.
   AES Telex 0.4.1. Readers on the 0.18.0 contract reject the new form. Upgrade
   readers before emitting it to shared stores. See the
   [0.18.1 migration guide](docs/migration-0.18.1.md).
+- Add opt-in newline advisories for decoded CRLF and bare CR during
+  canonicalization. The formatter CLIs use `fmt --warn-newlines` and print
+  the advisory on stderr. Canonical bytes and exit status stay the same.
 
 ## 0.18.0 - 2026-11-30
 
