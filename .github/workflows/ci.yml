@@ -356,6 +356,14 @@ jobs:
           export AEON_POSITIONAL_EXTENSION="$PWD/experiments/sansa-positional/target/debug/lib_aeon_sansa_positional.so"
           python3 experiments/sansa-positional/native-python/test_native.py
 
+      - name: Experimental WASM positional Resolve
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo install --locked wasm-bindgen-cli --version 0.2.130
+          cargo clippy --locked --target wasm32-unknown-unknown --manifest-path experiments/sansa-positional/Cargo.toml -p aeon-sansa-positional-wasm -- -D warnings
+          node experiments/sansa-positional/wasm/build.mjs
+          node --test experiments/sansa-positional/wasm/test.mjs
+
       - name: Rust revised node model CTS
         env:
           AEONITE_CTS_ROOT: ${{ github.workspace }}/node-model-cts/cts

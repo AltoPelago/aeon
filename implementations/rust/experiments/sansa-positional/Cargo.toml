@@ -7,7 +7,7 @@ publish = false
 
 # Keep this source-only candidate out of the SDK release workspace and lockfile.
 [workspace]
-members = ["native-python"]
+members = ["native-python", "wasm"]
 
 [dependencies]
 altopelago-aeon = { path = "../../crates/aeon-sdk", features = ["sansa"] }
