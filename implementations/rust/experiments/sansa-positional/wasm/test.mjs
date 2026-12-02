@@ -33,12 +33,16 @@ function paths(selectedBindings) {
   return selectedBindings.map(binding => binding.address);
 }
 
-function fails(result, code, details = {}) {
+function parseFails(result, code, details = {}) {
   assert.equal(result.ok, false);
-  if ('bindings' in result) assert.deepEqual(result.bindings, []);
   assert.equal(result.errors.length, 1);
   assert.equal(result.errors[0].code, code);
   for (const [key, value] of Object.entries(details)) assert.equal(result.errors[0][key], value);
+}
+
+function fails(result, code, details) {
+  parseFails(result, code, details);
+  assert.deepEqual(result.bindings, []);
 }
 
 test('generated WASM ranks matching children per parent in text and prepared forms', () => {
@@ -140,10 +144,10 @@ test('source and rank limits are checked before UTF-8 conversion and traversal',
     ['$.**&first', 'SANSA_POSITION_INVALID_COMBINATION'],
     ['$&first#Text', 'SANSA_POSITION_INVALID_COMBINATION'],
   ]) {
-    fails(parsePositionalAddress(text), code);
+    parseFails(parsePositionalAddress(text), code);
     fails(document.resolve(text), code, { phase: 'parse' });
   }
-  fails(parsePositionalAddress('$&fromFirst(10)', { maxPositionIndex: 8 }), 'SANSA_POSITION_RANK_LIMIT_EXCEEDED');
+  parseFails(parsePositionalAddress('$&fromFirst(10)', { maxPositionIndex: 8 }), 'SANSA_POSITION_RANK_LIMIT_EXCEEDED');
   const valid = parsePositionalAddress('$&fromFirst(9)', { maxPositionIndex: 8 }).address;
   assert.deepEqual(selected(document, valid), []);
   const ordinary = parsePositionalAddress('$[1000000]', { maxPositionIndex: 1000000 });
@@ -217,4 +221,16 @@ test('cooperative cancellation and thrown values cross WASM unchanged', () => {
   assert.equal(typeof cancelled.errors[0].selectorIndex, 'number');
   assert.equal(calls, 20);
   assert.deepEqual(paths(selected(document, catalog + '&last')), ['$.catalog[0][2]', '$.catalog[1][1]']);
+});
+
+test('rank-free Resolve checks cancellation before ordinary delegation', () => {
+  const document = new Document(source);
+  let calls = 0;
+  const options = { shouldCancel: () => ++calls === 2 };
+  assert.deepEqual(paths(selected(document, '$.catalog.*', options)),
+    ['$.catalog[0]', '$.catalog[1]', '$.catalog[2]']);
+  assert.equal(calls, 1);
+  calls = 0;
+  fails(document.resolve('$.catalog.*&last', options), 'SANSA_RESOLVE_POSITION_CANCELLED');
+  assert.equal(calls, 2);
 });

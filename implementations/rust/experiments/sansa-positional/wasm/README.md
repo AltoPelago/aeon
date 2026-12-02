@@ -49,9 +49,11 @@ range and defaults to 10,000. `maxBindings` and `maxIdentityInspections`
 accept unsigned 32-bit integers. Other option fields are ignored. Resolve
 failure results carry `ok: false`, an empty `bindings` list, and `errors`.
 
-An optional `shouldCancel` callback runs synchronously between traversal steps
-and must return a boolean. Keep it bounded and avoid re-entering Resolve. A
-non-callable option returns a Resolve diagnostic. A callback exception
+An optional `shouldCancel` callback runs synchronously before Resolve acquires
+its root. Ranked Resolve checks it again during traversal. Rank-free
+expressions delegate to ordinary Resolve after the initial check. The
+callback must return a boolean. Keep it bounded and avoid re-entering Resolve.
+A non-callable option returns a Resolve diagnostic. A callback exception
 propagates after the Rust call stops. A non-boolean result raises `TypeError`.
 
 ## Build and test
@@ -68,4 +70,5 @@ node --test experiments/sansa-positional/wasm/test.mjs
 The build uses the parent workspace's locked SANSA revision and emits the
 experiment to `experiments/sansa-positional/target/wasm-positional-web`.
 The target directory contains the generated glue, the WASM file, and the
-JavaScript entry point.
+JavaScript entry point. Rust source locations use fixed prefixes for the
+checkout and Cargo cache.
