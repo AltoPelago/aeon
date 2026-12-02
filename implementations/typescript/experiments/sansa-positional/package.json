@@ -1,0 +1,20 @@
+{
+  "name": "aeon-sansa-positional",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test dist/*.test.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "@altopelago/sansa": "https://codeload.github.com/AltoPelago/sansa/tar.gz/7ddf67a1662bb4de4e04ae57101a9bfa5f561e38"
+  }
+}

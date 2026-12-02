@@ -68,6 +68,12 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Experimental TypeScript SANSA positional host
+        working-directory: implementations/typescript/experiments/sansa-positional
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+
       - name: Local source playground
         working-directory: .
         run: npm run test:playground
