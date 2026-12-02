@@ -3,8 +3,8 @@
 This unpublished extension calls the experimental Rust positional host from
 CPython. Build it from the checkout. It has its own module name,
 `_aeon_sansa_positional`, and uses the parent experiment's SANSA source pin and
-lockfile. The native AEON wheel and its public imports keep their release
-dependencies and API.
+lockfile. The distribution method for this experiment is a build from the
+checkout.
 
 ```python
 from _aeon_sansa_positional import Document, parse_positional_address
@@ -23,14 +23,18 @@ assert [binding.address for binding in result["bindings"]] == [
 ]
 ```
 
-`Document(source, scope="payload")` compiles AEON source into an immutable
-snapshot. Use `scope="header"` for the header plane. Compilation errors raise
+`Document(source)` takes a built-in `str` and compiles AEON source into an
+immutable payload snapshot. The optional `scope` accepts the built-in strings
+`"payload"` and `"header"`, with `None` selecting the payload. Invalid argument
+types raise `TypeError`. Unsupported scope names and compilation errors raise
 `ValueError`. Snapshot construction is separate from the Resolve allowances.
 
-`Document.resolve` accepts a string or a `PreparedAddress` returned by
-`parse_positional_address`. Prepared addresses are immutable and can be reused
-with different documents. Pass `max_position_index` to the parser to choose a
-different index ceiling for a prepared address. The parser returns portability
+`parse_positional_address` takes a built-in `str`. `Document.resolve` also
+accepts a `PreparedAddress` from the parser. These entry points reject source
+subclasses with an invalid-address diagnostic. Prepared addresses are immutable
+and can be reused with different documents. Pass `max_position_index` as a
+nonnegative built-in `int` within the safe integer range to choose a different
+index ceiling for a prepared address. An invalid ceiling raises `ValueError`. The parser returns portability
 warnings separately. Parse offsets count UTF-8 bytes. Direct text Resolve uses
 the portable index ceiling.
 
@@ -40,16 +44,19 @@ hold original Rust binding handles. Python equality compares the underlying
 document occurrence, so separate Python wrappers of the same handle compare
 equal. A `contextual_root` must come from the same document and selected plane.
 
-Pass an optional `limits` dictionary to override `maxPositionCandidates`,
-`maxPositionGroups`, or `maxPositionBufferedBindings`. Their defaults are
-10,000, 1,000, and 8,192. `maxBindings`, `maxPropertyInspections`, and
-`maxIdentityInspections` retain their independent meanings. A
-`should_cancel` callback runs synchronously and must return a Boolean. It
+Pass an optional built-in `dict` as `limits` to override
+`maxPositionCandidates`, `maxPositionGroups`, or `maxPositionBufferedBindings`.
+Their defaults are 10,000, 1,000, and 8,192. `maxBindings`,
+`maxPropertyInspections`, and `maxIdentityInspections` retain their independent
+meanings. Limit names and values use built-in `str` and `int` types. Invalid
+dictionary shapes or names raise `TypeError`. Invalid allowances return Resolve
+diagnostics. A `should_cancel` callback runs synchronously and must return a
+Boolean. It
 should be bounded and avoid re-entering Resolve. Python exceptions from the
 callback propagate after the Rust call stops.
 
-This module exposes standalone read-only Resolve. It is built independently of
-the public Python package and has no Query, Mutate, AEOS, or WASM entry points.
+The experimental module exposes standalone read-only Resolve and builds
+independently of the public Python package.
 
 ## Build and test
 
@@ -67,6 +74,10 @@ import filename `_aeon_sansa_positional.so` into a directory on Python's import
 path to run the example. The tests load the original artifact by path:
 
 ```sh
-AEON_POSITIONAL_EXTENSION="$PWD/experiments/sansa-positional/target/debug/lib_aeon_sansa_positional.so" \
-  python3 experiments/sansa-positional/native-python/test_native.py
+case "$(uname -s)" in
+  Darwin) aeon_positional_suffix=dylib ;;
+  Linux) aeon_positional_suffix=so ;;
+esac
+export AEON_POSITIONAL_EXTENSION="$PWD/experiments/sansa-positional/target/debug/lib_aeon_sansa_positional.$aeon_positional_suffix"
+python3 experiments/sansa-positional/native-python/test_native.py
 ```

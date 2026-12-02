@@ -2,6 +2,7 @@
 from importlib.machinery import ExtensionFileLoader
 from importlib.util import module_from_spec, spec_from_file_location
 import os
+import sys
 import unittest
 
 
@@ -118,6 +119,17 @@ class NativePositionalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             native.Document("bad =")
 
+    def test_rejected_scope_skips_utf8_conversion(self):
+        for width in (8_192, 32_768):
+            scope = "é" * width
+            before = sys.getsizeof(scope)
+            with self.assertRaisesRegex(ValueError, "payload.*header"):
+                native.Document("item = 1", scope=scope)
+            self.assertEqual(sys.getsizeof(scope), before)
+        self.assertEqual(native.Document("item = 1", scope=None).root.address, "$")
+        with self.assertRaises(TypeError):
+            native.Document("item = 1", scope=1)
+
     def test_properties_and_rank_free_paths(self):
         empty_tag, = self.bindings('$.tagged.*&tag("")&first')
         empty_key, = self.bindings('$.group.*&key("")&first')
@@ -186,7 +198,7 @@ class NativePositionalTests(unittest.TestCase):
                 calls.append(other)
                 return True
 
-        for limits in ({Key(): 1}, {"é" * 128_000: 1}):
+        for limits in ({Key(): 1}, {"é" * 128_000: 1}, {"\ud800": 1}):
             with self.assertRaises(TypeError):
                 self.document.resolve("$&first", limits=limits,
                                       should_cancel=lambda: calls.append("cancel"))

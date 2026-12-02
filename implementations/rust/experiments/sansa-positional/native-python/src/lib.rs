@@ -94,13 +94,9 @@ struct Document(AeonSansaNamespace);
 #[pymethods]
 impl Document {
     #[new]
-    #[pyo3(signature = (source, *, scope = "payload"))]
-    fn new(source: &Bound<'_, PyAny>, scope: &str) -> PyResult<Self> {
-        let scope = match scope {
-            "payload" => AeonSansaScope::Payload,
-            "header" => AeonSansaScope::Header,
-            _ => return Err(PyValueError::new_err("scope must be 'payload' or 'header'")),
-        };
+    #[pyo3(signature = (source, *, scope = None))]
+    fn new(source: &Bound<'_, PyAny>, scope: Option<&Bound<'_, PyAny>>) -> PyResult<Self> {
+        let scope = document_scope(scope)?;
         let text = source
             .cast_exact::<PyString>()
             .map_err(|_| PyTypeError::new_err("document source must be a string"))?;
@@ -192,6 +188,24 @@ impl Document {
         }
         resolve_result(py, output)
     }
+}
+
+fn document_scope(value: Option<&Bound<'_, PyAny>>) -> PyResult<AeonSansaScope> {
+    let Some(value) = value else {
+        return Ok(AeonSansaScope::Payload);
+    };
+    let text = value
+        .cast_exact::<PyString>()
+        .map_err(|_| PyTypeError::new_err("scope must be a string"))?;
+    // Check the length before obtaining a UTF-8 view of caller-owned text.
+    if matches!(text.len()?, 6 | 7) {
+        match text.to_str().ok() {
+            Some("payload") => return Ok(AeonSansaScope::Payload),
+            Some("header") => return Ok(AeonSansaScope::Header),
+            _ => {}
+        }
+    }
+    Err(PyValueError::new_err("scope must be 'payload' or 'header'"))
 }
 
 #[pyfunction]
@@ -332,7 +346,9 @@ fn configure_limits(
         if key.len()? > "maxPositionBufferedBindings".len() {
             return Err(PyTypeError::new_err("unknown standalone Resolve limit"));
         }
-        let key = key.to_str()?;
+        let key = key.to_str().map_err(|_| {
+            PyTypeError::new_err("Resolve limit names must use Unicode scalar values")
+        })?;
         if !LIMIT_FIELDS.iter().any(|entry| entry.0 == key) {
             return Err(PyTypeError::new_err("unknown standalone Resolve limit"));
         }
