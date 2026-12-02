@@ -409,6 +409,10 @@ these tests also run in normal CI.
 - The TypeScript workspace uses `pnpm 10.34.4`; changing that pin also requires
   this publish-surface review. These development-tool pins do not change the
   published packages' declared Node support.
+- The native CPython positional Resolve experiment in
+  `implementations/rust/experiments/sansa-positional/native-python` belongs to the
+  unpublished Rust experiment workspace. Its CPython extension is built in
+  source CI and is outside the released native Python wheel and Rust workspace.
 - The TypeScript positional Resolve experiment in
   `implementations/typescript/experiments/sansa-positional` is a private,
   source-only project outside the pnpm release workspace and npm publish set.

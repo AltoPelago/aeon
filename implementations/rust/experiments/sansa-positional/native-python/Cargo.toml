@@ -1,0 +1,27 @@
+[package]
+name = "aeon-sansa-positional-python"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93.1"
+publish = false
+
+[lib]
+name = "_aeon_sansa_positional"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+aeon-sansa-positional = { path = ".." }
+pyo3 = "=0.30.1"
+
+[build-dependencies]
+pyo3-build-config = "=0.30.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"

@@ -336,9 +336,25 @@ jobs:
 
       - name: Rust experimental SANSA positional host
         run: |
-          cargo fmt --check --manifest-path experiments/sansa-positional/Cargo.toml
+          cargo fmt --all --check --manifest-path experiments/sansa-positional/Cargo.toml
           cargo clippy --locked --all-targets --manifest-path experiments/sansa-positional/Cargo.toml -- -D warnings
           cargo test --locked --manifest-path experiments/sansa-positional/Cargo.toml
+
+      - name: Setup Python for the native positional experiment
+        id: positional-python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Experimental native Python positional Resolve
+        env:
+          PYO3_PYTHON: ${{ steps.positional-python.outputs.python-path }}
+          PYO3_BUILD_EXTENSION_MODULE: "1"
+        run: |
+          cargo clippy --locked --manifest-path experiments/sansa-positional/Cargo.toml -p aeon-sansa-positional-python -- -D warnings
+          cargo build --locked --manifest-path experiments/sansa-positional/Cargo.toml -p aeon-sansa-positional-python
+          export AEON_POSITIONAL_EXTENSION="$PWD/experiments/sansa-positional/target/debug/lib_aeon_sansa_positional.so"
+          python3 experiments/sansa-positional/native-python/test_native.py
 
       - name: Rust revised node model CTS
         env:
