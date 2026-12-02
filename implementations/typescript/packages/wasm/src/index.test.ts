@@ -334,6 +334,22 @@ test('generated WASM canonical export rejects invalid raw options independently'
   }
 });
 
+test('generated WASM observes each explicit input during overlapping initialization', async () => {
+  const rawUrl = new URL('../pkg/aeon_wasm.js', import.meta.url);
+  rawUrl.searchParams.set('test', 'overlapping-init');
+  const { default: init } = await import(rawUrl.href) as typeof import('../pkg/aeon_wasm.js');
+  const bytes = readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm'));
+  const inputError = new Error('Explicit WASM input failed');
+  const first = init({ module_or_path: bytes });
+  const shared = init();
+  const rejected = assert.rejects(
+    init({ module_or_path: Promise.reject(inputError) }),
+    error => error === inputError,
+  );
+  const [firstExports, sharedExports] = await Promise.all([first, shared, rejected]);
+  assert.equal(firstExports, sharedExports);
+});
+
 test('committed WASM JSON-escapes control keys in Core event and reference paths', async () => {
   const runtime = await loadAeonWasm(readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm')));
   for (let code = 0; code < 32; code += 1) {

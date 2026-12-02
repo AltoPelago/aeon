@@ -634,6 +634,9 @@ function initSync(module) {
 let __wbg_init_promise;
 async function __wbg_init(module_or_path) {
     if (wasm !== undefined) return wasm;
+    if (__wbg_init_promise !== undefined && module_or_path !== undefined) {
+        return __wbg_init_once(module_or_path);
+    }
     if (__wbg_init_promise === undefined) {
         __wbg_init_promise = __wbg_init_once(module_or_path);
         __wbg_init_promise.catch(() => { __wbg_init_promise = undefined; });
