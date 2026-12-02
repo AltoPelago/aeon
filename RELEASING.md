@@ -409,6 +409,11 @@ these tests also run in normal CI.
 - The TypeScript workspace uses `pnpm 10.34.4`; changing that pin also requires
   this publish-surface review. These development-tool pins do not change the
   published packages' declared Node support.
+- The TypeScript positional Resolve experiment in
+  `implementations/typescript/experiments/sansa-positional` is a private,
+  source-only project outside the pnpm release workspace and npm publish set.
+  Its separate npm lock pins a SANSA source archive for the experimental CI
+  lane. The published TypeScript packages keep their registry dependency.
 - If public package names or the package set changes, update this document first.
 - Specs and CTS remain authoritative in sibling repos:
   - [aeonite-specs](https://github.com/aeonite-org/aeonite-specs)
