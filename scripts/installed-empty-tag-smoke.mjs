@@ -48,6 +48,14 @@ const filmInvalidTag = error =>
   error.code === 'FILM_AES_INVALID' && error.diagnostics?.[0]?.code === 'AES_INVALID_TAG';
 const filmTruncated = error => error.code === 'FILM_TRUNCATED';
 
+function checkTelexValidation(input, expectedCodes, label) {
+  for (const [reader, validate] of [['TypeScript', validateTelex], ['WASM', wasm.validateTelex]]) {
+    const result = validate(input);
+    assert.equal(result.valid, expectedCodes.length === 0, `${label} (${reader})`);
+    assert.deepEqual(codes(result.diagnostics), expectedCodes, `${label} (${reader})`);
+  }
+}
+
 function checkSource(source, records, document, label) {
   const compiled = compile(source);
   assert.deepEqual(compiled.errors, [], label);
@@ -67,11 +75,11 @@ for (const [index, [label, source, empty, records, document, filmHex]] of cases.
       assert.deepEqual(codes(compile(input).errors), ['SYNTAX_ERROR'], label);
       assert.deepEqual(codes(processSource(input).errors), ['SYNTAX_ERROR'], label);
     }
-    for (const read of [validateTelex, wasm.validateTelex]) {
-      assert.deepEqual(codes(read(telex).diagnostics), ['AES_INVALID_TAG'], label);
-    }
+    checkTelexValidation(telex, ['AES_INVALID_TAG'], label);
     assert.throws(() => decodeFilm(film), filmInvalidTag, label);
-    assert.throws(() => new IncrementalFilmDecoder().push(film, { final: true }), filmInvalidTag, label);
+    const incremental = new IncrementalFilmDecoder();
+    assert.notEqual(incremental.push(film.subarray(0, -1)).status, 'complete', label);
+    assert.throws(() => incremental.push(film.subarray(-1), { final: true }), filmInvalidTag, label);
     continue;
   }
 
@@ -83,16 +91,14 @@ for (const [index, [label, source, empty, records, document, filmHex]] of cases.
   if (label === 'named empty tag') assert.ok(canonical.endsWith('<"">\n'), label);
   const telex = encodeTelex(records);
   assert.deepEqual(parseTelex(telex).records, records, label);
-  assert.equal(validateTelex(telex).valid, true, label);
+  checkTelexValidation(telex, [], label);
   assert.equal(canonicalizeTelex(telex), telex, label);
   assert.equal(wasm.canonicalizeTelex(telex), telex, label);
   assert.deepEqual(wasm.materializeTelex(telex).document, document, label);
   if (empty) {
     assert.match(telex, /\ntag=\n/u, label);
     const missingTag = telex.replace('tag=\n', '');
-    for (const read of [validateTelex, wasm.validateTelex]) {
-      assert.deepEqual(codes(read(missingTag).diagnostics), ['AES_INVALID_TAG'], label);
-    }
+    checkTelexValidation(missingTag, ['AES_INVALID_TAG'], label);
   }
   assert.deepEqual(decodeFilm(film).records, records, label);
   const incremental = new IncrementalFilmDecoder();
