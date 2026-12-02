@@ -14,14 +14,21 @@ def has_property_ast(address):
     )
 
 
-def render_property_address(address, parse_options=None):
+def render_property_address(address, parse_options=None, *, render_rank=None):
     from . import sansa
-    if type(address) is not dict or type(address.get("type")) is not str or address["type"] != "SansaAddress":
+    def record(value):
+        # Positional caller ASTs must not run key equality during field lookup.
+        return type(value) is dict and (
+            render_rank is None or (len(value) <= 16 and all(type(key) is str for key in value))
+        )
+
+    address_type = "SansaAddress" if render_rank is None else "SansaPositionalAddress"
+    if not record(address) or type(address.get("type")) is not str or address["type"] != address_type:
         raise ValueError("Invalid address")
     root = address.get("root")
-    if type(root) is not dict or type(root.get("type")) is not str or root["type"] != "root" or type(root.get("kind")) is not str or root["kind"] not in {"absolute", "contextual"}:
+    if not record(root) or type(root.get("type")) is not str or root["type"] != "root" or type(root.get("kind")) is not str or root["kind"] not in {"absolute", "contextual"}:
         raise ValueError("Invalid root")
-    selectors = address.get("selectors")
+    selectors = address.get("selectors" if render_rank is None else "steps")
     if type(selectors) is not list:
         raise ValueError("Invalid selectors")
     if len(selectors) > MAX_SELECTORS:
@@ -61,10 +68,12 @@ def render_property_address(address, parse_options=None):
 
     emit("$" if root["kind"] == "absolute" else "?")
     for selector in selectors:
-        if type(selector) is not dict or type(selector.get("type")) is not str:
+        if not record(selector) or type(selector.get("type")) is not str:
             raise ValueError("Invalid selector")
         kind = selector["type"]
-        if kind == "propertyFilter":
+        if kind == "localRank" and render_rank is not None:
+            emit(render_rank(selector, maximum))
+        elif kind == "propertyFilter":
             property = selector.get("property")
             if type(property) is not str or property not in {"key", "tag"}:
                 raise ValueError("Invalid property")
@@ -99,7 +108,7 @@ def render_property_address(address, parse_options=None):
 
     expression = address.get("qualifierExpression")
     if expression is not None:
-        if type(expression) is not dict or type(expression.get("type")) is not str or expression["type"] != "QualifierExpression":
+        if not record(expression) or type(expression.get("type")) is not str or expression["type"] != "QualifierExpression":
             raise ValueError("Invalid qualifier")
         terms = expression.get("terms")
         if type(terms) is not list or not terms:
@@ -127,7 +136,7 @@ def render_property_address(address, parse_options=None):
                     emit(separator)
             elif action == "term":
                 term = args[0]
-                if type(term) is not dict or type(term.get("type")) is not str or term["type"] != "QualifierTerm" or id(term) in active:
+                if not record(term) or type(term.get("type")) is not str or term["type"] != "QualifierTerm" or id(term) in active:
                     raise ValueError("Invalid or cyclic qualifier term")
                 active.add(id(term))
                 emit(identifier(term.get("name")))
@@ -150,7 +159,7 @@ def render_property_address(address, parse_options=None):
                 pending.extend([("text", ">"), ("sequence", iter(group), ",", "term", False)])
             elif action == "argument":
                 argument = args[0]
-                if type(argument) is not dict or type(argument.get("kind")) is not str:
+                if not record(argument) or type(argument.get("kind")) is not str:
                     raise ValueError("Invalid qualifier argument")
                 value = string(argument.get("value"))
                 if argument["kind"] == "quoted":

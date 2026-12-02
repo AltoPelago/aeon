@@ -467,3 +467,43 @@ before producing JSON; `--json --portable-aes`, `--telex` and annotation-only
 output remain available. Direct parser/Resolve APIs retain their plain-data AST;
 use canonical addresses or portable records for interchange rather than blindly
 JSON-serializing deep convenience graphs.
+
+## Experimental standalone local positional Resolve
+
+The source-only Python experiment `aeon.sansa_positional` provides
+`parse_positional_address`, `render_positional_address` and
+`resolve_positional_address`. The resolver accepts source or the parser's
+`SansaPositionalAddress` AST. It ranks the filtered children of each parent
+independently, in their structural order. Run it with `src` on the Python
+import path from this checkout. Release packages exclude the experiment. Use `&first`, `&last`,
+`&fromFirst(n)` or `&fromLast(n)` with one-based ranks.
+
+```python
+from aeon.core import compile_source
+from aeon.sansa_positional.document import namespace_from_assignment_events
+from aeon.sansa_positional import resolve_positional_address
+
+compiled = compile_source("catalog=[{a=1,b=2},{a=3,b=4}]")
+assert not compiled.errors
+namespace = namespace_from_assignment_events(compiled.events)
+result = resolve_positional_address("$.catalog.*.*&last", namespace)
+assert [binding["path"] for binding in result["bindings"]] == [
+    "$.catalog[0].b", "$.catalog[1].b",
+]
+```
+
+The experimental document module also exposes `namespace_from_portable_records`. A custom ranked namespace needs a `positionTraversal` facet with
+`ordered=True` and an incremental `children(binding)` iterable for scanned
+navigation. Optional `member` and `position` hooks provide bounded single
+lookups. Each iterator advance yields an opaque binding handle. Keep
+dependent metadata in the subsequent callbacks and release resources at natural
+exhaustion or on `close()` after an early exit. Node tags and keys use the
+ordinary authoritative `properties` facet. Type and representation filters can
+use snapshot accessors in the ordered facet.
+
+Ranked calls accept `maxPositionCandidates`, `maxPositionGroups` and
+`maxPositionBufferedBindings` (defaults 10,000, 1,000 and 8,192), plus a
+synchronous `shouldCancel` callback. The three positional allowances are
+integers from 0 to 1,000,000. Snapshot construction is outside these
+allowances. Standalone positional Resolve is the only Python API that accepts
+the new syntax. See the [local positional Resolve proposal](https://github.com/aeonite-org/aeonite-specs/blob/a0e12c05bc50629cd67225a4df81cd4984ca4d21/sources/sansa/v1/local-positional-resolve-v1.aeon).

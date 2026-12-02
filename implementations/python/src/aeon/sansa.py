@@ -29,18 +29,16 @@ def parse_address(input: str, options: dict[str, object] | None = None) -> dict[
         parser = AddressParser(input, options or {})
         return {"ok": True, "address": parser.parse()}
     except SansaParseError as error:
-        details = {key: value for key, value in [("limitKind", error.limit_kind), ("limit", error.limit), ("observed", error.observed)] if value is not None}
-        return {
-            "ok": False,
-            "errors": [
-                {
-                    "code": error.code,
-                    "message": error.message,
-                    "index": error.index,
-                    **details,
-                }
-            ],
-        }
+        return {"ok": False, "errors": [_parse_diagnostic(error)]}
+
+
+def _parse_diagnostic(error):
+    details = {
+        key: value for key, value in (
+            ("limitKind", error.limit_kind), ("limit", error.limit), ("observed", error.observed)
+        ) if value is not None
+    }
+    return {"code": error.code, "message": error.message, "index": error.index, **details}
 
 
 def parse_address_or_throw(input: str, options: dict[str, object] | None = None) -> dict[str, object]:
@@ -64,7 +62,7 @@ def resolve_consumer_address(input, namespace, options=None):
     return _resolve_address(input, namespace, options, deny_properties=True)
 
 
-def _resolve_address(input, namespace, options=None, *, deny_properties=False):
+def _resolve_address(input, namespace, options=None, *, deny_properties=False, prepared=False):
     opts = options or {}
     parsed = parse_address(input, opts.get("parse") if isinstance(input, str) else None) if isinstance(input, str) else {"ok": True, "address": input}
     if not parsed["ok"]:
@@ -78,11 +76,16 @@ def _resolve_address(input, namespace, options=None, *, deny_properties=False):
             "errors": [resolve_error("SANSA_RESOLVE_INVALID_ADDRESS", "Expected parsed SANSA address")],
         }
 
+    if type(address.get("type")) is str and address["type"] == "SansaPositionalAddress":
+        return {"ok": False, "bindings": [], "errors": [resolve_error("SANSA_RESOLVE_UNSUPPORTED_SELECTOR", "Positional addresses require standalone positional Resolve")]}
+
     selectors = address.get("selectors", [])
     if not isinstance(input, str) and (type(selectors) is not list or len(selectors) > 1024 or any(type(step) is not dict or type(step.get("type")) is not str for step in selectors)):
         return {"ok": False, "bindings": [], "errors": [resolve_error("SANSA_RESOLVE_INVALID_ADDRESS", "Expected data-only address AST")]}
+    if not isinstance(input, str) and any(step["type"] == "localRank" for step in selectors):
+        return {"ok": False, "bindings": [], "errors": [resolve_error("SANSA_RESOLVE_UNSUPPORTED_SELECTOR", "Local ranks require standalone positional Resolve")]}
     has_properties = has_property_ast(address)
-    if has_properties and not isinstance(input, str):
+    if has_properties and not isinstance(input, str) and not prepared:
         try:
             address = normalize_property_address(address, opts.get("parse"))
             selectors = address["selectors"]
@@ -97,7 +100,7 @@ def _resolve_address(input, namespace, options=None, *, deny_properties=False):
     has_identity = may_have_identity and isinstance(selectors, list) and any(
         isinstance(selector, dict) and selector.get("type") == "childIdentity" for selector in selectors
     )
-    if has_identity and not has_properties and not isinstance(input, str):
+    if has_identity and not has_properties and not isinstance(input, str) and not prepared:
         try:
             address = normalize_identity_address(address)
         except (ValueError, TypeError, KeyError, RecursionError, UnicodeError):
@@ -196,6 +199,8 @@ def _resolve_address(input, namespace, options=None, *, deny_properties=False):
 def render_address(address: dict[str, object]) -> str:
     if type(address) is not dict or type(address.get("selectors")) is not list or any(type(step) is not dict or type(step.get("type")) is not str for step in address["selectors"]):
         raise ValueError("Expected data-only address AST")
+    if type(address.get("type")) is str and address["type"] == "SansaPositionalAddress":
+        raise ValueError("Positional addresses require the positional renderer")
     if has_property_ast(address):
         return render_property_address(address, {"maxPositionIndex": 9_007_199_254_740_991})
     return _render_address(address)
@@ -749,11 +754,11 @@ def render_qualifier_argument(argument: object) -> str:
 
 
 class AddressParser:
-    def __init__(self, input: str, options: dict[str, object]) -> None:
+    def __init__(self, input: str, options: dict[str, object], *, bounded=False) -> None:
         self.input = input
         self.options = options
         self.index = 0
-        self.properties = _properties.has_property_syntax(input)
+        self.properties = bounded or _properties.has_property_syntax(input)
         self.property_work = 0
 
     def parse(self) -> dict[str, object]:
@@ -778,28 +783,29 @@ class AddressParser:
                     self.fail("Expected qualifier expression", "SANSA_EXPECTED_QUALIFIER")
                 qualifier_expression = self.parse_property_qualifiers() if self.properties else self.parse_qualifier_expression()
                 break
-            if char == "&":
-                selectors.append(self.parse_property_selector())
-                continue
-            if char == ".":
-                selectors.append(self.parse_dot_selector())
-                continue
-            if char == "[":
-                selectors.append(self.parse_position_selector())
-                continue
-            if char == "#":
-                self.index += 1
-                selectors.append({"type": "semanticTypeFilter", "name": self.parse_identifier("semantic type filter")})
-                continue
-            if char == "%":
-                self.index += 1
-                selectors.append({"type": "representationKindFilter", "name": self.parse_identifier("representation kind filter")})
-                continue
-            if is_layout(char):
-                self.fail("Whitespace is not allowed inside a SANSA address", "SANSA_UNEXPECTED_WHITESPACE")
-            self.fail(f"Unexpected character '{char}'", "SANSA_UNEXPECTED_CHARACTER")
+            selectors.append(self.parse_selector(char))
 
         self.expect_end()
+        return self.finish_address(root, selectors, qualifier_expression)
+
+    def parse_selector(self, char):
+        if char == "&":
+            return self.parse_property_selector()
+        if char == ".":
+            return self.parse_dot_selector()
+        if char == "[":
+            return self.parse_position_selector()
+        if char == "#":
+            self.index += 1
+            return {"type": "semanticTypeFilter", "name": self.parse_identifier("semantic type filter")}
+        if char == "%":
+            self.index += 1
+            return {"type": "representationKindFilter", "name": self.parse_identifier("representation kind filter")}
+        if is_layout(char):
+            self.fail("Whitespace is not allowed inside a SANSA address", "SANSA_UNEXPECTED_WHITESPACE")
+        self.fail(f"Unexpected character '{char}'", "SANSA_UNEXPECTED_CHARACTER")
+
+    def finish_address(self, root, selectors, qualifier_expression):
         address: dict[str, object] = {
             "type": "SansaAddress",
             "root": root,
@@ -817,13 +823,19 @@ class AddressParser:
                 raise property_limit("canonicalScalars", _properties.MAX_CANONICAL_SCALARS, self.index)
 
     def parse_property_selector(self):
+        property = self.parse_ampersand_name(7)
+        return self.parse_property_filter(property)
+
+    def parse_ampersand_name(self, maximum):
         self.consume("&")
         start = self.index
         while is_identifier_continue(self.peek()):
             self.index += 1
-            if self.index - start > 7:
+            if self.index - start > maximum:
                 self.fail("Unknown property selector", "SANSA_UNKNOWN_PROPERTY_SELECTOR")
-        property = self.input[start:self.index]
+        return self.input[start:self.index]
+
+    def parse_property_filter(self, property):
         if property not in {"key", "tag"}:
             self.fail("Unknown property selector", "SANSA_UNKNOWN_PROPERTY_SELECTOR")
         self.consume("(")
