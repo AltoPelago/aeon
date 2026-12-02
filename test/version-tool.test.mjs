@@ -32,6 +32,14 @@ const rustPackages = [
   { dependency: 'aeon-wasm', package: 'aeon-wasm' },
 ];
 const rustLockPackages = [...rustPackages.map(({ package: packageName }) => packageName), 'aeon-python'];
+const rustPositionalLockPath = 'implementations/rust/experiments/sansa-positional/Cargo.lock';
+const rustPositionalLockPackages = [
+  'altopelago-aeon',
+  'altopelago-aeon-aeos',
+  'altopelago-aeon-core',
+  'altopelago-aeon-document',
+  'altopelago-aeon-finalize',
+];
 
 function rustDependencyLine({ dependency, package: packageName }, version) {
   const packageClause = dependency === packageName ? '' : `package = "${packageName}", `;
@@ -125,6 +133,25 @@ function fixtureSources(version = '1.2.3') {
     '[[package]]',
     'name = "altopelago-aeon-core"',
     `version = "${version}"`,
+    '',
+  ].join('\n'));
+  put(rustPositionalLockPath, [
+    '# generated',
+    '',
+    '[[package]]',
+    'name = "aeon-sansa-positional"',
+    'version = "0.1.0"',
+    ...rustPositionalLockPackages.flatMap((packageName) => [
+      '',
+      '[[package]]',
+      `name = "${packageName}"`,
+      `version = "${version}"`,
+    ]),
+    '',
+    '[[package]]',
+    'name = "altopelago-sansa-runtime"',
+    'version = "0.16.1"',
+    'source = "git+https://github.com/AltoPelago/sansa?rev=example#example"',
     '',
   ].join('\n'));
   put('implementations/rust/README.md', `Current crate/workspace line: \`${version}\`.\n`);
@@ -231,6 +258,34 @@ test('version set all updates TypeScript, Rust, and Python together', (t) => {
   );
   assert.match(readFileSync(join(root, 'VERSIONING.md'), 'utf8'), /TypeScript: `1\.3\.0`/);
   assert.doesNotMatch(readFileSync(join(root, 'VERSIONING.md'), 'utf8'), /1\.2\.3/);
+});
+
+test('Rust version set updates the isolated host lock without changing its SANSA source pin', (t) => {
+  const { root } = createFixture(t);
+  const lockPath = join(root, rustPositionalLockPath);
+  const before = readFileSync(lockPath, 'utf8');
+  const result = runVersion(root, ['set', 'rust', '1.3.0']);
+
+  assert.equal(result.status, 0, result.stderr);
+  const expected = rustPositionalLockPackages.reduce((lock, name) => lock.replace(
+    `name = "${name}"\nversion = "1.2.3"`,
+    `name = "${name}"\nversion = "1.3.0"`,
+  ), before);
+  assert.equal(readFileSync(lockPath, 'utf8'), expected);
+});
+
+test('version check rejects stale SDK versions in the isolated host lock', (t) => {
+  const { root } = createFixture(t);
+  const lockPath = join(root, rustPositionalLockPath);
+  const before = readFileSync(lockPath, 'utf8');
+  writeFileSync(lockPath, before.replace(
+    'name = "altopelago-aeon"\nversion = "1.2.3"',
+    'name = "altopelago-aeon"\nversion = "1.2.4"',
+  ));
+  const result = runVersion(root, ['check']);
+
+  assert.equal(result.status, 1);
+  assert.ok(result.stderr.includes(`${rustPositionalLockPath} package altopelago-aeon version 1.2.4 does not match 1.2.3`));
 });
 
 test('version set permits an exact idempotent rerun', (t) => {

@@ -332,6 +332,33 @@ impl AeonSansaNamespace {
             .collect()
     }
 
+    /// Check document snapshot, selected scope, and materialization identity.
+    #[must_use]
+    pub fn owns_binding(&self, binding: &AeonSansaBinding) -> bool {
+        Arc::ptr_eq(&binding.document, &self.document)
+            && binding.scope == self.scope
+            && binding.numeric_materialization == self.numeric_materialization
+    }
+
+    /// Borrow this parent's ordinary children in structural order. Returns no
+    /// cursor for a parent from a different snapshot, scope, or materialization.
+    ///
+    /// The cursor constructs one handle per offer. Skipping to an ordinal with
+    /// `nth` indexes the stored child slice without visiting earlier children.
+    pub fn ordered_children<'a>(
+        &'a self,
+        parent: &AeonSansaBinding,
+    ) -> Option<impl ExactSizeIterator<Item = AeonSansaBinding> + use<'a>> {
+        if !self.owns_binding(parent) {
+            return None;
+        }
+        // Document construction puts each ordinary edge in the parent's plane.
+        // Only the full synthetic root can own both plane roots, and that root
+        // has a binding only in Full scope. No per-offer address is needed.
+        let children = self.document.node(parent.id)?.children();
+        Some(children.iter().map(|id| self.binding(*id)))
+    }
+
     fn binding(&self, id: NodeId) -> AeonSansaBinding {
         AeonSansaBinding {
             document: Arc::clone(&self.document),
@@ -364,9 +391,7 @@ impl runtime::resolve::Namespace for AeonSansaNamespace {
         true
     }
     fn structural_identity_scope(&self, binding: &Self::Binding) -> bool {
-        Arc::ptr_eq(&binding.document, &self.document)
-            && binding.scope == self.scope
-            && binding.numeric_materialization == self.numeric_materialization
+        self.owns_binding(binding)
     }
     fn structural_identity(&self, binding: &Self::Binding) -> Option<String> {
         binding.identity().map(str::to_owned)
@@ -429,17 +454,9 @@ impl runtime::resolve::Namespace for AeonSansaNamespace {
 
 #[cfg(feature = "sansa")]
 impl AeonSansaNamespace {
-    fn owns_property_binding(&self, binding: &AeonSansaBinding) -> bool {
-        // Private binding construction already proves node validity and selected
-        // plane visibility. Do not allocate a display address to re-prove it.
-        Arc::ptr_eq(&binding.document, &self.document)
-            && binding.scope == self.scope
-            && binding.numeric_materialization == self.numeric_materialization
-    }
-
     // Authorize by immutable graph ancestry, never by a path prefix or display name.
     fn property_descendant(&self, binding: &AeonSansaBinding, root: &AeonSansaBinding) -> bool {
-        if !self.owns_property_binding(binding) || !self.owns_property_binding(root) {
+        if !self.owns_binding(binding) || !self.owns_binding(root) {
             return false;
         }
         let mut current = Some(binding.id);
@@ -488,7 +505,7 @@ impl runtime::property::PropertyAccess for AeonSansaNamespace {
         binding: &Self::Binding,
         _context: &runtime::property::PropertyAccessContext<'_, Self::Binding>,
     ) -> Result<Option<String>, runtime::property::PropertyAccessError> {
-        if !self.owns_property_binding(binding) {
+        if !self.owns_binding(binding) {
             return Err(runtime::property::PropertyAccessError::ScopeViolation);
         }
         Ok(binding.node().binding_name().map(str::to_owned))
@@ -500,7 +517,7 @@ impl runtime::property::PropertyAccess for AeonSansaNamespace {
         _context: &runtime::property::PropertyAccessContext<'_, Self::Binding>,
     ) -> Result<runtime::property::PropertyNodeKind, runtime::property::PropertyAccessError> {
         use runtime::property::PropertyNodeKind;
-        if !self.owns_property_binding(binding) {
+        if !self.owns_binding(binding) {
             return Err(runtime::property::PropertyAccessError::ScopeViolation);
         }
         Ok(match binding.node().representation_kind() {
@@ -514,7 +531,7 @@ impl runtime::property::PropertyAccess for AeonSansaNamespace {
         binding: &Self::Binding,
         _context: &runtime::property::PropertyAccessContext<'_, Self::Binding>,
     ) -> Result<Option<String>, runtime::property::PropertyAccessError> {
-        if !self.owns_property_binding(binding) {
+        if !self.owns_binding(binding) {
             return Err(runtime::property::PropertyAccessError::ScopeViolation);
         }
         if binding.node().representation_kind() != "NodeLiteral" {
