@@ -328,6 +328,12 @@ jobs:
       - name: Rust SDK lint
         run: cargo clippy --locked --workspace --exclude aeon-python --all-targets --all-features -- -D warnings
 
+      - name: Rust experimental SANSA positional host
+        run: |
+          cargo fmt --check --manifest-path experiments/sansa-positional/Cargo.toml
+          cargo clippy --locked --all-targets --manifest-path experiments/sansa-positional/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path experiments/sansa-positional/Cargo.toml
+
       - name: Rust revised node model CTS
         env:
           AEONITE_CTS_ROOT: ${{ github.workspace }}/node-model-cts/cts

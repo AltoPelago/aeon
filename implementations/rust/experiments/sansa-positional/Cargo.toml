@@ -1,0 +1,23 @@
+[package]
+name = "aeon-sansa-positional"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93.1"
+publish = false
+
+# Keep this source-only candidate out of the SDK release workspace and lockfile.
+[workspace]
+
+[dependencies]
+altopelago-aeon = { path = "../../crates/aeon-sdk", features = ["sansa"] }
+
+[patch.crates-io]
+altopelago-sansa-runtime = { git = "https://github.com/AltoPelago/sansa", rev = "e927720f8ff70ca18c9d531491007c528004bb55" }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+unwrap_used = "deny"
