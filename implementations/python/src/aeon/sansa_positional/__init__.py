@@ -411,6 +411,8 @@ class _Children:
                 close = getattr(self.resource, "close", None)
                 if callable(close):
                     close()
-            except Exception:
+            except BaseException:
+                # An existing failure still owns the result and must allow
+                # surrounding cursors to finish their own cleanup.
                 if not suppress:
                     raise

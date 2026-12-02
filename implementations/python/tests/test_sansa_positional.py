@@ -1,4 +1,5 @@
 """Standalone positional Resolve preparation, traversal and denial boundaries."""
+from asyncio import CancelledError
 from pathlib import Path
 import sys
 import unittest
@@ -120,6 +121,32 @@ class PositionalTests(unittest.TestCase):
                     self.failure(result, "SANSA_RESOLVE_POSITION_CANDIDATE_LIMIT_EXCEEDED",
                                  selectorIndex=0, budget="maxPositionCandidates", limit=8, observed=9)
                     self.assertEqual((len(offers), len(reads), len(closes)), (9, 8, 1))
+
+    def test_recursive_close_cannot_replace_a_candidate_failure(self):
+        calls = []
+        root, child, grandchild = {}, {}, {}
+
+        class Cursor:
+            def __init__(self, binding):
+                self.is_root = binding is root
+                self.child = child if self.is_root else grandchild
+
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                calls.append(("offer", self.is_root))
+                return self.child
+
+            def close(self):
+                calls.append(("close", self.is_root))
+                if not self.is_root:
+                    raise CancelledError()
+
+        namespace = {"root": root, "positionTraversal": {"ordered": True, "children": Cursor}}
+        result = resolve_positional_address("$.**.*&first", namespace, {"maxPositionCandidates": 1})
+        self.failure(result, "SANSA_RESOLVE_POSITION_CANDIDATE_LIMIT_EXCEEDED", selectorIndex=0, limit=1, observed=2)
+        self.assertEqual(calls, [("offer", True), ("offer", False), ("close", False), ("close", True)])
 
     def test_other_limits_and_filter_stage_order(self):
         offered, inspected = [], []
