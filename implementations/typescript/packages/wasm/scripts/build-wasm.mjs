@@ -77,13 +77,26 @@ const gluePath = resolve(outDir, 'aeon_wasm.js');
 const glue = readFileSync(gluePath, 'utf8');
 const initStart = 'async function __wbg_init(module_or_path) {\n    if (wasm !== undefined) return wasm;';
 const pendingGuard = '    if (__wbg_init_promise === undefined) {';
-writeFileSync(gluePath, glue.replace(
+const explicitInputs = glue.replace(
   `${initStart}\n${pendingGuard}`,
   `${initStart}
     if (__wbg_init_promise !== undefined && module_or_path !== undefined) {
         return __wbg_init_once(module_or_path);
     }
 ${pendingGuard}`,
+);
+// An explicit attempt may finish after a different attempt publishes the
+// singleton. Keep the instance that owns any resources already in use.
+const asyncLoad = '    const { instance, module } = await __wbg_load(await module_or_path, imports);';
+writeFileSync(gluePath, explicitInputs.replace(
+  `${asyncLoad}\n\n    return __wbg_finalize_init(instance, module);`,
+  `${asyncLoad}
+
+    if (typeof instance.exports.__wbindgen_start !== 'function') {
+        throw new TypeError('WASM init input is missing the __wbindgen_start export');
+    }
+    if (wasm !== undefined) return wasm;
+    return __wbg_finalize_init(instance, module);`,
 ), 'utf8');
 
 const wrapperManifest = JSON.parse(readFileSync(wrapperManifestPath, 'utf8'));

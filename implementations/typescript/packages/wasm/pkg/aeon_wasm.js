@@ -665,6 +665,10 @@ async function __wbg_init_once(module_or_path) {
 
     const { instance, module } = await __wbg_load(await module_or_path, imports);
 
+    if (typeof instance.exports.__wbindgen_start !== 'function') {
+        throw new TypeError('WASM init input is missing the __wbindgen_start export');
+    }
+    if (wasm !== undefined) return wasm;
     return __wbg_finalize_init(instance, module);
 }
 
