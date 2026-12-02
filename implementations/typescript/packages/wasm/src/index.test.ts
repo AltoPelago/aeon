@@ -337,10 +337,19 @@ test('generated WASM canonical export rejects invalid raw options independently'
 test('generated WASM observes each explicit input during overlapping initialization', async () => {
   const rawUrl = new URL('../pkg/aeon_wasm.js', import.meta.url);
   rawUrl.searchParams.set('test', 'overlapping-init');
-  const { default: init, AeonStream } = await import(rawUrl.href) as typeof import('../pkg/aeon_wasm.js');
+  const { default: init, initSync, AeonStream } = await import(rawUrl.href) as typeof import('../pkg/aeon_wasm.js');
   const bytes = readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm'));
   const inputError = new Error('Explicit WASM input failed');
   const first = init({ module_or_path: bytes });
+  const emptyModule = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+  assert.throws(() => initSync({ module: emptyModule }), TypeError);
+  // Export a start function with an unreachable instruction.
+  const trappingStartup = Uint8Array.of(
+    ...emptyModule, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0,
+    7, 20, 1, 16, ...new TextEncoder().encode('__wbindgen_start'), 0, 0,
+    10, 5, 1, 3, 0, 0, 11,
+  );
+  assert.throws(() => initSync({ module: trappingStartup }), { name: 'RuntimeError' });
   const shared = init();
   const rejected = assert.rejects(
     init({ module_or_path: Promise.reject(inputError) }),
@@ -359,7 +368,7 @@ test('generated WASM observes each explicit input during overlapping initializat
   try {
     assert.equal(JSON.parse(stream.pushString('x:int32 = 1\n')).accepted, true);
     // A valid empty module can instantiate, but cannot initialize these bindings.
-    supplyIncompatible(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0));
+    supplyIncompatible(emptyModule);
     await incompatible;
     supplyBytes(bytes);
     assert.equal(await later, firstExports);

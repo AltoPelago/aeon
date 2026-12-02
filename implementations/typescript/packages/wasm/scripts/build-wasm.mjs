@@ -85,18 +85,27 @@ const explicitInputs = glue.replace(
     }
 ${pendingGuard}`,
 );
-// An explicit attempt may finish after a different attempt publishes the
-// singleton. Keep the instance that owns any resources already in use.
-const asyncLoad = '    const { instance, module } = await __wbg_load(await module_or_path, imports);';
+// Check both async and sync attempts before publishing. Keep the first
+// successful instance, and roll back the temporary exports if startup throws.
+const finalize = 'function __wbg_finalize_init(instance, module) {';
+const start = '    wasm.__wbindgen_start();\n    return wasm;';
 writeFileSync(gluePath, explicitInputs.replace(
-  `${asyncLoad}\n\n    return __wbg_finalize_init(instance, module);`,
-  `${asyncLoad}
-
+  finalize,
+  `${finalize}
     if (typeof instance.exports.__wbindgen_start !== 'function') {
         throw new TypeError('WASM init input is missing the __wbindgen_start export');
     }
-    if (wasm !== undefined) return wasm;
-    return __wbg_finalize_init(instance, module);`,
+    if (wasm !== undefined) return wasm;`,
+).replace(
+  start,
+  `    try {
+        wasm.__wbindgen_start();
+        return wasm;
+    } catch (error) {
+        wasmInstance = wasmModule = wasm = undefined;
+        cachedUint8ArrayMemory0 = null;
+        throw error;
+    }`,
 ), 'utf8');
 
 const wrapperManifest = JSON.parse(readFileSync(wrapperManifestPath, 'utf8'));
