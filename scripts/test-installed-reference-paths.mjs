@@ -9,21 +9,21 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const arg=name=>{const i=process.argv.indexOf(name);return i<0?undefined:process.argv[i+1];};
-const filmCts=arg('--film-cts');
-if(process.argv.includes('--film-cts') && (!filmCts || filmCts.startsWith('--'))){
- throw new Error('--film-cts requires a manifest path');
+const filmCts=arg('--film-cts'),emptyTagBaseline=arg('--empty-tag-baseline');
+for(const [flag,value] of [['--film-cts',filmCts],['--empty-tag-baseline',emptyTagBaseline]]){
+ if(process.argv.includes(flag) && (!value || value.startsWith('--')))throw new Error(flag+' requires a path');
 }
 const sansaOverride=arg('--sansa');
 const sansa=sansaOverride??realpathSync(resolve(root,'implementations/typescript/packages/parser/node_modules/@altopelago/sansa'));
 const reportPath=arg('--report');
 const runRoot=mkdtempSync(join(tmpdir(),'aeon-installed-reference-paths-'));
 const artifacts=join(runRoot,'artifacts'),consumer=join(runRoot,'consumer');mkdirSync(artifacts);mkdirSync(consumer);
-const run=(cmd,args,cwd)=>execFileSync(cmd,args,{cwd,encoding:'utf8',stdio:['ignore','pipe','pipe'],env:{...process.env,NODE_PATH:'',NPM_CONFIG_IGNORE_SCRIPTS:'true'}});
+const run=(cmd,args,cwd,input)=>execFileSync(cmd,args,{cwd,encoding:'utf8',input,stdio:[input===undefined?'ignore':'pipe','pipe','pipe'],env:{...process.env,NODE_PATH:'',NPM_CONFIG_IGNORE_SCRIPTS:'true'}});
 const read=p=>JSON.parse(readFileSync(p,'utf8'));
 const parserManifest=read(join(root,'implementations/typescript/packages/parser/package.json'));
 const providerPin=parserManifest.dependencies['@altopelago/sansa'];
 const packages=[];
-for(const dir of [sansa,...['lexer','parser','aes','annotation-stream','core','canonical','finalize'].map(p=>resolve(root,'implementations/typescript/packages',p))]){
+for(const dir of [sansa,...['lexer','parser','aes','annotation-stream','core','canonical','finalize','wasm'].map(p=>resolve(root,'implementations/typescript/packages',p))]){
  const pkg=read(join(dir,'package.json'));
  if(dir===sansa){
   assert.equal(pkg.version,providerPin,'Workspace SANSA must match the exact parser dependency');
@@ -112,6 +112,13 @@ run(process.execPath,[resolve(root,'implementations/typescript/node_modules/type
 const film=filmCts ? run(process.execPath,[
  join(root,'scripts/run-film-cts.mjs'),'--module',runtime.aesEntry,'--cts',resolve(filmCts),
 ],consumer).trim() : undefined;
-const report={status:'pass',node:process.version,runtime,typedConsumer:'pass',offlineInstall:true,lifecycleScripts:false,publication:false,runRoot,packages,film};
+const emptyTagSmoke=readFileSync(join(root,'scripts/installed-empty-tag-smoke.mjs'),'utf8');
+const emptyTagArgs=['--input-type=module','--eval',emptyTagSmoke];
+const candidate=run(process.execPath,[...emptyTagArgs,'candidate',parser.version],consumer);
+const baseline=emptyTagBaseline ?
+ JSON.parse(run(process.execPath,[...emptyTagArgs,'baseline','0.18.0'],resolve(emptyTagBaseline),candidate)) :
+ undefined;
+const emptyTag={candidate:parser.version,cases:JSON.parse(candidate).length,baseline};
+const report={status:'pass',node:process.version,runtime,typedConsumer:'pass',offlineInstall:true,lifecycleScripts:false,publication:false,runRoot,packages,film,emptyTag};
 if(reportPath)writeFileSync(resolve(reportPath),JSON.stringify(report,null,2)+'\n');
-console.log(JSON.stringify({status:report.status,node:report.node,packages:packages.length,typedConsumer:report.typedConsumer,runRoot,film}));
+console.log(JSON.stringify({status:report.status,node:report.node,packages:packages.length,typedConsumer:report.typedConsumer,runRoot,film,emptyTag}));

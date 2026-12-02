@@ -15,7 +15,8 @@ repositories.
   positions. Canonical AEON writes a childless empty-tag node as `<"">`.
 - Preserve the empty `tag` field in portable records using SANSA 0.16.1 and
   AES Telex 0.4.1. Readers on the 0.18.0 contract reject the new form. Upgrade
-  readers before emitting it to shared stores.
+  readers before emitting it to shared stores. See the
+  [0.18.1 migration guide](docs/migration-0.18.1.md).
 
 ## 0.18.0 - 2026-11-30
 
