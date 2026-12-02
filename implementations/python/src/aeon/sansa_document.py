@@ -27,6 +27,7 @@ def namespace_from_portable_records(
     projection: str | None = None,
     limits: TelexLimits | Mapping[str, object] | None = None,
     registered_fields: Iterable[str] = (),
+    position_traversal: bool = False,
 ) -> dict[str, object]:
     """Snapshot one plane of validated complete AES records for read-only Resolve.
 
@@ -136,6 +137,33 @@ def namespace_from_portable_records(
         "nodeKind": node_kind,
         "nodeTag": lambda binding, context: observed(binding)[2],
     }
+    if position_traversal:
+        # Borrow these fixed arrays at Resolve time. The exposed legacy bindings
+        # remain mutable presentation objects, so they do not supply metadata
+        # or structural order to the ordered traversal facet.
+        ordered = {key: tuple(binding["children"]) for key, binding in owned.items()}
+        members = {
+            key: {child["name"]: child for child in children if "name" in child}
+            for key, children in ordered.items()
+        }
+        positions = {
+            key: {child["index"]: child for child in children if "index" in child}
+            for key, children in ordered.items()
+        }
+        structural = {
+            key: (binding.get("index"), binding["info"].get("datatype"), binding["info"].get("type"))
+            for key, binding in owned.items()
+        }
+        namespace["positionTraversal"] = {
+            "ordered": True,
+            "scope": namespace["identityScope"],
+            "children": lambda binding: iter(ordered[id(binding)]),
+            "member": lambda binding, name: members[id(binding)].get(name),
+            "position": lambda binding, index: positions[id(binding)].get(index),
+            "index": lambda binding: structural[id(binding)][0],
+            "semanticType": lambda binding: structural[id(binding)][1],
+            "representationKind": lambda binding: structural[id(binding)][2],
+        }
     return namespace
 
 
@@ -145,6 +173,7 @@ def namespace_from_assignment_events(
     header: dict[str, object] | None = None,
     scope: str = "payload",
     limits: TelexLimits | Mapping[str, object] | None = None,
+    position_traversal: bool = False,
 ) -> dict[str, object]:
     """Project native Python assignment events using the existing portable adapter."""
     projected = adapt_python_assignment_events_to_portable_aes(
@@ -152,4 +181,5 @@ def namespace_from_assignment_events(
     )
     return namespace_from_portable_records(
         projected["events"], scope=scope, projection=AEON_DOCUMENT_PROJECTION, limits=limits,
+        position_traversal=position_traversal,
     )

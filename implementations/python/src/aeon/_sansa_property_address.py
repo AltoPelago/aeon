@@ -14,14 +14,15 @@ def has_property_ast(address):
     )
 
 
-def render_property_address(address, parse_options=None):
+def render_property_address(address, parse_options=None, *, render_rank=None):
     from . import sansa
-    if type(address) is not dict or type(address.get("type")) is not str or address["type"] != "SansaAddress":
+    address_type = "SansaAddress" if render_rank is None else "SansaPositionalAddress"
+    if type(address) is not dict or type(address.get("type")) is not str or address["type"] != address_type:
         raise ValueError("Invalid address")
     root = address.get("root")
     if type(root) is not dict or type(root.get("type")) is not str or root["type"] != "root" or type(root.get("kind")) is not str or root["kind"] not in {"absolute", "contextual"}:
         raise ValueError("Invalid root")
-    selectors = address.get("selectors")
+    selectors = address.get("selectors" if render_rank is None else "steps")
     if type(selectors) is not list:
         raise ValueError("Invalid selectors")
     if len(selectors) > MAX_SELECTORS:
@@ -64,7 +65,9 @@ def render_property_address(address, parse_options=None):
         if type(selector) is not dict or type(selector.get("type")) is not str:
             raise ValueError("Invalid selector")
         kind = selector["type"]
-        if kind == "propertyFilter":
+        if kind == "localRank" and render_rank is not None:
+            emit(render_rank(selector, maximum))
+        elif kind == "propertyFilter":
             property = selector.get("property")
             if type(property) is not str or property not in {"key", "tag"}:
                 raise ValueError("Invalid property")

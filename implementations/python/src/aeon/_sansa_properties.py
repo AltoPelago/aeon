@@ -80,19 +80,23 @@ def fault(cause, index, property):
     return error(code, index, property)
 
 
-def prepare(namespace, selectors):
-    facet = namespace.get("properties")
+def prepare(namespace, selectors, checkpoint=lambda: None):
+    lookup = namespace.get
+    checkpoint()
+    facet = lookup("properties")
+    checkpoint()
+    # Hold the selected callbacks, not a mutable caller-owned facet lookup table.
+    hooks = {name: facet.get(name) for name in ("scope", "key", "nodeKind", "nodeTag")} if type(facet) is dict else {}
     for index, selector in enumerate(selectors):
         if selector["type"] != "propertyFilter":
             continue
         property = selector["property"]
-        if type(facet) is not dict or not callable(facet.get("scope")):
+        if not callable(hooks.get("scope")):
             return None, error("SANSA_RESOLVE_UNSUPPORTED_PROPERTY_SCOPE", index, property)
         required = ["key"] if property == "key" else ["nodeKind", "nodeTag"]
-        if any(not callable(facet.get(name)) for name in required):
+        if any(not callable(hooks.get(name)) for name in required):
             return None, error("SANSA_RESOLVE_UNSUPPORTED_KEY" if property == "key" else "SANSA_RESOLVE_UNSUPPORTED_TAG", index, property)
-    # Hold the selected callbacks, not a mutable caller-owned facet lookup table.
-    return {name: facet.get(name) for name in ["scope", "key", "nodeKind", "nodeTag"]}, None
+    return hooks, None
 
 
 def _charge(budget, index, property):
@@ -103,8 +107,7 @@ def _charge(budget, index, property):
     return None
 
 
-def _authorize(binding, context, facet, index, property):
-    role = facet["scope"](binding, context)
+def _authorize(binding, context, role, index, property):
     if type(role) is not str or role not in {"root", "inside", "outside"}:
         return None, error("SANSA_RESOLVE_INVALID_PROPERTY_METADATA", index, property)
     if role == "outside":
@@ -114,33 +117,48 @@ def _authorize(binding, context, facet, index, property):
     return role, None
 
 
-def select(binding, context, facet, selector, index, budget):
+class _PropertyFault(Exception):
+    pass
+
+
+def select(binding, context, facet, selector, index, budget, checkpoint=lambda: None):
     property, expected = selector["property"], selector["value"]
+
+    def read(name):
+        checkpoint()
+        try:
+            value = facet[name](binding, context)
+        except Exception as cause:
+            raise _PropertyFault(cause) from cause
+        checkpoint()
+        return value
+
     try:
         issue = _charge(budget, index, property)
         if issue is not None:
             return False, issue
-        role, issue = _authorize(binding, context, facet, index, property)
+        role, issue = _authorize(binding, context, read("scope"), index, property)
         if issue is not None:
             return False, issue
         if property == "key":
             if role == "root":
                 return False, None
-            value = facet["key"](binding, context)
+            value = read("key")
         else:
-            kind = facet["nodeKind"](binding, context)
+            kind = read("nodeKind")
             if type(kind) is not str or kind not in {"NodeLiteral", "Other"}:
                 return False, error("SANSA_RESOLVE_INVALID_PROPERTY_METADATA", index, property)
             if kind == "Other":
                 return False, None
-            value = facet["nodeTag"](binding, context)
+            value = read("nodeTag")
             if not scalar(value):
                 return False, error("SANSA_RESOLVE_INVALID_PROPERTY_METADATA", index, property)
         if value is not None and not scalar(value):
             return False, error("SANSA_RESOLVE_INVALID_PROPERTY_METADATA", index, property)
         return value == expected, None
-    except Exception as cause:
-        return False, fault(cause, index, property)
+    except _PropertyFault as cause:
+        checkpoint()
+        return False, fault(cause.args[0], index, property)
 
 
 def resolve(address, namespace, root, facet, policy, limit):
