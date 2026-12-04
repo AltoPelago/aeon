@@ -180,6 +180,7 @@ export function createAeonNamespace(
   // Capture authoritative event metadata before exposing mutable display bindings.
   // Public field edits and lookalike handles cannot grant property authority.
   const metadata = new Map([...byAddress.values()].map((binding) => [binding, {
+    address: binding.address,
     key: binding.name,
     kind: binding.representationKind,
     tag: binding.nodeTag,
@@ -219,6 +220,10 @@ export function createAeonNamespace(
       children(binding) {
         observed(binding);
         return binding.children;
+      },
+      position(binding, index) {
+        const child = byAddress.get(`${observed(binding).address}[${index}]`);
+        return child && parents.get(child) === binding ? child : undefined;
       },
       name: (binding) => observed(binding).key,
       index(binding) {
