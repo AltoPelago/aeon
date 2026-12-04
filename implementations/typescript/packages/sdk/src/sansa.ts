@@ -4,7 +4,7 @@ import {
   aeonRadixScale,
   type CompileResult,
 } from '@altopelago/aeon-core';
-import { parseAddress, type PropertyAccess, type SansaResolveBinding, type SansaResolveNamespace } from '@altopelago/sansa';
+import { parseAddress, type PropertyAccess, type SansaResolveBinding, type SansaPositionalResolveNamespace } from '@altopelago/sansa';
 import {
   indexEventsByPath,
   readAeon,
@@ -54,7 +54,7 @@ export interface AeonSansaBinding extends SansaResolveBinding {
   span?: string;
 }
 
-export type AeonSansaNamespace = SansaResolveNamespace<AeonSansaBinding> & {
+export type AeonSansaNamespace = SansaPositionalResolveNamespace<AeonSansaBinding> & {
   readonly root: AeonSansaBinding;
   readonly numericLexeme: (binding: AeonSansaBinding) => string | undefined;
   readonly radixBase: (binding: AeonSansaBinding) => number | undefined;
@@ -214,6 +214,18 @@ export function createAeonNamespace(
   return {
     root,
     properties,
+    positionTraversal: {
+      ordered: true,
+      children(binding) {
+        observed(binding);
+        return binding.children;
+      },
+      name: (binding) => observed(binding).key,
+      index(binding) {
+        observed(binding);
+        return binding.index;
+      },
+    },
     children: (binding) => binding.children,
     parent: (binding) => parents.get(binding),
     member: (binding, name) => binding.children.find((child) => child.name === name),

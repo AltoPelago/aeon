@@ -56,6 +56,6 @@
     "@altopelago/aeon-core": "workspace:*",
     "@altopelago/aeon-finalize": "workspace:*",
     "@altopelago/aeon-canonical": "workspace:*",
-    "@altopelago/sansa": "0.16.1"
+    "@altopelago/sansa": "0.17.0-rc.1"
   }
 }
