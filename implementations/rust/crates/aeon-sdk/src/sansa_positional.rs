@@ -200,7 +200,9 @@ impl PositionIndex<AeonSansaBinding> for Adapter<'_> {
             .ok_or(PositionAdapterError)?;
         // Document construction requires explicit indexes to be contiguous
         // ordinals. Named children have no explicit indexes.
-        Ok(children.nth(index))
+        Ok(children
+            .nth(index)
+            .filter(|child| child.index() == Some(index)))
     }
 }
 

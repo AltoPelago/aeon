@@ -140,7 +140,7 @@ fn full_and_header_roots_preserve_scope_and_context_rejects_other_authorities() 
     addresses(
         &full,
         resolve_positional_address("$[1]&first", &full, &options),
-        &["$.body"],
+        &[],
     );
     addresses(
         &full,
