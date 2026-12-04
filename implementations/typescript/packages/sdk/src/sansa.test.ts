@@ -39,7 +39,10 @@ test('SDK positional Resolve uses ordered owned children and explicit indexes', 
   assert.deepEqual(namespace.resolvePositional('$.items.*&fromLast(2)').bindings.map(binding => binding.value), ['b']);
   assert.deepEqual(namespace.resolvePositional('$[1]&first').bindings, []);
   assert.equal(namespace.resolvePositional('?&first', {contextualRoot: {...items}}).ok, false);
+  Object.assign(namespace, {contextualRoot: sibling});
+  assert.equal(namespace.resolvePositional('?&first', {contextualRoot: {...items}}).ok, false);
   items.children.unshift(sibling);
+  assert.deepEqual(namespace.resolvePositional('?.*', {contextualRoot: items}).bindings.map(binding => binding.value), ['a', 'b', 'c']);
   assert.deepEqual(namespace.resolvePositional('?.*&first', {contextualRoot: items}).bindings.map(binding => binding.value), ['a']);
 });
 

@@ -187,6 +187,7 @@ export function createAeonNamespace(
   const metadata = new Map([...byAddress.values()].map((binding) => [binding, {
     address: binding.address,
     children: binding.children.slice(),
+    attributeSpace: binding.attributeSpace,
     index: binding.index,
     key: binding.name,
     kind: binding.representationKind,
@@ -223,19 +224,7 @@ export function createAeonNamespace(
     root,
     properties,
     resolvePositional(input, options = {}) {
-      return resolvePositionalAddress(input, {
-        ...namespace,
-        positionTraversal: {
-          ordered: true,
-          children: (binding) => observed(binding).children,
-          position(binding, index) {
-            const child = byAddress.get(`${observed(binding).address}[${index}]`);
-            return child && parents.get(child) === binding ? child : undefined;
-          },
-          name: (binding) => observed(binding).key,
-          index: (binding) => observed(binding).index,
-        },
-      }, {
+      return resolvePositionalAddress(input, positionalNamespace, {
         get contextualRoot() {
           const contextualRoot = options.contextualRoot;
           if (contextualRoot === undefined) return root;
@@ -270,6 +259,27 @@ export function createAeonNamespace(
     radixBase: (binding) => binding.radixBase,
     radixScale: (binding) => binding.radixScale,
     representationKindMatches: (binding, expected) => representationKindMatches(binding.representationKind, expected),
+  };
+  const ownedChild = (binding: AeonSansaBinding, address: string) => {
+    const child = byAddress.get(address);
+    return child && parents.get(child) === binding ? child : undefined;
+  };
+  const orderedTraversal = {
+    ordered: true as const,
+    children: (binding: AeonSansaBinding) => observed(binding).children,
+    position: (binding: AeonSansaBinding, index: number) => ownedChild(binding, `${observed(binding).address}[${index}]`),
+    name: (binding: AeonSansaBinding) => observed(binding).key,
+    index: (binding: AeonSansaBinding) => observed(binding).index,
+  };
+  const positionalNamespace = {
+    ...namespace,
+    children: orderedTraversal.children,
+    position: orderedTraversal.position,
+    member: (binding: AeonSansaBinding, name: string) => ownedChild(binding, appendMember(observed(binding).address, name)),
+    attributeSpace: (binding: AeonSansaBinding) => observed(binding).attributeSpace,
+    name: orderedTraversal.name,
+    index: orderedTraversal.index,
+    positionTraversal: orderedTraversal,
   };
   return namespace;
 }
