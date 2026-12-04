@@ -92,6 +92,31 @@ test('an overlapping required rule preserves the exact rule’s datatype overrid
     assert.equal(validate(events, schema).ok, true);
 });
 
+test('counted selectors enforce value constraints alongside overlapping rules', () => {
+    const text = 'contacts = [{email = 1}]';
+    const events = compile(text).events;
+    const wire = compileToTelex(text).telex!;
+    const records: TelexRecord[] = [
+        {path: '$.contacts', kind: 'ListNode'},
+        {path: '$.contacts[0]', kind: 'ObjectNode'},
+        {path: '$.contacts[0].email', kind: 'NumberLiteral', value: '1'},
+    ];
+    const counted: SchemaRule = {selector, constraints: {find_at_least: 1, type: 'StringLiteral'}};
+    const exact: SchemaRule = {path: '$.contacts[0].email', constraints: {type: 'NumberLiteral'}};
+    const ordinary: SchemaRule = {selector, constraints: {type: 'NumberLiteral'}};
+    const countedNumber: SchemaRule = {selector, constraints: {find_at_most: 1, type: 'NumberLiteral'}};
+    for (const other of [exact, ordinary, countedNumber]) {
+        for (const rules of [[other, counted], [counted, other]]) {
+            const schema = {rules};
+            for (const result of [validate(events, schema), validateTelex(wire, schema), validateTelexRecords(records, schema)]) {
+                assert.deepEqual(result.errors.map(({code, path}) => [code, path]), [
+                    ['type_mismatch', '$.contacts[0].email'],
+                ]);
+            }
+        }
+    }
+});
+
 test('a selector presence or count error leaves an independent property rule active', () => {
     const contacts = source + '\npeople = {alice = {email = 123}}';
     const wire = compileToTelex(contacts).telex!;

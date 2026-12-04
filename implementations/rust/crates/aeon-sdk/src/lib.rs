@@ -1128,6 +1128,23 @@ mod tests {
     }
 
     #[test]
+    fn film_round_trips_empty_named_and_indexed_node_tags() {
+        let compiled = aeon_to_telex(
+            "<\"\">\nitems = [<\"\">, <\" \">]",
+            CompileToTelexOptions::default(),
+        );
+        let telex = compiled.telex.expect("portable Telex with explicit tags");
+        let film = aes_telex::film::telex_to_film(&telex, &[]).expect("encode Film");
+        let replay = aes_telex::film::film_to_telex(&film, &[]).expect("decode Film");
+        assert_eq!(replay, telex);
+        let loaded =
+            load_telex_str::<JsonValue>(&replay, TelexLoadOptions::default()).expect("load replay");
+        assert_eq!(loaded.document[""]["$node"], "");
+        assert_eq!(loaded.document["items"][0]["$node"], "");
+        assert_eq!(loaded.document["items"][1]["$node"], " ");
+    }
+
+    #[test]
     fn projects_named_header_nodes_with_their_lowered_tag() {
         for source in [
             "aeon:header = { <extra(\"note\")> }\n<main>",

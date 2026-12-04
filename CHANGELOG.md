@@ -11,6 +11,8 @@ repositories.
 - Enable standalone positional Resolve in the JavaScript and Rust SDKs with
   the SANSA 0.17 candidate. The Rust SDK's `sansa_positional` module uses an
   immutable AEON document snapshot for per-parent ranking.
+- Apply counted AEOS selector value constraints alongside overlapping rules in
+  TypeScript, matching Rust and Python.
 
 ## 0.18.1 - 2026-12-01
 
