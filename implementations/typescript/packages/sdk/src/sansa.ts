@@ -4,7 +4,11 @@ import {
   aeonRadixScale,
   type CompileResult,
 } from '@altopelago/aeon-core';
-import { parseAddress, type PropertyAccess, type SansaResolveBinding, type SansaPositionalResolveNamespace } from '@altopelago/sansa';
+import {
+  parseAddress, resolvePositionalAddress,
+  type PropertyAccess, type SansaResolveBinding, type SansaResolveNamespace,
+  type SansaPositionalAddress, type SansaPositionalResolveOptions, type SansaPositionalResolveResult,
+} from '@altopelago/sansa';
 import {
   indexEventsByPath,
   readAeon,
@@ -54,7 +58,8 @@ export interface AeonSansaBinding extends SansaResolveBinding {
   span?: string;
 }
 
-export type AeonSansaNamespace = SansaPositionalResolveNamespace<AeonSansaBinding> & {
+export type AeonSansaNamespace = SansaResolveNamespace<AeonSansaBinding> & {
+  readonly resolvePositional: (input: string | SansaPositionalAddress, options?: SansaPositionalResolveOptions<AeonSansaBinding>) => SansaPositionalResolveResult<AeonSansaBinding>;
   readonly root: AeonSansaBinding;
   readonly numericLexeme: (binding: AeonSansaBinding) => string | undefined;
   readonly radixBase: (binding: AeonSansaBinding) => number | undefined;
@@ -181,6 +186,8 @@ export function createAeonNamespace(
   // Public field edits and lookalike handles cannot grant property authority.
   const metadata = new Map([...byAddress.values()].map((binding) => [binding, {
     address: binding.address,
+    children: binding.children.slice(),
+    index: binding.index,
     key: binding.name,
     kind: binding.representationKind,
     tag: binding.nodeTag,
@@ -212,24 +219,40 @@ export function createAeonNamespace(
     nodeTag: (binding) => observed(binding).tag,
   };
 
-  return {
+  const namespace: AeonSansaNamespace = {
     root,
     properties,
-    positionTraversal: {
-      ordered: true,
-      children(binding) {
-        observed(binding);
-        return binding.children;
-      },
-      position(binding, index) {
-        const child = byAddress.get(`${observed(binding).address}[${index}]`);
-        return child && parents.get(child) === binding ? child : undefined;
-      },
-      name: (binding) => observed(binding).key,
-      index(binding) {
-        observed(binding);
-        return binding.index;
-      },
+    resolvePositional(input, options = {}) {
+      return resolvePositionalAddress(input, {
+        ...namespace,
+        positionTraversal: {
+          ordered: true,
+          children: (binding) => observed(binding).children,
+          position(binding, index) {
+            const child = byAddress.get(`${observed(binding).address}[${index}]`);
+            return child && parents.get(child) === binding ? child : undefined;
+          },
+          name: (binding) => observed(binding).key,
+          index: (binding) => observed(binding).index,
+        },
+      }, {
+        get contextualRoot() {
+          const contextualRoot = options.contextualRoot;
+          if (contextualRoot === undefined) return root;
+          return metadata.has(contextualRoot) ? contextualRoot : undefined;
+        },
+        get parse() { return options.parse; },
+        get maxPositionCandidates() { return options.maxPositionCandidates; },
+        get maxPositionGroups() { return options.maxPositionGroups; },
+        get maxPositionBufferedBindings() { return options.maxPositionBufferedBindings; },
+        get maxPropertyInspections() { return options.maxPropertyInspections; },
+        get maxIdentityInspections() { return options.maxIdentityInspections; },
+        get maxBindings() { return options.maxBindings; },
+        get shouldCancel() { return options.shouldCancel; },
+        get allowParentFromEffectiveRoot() { return options.allowParentFromEffectiveRoot; },
+        get failOnParentFromEffectiveRoot() { return options.failOnParentFromEffectiveRoot; },
+        get parentTraversal() { return options.parentTraversal; },
+      } as SansaPositionalResolveOptions<AeonSansaBinding>);
     },
     children: (binding) => binding.children,
     parent: (binding) => parents.get(binding),
@@ -248,6 +271,7 @@ export function createAeonNamespace(
     radixScale: (binding) => binding.radixScale,
     representationKindMatches: (binding, expected) => representationKindMatches(binding.representationKind, expected),
   };
+  return namespace;
 }
 
 /** Compile and adapt AEON source into a SANSA namespace. */
