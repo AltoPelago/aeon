@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use aeon_sansa_positional::sansa_document::{
+use super::{
+    ResolveOptions, ResolveOutput, resolve_parsed_positional_address, resolve_positional_address,
+};
+use crate::sansa_document::{
     AeonDocument, AeonNumericMaterialization, AeonSansaBinding, AeonSansaNamespace, AeonSansaScope,
     CompileOptions, runtime,
-};
-use aeon_sansa_positional::{
-    ResolveOptions, ResolveOutput, resolve_parsed_positional_address, resolve_positional_address,
 };
 use runtime::address::parse_positional_address;
 

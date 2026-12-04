@@ -8,6 +8,10 @@ repositories.
 
 ## Unreleased
 
+- Enable standalone positional Resolve in the JavaScript and Rust SDKs with
+  the SANSA 0.17 candidate. The Rust SDK's `sansa_positional` module uses an
+  immutable AEON document snapshot for per-parent ranking.
+
 ## 0.18.1 - 2026-12-01
 
 - Allow an explicitly empty quoted node tag in TypeScript, Rust, Python, and

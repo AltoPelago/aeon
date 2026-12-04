@@ -28,6 +28,8 @@ use serde_json::{Map as JsonMap, Value as JsonValue, json};
 
 pub mod profiles;
 pub mod sansa_document;
+#[cfg(feature = "sansa")]
+pub mod sansa_positional;
 
 pub use aeon_core::{CompileToTelexOptions, CompileToTelexResult};
 pub use aes_telex::{
