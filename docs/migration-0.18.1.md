@@ -19,10 +19,9 @@ Preserve the original bytes of signed streams.
 
 ## AEOS selector rules
 
-AEON 0.18.1 includes the AEOS 0.19 selector-rule changes. To preserve a
-0.18.0 rule that needed at least one match across the entire selector, replace
-`required:boolean = true` in that selector rule with `find_at_least:number = 1`.
-Keep the rule's type and other value constraints. For example:
+AEON 0.18.1 includes the AEOS 0.19 selector-rule changes. To ask for at
+least one match across the entire selector, replace `required:boolean = true`
+in the selector rule with `find_at_least:number = 1`. For example:
 
 ```aeon
 selector:sansa = $.contacts.*
@@ -31,6 +30,12 @@ constraints:object = {
   type:string = "ObjectNode"
 }
 ```
+
+Check rules that overlap an exact path or another selector before switching.
+Value constraints on a selector with match bounds apply alongside those from
+other rules. For example, an exact rule allowing a number and a counted
+selector requiring text can now reject that number at the shared path. Resolve
+conflicting value constraints and rerun validation against representative data.
 
 Use `required:boolean = true` on a supported selector ending with an exact
 child path to check that child on each eligible parent. For example,
