@@ -17,6 +17,40 @@ quoted tags, including a single space, are readable in both versions.
 Check for empty tags on nodes at any depth when testing compatibility.
 Preserve the original bytes of signed streams.
 
+## AEOS selector rules
+
+AEON 0.18.1 includes the AEOS 0.19 selector-rule changes. To ask for at
+least one match across the entire selector, replace `required:boolean = true`
+in the selector rule with `find_at_least:number = 1`. For example:
+
+```aeon
+selector:sansa = $.contacts.*
+constraints:object = {
+  find_at_least:number = 1
+  type:string = "ObjectNode"
+}
+```
+
+Check rules that overlap an exact path or another selector before switching.
+In Rust and the pure-Python reference implementation, a counted selector can
+apply its value constraints alongside those from other rules. For example, an
+exact rule allowing a number and a counted selector requiring text can reject
+that number at the shared path. The TypeScript validator can accept the same
+number under the exact rule. Resolve conflicting constraints and rerun
+validation against representative data in the implementations you use.
+
+Use `required:boolean = true` on a supported selector ending with an exact
+child path to check that child on each eligible parent. For example,
+`$.contacts.*.email` can require an email on every eligible contact. With
+an empty contact list, add a separate `$.contacts.*` rule with
+`find_at_least:number = 1` if the list must include a contact. A selector
+ending in a wildcard, such as `$.contacts.*`, uses the match bounds.
+
+Use `find_at_least` and `find_at_most` to bound the total number of matches.
+The bounds are inclusive integers from 0 through 2,147,483,647. Exact
+`path` rules still use `required` to check whether the path exists.
+[AEOS selector examples](../implementations/typescript/packages/aeos/README.md#candidate-selector-presence-and-match-bounds)
+
 ## Checking installed npm readers
 
 From `implementations/typescript` in the 0.18.1 checkout after building

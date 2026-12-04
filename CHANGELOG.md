@@ -20,6 +20,10 @@ repositories.
 - Add opt-in newline advisories for decoded CRLF and bare CR during
   canonicalization. The formatter CLIs use `fmt --warn-newlines` and print
   the advisory on stderr. Canonical bytes and exit status stay the same.
+- Include the AEOS 0.19 selector-rule changes. Use `find_at_least = 1`
+  for the previous minimum-one-match behavior. On supported selectors,
+  `required = true` requires the exact child suffix on each eligible
+  parent. See [AEOS selector migration](docs/migration-0.18.1.md#aeos-selector-rules).
 
 ## 0.18.0 - 2026-11-30
 
