@@ -8,6 +8,8 @@ repositories.
 
 ## Unreleased
 
+## 0.18.2 - 2026-12-05
+
 - Enable standalone positional Resolve in the JavaScript and Rust SDKs with
   SANSA 0.17.0. The Rust SDK's `sansa_positional` module uses an
   immutable AEON document snapshot for per-parent ranking.

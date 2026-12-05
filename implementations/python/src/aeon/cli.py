@@ -51,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     command = args[0]
     if command in {"version", "--version", "-v"}:
-        print("aeon-python 0.18.1")
+        print("aeon-python 0.18.2")
         return 0
     if command == "fmt":
         return fmt(args[1:])
