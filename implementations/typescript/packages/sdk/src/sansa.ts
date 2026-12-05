@@ -4,7 +4,11 @@ import {
   aeonRadixScale,
   type CompileResult,
 } from '@altopelago/aeon-core';
-import { parseAddress, type PropertyAccess, type SansaResolveBinding, type SansaResolveNamespace } from '@altopelago/sansa';
+import {
+  parseAddress, resolvePositionalAddress,
+  type PropertyAccess, type SansaResolveBinding, type SansaResolveNamespace,
+  type SansaPositionalAddress, type SansaPositionalResolveOptions, type SansaPositionalResolveResult,
+} from '@altopelago/sansa';
 import {
   indexEventsByPath,
   readAeon,
@@ -55,6 +59,7 @@ export interface AeonSansaBinding extends SansaResolveBinding {
 }
 
 export type AeonSansaNamespace = SansaResolveNamespace<AeonSansaBinding> & {
+  readonly resolvePositional: (input: string | SansaPositionalAddress, options?: SansaPositionalResolveOptions<AeonSansaBinding>) => SansaPositionalResolveResult<AeonSansaBinding>;
   readonly root: AeonSansaBinding;
   readonly numericLexeme: (binding: AeonSansaBinding) => string | undefined;
   readonly radixBase: (binding: AeonSansaBinding) => number | undefined;
@@ -180,6 +185,10 @@ export function createAeonNamespace(
   // Capture authoritative event metadata before exposing mutable display bindings.
   // Public field edits and lookalike handles cannot grant property authority.
   const metadata = new Map([...byAddress.values()].map((binding) => [binding, {
+    address: binding.address,
+    children: binding.children.slice(),
+    attributeSpace: binding.attributeSpace,
+    index: binding.index,
     key: binding.name,
     kind: binding.representationKind,
     tag: binding.nodeTag,
@@ -211,9 +220,29 @@ export function createAeonNamespace(
     nodeTag: (binding) => observed(binding).tag,
   };
 
-  return {
+  const namespace: AeonSansaNamespace = {
     root,
     properties,
+    resolvePositional(input, options = {}) {
+      return resolvePositionalAddress(input, positionalNamespace, {
+        get contextualRoot() {
+          const contextualRoot = options.contextualRoot;
+          if (contextualRoot === undefined) return root;
+          return metadata.has(contextualRoot) ? contextualRoot : undefined;
+        },
+        get parse() { return options.parse; },
+        get maxPositionCandidates() { return options.maxPositionCandidates; },
+        get maxPositionGroups() { return options.maxPositionGroups; },
+        get maxPositionBufferedBindings() { return options.maxPositionBufferedBindings; },
+        get maxPropertyInspections() { return options.maxPropertyInspections; },
+        get maxIdentityInspections() { return options.maxIdentityInspections; },
+        get maxBindings() { return options.maxBindings; },
+        get shouldCancel() { return options.shouldCancel; },
+        get allowParentFromEffectiveRoot() { return options.allowParentFromEffectiveRoot; },
+        get failOnParentFromEffectiveRoot() { return options.failOnParentFromEffectiveRoot; },
+        get parentTraversal() { return options.parentTraversal; },
+      } as SansaPositionalResolveOptions<AeonSansaBinding>);
+    },
     children: (binding) => binding.children,
     parent: (binding) => parents.get(binding),
     member: (binding, name) => binding.children.find((child) => child.name === name),
@@ -231,6 +260,28 @@ export function createAeonNamespace(
     radixScale: (binding) => binding.radixScale,
     representationKindMatches: (binding, expected) => representationKindMatches(binding.representationKind, expected),
   };
+  const ownedChild = (binding: AeonSansaBinding, address: string) => {
+    const child = byAddress.get(address);
+    return child && parents.get(child) === binding ? child : undefined;
+  };
+  const orderedTraversal = {
+    ordered: true as const,
+    children: (binding: AeonSansaBinding) => observed(binding).children,
+    position: (binding: AeonSansaBinding, index: number) => ownedChild(binding, `${observed(binding).address}[${index}]`),
+    name: (binding: AeonSansaBinding) => observed(binding).key,
+    index: (binding: AeonSansaBinding) => observed(binding).index,
+  };
+  const positionalNamespace = {
+    ...namespace,
+    children: orderedTraversal.children,
+    position: orderedTraversal.position,
+    member: (binding: AeonSansaBinding, name: string) => ownedChild(binding, appendMember(observed(binding).address, name)),
+    attributeSpace: (binding: AeonSansaBinding) => observed(binding).attributeSpace,
+    name: orderedTraversal.name,
+    index: orderedTraversal.index,
+    positionTraversal: orderedTraversal,
+  };
+  return namespace;
 }
 
 /** Compile and adapt AEON source into a SANSA namespace. */

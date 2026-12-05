@@ -864,24 +864,29 @@ function expandSelectorRules(
     }
     const requiredPrefixes = new Map<string, ReadonlySet<string>>();
     const ordinaryMatches = new Map<string, ReadonlySet<string>>();
-    const primaryRequired = new Set<string>();
+    const countedMatches = new Map<string, ReadonlySet<string>>();
+    const primaryCandidates = new Set<string>();
     for (const rule of schema.rules) {
         if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
         if (typeof rule.path === 'string' && rule.path.length > 0) continue;
         const { required, find_at_least, find_at_most } = rule.constraints;
         const each = required === true;
+        const counted = find_at_least !== undefined || find_at_most !== undefined;
+        const candidate = each || counted;
         const parts = requiredParts.get(rule.selector);
         const selection = parts?.prefix ?? rule.selector;
-        const cachedFields = parts && !each ? ordinaryMatches.get(rule.selector) : undefined;
+        const matchCache = counted ? countedMatches : ordinaryMatches;
+        const cachedFields = parts && !each ? matchCache.get(rule.selector) : undefined;
         const resolvedPaths = cachedFields ?? (parts ? requiredPrefixes.get(selection) : undefined) ??
             resolveSansaSelectorPathSet(selection, eventsByPath, ctx, identityState, rule.selector, parts !== undefined);
-        const fields = parts && !cachedFields ? new Set<string>() : undefined;
-        if (parts) plannedSelectorMatches.set(rule, cachedFields ?? fields!);
+        const fields = (parts || counted) && !cachedFields ? new Set<string>() : undefined;
+        if (fields || cachedFields) plannedSelectorMatches.set(rule, cachedFields ?? fields!);
         if (resolvedPaths === null) continue;
         if (parts && !cachedFields) requiredPrefixes.set(selection, resolvedPaths);
         const propertySelector = identityState.propertySelectors.has(selection);
+        const originalPaths = candidate || propertySelector ? identityState.originalPaths : undefined;
         const fieldExists = (path: string) =>
-            eventsByPath.has(path) && (!propertySelector || identityState.originalPaths?.has(path) === true);
+            eventsByPath.has(path) && (!originalPaths || originalPaths.has(path));
         let count = 0;
         for (const path of resolvedPaths) {
             const actualPath = parts && !cachedFields ? path + parts.suffix : path;
@@ -892,7 +897,7 @@ function expandSelectorRules(
             expansionBudget.count += 1;
             if (expansionBudget.count > resourcePolicy.max_selector_expansions) {
                 emitResourceError(ctx, rule.selector, `Selector expansion count exceeds max_selector_expansions ${resourcePolicy.max_selector_expansions}`);
-                expansionBudget.incompleteCandidate = parts !== undefined;
+                expansionBudget.incompleteCandidate = parts !== undefined || candidate;
                 return expanded;
             }
             if (!present) {
@@ -906,16 +911,16 @@ function expandSelectorRules(
             const matchedRule = { ...rule, path: actualPath };
             if (!existing) {
                 expanded.set(actualPath, matchedRule);
-                if (each) primaryRequired.add(actualPath);
+                if (candidate) primaryCandidates.add(actualPath);
                 continue;
             }
 
             let additional: SchemaRule;
-            if (!each && primaryRequired.delete(actualPath)) {
+            if (!candidate && primaryCandidates.delete(actualPath)) {
                 // Let the first ordinary rule keep precedence over later ordinary rules.
                 expanded.set(actualPath, matchedRule);
                 additional = existing;
-            } else if (each || propertySelector) {
+            } else if (candidate || propertySelector) {
                 additional = matchedRule;
             } else {
                 continue;
@@ -924,8 +929,8 @@ function expandSelectorRules(
             identityState.selectorRuleCounts.set(actualPath, layer + 1);
             (identityState.selectorRuleBatches[layer] ??= new Map()).set(actualPath, additional);
         }
-        if (!each && fields) ordinaryMatches.set(rule.selector, fields);
-        if ((find_at_least !== undefined || find_at_most !== undefined) &&
+        if (parts && !each && fields) matchCache.set(rule.selector, fields);
+        if (counted &&
             (count < (find_at_least ?? 0) || count > (find_at_most ?? SELECTOR_COUNT_MAX))) {
             emitError(ctx, createDiag(rule.selector, null,
                 `Selector found ${count} matches outside ${find_at_least ?? 0} through ${find_at_most ?? SELECTOR_COUNT_MAX}`,

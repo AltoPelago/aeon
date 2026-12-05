@@ -30,6 +30,22 @@ test('SDK dependency preserves identity bindings with decimal numeric qualifiers
   }
 });
 
+test('SDK positional Resolve uses ordered owned children and explicit indexes', () => {
+  const namespace = readAeonNamespace('items = ["a", "b", "c"]\nsibling = "outside"').namespace;
+  const [items, sibling] = namespace.root.children;
+  assert.ok(items && sibling);
+  assert.deepEqual(namespace.resolvePositional('$.items.*&first').bindings.map(binding => binding.value), ['a']);
+  assert.deepEqual(namespace.resolvePositional('$.items.*&last').bindings.map(binding => binding.value), ['c']);
+  assert.deepEqual(namespace.resolvePositional('$.items.*&fromLast(2)').bindings.map(binding => binding.value), ['b']);
+  assert.deepEqual(namespace.resolvePositional('$[1]&first').bindings, []);
+  assert.equal(namespace.resolvePositional('?&first', {contextualRoot: {...items}}).ok, false);
+  Object.assign(namespace, {contextualRoot: sibling});
+  assert.equal(namespace.resolvePositional('?&first', {contextualRoot: {...items}}).ok, false);
+  items.children.unshift(sibling);
+  assert.deepEqual(namespace.resolvePositional('?.*', {contextualRoot: items}).bindings.map(binding => binding.value), ['a', 'b', 'c']);
+  assert.deepEqual(namespace.resolvePositional('?.*&first', {contextualRoot: items}).bindings.map(binding => binding.value), ['a']);
+});
+
 const INVENTORY_SOURCE = String.raw`aeon:header = {
   mode:string = "strict"
 }

@@ -28,6 +28,8 @@ use serde_json::{Map as JsonMap, Value as JsonValue, json};
 
 pub mod profiles;
 pub mod sansa_document;
+#[cfg(feature = "sansa")]
+pub mod sansa_positional;
 
 pub use aeon_core::{CompileToTelexOptions, CompileToTelexResult};
 pub use aes_telex::{
@@ -1123,6 +1125,23 @@ mod tests {
         assert_eq!(loaded.document["book"]["$children"][1]["$node"], "chapter");
         assert_eq!(loaded.document["book"]["@"]["edition"], 2);
         assert_eq!(loaded.document["copy"], "hello");
+    }
+
+    #[test]
+    fn film_round_trips_empty_named_and_indexed_node_tags() {
+        let compiled = aeon_to_telex(
+            "<\"\">\nitems = [<\"\">, <\" \">]",
+            CompileToTelexOptions::default(),
+        );
+        let telex = compiled.telex.expect("portable Telex with explicit tags");
+        let film = aes_telex::film::telex_to_film(&telex, &[]).expect("encode Film");
+        let replay = aes_telex::film::film_to_telex(&film, &[]).expect("decode Film");
+        assert_eq!(replay, telex);
+        let loaded =
+            load_telex_str::<JsonValue>(&replay, TelexLoadOptions::default()).expect("load replay");
+        assert_eq!(loaded.document[""]["$node"], "");
+        assert_eq!(loaded.document["items"][0]["$node"], "");
+        assert_eq!(loaded.document["items"][1]["$node"], " ");
     }
 
     #[test]

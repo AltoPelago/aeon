@@ -5,15 +5,12 @@ edition = "2024"
 rust-version = "1.93.1"
 publish = false
 
-# Keep this source-only candidate out of the SDK release workspace and lockfile.
+# Keep the experimental Python and WASM host wrappers outside the release workspace.
 [workspace]
 members = ["native-python", "wasm"]
 
 [dependencies]
 altopelago-aeon = { path = "../../crates/aeon-sdk", features = ["sansa"] }
-
-[patch.crates-io]
-altopelago-sansa-runtime = { git = "https://github.com/AltoPelago/sansa", rev = "25bfd2986ec70c5c9a43e6b3f9b2c40af3ebe6a5" }
 
 [lints.rust]
 unsafe_code = "forbid"

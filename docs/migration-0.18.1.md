@@ -32,12 +32,13 @@ constraints:object = {
 ```
 
 Check rules that overlap an exact path or another selector before switching.
-In Rust and the pure-Python reference implementation, a counted selector can
-apply its value constraints alongside those from other rules. For example, an
-exact rule allowing a number and a counted selector requiring text can reject
+In 0.18.1, Rust and both Python implementations can apply a counted selector's
+value constraints alongside those from other rules. For example, an exact rule
+allowing a number and a counted selector requiring text can reject
 that number at the shared path. The TypeScript validator can accept the same
 number under the exact rule. Resolve conflicting constraints and rerun
-validation against representative data in the implementations you use.
+validation against representative data in the implementations you use. The
+0.18.2 TypeScript validator also applies the counted selector's constraints.
 
 Use `required:boolean = true` on a supported selector ending with an exact
 child path to check that child on each eligible parent. For example,

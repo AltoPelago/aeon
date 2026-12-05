@@ -66,6 +66,14 @@ Query inside AEON:
 altopelago-aeon = { version = "0.17", features = ["sansa"] }
 ```
 
+For standalone positional Resolve, call
+`altopelago_aeon::sansa_positional::resolve_positional_address` with the same
+namespace and `ResolveOptions::default()`. For example,
+`$.items.*&fromLast(2)` selects the second-to-last matching item. Each incoming
+parent has its own ranked group. Options expose candidate, group, buffer,
+binding, and property limits and cooperative cancellation. Query continues
+to use the ordinary Address grammar.
+
 ```rust
 use altopelago_aeon::sansa_document::{
     AeonNumericMaterialization, AeonSansaNamespace, AeonSansaScope, CompileOptions,
