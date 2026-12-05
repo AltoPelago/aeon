@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "altopelago-aeon"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "altopelago-aeon-aeos",
  "altopelago-aeon-core",
@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "altopelago-aeon-aeos"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "altopelago-aeon-core",
  "altopelago-aes-telex",
@@ -65,7 +65,7 @@ dependencies = [
 
 [[package]]
 name = "altopelago-aeon-core"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "altopelago-aes-telex",
  "altopelago-sansa-runtime",
@@ -74,7 +74,7 @@ dependencies = [
 
 [[package]]
 name = "altopelago-aeon-document"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "altopelago-aeon-core",
  "altopelago-aes-telex",
@@ -82,7 +82,7 @@ dependencies = [
 
 [[package]]
 name = "altopelago-aeon-finalize"
-version = "0.18.1"
+version = "0.18.2"
 dependencies = [
  "altopelago-aeon-core",
  "altopelago-aes-telex",

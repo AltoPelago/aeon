@@ -6,7 +6,7 @@
   "claim_sets": [
     {
       "implementation": "typescript",
-      "implementation_version": "0.18.1",
+      "implementation_version": "0.18.2",
       "workspace": "implementations/typescript",
       "claims": [
         {
@@ -55,7 +55,7 @@
     },
     {
       "implementation": "rust",
-      "implementation_version": "0.18.1",
+      "implementation_version": "0.18.2",
       "workspace": "implementations/rust",
       "claims": [
         {
@@ -86,7 +86,7 @@
     },
     {
       "implementation": "python",
-      "implementation_version": "0.18.1",
+      "implementation_version": "0.18.2",
       "workspace": "implementations/python",
       "claims": [
         {
