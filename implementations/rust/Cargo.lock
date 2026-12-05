@@ -143,9 +143,9 @@ dependencies = [
 
 [[package]]
 name = "altopelago-sansa-runtime"
-version = "0.16.1"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "15903c5795a20bb35aee830351e5159f4dc519c48d588bf84dcd07973ca9f47a"
+checksum = "5645a4d05203de2df29cc04e9fc95ed528e425279efcee1b2abd28af12730dc9"
 
 [[package]]
 name = "base64ct"

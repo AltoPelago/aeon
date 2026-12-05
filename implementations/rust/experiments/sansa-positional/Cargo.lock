@@ -101,8 +101,9 @@ dependencies = [
 
 [[package]]
 name = "altopelago-sansa-runtime"
-version = "0.16.1"
-source = "git+https://github.com/AltoPelago/sansa?rev=25bfd2986ec70c5c9a43e6b3f9b2c40af3ebe6a5#25bfd2986ec70c5c9a43e6b3f9b2c40af3ebe6a5"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5645a4d05203de2df29cc04e9fc95ed528e425279efcee1b2abd28af12730dc9"
 
 [[package]]
 name = "block-buffer"

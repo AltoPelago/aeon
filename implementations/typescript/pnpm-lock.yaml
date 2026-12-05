@@ -27,8 +27,8 @@ importers:
         specifier: workspace:*
         version: link:../finalize
       '@altopelago/sansa':
-        specifier: 0.16.1
-        version: 0.16.1
+        specifier: 0.17.0
+        version: 0.17.0
     devDependencies:
       '@altopelago/aeon-lexer':
         specifier: workspace:*
@@ -155,8 +155,8 @@ importers:
         specifier: workspace:*
         version: link:../lexer
       '@altopelago/sansa':
-        specifier: 0.16.1
-        version: 0.16.1
+        specifier: 0.17.0
+        version: 0.17.0
 
   packages/profiles:
     dependencies:
@@ -203,8 +203,8 @@ importers:
         specifier: workspace:*
         version: link:../finalize
       '@altopelago/sansa':
-        specifier: 0.16.1
-        version: 0.16.1
+        specifier: 0.17.0
+        version: 0.17.0
 
   packages/sdk-internal:
     dependencies:
@@ -221,8 +221,8 @@ importers:
         specifier: workspace:*
         version: link:../annotation-stream
       '@altopelago/sansa':
-        specifier: 0.16.1
-        version: 0.16.1
+        specifier: 0.17.0
+        version: 0.17.0
 
   packages/transport: {}
 
@@ -302,8 +302,8 @@ importers:
   tools/sansa-resolve-cts-runner:
     dependencies:
       '@altopelago/sansa':
-        specifier: 0.16.1
-        version: 0.16.1
+        specifier: 0.17.0
+        version: 0.17.0
     devDependencies:
       '@types/node':
         specifier: ^26.6.10
@@ -311,8 +311,8 @@ importers:
 
 packages:
 
-  '@altopelago/sansa@0.16.1':
-    resolution: {integrity: sha512-t3h54AJkbczEre4F8AVoGfbGqf64QImb+yoJ0h02AwFIq6O10QXkiJ2WHojo0BXTOyK8PrAuqS5gSK0WOVjOvg==}
+  '@altopelago/sansa@0.17.0':
+    resolution: {integrity: sha512-Y5tHgkNgR3voszyqzc8MtE0y5KgfEHk4JcDS2SV6NGIf5iFPgp3KbUtowgeckUJvZAdcj38sJjlCgvJ74OKu3g==}
     engines: {node: '>=20.0.0'}
     hasBin: true
 
@@ -466,7 +466,7 @@ packages:
 
 snapshots:
 
-  '@altopelago/sansa@0.16.1': {}
+  '@altopelago/sansa@0.17.0': {}
 
   '@types/node@26.6.10':
     dependencies:
