@@ -2,9 +2,9 @@ import { tokenize, type LexerError, type Span } from '@altopelago/aeon-lexer';
 import { normalizeNumberLiteral, parse, ParserError, type ParserOptions, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue } from '@altopelago/aeon-parser';
 import { formatReferencePath } from './reference-path.js';
 import { formatDatatypeAnnotation } from './datatype.js';
-import { emitEvents, resolvePaths, validateReferences, type EventEmissionError, type PathResolutionError, type ReferenceValidationError } from '@altopelago/aeon-aes';
+import { emitEvents, formatPath, resolvePaths, validateReferences, type AssignmentEvent, type EventEmissionError, type PathResolutionError, type ReferenceValidationError } from '@altopelago/aeon-aes';
 import { CanonicalOrderingError, referenceSafeOrders, reorderDocument } from './ordering.js';
-import { CanonicalAesError, documentFromAes, type CanonicalAesInput } from './from-aes.js';
+import { CanonicalAesError, documentFromAes, nativeEventKey, type CanonicalAesInput } from './from-aes.js';
 
 export { CanonicalOrderingError } from './ordering.js';
 export { CanonicalAesError, type CanonicalAesInput } from './from-aes.js';
@@ -133,8 +133,8 @@ export function canonicalize(input: string, options: CanonicalizeOptions = {}): 
 export function canonicalizeAes(input: CanonicalAesInput, options: CanonicalizeAesOptions = {}): CanonicalResult {
     return canonicalizationResult(() => {
         const parserOptions = canonicalParserOptions(options);
-        const document = documentFromAes(input, parserOptions, startOfInput);
-        return canonicalizeDocument(document, options, parserOptions);
+        const { document, eventOrder } = documentFromAes(input, parserOptions, startOfInput);
+        return canonicalizeDocument(document, options, parserOptions, { eventOrder });
     });
 }
 
@@ -142,7 +142,7 @@ function canonicalizationResult(run: () => CanonicalResult): CanonicalResult {
     try {
         return run();
     } catch (error) {
-        if (error instanceof CanonicalAesError) return { text: '', errors: [error] };
+        if (error instanceof CanonicalAesError || error instanceof ParserError) return { text: '', errors: [error] };
         if (!(error instanceof RangeError) || !error.message.includes('call stack')) throw error;
         return {
             text: '',
@@ -158,7 +158,7 @@ function canonicalParserOptions(options: CanonicalizeAesOptions) {
         maxGenericDepth: options.maxGenericDepth ?? 1,
         maxGenericArguments: options.maxGenericArguments ?? 32,
         maxDatatypeComponents: options.maxDatatypeComponents ?? 64,
-        ...(options.maxValueNestingDepth !== undefined ? { maxValueNestingDepth: options.maxValueNestingDepth } : {}),
+        maxValueNestingDepth: options.maxValueNestingDepth ?? 256,
     };
 }
 
@@ -191,15 +191,21 @@ function canonicalizeSource(source: string, options: CanonicalizeOptions): Canon
         span: input.length === source.length ? span : restoreBomOffset(span),
     };
 
-    return canonicalizeDocument(parsed.document, options, parserOptions, options.ordering ?? 'reference-safe-v1', warning);
+    return canonicalizeDocument(parsed.document, options, parserOptions, {
+        ordering: options.ordering ?? 'reference-safe-v1',
+        ...(warning === undefined ? {} : { warning }),
+    });
 }
 
 function canonicalizeDocument(
     document: Document,
     options: CanonicalizeAesOptions,
     parserOptions: ParserOptions & { maxAttributeDepth: number },
-    ordering: NonNullable<CanonicalizeOptions['ordering']> = 'reference-safe-v1',
-    warning?: CanonicalWarning,
+    { ordering = 'reference-safe-v1', warning, eventOrder }: {
+        ordering?: NonNullable<CanonicalizeOptions['ordering']>;
+        warning?: CanonicalWarning;
+        eventOrder?: readonly string[];
+    } = {},
 ): CanonicalResult {
     if (ordering !== 'lexical-v1' && ordering !== 'reference-safe-v1') {
         return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_INVALID_OPTION', 'Unknown canonical ordering contract', document.span)] };
@@ -214,7 +220,7 @@ function canonicalizeDocument(
     }
     // Core legality only: no reference evaluation, profile/schema approval,
     // or default header insertion before validating the authored document.
-    const authored = referenceState(document, parserOptions.maxAttributeDepth);
+    const authored = referenceState(document, parserOptions.maxAttributeDepth, eventOrder);
     if (authored.errors.length > 0) return { text: '', errors: authored.errors };
     let text: string;
     try {
@@ -243,12 +249,31 @@ function restoreBomOffset(span: Span): Span {
     return { start: shift(span.start), end: shift(span.end) };
 }
 
-function referenceState(document: Document, maxAttributeDepth: number) {
+function referenceState(document: Document, maxAttributeDepth: number, eventOrder?: readonly string[]) {
     const emitted = emitEvents(resolvePaths(document, { indexedPaths: true }));
-    return {
-        events: emitted.events,
-        errors: emitted.errors.length > 0 ? emitted.errors : validateReferences(emitted.events, { maxAttributeDepth }).errors,
-    };
+    if (emitted.errors.length > 0) return emitted;
+    if (eventOrder === undefined) {
+        return { events: emitted.events, errors: validateReferences(emitted.events, { maxAttributeDepth }).errors };
+    }
+
+    // Validate reconstructed payloads rather than the stale trees retained on
+    // the input, but use the input order before grouping planes and subtrees.
+    const eventsByKey = new Map<string, AssignmentEvent>();
+    for (const event of emitted.events) {
+        eventsByKey.set(nativeEventKey(event.sourcePlane, formatPath(event.path)), event);
+    }
+    const events: AssignmentEvent[] = [];
+    for (const key of eventOrder) {
+        const event = eventsByKey.get(key);
+        if (!event) break;
+        events.push(event);
+    }
+    if (events.length !== eventOrder.length || events.length !== emitted.events.length) {
+        return { events: [], errors: [new CanonicalOrderingError(
+            'CANONICAL_ORDERING_CONFLICT', 'Reconstructed event paths differ from the native input', document.span,
+        )] };
+    }
+    return { events, errors: validateReferences(events, { maxAttributeDepth }).errors };
 }
 
 export function emitFromObject(

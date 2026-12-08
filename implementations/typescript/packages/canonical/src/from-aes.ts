@@ -1,6 +1,6 @@
 import { formatPath, type AssignmentEvent, type AttributeEntry } from '@altopelago/aeon-aes';
 import { tokenize, type Span } from '@altopelago/aeon-lexer';
-import { parse, type AttributeValue, type Binding, type Document, type Header, type ParserOptions, type TypeAnnotation, type Value } from '@altopelago/aeon-parser';
+import { AttributeDepthExceededError, NestingDepthExceededError, parse, type Attribute, type AttributeValue, type Binding, type Document, type Header, type ParserOptions, type TypeAnnotation, type Value } from '@altopelago/aeon-parser';
 
 export interface CanonicalAesInput {
     readonly events: readonly AssignmentEvent[];
@@ -20,6 +20,7 @@ export class CanonicalAesError extends Error {
 interface EventNode {
     readonly event: AssignmentEvent;
     readonly path: string;
+    readonly parentValueDepth: number;
     readonly children: EventNode[];
 }
 
@@ -27,9 +28,18 @@ type Metadata = Pick<AttributeEntry, 'structuralId' | 'datatype' | 'annotations'
 type Head = Pick<Binding, 'structuralId' | 'datatype' | 'attributes'>;
 type ReadDatatype = (datatype: string, span: Span, path: string) => TypeAnnotation;
 
+type DepthLimits = Required<Pick<ParserOptions, 'maxAttributeDepth' | 'maxValueNestingDepth'>>;
+type ReadContext = DepthLimits & { readonly readDatatype: ReadDatatype };
+
 const emptyHead: Head = { structuralId: null, datatype: null, attributes: [] };
 
-export function documentFromAes(input: CanonicalAesInput, options: ParserOptions, fallbackSpan: Span): Document {
+export function nativeEventKey(plane: AssignmentEvent['sourcePlane'], path: string): string {
+    return `${plane ?? 'body'}:${path}`;
+}
+
+export function documentFromAes(
+    input: CanonicalAesInput, options: ParserOptions & DepthLimits, fallbackSpan: Span,
+): { document: Document; eventOrder: readonly string[] } {
     const body: EventNode[] = [];
     const header: EventNode[] = [];
     const nodes = new Map<string, EventNode>();
@@ -45,17 +55,18 @@ export function documentFromAes(input: CanonicalAesInput, options: ParserOptions
         if (event.key !== key) throw new CanonicalAesError(path, event.span, 'Assignment key differs from its path');
 
         const plane = event.sourcePlane ?? 'body';
-        const address = `${plane}:${path}`;
+        const address = nativeEventKey(plane, path);
         if (nodes.has(address)) throw new CanonicalAesError(path, event.span, 'Duplicate assignment');
-        const node: EventNode = { event, path, children: [] };
+        let siblings: EventNode[];
+        let parentValueDepth = 0;
         if (segments.length === 2) {
             if (segment.type !== 'member' || (plane === 'header' && !key.startsWith('aeon:'))) {
                 throw new CanonicalAesError(path, event.span, 'Invalid top-level assignment');
             }
-            (plane === 'header' ? header : body).push(node);
+            siblings = plane === 'header' ? header : body;
         } else {
             const parentPath = formatPath({ segments: segments.slice(0, -1) });
-            const parent = nodes.get(`${plane}:${parentPath}`);
+            const parent = nodes.get(nativeEventKey(plane, parentPath));
             if (!parent) throw new CanonicalAesError(path, event.span, 'Missing preceding parent assignment');
             const kind = parent.event.value.type;
             const isMember = kind === 'ObjectNode' && segment.type === 'member';
@@ -64,15 +75,20 @@ export function documentFromAes(input: CanonicalAesInput, options: ParserOptions
             if (!isMember && !isNextElement) {
                 throw new CanonicalAesError(path, event.span, 'Expected an object member or the next indexed child');
             }
-            parent.children.push(node);
+            parentValueDepth = parent.parentValueDepth + 1;
+            siblings = parent.children;
         }
+        // A rejected container has no need for indexed descendants or AST reconstruction.
+        checkedValueDepth(event.value, parentValueDepth, options);
+        const node: EventNode = { event, path, parentValueDepth, children: [] };
+        siblings.push(node);
         nodes.set(address, node);
     }
 
-    const readDatatype = datatypeReader(options);
-    const headerBindings = header.map(node => readBinding(node, node.event.key.slice('aeon:'.length), readDatatype));
+    const context: ReadContext = { ...options, readDatatype: datatypeReader(options) };
+    const headerBindings = header.map(node => readBinding(node, node.event.key.slice('aeon:'.length), context));
     const span = input.header?.span ?? input.events[0]?.span ?? fallbackSpan;
-    return {
+    const document: Document = {
         type: 'Document',
         span,
         header: input.header || header.length > 0 ? {
@@ -84,73 +100,148 @@ export function documentFromAes(input: CanonicalAesInput, options: ParserOptions
             bindings: headerBindings,
             fields: new Map(headerBindings.map(binding => [binding.key, binding.value])),
         } : null,
-        bindings: body.map(node => readBinding(node, node.event.key, readDatatype)),
+        bindings: body.map(node => readBinding(node, node.event.key, context)),
         envelope: null,
     };
+    return { document, eventOrder: [...nodes.keys()] };
 }
 
-function readBinding(node: EventNode, key: string, readDatatype: ReadDatatype): Binding {
-    const { event, path } = node;
-    const value = readEventValue(node, readDatatype);
+function readBinding(node: EventNode, key: string, context: ReadContext): Binding {
+    const { event, path, parentValueDepth } = node;
+    const head = event.value.type === 'NodeLiteral' ? emptyHead
+        : readHead(event, event.span, path, context, parentValueDepth);
+    const value = readEventValue(node, context);
     if (value.type === 'NodeLiteral' && value.tag !== key) {
         throw new CanonicalAesError(path, event.span, 'Node tag differs from its member key');
     }
-    const head = value.type === 'NodeLiteral' ? emptyHead : readHead(event, event.span, path, readDatatype);
     return { type: 'Binding', key, ...head, value, span: event.span };
 }
 
-function readEventValue(node: EventNode, readDatatype: ReadDatatype): Value {
-    const { event, path, children } = node;
+function readEventValue(node: EventNode, context: ReadContext): Value {
+    const { event, path, children, parentValueDepth } = node;
     const { value } = event;
+    if (value.type === 'TypedValue') {
+        throw new CanonicalAesError(path, event.span, 'Expected anonymous head metadata on the assignment event');
+    }
+    if ('attributes' in value && value.type !== 'NodeLiteral') {
+        checkEmbeddedAttributes(value.attributes, parentValueDepth + 1, 1, context);
+    }
     // Native container events also carry their original AST children. The indexed
     // events are authoritative here so edits cannot be hidden by a stale parent.
     switch (value.type) {
         case 'ObjectNode':
-            return { ...value, bindings: children.map(child => readBinding(child, child.event.key, readDatatype)) };
+            return { ...value, bindings: children.map(child => readBinding(child, child.event.key, context)) };
         case 'ListNode':
         case 'TupleLiteral':
-            return { ...value, elements: children.map(child => readElement(child, readDatatype)) };
+            return { ...value, elements: children.map(child => readElement(child, context)) };
         case 'NodeLiteral':
             return {
                 ...value,
-                ...readHead(event, event.span, path, readDatatype),
-                children: children.map(child => readElement(child, readDatatype)),
+                ...readHead(event, event.span, path, context, parentValueDepth + 1),
+                children: children.map(child => readElement(child, context)),
             };
-        case 'TypedValue':
-            throw new CanonicalAesError(path, event.span, 'Expected anonymous head metadata on the assignment event');
         default:
             return value;
     }
 }
 
-function readElement(node: EventNode, readDatatype: ReadDatatype): Value {
-    const { event, path } = node;
-    const value = readEventValue(node, readDatatype);
-    if (value.type === 'NodeLiteral' || (event.structuralId == null && event.datatype === undefined && event.annotations === undefined)) {
-        return value;
+function readElement(node: EventNode, context: ReadContext): Value {
+    const { event, path, parentValueDepth } = node;
+    if (event.value.type === 'NodeLiteral'
+        || (event.structuralId == null && event.datatype === undefined && event.annotations === undefined)) {
+        return readEventValue(node, context);
     }
-    return { type: 'TypedValue', ...readHead(event, event.span, path, readDatatype), value, span: event.span };
+    const head = readHead(event, event.span, path, context, parentValueDepth);
+    return { type: 'TypedValue', ...head, value: readEventValue(node, context), span: event.span };
 }
 
-function readHead(source: Metadata, span: Span, path: string, readDatatype: ReadDatatype): Head {
+function readHead(
+    source: Metadata, span: Span, path: string, context: ReadContext, valueDepth: number, attributeDepth = 1,
+): Head {
     const structuralId = source.structuralId ?? null;
-    const datatype = source.datatype === undefined ? null : readDatatype(source.datatype, span, path);
-    if (source.annotations === undefined) return { ...emptyHead, structuralId, datatype };
+    const datatype = source.datatype === undefined ? null : context.readDatatype(source.datatype, span, path);
+    if (source.annotations === undefined || source.annotations.size === 0) return { ...emptyHead, structuralId, datatype };
+    checkAttributeDepth(attributeDepth, span, context);
 
     const entries = new Map<string, AttributeValue>();
     for (const [key, entry] of source.annotations) {
-        const entrySpan = entry.span ?? entry.value.span;
-        const head = readHead(entry, entrySpan, path, readDatatype);
         const value = entry.value;
+        const entrySpan = entry.span ?? value.span;
         // Native attributes live on their owner rather than in the flat event list.
+        // Direct node attributes use their node head within the enclosing value depth.
         if (value.type === 'NodeLiteral') {
             if (value.tag !== key) throw new CanonicalAesError(path, entrySpan, 'Attribute node tag differs from its key');
+            const depth = checkedValueDepth(value, valueDepth, context);
+            const head = readHead(entry, entrySpan, path, context, depth, attributeDepth + 1);
+            for (const child of value.children) checkEmbeddedValue(child, depth, context);
             entries.set(key, { ...emptyHead, value: { ...value, ...head }, span: entrySpan });
         } else {
+            const head = readHead(entry, entrySpan, path, context, valueDepth, attributeDepth + 1);
+            checkEmbeddedValue(value, valueDepth, context);
             entries.set(key, { ...head, value, span: entrySpan });
         }
     }
     return { structuralId, datatype, attributes: [{ type: 'Attribute', entries, span }] };
+}
+
+function checkedValueDepth(value: Value, parentDepth: number, limits: DepthLimits): number {
+    switch (value.type) {
+        case 'ObjectNode':
+        case 'ListNode':
+        case 'TupleLiteral':
+        case 'NodeLiteral': {
+            const depth = parentDepth + 1;
+            if (depth > limits.maxValueNestingDepth) {
+                throw new NestingDepthExceededError(depth, limits.maxValueNestingDepth, value.span);
+            }
+            return depth;
+        }
+        default:
+            return parentDepth;
+    }
+}
+
+function checkAttributeDepth(depth: number, span: Span, limits: DepthLimits): void {
+    if (depth > limits.maxAttributeDepth) {
+        throw new AttributeDepthExceededError(depth, limits.maxAttributeDepth, span);
+    }
+}
+
+// Annotation payload children remain in the AST. Value containers add one level;
+// each ordinary binding or anonymous head starts a new attribute depth.
+function checkEmbeddedValue(value: Value, parentDepth: number, limits: DepthLimits, nodeAttributeDepth = 1): void {
+    const depth = checkedValueDepth(value, parentDepth, limits);
+    if ('attributes' in value) {
+        checkEmbeddedAttributes(value.attributes, depth, nodeAttributeDepth, limits);
+    }
+    switch (value.type) {
+        case 'TypedValue':
+            checkEmbeddedValue(value.value, depth, limits);
+            break;
+        case 'ObjectNode':
+            for (const binding of value.bindings) {
+                checkEmbeddedAttributes(binding.attributes, depth, 1, limits);
+                checkEmbeddedValue(binding.value, depth, limits);
+            }
+            break;
+        case 'ListNode':
+        case 'TupleLiteral':
+            for (const child of value.elements) checkEmbeddedValue(child, depth, limits);
+            break;
+        case 'NodeLiteral':
+            for (const child of value.children) checkEmbeddedValue(child, depth, limits);
+            break;
+    }
+}
+
+function checkEmbeddedAttributes(attributes: readonly Attribute[], valueDepth: number, depth: number, limits: DepthLimits): void {
+    for (const attribute of attributes) {
+        checkAttributeDepth(depth, attribute.span, limits);
+        for (const entry of attribute.entries.values()) {
+            checkEmbeddedAttributes(entry.attributes, valueDepth, depth + 1, limits);
+            checkEmbeddedValue(entry.value, valueDepth, limits, depth + 1);
+        }
+    }
 }
 
 function datatypeReader(options: ParserOptions): ReadDatatype {

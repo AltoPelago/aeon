@@ -92,3 +92,71 @@ test('invalid event graphs return diagnostics and empty text', () => {
     assert.equal(result.text, '');
     assert.equal(result.errors[0]?.code, 'MISSING_REFERENCE_TARGET');
 });
+
+test('reference validation uses the supplied event order across descendants and header planes', () => {
+    for (const [source, order] of [
+        ['z = {a = 1}\ny = ~z.a', [0, 2, 1]],
+        ['z = [1]\ny = ~>z[0]', [0, 2, 1]],
+        ['z@{unit = "cm"} = 1\ny = ~z.@.unit', [1, 0]],
+        ['aeon:header = {x = 1}\ny = ~"aeon:x"', [1, 0]],
+    ] as const) {
+        const input = assignments(source);
+        assert.deepEqual(canonicalizeAes(input), canonicalize(source));
+        const events = order.map(index => input.events[index]!);
+        const result = canonicalizeAes({ ...input, events });
+        assert.equal(result.text, '', source);
+        assert.equal(result.errors[0]?.code, 'FORWARD_REFERENCE', source);
+        const sourceIndex = events.findIndex(event => event.key === 'y');
+        const error = result.errors[0];
+        assert.ok(error && 'sourceIndex' in error, source);
+        assert.equal(error.sourceIndex, sourceIndex, source);
+    }
+});
+
+test('a removed target cannot survive in the parent event’s stale AST', () => {
+    const input = assignments('z = {a = 1}\ny = ~z.a');
+    const result = canonicalizeAes({ events: [input.events[0]!, input.events[2]!] });
+    assert.equal(result.text, '');
+    assert.equal(result.errors[0]?.code, 'MISSING_REFERENCE_TARGET');
+});
+
+test('native value depth rejects an over-limit container before reading subsequent events', () => {
+    const input = assignments('payload = [[1, 2, 3]]');
+    let consumed = 0;
+    const events = [...input.events];
+    Object.defineProperty(events, Symbol.iterator, {
+        value: function* () {
+            for (const event of input.events) {
+                consumed++;
+                yield event;
+            }
+        },
+    });
+
+    const result = canonicalizeAes({ events }, { maxValueNestingDepth: 1 });
+    assert.equal(result.text, '');
+    assert.equal(result.errors[0]?.code, 'NESTING_DEPTH_EXCEEDED');
+    assert.equal(consumed, 2);
+    assert.deepEqual(canonicalizeAes(input, { maxValueNestingDepth: 2 }),
+        canonicalize('payload = [[1, 2, 3]]', { maxValueNestingDepth: 2 }));
+});
+
+test('depth limits cover both document planes and values embedded in annotations', () => {
+    for (const [source, limits, diagnostic] of [
+        ['aeon:header = {meta = [[1]]}', { maxValueNestingDepth: 1 }, 'NESTING_DEPTH_EXCEEDED'],
+        ['payload@{meta = [[1]]} = 0', { maxValueNestingDepth: 1 }, 'NESTING_DEPTH_EXCEEDED'],
+        ['<payload@{meta = [1]}>', { maxValueNestingDepth: 1 }, 'NESTING_DEPTH_EXCEEDED'],
+        ['payload@{<meta(1)>} = 0', { maxValueNestingDepth: 0 }, 'NESTING_DEPTH_EXCEEDED'],
+        ['payload@{meta@{label = 1} = 0} = 0', { maxAttributeDepth: 1 }, 'ATTRIBUTE_DEPTH_EXCEEDED'],
+        ['payload@{<meta@{label = 1}>} = 0', { maxAttributeDepth: 1 }, 'ATTRIBUTE_DEPTH_EXCEEDED'],
+        ['payload@{meta = {child@{inner@{label = 1} = 0} = 0}} = 0',
+            { maxAttributeDepth: 1 }, 'ATTRIBUTE_DEPTH_EXCEEDED'],
+    ] as const) {
+        const input = assignments(source);
+        const result = canonicalizeAes(input, limits);
+        assert.equal(result.text, '', source);
+        assert.equal(result.errors[0]?.code, diagnostic, source);
+        assert.equal(canonicalize(source, limits).errors[0]?.code, diagnostic, source);
+        assert.deepEqual(canonicalizeAes(input, options), canonicalize(source, options), source);
+    }
+});

@@ -23,15 +23,20 @@ if (result.errors.length === 0) {
 
 ### Canonicalize native AES
 
-Pass a successful `compile()` result directly to `canonicalizeAes()`.
+Pass the native TypeScript assignment events returned by a successful
+`compile()` call to `canonicalizeAes()`. Canonicalization applies its own
+limits. Pass the same parser options to both calls when compilation uses
+limits above the canonical defaults, such as `maxClarifierValues` or
+`maxAttributeDepth`.
 
 ```ts
 import { compile } from '@altopelago/aeon-core';
 import { canonicalizeAes } from '@altopelago/aeon-canonical';
 
-const compiled = compile('settings = {z = 2, a = 1}');
+const options = { maxClarifierValues: 2 };
+const compiled = compile('value:custom[1, 2] = 0', options);
 if (compiled.errors.length === 0) {
-  const result = canonicalizeAes(compiled);
+  const result = canonicalizeAes(compiled, options);
   if (result.errors.length === 0) console.log(result.text);
 }
 ```
@@ -41,8 +46,9 @@ events in document order, with each parent before its children and contiguous
 indexed children. Child events determine container contents. When editing a
 literal, supply its updated AST value. Attributes are carried in their owner's
 native annotations. Keep the compile result's header metadata to preserve an
-explicit empty header. Invalid event structure and references return diagnostics
-with empty text.
+explicit empty header. References are checked in the supplied event order, and
+structural depth limits apply before rendering. Errors return diagnostics with
+empty text.
 
 ### Advisory newline diagnostics
 
