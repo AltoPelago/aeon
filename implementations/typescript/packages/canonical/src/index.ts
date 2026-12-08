@@ -1,11 +1,13 @@
 import { tokenize, type LexerError, type Span } from '@altopelago/aeon-lexer';
-import { normalizeNumberLiteral, parse, ParserError, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue } from '@altopelago/aeon-parser';
+import { normalizeNumberLiteral, parse, ParserError, type ParserOptions, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue } from '@altopelago/aeon-parser';
 import { formatReferencePath } from './reference-path.js';
 import { formatDatatypeAnnotation } from './datatype.js';
-import { emitEvents, resolvePaths, validateReferences, type EventEmissionError, type PathResolutionError, type ReferenceValidationError } from '@altopelago/aeon-aes';
+import { emitEvents, formatPath, resolvePaths, validateReferences, type AssignmentEvent, type EventEmissionError, type PathResolutionError, type ReferenceValidationError } from '@altopelago/aeon-aes';
 import { CanonicalOrderingError, referenceSafeOrders, reorderDocument } from './ordering.js';
+import { CanonicalAesError, documentFromAes, nativeEventKey, type CanonicalAesInput } from './from-aes.js';
 
 export { CanonicalOrderingError } from './ordering.js';
+export { CanonicalAesError, type CanonicalAesInput } from './from-aes.js';
 
 /** Canonicalize the interoperable Telex wire format; AEON source uses canonicalize(). */
 export { canonicalizeTelex } from '@altopelago/aeon-aes';
@@ -26,7 +28,7 @@ const startOfInput = {
     end: { line: 1, column: 1, offset: 0 },
 };
 
-export type CanonicalError = LexerError | ParserError | EventEmissionError | PathResolutionError | ReferenceValidationError | CanonicalOrderingError;
+export type CanonicalError = LexerError | ParserError | EventEmissionError | PathResolutionError | ReferenceValidationError | CanonicalOrderingError | CanonicalAesError;
 
 export interface CanonicalWarning {
     readonly code: 'CANONICAL_NON_LF_NEWLINE';
@@ -64,6 +66,8 @@ export interface CanonicalizeOptions {
     /** Maximum nesting depth for value containers. Default: 256. */
     readonly maxValueNestingDepth?: number;
 }
+
+export type CanonicalizeAesOptions = Omit<CanonicalizeOptions, 'warnNewlines' | 'ordering'>;
 
 export interface EmitObjectOptions {
     readonly includeHeader?: boolean;
@@ -122,15 +126,40 @@ function compareKeys(a: string, b: string): number {
 }
 
 export function canonicalize(input: string, options: CanonicalizeOptions = {}): CanonicalResult {
+    return canonicalizationResult(() => canonicalizeSource(input, options));
+}
+
+/** Canonicalize a complete stream of native AEON assignment events before reference resolution. */
+export function canonicalizeAes(input: CanonicalAesInput, options: CanonicalizeAesOptions = {}): CanonicalResult {
+    return canonicalizationResult(() => {
+        const parserOptions = canonicalParserOptions(options);
+        const { document, eventOrder } = documentFromAes(input, parserOptions, startOfInput);
+        return canonicalizeDocument(document, options, parserOptions, { eventOrder });
+    });
+}
+
+function canonicalizationResult(run: () => CanonicalResult): CanonicalResult {
     try {
-        return canonicalizeSource(input, options);
+        return run();
     } catch (error) {
+        if (error instanceof CanonicalAesError || error instanceof ParserError) return { text: '', errors: [error] };
         if (!(error instanceof RangeError) || !error.message.includes('call stack')) throw error;
         return {
             text: '',
             errors: [new ParserError('Canonicalization exceeded the available JavaScript stack', startOfInput, 'UNSAFE_MAX_NESTING_DEPTH')],
         };
     }
+}
+
+function canonicalParserOptions(options: CanonicalizeAesOptions) {
+    return {
+        maxAttributeDepth: options.maxAttributeDepth ?? 1,
+        maxClarifierValues: options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1,
+        maxGenericDepth: options.maxGenericDepth ?? 1,
+        maxGenericArguments: options.maxGenericArguments ?? 32,
+        maxDatatypeComponents: options.maxDatatypeComponents ?? 64,
+        maxValueNestingDepth: options.maxValueNestingDepth ?? 256,
+    };
 }
 
 function canonicalizeSource(source: string, options: CanonicalizeOptions): CanonicalResult {
@@ -140,14 +169,7 @@ function canonicalizeSource(source: string, options: CanonicalizeOptions): Canon
         return { text: '', errors: lex.errors };
     }
 
-    const parserOptions = {
-        maxAttributeDepth: options.maxAttributeDepth ?? 1,
-        maxClarifierValues: options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1,
-        maxGenericDepth: options.maxGenericDepth ?? 1,
-        maxGenericArguments: options.maxGenericArguments ?? 32,
-        maxDatatypeComponents: options.maxDatatypeComponents ?? 64,
-        ...(options.maxValueNestingDepth !== undefined ? { maxValueNestingDepth: options.maxValueNestingDepth } : {}),
-    };
+    const parserOptions = canonicalParserOptions(options);
     const parsed = parse(lex.tokens, options.warnNewlines
         ? { ...parserOptions, trackNonLfStrings: true }
         : parserOptions);
@@ -161,10 +183,6 @@ function canonicalizeSource(source: string, options: CanonicalizeOptions): Canon
         };
     }
 
-    const ordering = options.ordering ?? 'reference-safe-v1';
-    if (ordering !== 'lexical-v1' && ordering !== 'reference-safe-v1') {
-        return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_INVALID_OPTION', 'Unknown canonical ordering contract', parsed.document.span)] };
-    }
     const span = parsed.nonLfStringSpan;
     const warning: CanonicalWarning | undefined = span === undefined ? undefined : {
         code: 'CANONICAL_NON_LF_NEWLINE',
@@ -173,22 +191,41 @@ function canonicalizeSource(source: string, options: CanonicalizeOptions): Canon
         span: input.length === source.length ? span : restoreBomOffset(span),
     };
 
+    return canonicalizeDocument(parsed.document, options, parserOptions, {
+        ordering: options.ordering ?? 'reference-safe-v1',
+        ...(warning === undefined ? {} : { warning }),
+    });
+}
+
+function canonicalizeDocument(
+    document: Document,
+    options: CanonicalizeAesOptions,
+    parserOptions: ParserOptions & { maxAttributeDepth: number },
+    { ordering = 'reference-safe-v1', warning, eventOrder }: {
+        ordering?: NonNullable<CanonicalizeOptions['ordering']>;
+        warning?: CanonicalWarning;
+        eventOrder?: readonly string[];
+    } = {},
+): CanonicalResult {
+    if (ordering !== 'lexical-v1' && ordering !== 'reference-safe-v1') {
+        return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_INVALID_OPTION', 'Unknown canonical ordering contract', document.span)] };
+    }
     if (ordering === 'lexical-v1') {
-        const text = renderDocument(reorderDocument(parsed.document));
+        const text = renderDocument(reorderDocument(document));
         return warning === undefined ? { text, errors: [] } : { text, errors: [], warnings: [warning] };
     }
     const maxEdges = options.maxOrderingEdges ?? 1_000_000;
     if (!Number.isSafeInteger(maxEdges) || maxEdges < 0) {
-        return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_INVALID_OPTION', 'maxOrderingEdges must be a non-negative safe integer', parsed.document.span)] };
+        return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_INVALID_OPTION', 'maxOrderingEdges must be a non-negative safe integer', document.span)] };
     }
     // Core legality only: no reference evaluation, profile/schema approval,
     // or default header insertion before validating the authored document.
-    const authored = referenceState(parsed.document, parserOptions.maxAttributeDepth);
+    const authored = referenceState(document, parserOptions.maxAttributeDepth, eventOrder);
     if (authored.errors.length > 0) return { text: '', errors: authored.errors };
     let text: string;
     try {
-        const orders = referenceSafeOrders(parsed.document, maxEdges, authored.events);
-        text = renderDocument(reorderDocument(parsed.document, orders), referenceSafeFormatter);
+        const orders = referenceSafeOrders(document, maxEdges, authored.events);
+        text = renderDocument(reorderDocument(document, orders), referenceSafeFormatter);
     } catch (error) {
         if (!(error instanceof CanonicalOrderingError)) throw error;
         return { text: '', errors: [error] };
@@ -198,7 +235,7 @@ function canonicalizeSource(source: string, options: CanonicalizeOptions): Canon
     const emitted = parse(emittedLex.tokens, parserOptions);
     if (emittedLex.errors.length > 0 || emitted.errors.length > 0 || !emitted.document
         || referenceState(emitted.document, parserOptions.maxAttributeDepth).errors.length > 0) {
-        return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_CONFLICT', 'Canonical output failed Core reference validation', parsed.document.span)] };
+        return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_CONFLICT', 'Canonical output failed Core reference validation', document.span)] };
     }
     return warning === undefined ? { text, errors: [] } : { text, errors: [], warnings: [warning] };
 }
@@ -212,12 +249,31 @@ function restoreBomOffset(span: Span): Span {
     return { start: shift(span.start), end: shift(span.end) };
 }
 
-function referenceState(document: Document, maxAttributeDepth: number) {
+function referenceState(document: Document, maxAttributeDepth: number, eventOrder?: readonly string[]) {
     const emitted = emitEvents(resolvePaths(document, { indexedPaths: true }));
-    return {
-        events: emitted.events,
-        errors: emitted.errors.length > 0 ? emitted.errors : validateReferences(emitted.events, { maxAttributeDepth }).errors,
-    };
+    if (emitted.errors.length > 0) return emitted;
+    if (eventOrder === undefined) {
+        return { events: emitted.events, errors: validateReferences(emitted.events, { maxAttributeDepth }).errors };
+    }
+
+    // Validate reconstructed payloads rather than the stale trees retained on
+    // the input, but use the input order before grouping planes and subtrees.
+    const eventsByKey = new Map<string, AssignmentEvent>();
+    for (const event of emitted.events) {
+        eventsByKey.set(nativeEventKey(event.sourcePlane, formatPath(event.path)), event);
+    }
+    const events: AssignmentEvent[] = [];
+    for (const key of eventOrder) {
+        const event = eventsByKey.get(key);
+        if (!event) break;
+        events.push(event);
+    }
+    if (events.length !== eventOrder.length || events.length !== emitted.events.length) {
+        return { events: [], errors: [new CanonicalOrderingError(
+            'CANONICAL_ORDERING_CONFLICT', 'Reconstructed event paths differ from the native input', document.span,
+        )] };
+    }
+    return { events, errors: validateReferences(events, { maxAttributeDepth }).errors };
 }
 
 export function emitFromObject(

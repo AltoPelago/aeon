@@ -21,6 +21,35 @@ if (result.errors.length === 0) {
 }
 ```
 
+### Canonicalize native AES
+
+Pass the native TypeScript assignment events returned by a successful
+`compile()` call to `canonicalizeAes()`. Canonicalization applies its own
+limits. Pass the same parser options to both calls when compilation uses
+limits above the canonical defaults, such as `maxClarifierValues` or
+`maxAttributeDepth`.
+
+```ts
+import { compile } from '@altopelago/aeon-core';
+import { canonicalizeAes } from '@altopelago/aeon-canonical';
+
+const options = { maxClarifierValues: 2 };
+const compiled = compile('value:custom[1, 2] = 0', options);
+if (compiled.errors.length === 0) {
+  const result = canonicalizeAes(compiled, options);
+  if (result.errors.length === 0) console.log(result.text);
+}
+```
+
+The entry point uses reference-safe ordering. Supply complete native assignment
+events in document order, with each parent before its children and contiguous
+indexed children. Child events determine container contents. When editing a
+literal, supply its updated AST value. Attributes are carried in their owner's
+native annotations. Keep the compile result's header metadata to preserve an
+explicit empty header. References are checked in the supplied event order, and
+structural depth limits apply before rendering. Errors return diagnostics with
+empty text.
+
 ### Advisory newline diagnostics
 
 Pass `{ warnNewlines: true }` to `canonicalize` to report one
@@ -126,6 +155,7 @@ const result = emitFromObject(
 ## API
 
 - `canonicalize(input, options?)`
+- `canonicalizeAes({ events, header? }, options?)`
 - `canonicalizeTelex(input, options?)`
 - `emitFromObject(object, options?)`
 

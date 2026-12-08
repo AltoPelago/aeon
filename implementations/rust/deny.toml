@@ -11,6 +11,10 @@ allow = [
   "MIT",
   "Unicode-3.0",
 ]
+exceptions = [
+  # serde_json's preserve_order feature requires foldhash.
+  { crate = "foldhash@0.2.0", allow = ["Zlib"] },
+]
 
 [bans]
 multiple-versions = "allow"
