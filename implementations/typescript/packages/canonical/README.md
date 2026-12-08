@@ -21,6 +21,29 @@ if (result.errors.length === 0) {
 }
 ```
 
+### Canonicalize native AES
+
+Pass a successful `compile()` result directly to `canonicalizeAes()`.
+
+```ts
+import { compile } from '@altopelago/aeon-core';
+import { canonicalizeAes } from '@altopelago/aeon-canonical';
+
+const compiled = compile('settings = {z = 2, a = 1}');
+if (compiled.errors.length === 0) {
+  const result = canonicalizeAes(compiled);
+  if (result.errors.length === 0) console.log(result.text);
+}
+```
+
+The entry point uses reference-safe ordering. Supply complete native assignment
+events in document order, with each parent before its children and contiguous
+indexed children. Child events determine container contents. When editing a
+literal, supply its updated AST value. Attributes are carried in their owner's
+native annotations. Keep the compile result's header metadata to preserve an
+explicit empty header. Invalid event structure and references return diagnostics
+with empty text.
+
 ### Advisory newline diagnostics
 
 Pass `{ warnNewlines: true }` to `canonicalize` to report one
@@ -126,6 +149,7 @@ const result = emitFromObject(
 ## API
 
 - `canonicalize(input, options?)`
+- `canonicalizeAes({ events, header? }, options?)`
 - `canonicalizeTelex(input, options?)`
 - `emitFromObject(object, options?)`
 
