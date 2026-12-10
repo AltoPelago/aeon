@@ -8,6 +8,7 @@ from typing import Callable, Iterable
 from ._compat import dataclass
 from ._numbers import format_clarifier
 from ._radix import radix_digit_value, resolve_radix_base_from_datatype
+from .core import HEADER_ROOT
 from .portable import format_reference_target
 from .telex import parse_canonical_path
 MAX_SAFE_INTEGER = 9007199254740991
@@ -36,12 +37,14 @@ def finalize_json(
     projection = Projection(opts.materialization, opts.include_paths)
     errors: list[dict[str, object]] = []
     warnings: list[dict[str, object]] = []
+    header_keys = set(extract_header_keys(header))
     path_events = {
         event["path"]: event
         for event in aes
         if isinstance(event, dict)
         and isinstance(event.get("path"), str)
         and isinstance(event.get("value"), dict)
+        and not is_header_event(event, header_keys)
     }
     ctx = JsonContext(
         strict=strict,
@@ -59,6 +62,8 @@ def finalize_json(
     )
 
     payload = payload_to_json(aes, ctx, opts.scope, header)
+    # A recovered header value cannot resolve even a valid body target.
+    ctx.path_events.clear()
     header_document = header_to_json(header, ctx, opts.scope)
     document = scope_to_json_document(opts.scope, header_document, payload)
 
@@ -746,6 +751,9 @@ def is_header_event(event: dict[str, object], header_keys: set[str]) -> bool:
     source_plane = event.get("sourcePlane")
     if source_plane in {"header", "body"}:
         return source_plane == "header"
+    path = event.get("path")
+    if isinstance(path, str) and path.startswith(HEADER_ROOT + "."):
+        return True
     key = event.get("key")
     return isinstance(key, str) and (key.startswith("aeon:") or key in header_keys)
 

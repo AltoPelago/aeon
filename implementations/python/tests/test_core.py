@@ -892,7 +892,7 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual([], result.errors)
         self.assertEqual(["yes"], result.header["order"])
         self.assertEqual(
-            [('$.["aeon:yes"]', "header", "header"), ('$.["aeon:yes"]', "body", "body")],
+            [('$.<"aeon">.yes', "header", "header"), ('$.["aeon:yes"]', "body", "body")],
             [(event["path"], event["sourcePlane"], event["value"]["value"]) for event in result.internal_events],
         )
 
@@ -928,7 +928,7 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual([], result.errors)
         self.assertEqual([], result.events)
         self.assertEqual(
-            ['$.["aeon:encoding"]', '$.["aeon:mode"]'],
+            ['$.<"aeon">.encoding', '$.<"aeon">.mode'],
             sorted(event["path"] for event in (result.internal_events or [])),
         )
 

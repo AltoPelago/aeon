@@ -41,17 +41,13 @@ class _Membership:
 
 def _orders(document: Document, max_edges: int, resolved) -> dict[int, list[int]]:
     scopes: list[_Scope] = []
-    candidates: dict[tuple[str, Path], _Membership | None] = {}
+    candidates: dict[Path, _Membership | None] = {}
     claims: list[tuple[Path, _Membership | None]] = []
-    payload_planes: dict[Path, str] = {}
-    for binding in resolved:
-        path = tuple(segment.key if segment.type == "member" else segment.index
-                     for segment in binding.path.segments if segment.type != "root")
-        previous = payload_planes.get(path)
-        if previous is None or (previous == "header" and binding.source_plane == "body"):
-            payload_planes[path] = binding.source_plane
-
-    plane = "header"
+    payload_paths = {
+        tuple(segment.key if segment.type == "member" else segment.index
+              for segment in binding.path.segments if segment.type != "root")
+        for binding in resolved if binding.source_plane == "body"
+    }
 
     def scope(identity: list, keys: list[str]) -> _Scope:
         result = _Scope(identity, keys, indegree=[0] * len(keys))
@@ -70,10 +66,10 @@ def _orders(document: Document, max_edges: int, resolved) -> dict[int, list[int]
             value(entry.value, child, membership, targetable)
 
     def bindings(entries: list[Binding], path: Path, parent: _Membership | None,
-                 header: bool = False, targetable: bool = True) -> None:
+                 targetable: bool = True) -> None:
         owner = scope(entries, [binding.key for binding in entries])
         for index, binding in enumerate(entries):
-            child = (*path, f"aeon:{binding.key}" if header else binding.key)
+            child = (*path, binding.key)
             membership = _Membership(owner, index, parent)
             attributes(binding.attributes, child, membership, targetable)
             value(binding.value, child, membership, targetable)
@@ -85,10 +81,10 @@ def _orders(document: Document, max_edges: int, resolved) -> dict[int, list[int]
             return
         if isinstance(payload, (ObjectNode, ListNode, TupleLiteral, NodeLiteral)):
             attributes(payload.attributes, path, membership, targetable)
-        if isinstance(payload, (CloneReference, PointerReference)):
+        if targetable and isinstance(payload, (CloneReference, PointerReference)):
             claims.append((tuple(payload.path), membership))
         if targetable:
-            candidates.setdefault((plane, path), membership)
+            candidates.setdefault(path, membership)
         if isinstance(payload, ObjectNode):
             bindings(payload.bindings, path, membership, targetable=targetable)
         elif isinstance(payload, (ListNode, TupleLiteral, NodeLiteral)):
@@ -97,18 +93,14 @@ def _orders(document: Document, max_edges: int, resolved) -> dict[int, list[int]
                 value(item, (*path, index), membership, targetable)
 
     if document.header is not None:
-        bindings(document.header.bindings, (), None, header=True)
-    plane = "body"
+        bindings(document.header.bindings, (), None, targetable=False)
     bindings(document.bindings, (), None)
     targets: dict[Path, _Membership | None] = {}
-    for (candidate_plane, path), membership in candidates.items():
-        # The nearest actual payload owns metadata. Body payloads shadow exact
-        # header paths, not independently retained header descendant payloads.
+    for path, membership in candidates.items():
+        # The nearest actual body payload owns metadata.
         for length in range(len(path), 0, -1):
-            owner = payload_planes.get(path[:length])
-            if owner is not None:
-                if owner == candidate_plane:
-                    targets[path] = membership
+            if path[:length] in payload_paths:
+                targets[path] = membership
                 break
 
     edge_count = 0
@@ -326,9 +318,13 @@ def canonicalize_document(document: Document, options: CanonicalizeOptions) -> C
         )])
     resolved, errors = resolve_paths(document)
     if not errors:
-        errors = validate_references(resolved, options.max_attribute_depth)
+        errors = validate_references(resolved, options.max_attribute_depth, document.header)
     if errors:
         return CanonicalResult(text="", errors=errors)
+    if document.header is not None and document.header.wrapper_attributes:
+        return CanonicalResult(text="", errors=[CanonicalOrderingError(
+            "CANONICAL_ORDERING_CONFLICT", "Structured header wrapper metadata cannot be rendered", document.header.span
+        )])
     try:
         text = _Renderer(document, _orders(document, max_edges, resolved)).render()
     except CanonicalOrderingError as error:
@@ -343,7 +339,7 @@ def canonicalize_document(document: Document, options: CanonicalizeOptions) -> C
     valid = not lexed.errors and not emitted.errors and emitted.document is not None
     if valid:
         emitted_bindings, errors = resolve_paths(emitted.document)
-        valid = not errors and not validate_references(emitted_bindings, options.max_attribute_depth)
+        valid = not errors and not validate_references(emitted_bindings, options.max_attribute_depth, emitted.document.header)
     if not valid:
         return CanonicalResult(text="", errors=[CanonicalOrderingError(
             "CANONICAL_ORDERING_CONFLICT", "Canonical output failed Core reference validation", document.span

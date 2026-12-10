@@ -17,6 +17,7 @@ from .ast import (
     DateTimeLiteral,
     Document,
     EncodingLiteral,
+    Header,
     HexLiteral,
     ListNode,
     NodeLiteral,
@@ -53,6 +54,8 @@ from .errors import (
 from .lexer import tokenize
 from .parser import parse_tokens
 from .spans import Position, Span
+
+HEADER_ROOT = '$.<"aeon">'
 
 
 @dataclass(slots=True)
@@ -238,7 +241,7 @@ def compile_source(source: str, options: CompileOptions | None = None) -> Compil
     if mode_errors and not opts.recovery:
         return CompileResult(events=[], errors=[*lex_result.errors, *parse_errors, *path_errors, *mode_errors], warnings=warnings)
 
-    reference_errors = validate_references(resolved_bindings, opts.max_attribute_depth)
+    reference_errors = validate_references(resolved_bindings, opts.max_attribute_depth, parse_result.document.header)
     profile_errors = (
         validate_gp_datatypes(parse_result.document, resolved_bindings, opts)
         if gp_active
@@ -258,13 +261,10 @@ def compile_source(source: str, options: CompileOptions | None = None) -> Compil
     events = [
         event
         for index, event in enumerate(internal_events)
-        # Preserve the native/legacy projection: direct synthetic header
-        # bindings stay hidden, while their expanded inline descendants remain
-        # visible. Portable AES consumers use sourcePlane to classify the
-        # descendants correctly instead of inferring their plane from a key.
+        # Direct header fields live in the separate header result.
         if not (
             resolved_bindings[index].source_plane == "header"
-            and len(resolved_bindings[index].path.segments) <= 2
+            and len(resolved_bindings[index].path.segments) == 3
         )
     ]
     return CompileResult(
@@ -339,6 +339,8 @@ def validate_source_structure(document: Document, options: CompileOptions) -> Re
         return check_key(binding.key) or check_datatype(binding.datatype) or check_attributes(binding.attributes) or check_value(binding.value)
 
     if document.header is not None:
+        if (error := check_attributes(document.header.wrapper_attributes)) is not None:
+            return error
         for binding in document.header.bindings:
             if (error := check_binding(binding)) is not None:
                 return error
@@ -787,11 +789,11 @@ def resolve_paths(document: Document) -> tuple[list[ResolvedBinding], list[AeonE
     root = CanonicalPath(segments=(CanonicalSegment(type="root"),))
 
     if document.header is not None:
+        header_root = CanonicalPath(segments=(*root.segments, CanonicalSegment(type="header")))
         for binding in document.header.bindings:
-            key = f"aeon:{binding.key}"
-            value = replace(binding.value, tag=key) if isinstance(binding.value, NodeLiteral) else binding.value
-            synthetic = replace(binding, key=key, value=value)
-            resolve_binding(synthetic, root, bindings, errors, seen, "header")
+            if isinstance(binding.value, NodeLiteral):
+                binding = replace(binding, value=replace(binding.value, tag=f"aeon:{binding.key}"))
+            resolve_binding(binding, header_root, bindings, errors, seen, "header")
 
     for binding in document.bindings:
         resolve_binding(binding, root, bindings, errors, seen, "body")
@@ -1070,23 +1072,23 @@ def should_skip_header_binding_for_mode(document: Document, binding: ResolvedBin
     return binding.key[len(prefix) :] in document.header.fields
 
 
-def validate_references(bindings: list[ResolvedBinding], max_attribute_depth: int) -> list[AeonError]:
+def validate_references(
+    bindings: list[ResolvedBinding], max_attribute_depth: int, header: Header | None = None,
+) -> list[AeonError]:
     # Index actual occurrences, including metadata members, rather than assigning
     # every metadata target the ordinal of its enclosing payload binding.
     targets: dict[str, int] = {}
-    candidates: dict[tuple[str, str], tuple[int, list[object], int]] = {}
-    payloads: dict[str, tuple[str, int]] = {}
-    claims: list[tuple[CloneReference | PointerReference, list[object], int]] = []
+    candidates: dict[str, tuple[int, list[object], int]] = {}
+    payloads: dict[str, int] = {}
+    claims: list[tuple[CloneReference | PointerReference, list[object], int, str]] = []
     errors: list[AeonError] = []
     ordinal = 0
-    plane = "body"
+    plane = "header"
     event_index = 0
 
     for index, binding in enumerate(bindings):
-        key = format_path(binding.path)
-        previous = payloads.get(key)
-        if previous is None or (previous[0] == "header" and binding.source_plane == "body"):
-            payloads[key] = (binding.source_plane, index)
+        if binding.source_plane == "body":
+            payloads.setdefault(format_path(binding.path), index)
 
     def raw_attributes(attributes: list[Attribute], path: list[object], targetable=True, owner=None) -> None:
         for attribute in attributes:
@@ -1108,10 +1110,10 @@ def validate_references(bindings: list[ResolvedBinding], max_attribute_depth: in
         elif isinstance(value, NodeLiteral):
             raw_attributes(value.attributes, path, targetable, owner)
         if isinstance(value, (CloneReference, PointerReference)):
-            claims.append((value, path if targetable else owner, ordinal))
+            claims.append((value, path if targetable else owner, ordinal, plane))
             ordinal += 1
-        if targetable:
-            candidates.setdefault((plane, format_reference_target_path(path)), (ordinal, path, event_index))
+        if targetable and plane == "body":
+            candidates.setdefault(format_reference_target_path(path), (ordinal, path, event_index))
         ordinal += 1
         if not descend:
             return
@@ -1122,7 +1124,10 @@ def validate_references(bindings: list[ResolvedBinding], max_attribute_depth: in
                 first = seen.get(binding.key)
                 if first is not None:
                     if isinstance(first.value, NodeLiteral) or isinstance(binding.value, NodeLiteral):
-                        errors.append(DuplicateCanonicalPathError(format_reference_target_path(child), binding.span))
+                        child_path = format_reference_target_path(child)
+                        if plane == "header":
+                            child_path = HEADER_ROOT + child_path[1:]
+                        errors.append(DuplicateCanonicalPathError(child_path, binding.span))
                     continue
                 seen[binding.key] = binding
                 raw_attributes(binding.attributes, child, targetable, child if targetable else owner)
@@ -1135,6 +1140,8 @@ def validate_references(bindings: list[ResolvedBinding], max_attribute_depth: in
 
     # Resolved bindings already encode retained payload subtrees and paths.
     # Recurse only through metadata, which has no independent event stream.
+    if header is not None:
+        raw_attributes(header.wrapper_attributes, [])
     seen_events: set[tuple[str, str]] = set()
     for index, binding in enumerate(bindings):
         plane = binding.source_plane
@@ -1146,25 +1153,27 @@ def validate_references(bindings: list[ResolvedBinding], max_attribute_depth: in
         segments = binding.path.segments
         path = [
             segment.key if segment.type == "member" else segment.index
-            for segment in segments if segment.type != "root"
+            for segment in segments if segment.type in {"member", "index"}
         ]
         headed(binding.value, path, binding.annotations, descend=False)
 
-    for (candidate_plane, key), (target_ordinal, path, index) in candidates.items():
+    for key, (target_ordinal, path, index) in candidates.items():
         for length in range(len(path), 0, -1):
             payload = payloads.get(format_reference_target_path(path[:length]))
             if payload is None:
                 continue
-            if payload == (candidate_plane, index):
+            if payload == index:
                 targets[key] = target_ordinal
             break
 
-    for reference, path, source_index in claims:
+    for reference, path, source_index, source_plane in claims:
         source_path = format_reference_target_path(path)
         target_path = format_reference_target_path(reference.path)
         depth = sum(isinstance(segment, AttributePathSegment) for segment in reference.path)
         if depth > max_attribute_depth:
             errors.append(AttributeDepthExceededError(target_path, depth, max_attribute_depth, reference.span))
+        elif source_plane == "header":
+            errors.append(MissingReferenceTargetError(target_path, reference.span))
         elif reference_is_self(path, reference.path):
             errors.append(SelfReferenceError(source_path, reference.span))
         elif target_path not in targets:
@@ -1757,6 +1766,8 @@ def format_path(path: CanonicalPath) -> str:
     for segment in path.segments:
         if segment.type == "root":
             parts.append("$")
+        elif segment.type == "header":
+            parts.append(HEADER_ROOT[1:])
         elif segment.type == "member":
             assert segment.key is not None
             if is_identifier_safe(segment.key):

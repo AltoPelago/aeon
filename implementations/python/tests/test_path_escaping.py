@@ -102,11 +102,16 @@ class PathEscapingTests(unittest.TestCase):
             with self.subTest(key=repr(key)):
                 quoted = json.dumps(key, ensure_ascii=False)
                 target = json.dumps(f"aeon:{key}", ensure_ascii=False)
-                compiled = self.compile(f'aeon:header={{{quoted}=1}}\ncopy=~[{target}]')
+                header = f'aeon:header={{{quoted}={{leaf=1}}}}'
+                rejected = compile_source(f'{header}\ncopy=~[{target}]')
+                self.assertEqual(["MISSING_REFERENCE_TARGET"], [error.code for error in rejected.errors])
+                compiled = self.compile(f'{header}\n{target}=2\ncopy=~[{target}]')
+                self.assertEqual(f'$.<"aeon">.[{quoted}].leaf', compiled.events[0]["path"])
                 records = adapt_python_assignment_events_to_portable_aes(
                     compiled.events, header=compiled.header, include_headers=True,
                 )["events"]
                 self.assertEqual(f"$.[{target}]", records[0]["header"])
+                self.assertEqual(f"$.[{target}].leaf", records[1]["header"])
                 self.assertEqual(f"$.[{target}]", records[-1]["value"])
 
     def test_escaped_paths_are_counted_at_actual_serialized_length(self):

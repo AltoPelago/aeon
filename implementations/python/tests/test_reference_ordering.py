@@ -121,6 +121,17 @@ class ReferenceOrderingTests(unittest.TestCase):
                         continue
                     result = canonicalize(source)
                     self.assertEqual(result, self.canonical(source))
+                    if vector["id"] in {
+                        "canonical-reference-order-027-header-field-dependency",
+                        "canonical-reference-order-027-header-field-dependency-fixed-point",
+                        "canonical-reference-order-040-header-attribute-dependency",
+                        "canonical-reference-order-040-header-attribute-dependency-fixed-point",
+                        "canonical-reference-order-053-reject-header-forward",
+                    }:
+                        # The next Core target removes historical header fallback.
+                        self.assertEqual("", result.text)
+                        self.assertEqual(["MISSING_REFERENCE_TARGET"], [error.code for error in result.errors])
+                        continue
                     self.assertEqual(vector["expected"]["ok"], not result.errors, result.errors)
                     for expected in vector["expected"]["errors"]:
                         self.assertIn(expected["code"], [error.code for error in result.errors])
@@ -231,19 +242,16 @@ class ReferenceOrderingTests(unittest.TestCase):
 
     def test_exact_header_collisions_do_not_invent_local_dependencies(self):
         prefix = 'aeon:header={x@{meta=1}={leaf@{m=2}=3}}\n"aeon:x"=2\n'
-        for target, order in (
-            ('["aeon:x"].leaf', ["a", "aeon:x"]),
-            ('["aeon:x"].leaf.@.m', ["a", "aeon:x"]),
-            ('["aeon:x"]', ["aeon:x", "a"]),
-        ):
-            source = prefix + "a=~" + target
-            result = self.canonical(source)
-            self.assertEqual([], result.errors)
-            self.assertEqual(order, [binding.key for binding in self.document(result.text).bindings])
-            self.assertEqual(self.graph(source, True), self.graph(result.text, True))
-        shadowed = self.canonical(prefix + 'a=~["aeon:x"].@.meta')
-        self.assertEqual("", shadowed.text)
-        self.assertEqual(["MISSING_REFERENCE_TARGET"], [error.code for error in shadowed.errors])
+        for target in ('["aeon:x"].leaf', '["aeon:x"].leaf.@.m', '["aeon:x"].@.meta'):
+            with self.subTest(target=target):
+                rejected = self.canonical(prefix + "a=~" + target)
+                self.assertEqual("", rejected.text)
+                self.assertEqual(["MISSING_REFERENCE_TARGET"], [error.code for error in rejected.errors])
+        source = prefix + 'a=~["aeon:x"]'
+        result = self.canonical(source)
+        self.assertEqual([], result.errors)
+        self.assertEqual(["aeon:x", "a"], [binding.key for binding in self.document(result.text).bindings])
+        self.assertEqual(self.graph(source, True), self.graph(result.text, True))
 
     def test_scalar_key_order_and_literal_attribute_markers(self):
         result = self.canonical('"😀"=1\n"\ue000"=2')
