@@ -3,6 +3,8 @@ use std::collections::HashSet;
 use aeon_core::{CompileOptions, CompileResult, compile, format_path};
 use serde_json::Value;
 
+type CompileSource = fn(&str, CompileOptions) -> CompileResult;
+
 #[test]
 fn shared_header_address_space_contract() {
     let fixtures: Vec<Value> = serde_json::from_str(include_str!(
@@ -10,15 +12,15 @@ fn shared_header_address_space_contract() {
     ))
     .expect("shared header fixtures");
     for fixture in fixtures {
-        let id = fixture["id"].as_str().unwrap();
-        let source = fixture["source"].as_str().unwrap();
+        let id = fixture["id"].as_str().expect("fixture ID");
+        let source = fixture["source"].as_str().expect("fixture source");
         let expected: Vec<_> = fixture["errors"]
             .as_array()
-            .unwrap()
+            .expect("fixture errors")
             .iter()
-            .map(|code| code.as_str().unwrap())
+            .map(|code| code.as_str().expect("diagnostic code"))
             .collect();
-        let implementations: &[(&str, fn(&str, CompileOptions) -> CompileResult)] = &[
+        let implementations: &[(&str, CompileSource)] = &[
             ("default", compile),
             #[cfg(feature = "sofia")]
             ("sofia", aeon_core::compile_sofia),
@@ -51,12 +53,15 @@ fn shared_header_address_space_contract() {
                         .map(|event| format_path(&event.path))
                         .collect();
                     assert_eq!(paths.len(), result.events.len());
-                    let header = result.header.unwrap();
+                    let header = result.header.expect("compiled document header");
                     for key in header.fields.keys() {
-                        assert!(paths.insert(format_path(&header.field_path(key).unwrap())));
+                        let path = header
+                            .field_path(key)
+                            .expect("normalized header field path");
+                        assert!(paths.insert(format_path(&path)));
                     }
                     for address in addresses {
-                        let address = address.as_str().unwrap();
+                        let address = address.as_str().expect("fixture address");
                         assert!(
                             paths.contains(address),
                             "{id}: missing {address} in {paths:?}"
@@ -104,7 +109,7 @@ fn document_projection_preserves_wire_addresses_and_integrity_scopes() {
             AesIntegrityOptions::new(AES_CANONICAL_SEMANTIC_ORDER, scope, AES_PROVENANCE_EXCLUDED);
         options.projection = Some(AEON_DOCUMENT_PROJECTION.to_owned());
         compute_aes_integrity_digest(records, &options)
-            .unwrap()
+            .expect("integrity digest for projected AES records")
             .digest
     };
     assert_eq!(
@@ -159,7 +164,7 @@ fn conversion_report_maps_native_header_descendants_to_wire_paths() {
             ..PortableAesCompatibilityOptions::default()
         },
     )
-    .unwrap();
+    .expect("portable projection with document headers");
     let change = projected
         .report
         .changes
@@ -181,7 +186,7 @@ fn conversion_report_maps_native_header_descendants_to_wire_paths() {
 fn progressive_header_claims_are_admitted_after_source_limits() {
     use aeon_core::{SofiaStreamCompiler, SofiaStreamTerminal};
     use std::num::NonZeroUsize;
-    let one = NonZeroUsize::new(1).unwrap();
+    let one = NonZeroUsize::MIN;
     let source = "aeon:header = { data = [~body, 1] }\nbody = 4\n";
     for (allowance, claims, expected) in [
         (1, 0, "MAX_LIST_ITEMS_EXCEEDED"),
@@ -196,12 +201,17 @@ fn progressive_header_claims_are_admitted_after_source_limits() {
             ..CompileOptions::default()
         };
         let mut stream = SofiaStreamCompiler::new(options, one, one);
-        stream.push_str(source).unwrap();
+        stream.push_str(source).expect("push source");
         assert_eq!(stream.retention().validation_reference_claim_count, claims);
-        while stream.pull_batch().unwrap().is_some() {}
-        stream.finish().unwrap();
-        while stream.pull_batch().unwrap().is_some() {}
-        let SofiaStreamTerminal::Invalidated { errors, .. } = stream.take_terminal().unwrap()
+        while stream
+            .pull_batch()
+            .expect("pull provisional batch")
+            .is_some()
+        {}
+        stream.finish().expect("finish input");
+        while stream.pull_batch().expect("pull final batch").is_some() {}
+        let SofiaStreamTerminal::Invalidated { errors, .. } =
+            stream.take_terminal().expect("final stream outcome")
         else {
             panic!("reference must invalidate the stream");
         };
