@@ -6,8 +6,7 @@ use crate::pathing::{
     format_path, render_child_index_path, render_child_member_path, render_member_segment,
 };
 use crate::validation::{
-    CompactDatatypeValue, CompactReferenceStep,
-    append_compact_value_references,
+    CompactDatatypeValue, CompactReferenceStep, append_compact_value_references,
 };
 use crate::{
     AssignmentEvent, AttributeValue, Binding, BindingProjection, CanonicalPath, SourcePlane, Span,
@@ -893,20 +892,10 @@ impl CompactReferences {
             ..
         } = value
         {
-            self.metadata(
-                &item_target,
-                visible,
-                attributes,
-                attribute_order,
-            );
+            self.metadata(&item_target, visible, attributes, attribute_order);
         }
         for (attributes, order) in ordered_node_attributes(value) {
-            self.metadata(
-                &item_target,
-                visible,
-                attributes,
-                order,
-            );
+            self.metadata(&item_target, visible, attributes, order);
         }
         append_compact_value_references(
             unwrap_typed_value(value),
@@ -982,15 +971,13 @@ fn flatten_validation_bindings<'a>(
                 render_child_member_path(crate::pathing::HEADER_ROOT, key),
             )
         } else {
-            (parent.member(binding.key.clone()), render_child_member_path(&parent_path, &binding.key))
+            (
+                parent.member(binding.key.clone()),
+                render_child_member_path(&parent_path, &binding.key),
+            )
         };
         if references.enabled {
-            references.binding(
-                &path_text,
-                source_plane,
-                binding,
-                shallow_event_values,
-            );
+            references.binding(&path_text, source_plane, binding, shallow_event_values);
         }
         if !binding.is_header {
             events.push(ValidationEvent {
@@ -1285,15 +1272,13 @@ fn flatten_bindings(
                 render_child_member_path(crate::pathing::HEADER_ROOT, key),
             )
         } else {
-            (parent.member(binding.key.clone()), render_child_member_path(&parent_path, &binding.key))
+            (
+                parent.member(binding.key.clone()),
+                render_child_member_path(&parent_path, &binding.key),
+            )
         };
         if references.enabled {
-            references.binding(
-                &path_text,
-                source_plane,
-                binding,
-                shallow_event_values,
-            );
+            references.binding(&path_text, source_plane, binding, shallow_event_values);
         }
         let visible = !binding.is_header;
         if visible {
@@ -2131,7 +2116,13 @@ fn append_ordered_compact_value_steps(
                     continue;
                 }
                 let child_path = format!("{current_path}[{index}]");
-                append_ordered_compact_value_steps(child, &child_path, current_path, publish_targets, steps);
+                append_ordered_compact_value_steps(
+                    child,
+                    &child_path,
+                    current_path,
+                    publish_targets,
+                    steps,
+                );
                 if publish_targets {
                     steps.push(CompactReferenceStep::VisibleTarget(child_path));
                 }
@@ -2143,7 +2134,13 @@ fn append_ordered_compact_value_steps(
                     continue;
                 }
                 let item_path = format!("{current_path}[{index}]");
-                append_ordered_compact_value_steps(item, &item_path, current_path, publish_targets, steps);
+                append_ordered_compact_value_steps(
+                    item,
+                    &item_path,
+                    current_path,
+                    publish_targets,
+                    steps,
+                );
                 if publish_targets {
                     steps.push(CompactReferenceStep::VisibleTarget(item_path));
                 }
@@ -2151,7 +2148,10 @@ fn append_ordered_compact_value_steps(
         }
         Value::ObjectNode { bindings } => {
             for binding in bindings {
-                if !publish_targets && binding.attributes.is_empty() && !may_contain_reference(&binding.value) {
+                if !publish_targets
+                    && binding.attributes.is_empty()
+                    && !may_contain_reference(&binding.value)
+                {
                     continue;
                 }
                 let binding_path = format!("{current_path}{}", render_member_segment(&binding.key));
@@ -2182,8 +2182,12 @@ fn append_ordered_compact_value_steps(
 fn may_contain_reference(value: &Value) -> bool {
     matches!(
         value,
-        Value::CloneReference { .. } | Value::PointerReference { .. } | Value::TypedValue { .. }
-            | Value::ObjectNode { .. } | Value::ListNode { .. } | Value::TupleLiteral { .. }
+        Value::CloneReference { .. }
+            | Value::PointerReference { .. }
+            | Value::TypedValue { .. }
+            | Value::ObjectNode { .. }
+            | Value::ListNode { .. }
+            | Value::TupleLiteral { .. }
             | Value::NodeLiteral { .. }
     )
 }
@@ -2213,7 +2217,12 @@ pub(crate) fn append_header_reference_steps(
         }
         let path = render_child_member_path(crate::pathing::HEADER_ROOT, key);
         collect_compact_attribute_reference_steps(
-            &path, &binding.attributes, &binding.attribute_order, steps, false, String::new(),
+            &path,
+            &binding.attributes,
+            &binding.attribute_order,
+            steps,
+            false,
+            String::new(),
         );
         append_ordered_compact_value_steps(&binding.value, &path, &path, false, steps);
     }
@@ -2221,7 +2230,11 @@ pub(crate) fn append_header_reference_steps(
         if let Value::ObjectNode { bindings } = &binding.value {
             append_structured_header_head_references(binding, steps);
             for binding in bindings {
-                field(binding, crate::header::structured_header_key(binding), steps);
+                field(
+                    binding,
+                    crate::header::structured_header_key(binding),
+                    steps,
+                );
             }
         }
     } else if let Some(key) = binding.key.strip_prefix("aeon:") {
@@ -2356,12 +2369,7 @@ mod tests {
                 );
 
                 let mut compact = CompactReferences::new(&bindings);
-                compact.binding(
-                    &path_text,
-                    SourcePlane::Body,
-                    binding,
-                    shallow_event_values,
-                );
+                compact.binding(&path_text, SourcePlane::Body, binding, shallow_event_values);
 
                 assert_eq!(compact.targets, legacy_targets);
                 assert_eq!(compact.steps, compact_reference_steps(&legacy_steps));

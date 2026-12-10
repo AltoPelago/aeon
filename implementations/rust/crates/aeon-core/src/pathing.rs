@@ -24,8 +24,12 @@ pub fn format_path(path: &CanonicalPath) -> String {
 /// Preserve the serialized spelling used by the legacy assignment projection.
 #[must_use]
 pub fn format_legacy_assignment_path(path: &CanonicalPath) -> String {
-    if let [PathSegment::Root, PathSegment::Header, PathSegment::Member(field), rest @ ..] =
-        path.segments.as_slice()
+    if let [
+        PathSegment::Root,
+        PathSegment::Header,
+        PathSegment::Member(field),
+        rest @ ..,
+    ] = path.segments.as_slice()
     {
         let mut legacy = CanonicalPath::root().member(format!("aeon:{field}"));
         legacy.segments.extend_from_slice(rest);

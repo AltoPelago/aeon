@@ -1462,9 +1462,14 @@ mod tests {
         ] {
             let result = canonicalize_with_options(source, &self::options());
             assert!(result.text.is_empty());
-            assert_eq!(result.errors[0].code, "MISSING_REFERENCE_TARGET", "{source}");
+            assert_eq!(
+                result.errors[0].code, "MISSING_REFERENCE_TARGET",
+                "{source}"
+            );
         }
-        canonical("aeon:header={x={leaf@{meta=1}=2}}\n\"aeon:x\"={leaf@{meta=3}=4}\na=~[\"aeon:x\"].leaf.@.meta");
+        canonical(
+            "aeon:header={x={leaf@{meta=1}=2}}\n\"aeon:x\"={leaf@{meta=3}=4}\na=~[\"aeon:x\"].leaf.@.meta",
+        );
     }
 
     #[test]

@@ -11,8 +11,7 @@ use crate::pathing::{
 use crate::temporal::invalid_temporal_literal;
 use crate::{
     AssignmentEvent, AttributeValue, BehaviorMode, Binding, CanonicalPath, DatatypePolicy,
-    DatatypeProfile, Diagnostic, ReferenceSegment, SourcePlane, Span, Value,
-    format_path,
+    DatatypeProfile, Diagnostic, ReferenceSegment, SourcePlane, Span, Value, format_path,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -180,7 +179,10 @@ pub(crate) fn validate_duplicate_object_member_keys(
                 errors,
             );
             for field in fields {
-                let path = format_path(&CanonicalPath::header_root().member(crate::header::structured_header_key(field)));
+                let path = format_path(
+                    &CanonicalPath::header_root()
+                        .member(crate::header::structured_header_key(field)),
+                );
                 found_duplicate |=
                     validate_duplicate_object_member_keys_in_binding(field, &path, None, errors);
             }
@@ -190,7 +192,10 @@ pub(crate) fn validate_duplicate_object_member_keys(
             continue;
         }
         let path = if binding.is_header {
-            format_path(&CanonicalPath::header_root().member(binding.key.strip_prefix("aeon:").unwrap_or(&binding.key)))
+            format_path(
+                &CanonicalPath::header_root()
+                    .member(binding.key.strip_prefix("aeon:").unwrap_or(&binding.key)),
+            )
         } else {
             format_path(&root.member(binding.key.clone()))
         };
@@ -2436,13 +2441,14 @@ impl<'a> AuthoredPayloadPaths<'a> {
     }
 
     fn root(&mut self, key: &str) -> Option<&mut AuthoredPayloadPath<'a>> {
-        let roots = self
-            .roots
-            .get_or_insert_with(|| index_authored_roots(self.bindings.iter().filter(|binding| !binding.is_header), self.recovery));
+        let roots = self.roots.get_or_insert_with(|| {
+            index_authored_roots(
+                self.bindings.iter().filter(|binding| !binding.is_header),
+                self.recovery,
+            )
+        });
         roots.get_mut(key)
     }
-
-
 }
 
 fn index_authored_roots<'a>(

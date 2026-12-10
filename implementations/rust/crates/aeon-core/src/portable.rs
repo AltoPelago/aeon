@@ -302,14 +302,12 @@ pub fn compile_to_telex(input: &str, mut options: CompileToTelexOptions) -> Comp
                 projection,
                 &options.telex.limits,
             ) {
-                Ok(telex) => {
-                    CompileToTelexResult {
-                        compile,
-                        records,
-                        telex: Some(telex),
-                        encode_error: None,
-                    }
-                }
+                Ok(telex) => CompileToTelexResult {
+                    compile,
+                    records,
+                    telex: Some(telex),
+                    encode_error: None,
+                },
                 Err(error) => CompileToTelexResult {
                     compile,
                     records,
@@ -1206,8 +1204,14 @@ fn ordered_keys<'a>(
 fn aes_canonical_path(path: &CanonicalPath) -> AesCanonicalPath {
     let mut rendered = AesCanonicalPath::root_with_capacity(estimated_aes_path_capacity(path));
     let segments = match path.segments.as_slice() {
-        [PathSegment::Root, PathSegment::Header, PathSegment::Member(field), rest @ ..] => {
-            rendered.push_member(&format!("aeon:{field}"))
+        [
+            PathSegment::Root,
+            PathSegment::Header,
+            PathSegment::Member(field),
+            rest @ ..,
+        ] => {
+            rendered
+                .push_member(&format!("aeon:{field}"))
                 .expect("AEON header names produce canonical paths");
             rest
         }
@@ -2295,10 +2299,7 @@ mod tests {
                 ..CompileToTelexOptions::default()
             },
         );
-        assert_eq!(
-            partial.compile.errors[0].code,
-            "MISSING_REFERENCE_TARGET"
-        );
+        assert_eq!(partial.compile.errors[0].code, "MISSING_REFERENCE_TARGET");
         assert!(partial.telex.is_none() && partial.records.is_empty());
         // Caller-supplied raw partial events can still refer to an external body.
         let mut external = compile("copy=1", crate::CompileOptions::default()).events;
@@ -2348,7 +2349,10 @@ mod tests {
             let wire = encoded.expect("wire encoding");
             let validation = aes_telex::validate_telex(&wire, &[]).expect("valid framing");
             assert!(!validation.valid);
-            assert_eq!(validation.diagnostics[0].code, "AES_MISSING_REFERENCE_TARGET");
+            assert_eq!(
+                validation.diagnostics[0].code,
+                "AES_MISSING_REFERENCE_TARGET"
+            );
         }
     }
 

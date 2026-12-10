@@ -715,7 +715,9 @@ impl HeaderFields {
     /// Canonical address of a retained header field.
     #[must_use]
     pub fn field_path(&self, key: &str) -> Option<CanonicalPath> {
-        self.fields.contains_key(key).then(|| CanonicalPath::header_root().member(key))
+        self.fields
+            .contains_key(key)
+            .then(|| CanonicalPath::header_root().member(key))
     }
 }
 
@@ -1168,7 +1170,10 @@ fn finalize_compile(
     let mut errors = Vec::new();
     let has_nested_duplicate_keys = validate_duplicate_object_member_keys(&bindings, &mut errors);
     let mut header_head_claims = Vec::new();
-    for binding in bindings.iter().filter(|binding| binding.is_header && binding.key == "aeon:header") {
+    for binding in bindings
+        .iter()
+        .filter(|binding| binding.is_header && binding.key == "aeon:header")
+    {
         flatten::append_structured_header_head_references(binding, &mut header_head_claims);
     }
     let bindings = match lower_header(bindings) {
@@ -1186,7 +1191,10 @@ fn finalize_compile(
         }
     };
     validate_compact_reference_steps(
-        &header_head_claims, &Default::default(), options.max_attribute_depth, &mut errors,
+        &header_head_claims,
+        &Default::default(),
+        options.max_attribute_depth,
+        &mut errors,
     );
     let root = CanonicalPath::root();
     let has_top_level_duplicate_paths =
@@ -4250,7 +4258,10 @@ value:number = ~>["aeon:x"][0].@.meta"#,
                         implementation,
                     );
                     assert!(
-                        result.errors.iter().any(|error| error.code == "MISSING_REFERENCE_TARGET"),
+                        result
+                            .errors
+                            .iter()
+                            .any(|error| error.code == "MISSING_REFERENCE_TARGET"),
                         "{source}\n{implementation:?}, validation_only={validation_only}: {:?}",
                         result.errors
                     );
