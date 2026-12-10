@@ -1648,7 +1648,8 @@ function integritySign(args: string[]): void {
  */
 function isLegacyVisibleEvent(event: AssignmentEvent): boolean {
     if (event.sourcePlane !== undefined) {
-        return event.sourcePlane !== 'header' || event.path.segments.length > 2;
+        const fieldDepth = event.path.segments[1]?.type === 'header' ? 3 : 2;
+        return event.sourcePlane !== 'header' || event.path.segments.length > fieldDepth;
     }
     return !event.key.startsWith('aeon:');
 }

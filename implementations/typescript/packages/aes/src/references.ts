@@ -139,8 +139,7 @@ export function validateReferences(
     const { targets, claims } = indexReferenceOrder(events);
     // Preserve the public diagnostic indices as AssignmentEvent indices. The
     // finer occurrence ordinals above are private validation state only.
-    for (const { reference, path, ordinal, eventIndex } of claims) {
-        const sourcePath = formatReferenceTargetPath(path);
+    for (const { reference, path, sourcePath, header, ordinal, eventIndex } of claims) {
         const targetPath = formatReferenceTargetPath(reference.path);
         if ((reference as unknown as { selection?: unknown }).selection !== undefined) {
             errors.push(new ReferenceValidationError('Structural references cannot contain semantic selections.',
@@ -150,10 +149,10 @@ export function validateReferences(
         const depth = reference.path.filter(segment => typeof segment === 'object').length;
         if (depth > maxAttributeDepth) {
             errors.push(new AttributeDepthExceededError(reference.span, sourcePath, targetPath, depth, maxAttributeDepth));
-        } else if (isReferenceToSelf(path, reference.path)) {
+        } else if (!header && isReferenceToSelf(path, reference.path)) {
             errors.push(new SelfReferenceError(reference.span, sourcePath, targetPath));
         } else {
-            const target = targets.get(targetPath);
+            const target = header ? undefined : targets.get(targetPath);
             if (target === undefined) {
                 errors.push(new MissingReferenceTargetError(reference.span, sourcePath, targetPath));
             } else if (target.ordinal > ordinal) {

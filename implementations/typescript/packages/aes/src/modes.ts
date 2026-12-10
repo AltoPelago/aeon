@@ -17,7 +17,7 @@ import type { Span } from '@altopelago/aeon-lexer';
 import type { Header, Value, Attribute, ReferencePathSegment } from '@altopelago/aeon-parser';
 import type { AssignmentEvent, AttributeEntry } from './events.js';
 import { formatDatatypeAnnotation } from './datatype.js';
-import { formatPath } from './paths.js';
+import { formatPath, isHeaderPath } from './paths.js';
 
 import { formatReferenceTargetPath, resolveEventSubpath } from './reference-target.js';
 
@@ -245,7 +245,8 @@ export function enforceMode(
     };
 
     for (let i = 0; i < events.length; i++) {
-        pathToIndex.set(formatPath(events[i]!.path), i);
+        const event = events[i]!;
+        if (!shouldSkipHeaderEvent(event, header)) pathToIndex.set(formatPath(event.path), i);
     }
 
     // Header correctness: structured vs shorthand mutual exclusion
@@ -387,6 +388,7 @@ function defaultDatatypePolicyForMode(mode: Mode): DatatypePolicy {
 }
 
 function shouldSkipHeaderEvent(event: AssignmentEvent, header: Header | null): boolean {
+    if (isHeaderPath(event.path)) return true;
     if (event.sourcePlane !== undefined) {
         return event.sourcePlane === 'header';
     }

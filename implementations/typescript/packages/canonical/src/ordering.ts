@@ -54,15 +54,9 @@ export function referenceSafeOrders(
 ): Orders {
     const scopes: Scope[] = [];
     const targets = new Map<string, Membership | undefined>();
-    type Plane = 'header' | 'body';
-    const candidates = new Map<string, { path: Path; plane: Plane; membership: Membership | undefined }>();
+    const candidates = new Map<string, { path: Path; membership: Membership | undefined }>();
     const claims: { target: Path; membership: Membership | undefined }[] = [];
-    let plane: Plane = 'header';
-    // Use Core's indexed payload paths, not AST subtree containment. A body
-    // payload shadows the same exact header payload, but independently emitted
-    // header descendants remain addressable beneath a colliding parent path.
-    // Canonicalization may reuse this immutable document's validated emission.
-    // Direct callers retain the same path-resolution/emission error checks.
+    // Use emitted body payloads to associate metadata with their actual owners.
     let events = sourceEvents;
     if (events === undefined) {
         const emitted = emitEvents(resolvePaths(document, { indexedPaths: true }));
@@ -71,14 +65,15 @@ export function referenceSafeOrders(
         }
         events = emitted.events;
     }
-    const payloadPlanes = new Map<string, Plane>();
+    const payloads = new Set<string>();
     for (const event of events) {
-        const path = event.path.segments.flatMap<ReferencePathSegment>(segment =>
-            segment.type === 'root' ? [] : [segment.type === 'member' ? segment.key : segment.index]);
-        const key = pathKey(path);
-        const previous = payloadPlanes.get(key);
-        const eventPlane = event.sourcePlane ?? 'body';
-        if (previous === undefined || (previous === 'header' && eventPlane === 'body')) payloadPlanes.set(key, eventPlane);
+        if (event.sourcePlane === 'header') continue;
+        const path = event.path.segments.flatMap<ReferencePathSegment>(segment => {
+            if (segment.type === 'member') return [segment.key];
+            if (segment.type === 'index') return [segment.index];
+            return [];
+        });
+        payloads.add(pathKey(path));
     }
 
     function scope(identity: object, keys: readonly string[]): Scope {
@@ -103,11 +98,10 @@ export function referenceSafeOrders(
         value(payload, path, membership, targetable);
     }
 
-    function bindings(entries: readonly Binding[], path: Path, parent: Membership | undefined, header = false, targetable = true): void {
+    function bindings(entries: readonly Binding[], path: Path, parent: Membership | undefined, targetable = true): void {
         const object = scope(entries, entries.map(binding => binding.key));
         entries.forEach((binding, index) => {
-            const key = header ? `aeon:${binding.key}` : binding.key;
-            attributesAndValue(binding.attributes, binding.value, [...path, key],
+            attributesAndValue(binding.attributes, binding.value, [...path, binding.key],
                 { scope: object, entry: index, parent }, targetable);
         });
     }
@@ -125,28 +119,22 @@ export function referenceSafeOrders(
         }
         // Availability precedes descendants, not completion of the subtree.
         // Metadata has already been visited before its attached payload.
-        const candidateKey = `${plane}\0${pathKey(path)}`;
-        if (targetable && !candidates.has(candidateKey)) candidates.set(candidateKey, { path, plane, membership });
+        const candidateKey = pathKey(path);
+        if (targetable && !candidates.has(candidateKey)) candidates.set(candidateKey, { path, membership });
         if (payload.type === 'ObjectNode') {
-            bindings(payload.bindings, path, membership, false, targetable);
+            bindings(payload.bindings, path, membership, targetable);
         } else if (payload.type === 'ListNode' || payload.type === 'TupleLiteral' || payload.type === 'NodeLiteral') {
             const items = payload.type === 'NodeLiteral' ? payload.children : payload.elements;
             items.forEach((item, index) => value(item, [...path, index], membership, targetable));
         }
     }
 
-    if (document.header) bindings(document.header.bindings, [], undefined, true);
-    plane = 'body';
+    if (document.header) bindings(document.header.bindings, [], undefined, false);
     bindings(document.bindings, [], undefined);
     for (const candidate of candidates.values()) {
-        // A metadata target belongs to its nearest actual payload occurrence,
-        // not to every AST value nested inside that metadata. This mirrors
-        // Core's exact-path/source-plane selection and hides shadowed metadata
-        // without discarding independently emitted descendant payloads.
         for (let length = candidate.path.length; length > 0; length -= 1) {
-            const owner = payloadPlanes.get(pathKey(candidate.path.slice(0, length)));
-            if (owner === undefined) continue;
-            if (owner === candidate.plane) targets.set(pathKey(candidate.path), candidate.membership);
+            if (!payloads.has(pathKey(candidate.path.slice(0, length)))) continue;
+            targets.set(pathKey(candidate.path), candidate.membership);
             break;
         }
     }

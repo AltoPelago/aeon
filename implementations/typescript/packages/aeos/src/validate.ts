@@ -379,6 +379,9 @@ function validateBody(
                 case 'root':
                     result = '$';
                     break;
+                case 'header':
+                    result += '.<"aeon">';
+                    break;
                 case 'member':
                     if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(segment.key)) {
                         result += `.${segment.key}`;
@@ -2140,6 +2143,9 @@ function formatCanonicalPathLocal(path: any): string {
         switch (segment.type) {
             case 'root':
                 result = '$';
+                break;
+            case 'header':
+                result += '.<"aeon">';
                 break;
             case 'member':
                 if (/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(segment.key)) {

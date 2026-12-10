@@ -302,24 +302,12 @@ pub fn compile_to_telex(input: &str, mut options: CompileToTelexOptions) -> Comp
                 projection,
                 &options.telex.limits,
             ) {
-                Ok(telex) => {
-                    if let Err(error) =
-                        validate_header_reference_targets(&records, &options.telex, true)
-                    {
-                        return CompileToTelexResult {
-                            compile,
-                            records: Vec::new(),
-                            telex: None,
-                            encode_error: Some(error),
-                        };
-                    }
-                    CompileToTelexResult {
-                        compile,
-                        records,
-                        telex: Some(telex),
-                        encode_error: None,
-                    }
-                }
+                Ok(telex) => CompileToTelexResult {
+                    compile,
+                    records,
+                    telex: Some(telex),
+                    encode_error: None,
+                },
                 Err(error) => CompileToTelexResult {
                     compile,
                     records,
@@ -343,14 +331,12 @@ pub fn export_telex(
 ) -> Result<String, TelexEncodeError> {
     if supports_typed_body_projection(events, options) {
         let records = project_aes_event_records(events);
-        let text = encode_aes_event_records_with_projection_and_limits(
+        return encode_aes_event_records_with_projection_and_limits(
             &records,
             options.profile.as_deref(),
             options.projection.as_deref(),
             &options.limits,
-        )?;
-        validate_typed_header_reference_targets(&records, options)?;
-        return Ok(text);
+        );
     }
     let records = project_telex_records(events, options)?;
     let projection = if options.include_headers {
@@ -358,14 +344,12 @@ pub fn export_telex(
     } else {
         options.projection.as_deref()
     };
-    let text = encode_telex_with_projection_and_limits(
+    encode_telex_with_projection_and_limits(
         &records,
         options.profile.as_deref(),
         projection,
         &options.limits,
-    )?;
-    validate_header_reference_targets(&records, options, false)?;
-    Ok(text)
+    )
 }
 
 /// Export an owned event stream while moving ordinary scalar payloads into
@@ -381,14 +365,12 @@ pub fn export_telex_owned(
     }
     if supports_typed_body_projection(&events, options) {
         let records = project_aes_event_records_taken(&mut events);
-        let text = encode_aes_event_records_with_projection_and_limits(
+        return encode_aes_event_records_with_projection_and_limits(
             &records,
             options.profile.as_deref(),
             options.projection.as_deref(),
             &options.limits,
-        )?;
-        validate_typed_header_reference_targets(&records, options)?;
-        return Ok(text);
+        );
     }
     export_telex(&events, options)
 }
@@ -407,87 +389,6 @@ pub fn project_telex_records(
     }
 
     project_telex_records_via_compatibility(events, options)
-}
-
-fn validate_header_reference_targets(
-    records: &[TelexRecord],
-    options: &ExportTelexOptions,
-    native_source: bool,
-) -> Result<(), TelexEncodeError> {
-    validate_header_targets(
-        records.iter().filter_map(|record| record.get("path")),
-        records
-            .iter()
-            .filter(|record| {
-                matches!(
-                    record.get("kind"),
-                    Some("CloneReference" | "PointerReference")
-                )
-            })
-            .filter_map(|record| record.get("value")),
-        options,
-        native_source,
-    )
-}
-
-fn validate_typed_header_reference_targets(
-    records: &[AesEventRecord],
-    options: &ExportTelexOptions,
-) -> Result<(), TelexEncodeError> {
-    validate_header_targets(
-        records.iter().filter_map(|record| match &record.address {
-            AesEventAddress::Path(path) => Some(path.as_str()),
-            AesEventAddress::Header(_) => None,
-        }),
-        records
-            .iter()
-            .filter(|record| {
-                matches!(
-                    record.kind,
-                    AesValueKind::CloneReference | AesValueKind::PointerReference
-                )
-            })
-            .filter_map(|record| record.value.as_deref()),
-        options,
-        false,
-    )
-}
-
-fn validate_header_targets<'a>(
-    body_paths: impl Iterator<Item = &'a str>,
-    targets: impl Iterator<Item = &'a str>,
-    options: &ExportTelexOptions,
-    native_source: bool,
-) -> Result<(), TelexEncodeError> {
-    // Raw partial streams may name an external body occurrence. A compiled
-    // native source, however, has already bound its target: exporting a header
-    // occurrence as an external body occurrence would silently change it.
-    if options.profile.as_deref().is_some_and(|profile| {
-        profile != "aes.complete.v1" && !(native_source && profile == "aes.partial.v1")
-    }) {
-        return Ok(());
-    }
-    let mut header_targets = targets
-        .filter(|target| target.starts_with("$.[\"aeon:"))
-        .peekable();
-    if header_targets.peek().is_none() {
-        return Ok(());
-    }
-    let body_paths = body_paths.collect::<HashSet<_>>();
-    for target in header_targets {
-        if !body_paths.contains(target) {
-            return Err(TelexEncodeError {
-                code: "AES_COMPAT_HEADER_REFERENCE_TARGET",
-                detail: format!(
-                    "Portable references require a body event; no body target exists for native header-shaped reference '{target}'"
-                ),
-                counter: None,
-                observed: None,
-                limit: None,
-            });
-        }
-    }
-    Ok(())
 }
 
 fn supports_typed_body_projection(
@@ -1302,7 +1203,21 @@ fn ordered_keys<'a>(
 
 fn aes_canonical_path(path: &CanonicalPath) -> AesCanonicalPath {
     let mut rendered = AesCanonicalPath::root_with_capacity(estimated_aes_path_capacity(path));
-    for segment in &path.segments {
+    let segments = match path.segments.as_slice() {
+        [
+            PathSegment::Root,
+            PathSegment::Header,
+            PathSegment::Member(field),
+            rest @ ..,
+        ] => {
+            rendered
+                .push_member(&format!("aeon:{field}"))
+                .expect("AEON header names produce canonical paths");
+            rest
+        }
+        segments => segments,
+    };
+    for segment in segments {
         push_aes_path_segment(&mut rendered, segment);
     }
     rendered
@@ -1312,6 +1227,7 @@ fn estimated_aes_path_capacity(path: &CanonicalPath) -> usize {
     path.segments.iter().fold(1usize, |capacity, segment| {
         let additional = match segment {
             PathSegment::Root => 0,
+            PathSegment::Header => 5,
             PathSegment::Member(member) => member.len().saturating_add(1),
             PathSegment::Index(index) => {
                 let digits = if *index == 0 {
@@ -1328,7 +1244,7 @@ fn estimated_aes_path_capacity(path: &CanonicalPath) -> usize {
 
 fn push_aes_path_segment(rendered: &mut AesCanonicalPath, segment: &PathSegment) {
     match segment {
-        PathSegment::Root => {}
+        PathSegment::Root | PathSegment::Header => {}
         PathSegment::Member(member) => rendered
             .push_member(member)
             .expect("AEON member names produce canonical paths"),
@@ -1481,7 +1397,8 @@ fn compatibility_changes(
     for event in source_events {
         let source_path = format_path(&event.path);
         let header_event = is_legacy_header_event(event, header);
-        let target_path = (!header_event || include_headers).then(|| source_path.clone());
+        let target_path = (!header_event || include_headers)
+            .then(|| aes_canonical_path(&event.path).as_str().to_owned());
         if !source_backed {
             changes.push(compatibility_change(
                 "omitted",
@@ -1517,8 +1434,8 @@ fn compatibility_changes(
                 "AES_COMPAT_HEADER_PROJECTED",
                 "path",
                 "The recognized synthetic AEON header event is moved to the header address plane.",
-                Some(source_path.clone()),
-                Some(source_path.clone()),
+                Some(source_path),
+                target_path,
             ));
         }
     }
@@ -2347,22 +2264,15 @@ mod tests {
                         ..CompileToTelexOptions::default()
                     },
                 );
-                assert!(
-                    result.compile.errors.is_empty(),
-                    "{:?}",
-                    result.compile.errors
-                );
-                assert_eq!(
-                    result.encode_error.expect("header target error").code,
-                    "AES_COMPAT_HEADER_REFERENCE_TARGET"
-                );
+                assert_eq!(result.compile.errors[0].code, "MISSING_REFERENCE_TARGET");
+                assert!(result.encode_error.is_none());
                 assert!(result.telex.is_none() && result.records.is_empty());
             }
         }
     }
 
     #[test]
-    fn header_target_guard_preserves_body_targets_partial_streams_and_limits() {
+    fn header_isolation_preserves_body_targets_partial_streams_and_limits() {
         let source = "aeon:header={x={leaf=1}}\n\"aeon:x\"={leaf=2}\ncopy=~>[\"aeon:x\"].leaf";
         let result = compile_to_telex(
             source,
@@ -2389,10 +2299,7 @@ mod tests {
                 ..CompileToTelexOptions::default()
             },
         );
-        assert_eq!(
-            partial.encode_error.expect("native header target").code,
-            "AES_COMPAT_HEADER_REFERENCE_TARGET"
-        );
+        assert_eq!(partial.compile.errors[0].code, "MISSING_REFERENCE_TARGET");
         assert!(partial.telex.is_none() && partial.records.is_empty());
         // Caller-supplied raw partial events can still refer to an external body.
         let mut external = compile("copy=1", crate::CompileOptions::default()).events;
@@ -2412,7 +2319,7 @@ mod tests {
         );
         let mut options = CompileToTelexOptions::default();
         options.telex.limits.max_events = 0;
-        let limited = compile_to_telex(source, options);
+        let limited = compile_to_telex("body=1", options);
         assert_eq!(
             limited.encode_error.expect("limit error").code,
             "TELEX_LIMIT_EXCEEDED"
@@ -2420,25 +2327,33 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_and_owned_typed_exports_reject_header_targets() {
-        let mut source = String::from("aeon:header={x=1}\ncopy=~>[\"aeon:x\"]\n");
+    fn borrowed_and_owned_typed_exports_reject_missing_body_targets() {
+        let mut source = String::from("aeon:header={x=1}\ncopy=1\n");
         for i in 0..MIN_TAKEN_AES_EVENT_RECORDS {
             source.push_str(&format!("v{i}={i}\n"));
         }
-        let compiled = compile(&source, crate::CompileOptions::default());
+        let mut compiled = compile(&source, crate::CompileOptions::default());
         assert!(compiled.errors.is_empty(), "{:?}", compiled.errors);
-        assert_eq!(
-            export_telex(&compiled.events, &ExportTelexOptions::default())
-                .expect_err("header target")
-                .code,
-            "AES_COMPAT_HEADER_REFERENCE_TARGET"
-        );
-        assert_eq!(
-            export_telex_owned(compiled.events, &ExportTelexOptions::default())
-                .expect_err("header target")
-                .code,
-            "AES_COMPAT_HEADER_REFERENCE_TARGET"
-        );
+        compiled.events[0].value = Value::PointerReference {
+            segments: vec![crate::ReferenceSegment::Key(String::from("aeon:x"))],
+            span: compiled.events[0].span,
+        };
+        let options = ExportTelexOptions {
+            profile: Some(String::from("aes.complete.v1")),
+            ..ExportTelexOptions::default()
+        };
+        for encoded in [
+            export_telex(&compiled.events, &options),
+            export_telex_owned(compiled.events, &options),
+        ] {
+            let wire = encoded.expect("wire encoding");
+            let validation = aes_telex::validate_telex(&wire, &[]).expect("valid framing");
+            assert!(!validation.valid);
+            assert_eq!(
+                validation.diagnostics[0].code,
+                "AES_MISSING_REFERENCE_TARGET"
+            );
+        }
     }
 
     #[test]

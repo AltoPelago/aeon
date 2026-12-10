@@ -44,6 +44,17 @@ test('serializes canonical event stream', () => {
     assert.equal(lines[1]?.startsWith('$.b\t'), true);
 });
 
+test('legacy integrity receipts retain the serialized header path', () => {
+    const events = compileToEvents('aeon:version = 2\n"aeon:version" = 4');
+    assert.equal(serializeCanonicalEvents(events), '$.["aeon:version"]\t2\n$.["aeon:version"]\t4\n');
+});
+
+test('legacy unindexed header sequences retain their receipt digest', () => {
+    const source = 'aeon:meta=[1,{title="A"}]\nbody=4';
+    const events = compileToEvents(source);
+    assert.equal(computeCanonicalHash(events).hash, '4a02004048dcc6a2fa617697f4fce2e34abf64e591cfd79ce8f8a55a8257e891');
+});
+
 test('computes deterministic hash', () => {
     const events = compileToEvents('a = 1');
     const first = computeCanonicalHash(events, { algorithm: 'sha-256' });

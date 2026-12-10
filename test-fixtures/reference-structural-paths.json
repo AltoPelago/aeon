@@ -53,8 +53,8 @@
       ]
     },
     {
-      "id": "header-descendant-shadow",
-      "source": "aeon:header={x={leaf=1}}\n\"aeon:x\"=2\ncopy=~>[\"aeon:x\"].leaf",
+      "id": "body-descendant-with-colliding-header",
+      "source": "aeon:header={x={leaf=1}}\n\"aeon:x\"={leaf=2}\ncopy=~>[\"aeon:x\"].leaf",
       "ok": true,
       "target": [
         "aeon:x",

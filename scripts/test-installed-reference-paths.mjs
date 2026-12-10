@@ -77,7 +77,7 @@ for(const raw of ['1.5','1e2','-0','+1','00','01','1_0','0x10','1000000','900719
  const result=compile('copy=~items['+raw+']');assert.equal(result.events.length,0);assert.ok(result.errors.length);
 }
 for(const path of ["$.a.*", "$.a.**", "$.a.^", "$.a[0..2]", "?.a", "$.\\A\\"])assert.ok(compile('copy=~'+path).errors.length);
-for(const source of ['z={name="world"}\ncopy=~>z.name','z=["a","b"]\ncopy=~z[1]','z@{unit="cm"}=1\ncopy=~z.@.unit','aeon:header={x={leaf=1}}\n"aeon:x"=2\ncopy=~>["aeon:x"].leaf']){
+for(const source of ['z={name="world"}\ncopy=~>z.name','z=["a","b"]\ncopy=~z[1]','z@{unit="cm"}=1\ncopy=~z.@.unit','aeon:header={x={leaf=1}}\n"aeon:x"={leaf=2}\ncopy=~>["aeon:x"].leaf']){
  const opts={maxAttributeDepth:8},before=compile(source,opts),canon=canonicalize(source,opts);assert.deepEqual(before.errors,[]);assert.deepEqual(canon.errors,[]);
  const after=compile(canon.text,opts);assert.deepEqual(after.errors,[]);assert.deepEqual(canonicalize(canon.text,opts),canon);
  const ref=r=>r.events.find(e=>e.key==='copy').value;

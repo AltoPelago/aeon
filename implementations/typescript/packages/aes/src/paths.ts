@@ -14,6 +14,7 @@ export interface CanonicalPath {
  */
 export type PathSegment =
     | { readonly type: 'root' }
+    | { readonly type: 'header' }
     | { readonly type: 'member'; readonly key: string }
     | { readonly type: 'index'; readonly index: number };
 
@@ -22,6 +23,15 @@ export type PathSegment =
  */
 export function createRootPath(): CanonicalPath {
     return { segments: [{ type: 'root' }] };
+}
+
+/** Root of the AEON document header namespace. */
+export function createHeaderRootPath(): CanonicalPath {
+    return { segments: [{ type: 'root' }, { type: 'header' }] };
+}
+
+export function isHeaderPath(path: CanonicalPath): boolean {
+    return path.segments[1]?.type === 'header';
 }
 
 /**
@@ -52,6 +62,9 @@ export function formatPath(path: CanonicalPath): string {
             case 'root':
                 result = '$';
                 break;
+            case 'header':
+                result += '.<"aeon">';
+                break;
             case 'member':
                 result += formatMemberSegment(segment.key);
                 break;
@@ -61,6 +74,14 @@ export function formatPath(path: CanonicalPath): string {
         }
     }
     return result;
+}
+
+/** Preserve the v1 serialized address for consumers of legacy assignment paths. */
+export function formatLegacyAssignmentPath(path: CanonicalPath): string {
+    if (!isHeaderPath(path)) return formatPath(path);
+    const [root, , field, ...descendants] = path.segments;
+    if (root === undefined || field?.type !== 'member') return formatPath(path);
+    return formatPath({ segments: [root, { type: 'member', key: `aeon:${field.key}` }, ...descendants] });
 }
 
 /**
@@ -73,6 +94,9 @@ export function formatNormalizedPath(path: CanonicalPath): string {
         switch (segment.type) {
             case 'root':
                 result = '$';
+                break;
+            case 'header':
+                result += '.<"aeon">';
                 break;
             case 'member':
                 result += formatMemberSegment(segment.key);
@@ -162,12 +186,9 @@ class PathResolver {
 
         // Resolve header fields first (source order: header precedes body)
         if (document.header) {
+            const headerRoot = createHeaderRootPath();
             for (const binding of document.header.bindings) {
-                const syntheticBinding: Binding = {
-                    ...binding,
-                    key: `aeon:${binding.key}`,
-                };
-                this.resolveBinding(syntheticBinding, rootPath, 'header');
+                this.resolveBinding(binding, headerRoot, 'header');
             }
         }
 
@@ -187,8 +208,7 @@ class PathResolver {
         const pathString = formatPath(path);
 
         // Check for duplicate path
-        const registryKey = `${sourcePlane}\0${pathString}`;
-        const existingSpan = this.pathRegistry.get(registryKey);
+        const existingSpan = this.pathRegistry.get(pathString);
         if (existingSpan) {
             this.errors.push(new DuplicateCanonicalPathError(
                 pathString,
@@ -199,7 +219,7 @@ class PathResolver {
             return;
         }
 
-        this.pathRegistry.set(registryKey, binding.span);
+        this.pathRegistry.set(pathString, binding.span);
 
         // Register this binding
         this.bindings.push({
@@ -307,14 +327,13 @@ class PathResolver {
         const attributes = value.type === 'TypedValue' ? value.attributes : [];
         const bindingValue = unwrapTypedValue(value);
         const pathString = formatPath(path);
-        const registryKey = `${sourcePlane}\0${pathString}`;
-        const existingSpan = this.pathRegistry.get(registryKey);
+        const existingSpan = this.pathRegistry.get(pathString);
         if (existingSpan) {
             this.errors.push(new DuplicateCanonicalPathError(pathString, value.span, existingSpan));
             return;
         }
 
-        this.pathRegistry.set(registryKey, value.span);
+        this.pathRegistry.set(pathString, value.span);
         const syntheticBinding: Binding = {
             type: 'Binding',
             key,

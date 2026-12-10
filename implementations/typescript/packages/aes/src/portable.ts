@@ -2,7 +2,7 @@ import type { Span } from '@altopelago/aeon-lexer';
 import type { Attribute, Binding, Value } from '@altopelago/aeon-parser';
 import { formatDatatypeAnnotation } from './datatype.js';
 import type { AssignmentEvent, AttributeEntry } from './events.js';
-import { formatPath, type CanonicalPath } from './paths.js';
+import { formatLegacyAssignmentPath, formatPath, isHeaderPath } from './paths.js';
 import { formatReferenceTargetPath } from './reference-target.js';
 import { sha256Hex } from './sha256.js';
 import {
@@ -139,7 +139,7 @@ export function adaptTypeScriptAssignmentEventsToPortableAes(
     const provenance = options.sourceBytes === undefined ? null : createPortableSourceContext(options.sourceBytes);
     const bodyEvents = projectPortableEventsWithLocalSpans(body)
         .map((event) => applyPortableProvenance(event, provenance));
-    const headerEvents = projectPortableEventsWithLocalSpans(headers).map((local): PortableAesCompatibilityEvent => {
+    const headerEvents = projectPortableEventsWithLocalSpans(headers, true).map((local): PortableAesCompatibilityEvent => {
         const event = applyPortableProvenance(local, provenance);
         const { path, span: _span, ...rest } = event;
         if (path === undefined) {
@@ -210,12 +210,13 @@ interface PortableEventWithLocalSpan {
 
 function projectPortableEventsWithLocalSpans(
     events: readonly AssignmentEvent[],
+    header = false,
 ): readonly PortableEventWithLocalSpan[] {
     const projected: PortableEventWithLocalSpan[] = [];
     for (const event of events) {
-        const path = formatPath(event.path);
+        const path = header ? formatLegacyAssignmentPath(event.path) : formatPath(event.path);
         const value = unwrapTypedValue(event.value);
-        pushProjected(projected, projectEvent(event, event.path, value), event.span);
+        pushProjected(projected, projectEvent(event, path, value), event.span);
         if (event.annotations !== undefined) {
             projectMappedAttributes(event.annotations, path, projected);
         } else if (value.type === 'NodeLiteral') {
@@ -229,7 +230,7 @@ function projectPortableEventsWithLocalSpans(
 export function createPortableEventPathMap(events: readonly AssignmentEvent[]): ReadonlyMap<string, string> {
     return new Map(events.map(event => {
         const path = formatPath(event.path);
-        return [path, path];
+        return [path, isHeaderPath(event.path) ? formatLegacyAssignmentPath(event.path) : path];
     }));
 }
 
@@ -379,12 +380,12 @@ function appendAttribute(ownerPath: string, key: string): string {
 
 function projectEvent(
     event: AssignmentEvent,
-    path: CanonicalPath,
+    path: string,
     value: Value,
 ): PortableAesEvent {
     const projectedValue = projectValue(value);
     return {
-        path: formatPath(path),
+        path,
         ...projectedValue,
         ...projectNodeMetadata(value, event.structuralId ?? undefined, event.datatype),
     };
@@ -467,6 +468,7 @@ function isLegacyHeaderEvent(
     event: AssignmentEvent,
     headerFieldNames?: ReadonlySet<string>,
 ): boolean {
+    if (isHeaderPath(event.path)) return true;
     if (event.sourcePlane !== undefined) return event.sourcePlane === 'header';
     const segment = event.path.segments[1];
     if (segment?.type !== 'member' || !segment.key.startsWith('aeon:')) return false;
@@ -487,7 +489,7 @@ function compatibilityChanges(
     for (const event of sourceEvents) {
         const sourcePath = formatPath(event.path);
         const header = isLegacyHeaderEvent(event, headerFieldNames);
-        const targetPath = header && includeHeaders ? sourcePath : pathMap.get(sourcePath);
+        const targetPath = header ? (includeHeaders ? formatLegacyAssignmentPath(event.path) : undefined) : pathMap.get(sourcePath);
         if (!sourceBacked) {
             changes.push({
                 kind: 'omitted',
@@ -526,7 +528,7 @@ function compatibilityChanges(
                 field: 'path',
                 message: 'The recognized synthetic AEON header event is moved to the header address plane.',
                 sourcePath,
-                targetPath: sourcePath,
+                ...(targetPath !== undefined ? { targetPath } : {}),
                 requiresAuthorization: false,
             });
         }

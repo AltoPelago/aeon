@@ -1351,18 +1351,18 @@ fn process_events(
             let Some(value) = header.fields.get(key) else {
                 continue;
             };
-            let name = format!("aeon:{key}");
             let (tag, datatype, structural_id) = match value {
                 Value::NodeLiteral {
+                    tag,
                     datatype,
                     structural_id,
                     ..
-                } => (Some(name.clone()), datatype.clone(), structural_id.clone()),
+                } => (Some(tag.clone()), datatype.clone(), structural_id.clone()),
                 _ => (None, None, header.structural_ids.get(key).cloned()),
             };
             output.push(ProcessEvent {
-                path: format_path(&CanonicalPath::root().member(&name)),
-                key: name,
+                path: format_path(&CanonicalPath::header_root().member(key)),
+                key: key.clone(),
                 datatype,
                 value_type: value_type_name(value),
                 tag,
@@ -1913,8 +1913,8 @@ mod tests {
         assert_eq!(parsed["errors"].as_array().expect("errors").len(), 0);
         assert_eq!(parsed["finalized"]["header"]["mode"], "strict");
         assert_eq!(parsed["finalized"]["header"]["encoding"], "utf-8");
-        assert_eq!(parsed["events"][0]["path"], "$.[\"aeon:mode\"]");
-        assert_eq!(parsed["events"][1]["path"], "$.[\"aeon:encoding\"]");
+        assert_eq!(parsed["events"][0]["path"], "$.<\"aeon\">.mode");
+        assert_eq!(parsed["events"][1]["path"], "$.<\"aeon\">.encoding");
     }
 
     #[test]

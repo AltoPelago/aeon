@@ -11,8 +11,7 @@ use crate::pathing::{
 use crate::temporal::invalid_temporal_literal;
 use crate::{
     AssignmentEvent, AttributeValue, BehaviorMode, Binding, CanonicalPath, DatatypePolicy,
-    DatatypeProfile, Diagnostic, PathSegment, ReferenceSegment, SourcePlane, Span, Value,
-    format_path,
+    DatatypeProfile, Diagnostic, ReferenceSegment, SourcePlane, Span, Value, format_path,
 };
 
 #[derive(Debug, Clone, Default)]
@@ -180,7 +179,10 @@ pub(crate) fn validate_duplicate_object_member_keys(
                 errors,
             );
             for field in fields {
-                let path = format_path(&root.member(format!("aeon:{}", field.key)));
+                let path = format_path(
+                    &CanonicalPath::header_root()
+                        .member(crate::header::structured_header_key(field)),
+                );
                 found_duplicate |=
                     validate_duplicate_object_member_keys_in_binding(field, &path, None, errors);
             }
@@ -189,7 +191,14 @@ pub(crate) fn validate_duplicate_object_member_keys(
         if binding.attributes.is_empty() && !value_may_contain_object_bindings(&binding.value) {
             continue;
         }
-        let path = format_path(&root.member(binding.key.clone()));
+        let path = if binding.is_header {
+            format_path(
+                &CanonicalPath::header_root()
+                    .member(binding.key.strip_prefix("aeon:").unwrap_or(&binding.key)),
+            )
+        } else {
+            format_path(&root.member(binding.key.clone()))
+        };
         found_duplicate |=
             validate_duplicate_object_member_keys_in_binding(binding, &path, None, errors);
     }
@@ -578,7 +587,7 @@ fn validate_reference_claim(
         );
         return;
     }
-    if !all_targets.contains(target) {
+    if current_path.starts_with(crate::pathing::HEADER_ROOT) || !all_targets.contains(target) {
         errors.push(
             Diagnostic::new(
                 "MISSING_REFERENCE_TARGET",
@@ -1215,8 +1224,7 @@ fn resolve_datatype_reference_target<'a>(
     {
         return Some(value);
     }
-    // Compact validation events omit some container slots. Consult the
-    // authored owner before falling back to a header or declaring it absent.
+    // Compact validation events omit some container slots.
     authored_targets.lookup(segments)
 }
 
@@ -1934,66 +1942,6 @@ mod tests {
     }
 
     #[test]
-    fn header_visibility_reuses_dense_coverage_across_duplicate_body_sequences() {
-        let mut bindings = crate::parse_document(
-            r#"aeon:x = [0]
-"aeon:x" = [1, 2, 3, 4]"#,
-            &crate::AeonCompileLimits::default(),
-        )
-        .expect("header and body may overlap");
-        let mut shorter = bindings[1].clone();
-        shorter.value = Value::TupleLiteral {
-            items: vec![Value::NumberLiteral { raw: "1".into() }],
-        };
-        bindings.extend(std::iter::repeat_n(shorter, 128));
-
-        let root = CanonicalPath::root().member("aeon:x");
-        let mut paths = AuthoredPayloadPaths::for_header_collisions(&bindings);
-        for index in 0..2048 {
-            let slot = root.index(index);
-            assert_eq!(paths.body_shadows_header(&slot), index < 4, "{index}");
-            if index >= 4 {
-                assert!(!paths.body_shadows_header(&slot.member("child")), "{index}");
-            }
-        }
-        let owner = &paths.roots.as_ref().expect("root index is built")["aeon:x"];
-        let children = owner.children.as_ref().expect("coverage is cached");
-        assert_eq!(children.body_sequence_len, Some(4));
-        assert!(children.items.is_empty());
-    }
-
-    #[test]
-    fn header_visibility_does_not_rescan_short_occurrences_for_covered_descendants() {
-        let width = 128;
-        let source = format!(
-            "aeon:x = [0]\n\"aeon:x\" = [{}{{leaf = 1}}]\n",
-            "{leaf = 1}, ".repeat(width - 1)
-        );
-        let mut bindings = crate::parse_document(&source, &crate::AeonCompileLimits::default())
-            .expect("header and body may overlap");
-        let mut shorter = bindings[1].clone();
-        shorter.value = Value::TupleLiteral {
-            items: vec![Value::NumberLiteral { raw: "1".into() }],
-        };
-        bindings.extend(std::iter::repeat_n(shorter, width));
-        let mut scalar = bindings[1].clone();
-        scalar.value = Value::NumberLiteral { raw: "2".into() };
-        bindings.extend(std::iter::repeat_n(scalar, width));
-
-        let root = CanonicalPath::root().member("aeon:x");
-        let mut paths = AuthoredPayloadPaths::for_header_collisions(&bindings);
-        AUTHORED_SEQUENCE_READS.with(|count| count.set(0));
-        for index in (0..width).rev() {
-            let slot = root.index(index);
-            assert!(paths.body_shadows_header(&slot.member("leaf")), "{index}");
-        }
-        assert_eq!(
-            AUTHORED_SEQUENCE_READS.with(std::cell::Cell::get),
-            2 * (bindings.len() - 1)
-        );
-    }
-
-    #[test]
     fn sparse_sequence_traversal_yields_covering_occurrences_in_authored_order() {
         let widths = [2, 3, 0, 2, 5, 1, 4, 3, 0, 4, 5];
         let values: Vec<_> = widths
@@ -2011,7 +1959,6 @@ mod tests {
         let sequences = AuthoredSequenceIndex::new(values.iter().map(|value| AuthoredPayload {
             value,
             annotations: None,
-            is_header: false,
         }));
         for slot in 0..=5 {
             let actual: Vec<_> = sequences.items_at(slot).map(|item| item.value).collect();
@@ -2277,15 +2224,13 @@ impl AttributeDatatypeCheck {
 struct AuthoredPayload<'a> {
     value: &'a Value,
     annotations: Option<&'a BTreeMap<String, AttributeValue>>,
-    is_header: bool,
 }
 
 impl<'a> AuthoredPayload<'a> {
-    fn binding(binding: &'a Binding, parent_is_header: bool) -> Self {
+    fn binding(binding: &'a Binding) -> Self {
         Self {
             value: &binding.value,
             annotations: Some(&binding.attributes),
-            is_header: parent_is_header || binding.is_header,
         }
     }
 
@@ -2311,7 +2256,6 @@ impl<'a> AuthoredPayload<'a> {
         Some(Self {
             value: self.sequence()?.get(index)?,
             annotations: None,
-            is_header: self.is_header,
         })
     }
 }
@@ -2327,7 +2271,6 @@ struct AuthoredPayloadPath<'a> {
 
 struct AuthoredSequence<'a> {
     items: &'a [Value],
-    is_header: bool,
     left: Option<usize>,
     right: Option<usize>,
 }
@@ -2337,7 +2280,6 @@ impl<'a> AuthoredSequence<'a> {
         AuthoredPayload {
             value: &self.items[index],
             annotations: None,
-            is_header: self.is_header,
         }
     }
 }
@@ -2370,7 +2312,6 @@ impl<'a> AuthoredSequenceIndex<'a> {
             }
             sequences.push(AuthoredSequence {
                 items,
-                is_header: owner.is_header,
                 left,
                 right: None,
             });
@@ -2411,7 +2352,6 @@ struct AuthoredPayloadChildren<'a> {
     members: Option<HashMap<&'a str, AuthoredPayloadPath<'a>>>,
     items: HashMap<usize, AuthoredPayloadPath<'a>>,
     sequences: Option<AuthoredSequenceIndex<'a>>,
-    body_sequence_len: Option<usize>,
 }
 
 impl<'a> AuthoredPayloadPath<'a> {
@@ -2433,12 +2373,8 @@ impl<'a> AuthoredPayloadPath<'a> {
     }
 
     fn add(&mut self, payload: AuthoredPayload<'a>, recovery: bool) {
-        // Body payloads shadow header payloads at this path. Within each
-        // plane, recovery keeps the first occurrence, like event filtering.
-        let selected_is_header = self.selected().is_header;
-        if (selected_is_header && !payload.is_header)
-            || (!recovery && selected_is_header == payload.is_header)
-        {
+        // Recovery keeps the first occurrence, like event filtering.
+        if !recovery {
             self.selected = self.later.len() + 1;
         }
         self.later.push(payload);
@@ -2451,7 +2387,7 @@ impl<'a> AuthoredPayloadPath<'a> {
             for owner in std::iter::once(self.first).chain(self.later.iter().copied()) {
                 if let Value::ObjectNode { bindings } = owner.payload() {
                     for binding in bindings {
-                        let child = AuthoredPayload::binding(binding, owner.is_header);
+                        let child = AuthoredPayload::binding(binding);
                         members
                             .entry(binding.key.as_str())
                             .and_modify(|path| path.add(child, recovery))
@@ -2462,22 +2398,6 @@ impl<'a> AuthoredPayloadPath<'a> {
             members
         });
         members.get_mut(key)
-    }
-
-    fn body_sequence_covers(&mut self, index: usize) -> bool {
-        let children = self.children.get_or_insert_with(Box::default);
-        // Sequences have dense indexes. Their union is the longest body's
-        // prefix, even when shorter or scalar occurrences share the path.
-        let length = children.body_sequence_len.get_or_insert_with(|| {
-            std::iter::once(self.first)
-                .chain(self.later.iter().copied())
-                .filter(|payload| !payload.is_header)
-                .filter_map(AuthoredPayload::sequence)
-                .map(<[Value]>::len)
-                .max()
-                .unwrap_or(0)
-        });
-        index < *length
     }
 
     fn item(&mut self, index: usize, recovery: bool) -> Option<&mut Self> {
@@ -2521,63 +2441,13 @@ impl<'a> AuthoredPayloadPaths<'a> {
     }
 
     fn root(&mut self, key: &str) -> Option<&mut AuthoredPayloadPath<'a>> {
-        let roots = self
-            .roots
-            .get_or_insert_with(|| index_authored_roots(self.bindings.iter(), self.recovery));
+        let roots = self.roots.get_or_insert_with(|| {
+            index_authored_roots(
+                self.bindings.iter().filter(|binding| !binding.is_header),
+                self.recovery,
+            )
+        });
         roots.get_mut(key)
-    }
-
-    pub(crate) fn for_header_collisions(bindings: &'a [Binding]) -> Self {
-        let headers: HashSet<_> = bindings
-            .iter()
-            .filter(|binding| binding.is_header)
-            .map(|binding| binding.key.as_str())
-            .collect();
-        let roots = index_authored_roots(
-            bindings
-                .iter()
-                .filter(|binding| !binding.is_header && headers.contains(binding.key.as_str())),
-            false,
-        );
-        Self {
-            bindings,
-            recovery: false,
-            roots: Some(roots),
-        }
-    }
-
-    pub(crate) fn body_shadows_header(&mut self, path: &CanonicalPath) -> bool {
-        let [PathSegment::Root, PathSegment::Member(root), rest @ ..] = &path.segments[..] else {
-            return false;
-        };
-        let recovery = self.recovery;
-        let Some(mut owner) = self.root(root) else {
-            return false;
-        };
-        let (last_index, ancestors) = match rest.split_last() {
-            Some((PathSegment::Index(index), ancestors)) => (Some(*index), ancestors),
-            _ => (None, rest),
-        };
-        for segment in ancestors {
-            let child = match segment {
-                PathSegment::Member(key) => owner.member(key, recovery),
-                PathSegment::Index(index) if owner.body_sequence_covers(*index) => {
-                    owner.item(*index, recovery)
-                }
-                PathSegment::Index(_) => None,
-                PathSegment::Root => return false,
-            };
-            let Some(child) = child else {
-                return false;
-            };
-            owner = child;
-        }
-        match last_index {
-            // The flattening walk visits every slot. Reuse the coverage
-            // without creating an individual path entry for each visit.
-            Some(index) => owner.body_sequence_covers(index),
-            None => !owner.selected().is_header,
-        }
     }
 }
 
@@ -2587,7 +2457,7 @@ fn index_authored_roots<'a>(
 ) -> HashMap<&'a str, AuthoredPayloadPath<'a>> {
     let mut roots = HashMap::<_, AuthoredPayloadPath<'_>>::new();
     for binding in bindings {
-        let payload = AuthoredPayload::binding(binding, false);
+        let payload = AuthoredPayload::binding(binding);
         roots
             .entry(binding.key.as_str())
             .and_modify(|path| path.add(payload, recovery))

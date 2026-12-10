@@ -2644,24 +2644,24 @@ fn serialize_canonical_events(events: &[AssignmentEvent]) -> String {
     let envelope_roots = events
         .iter()
         .filter(|event| is_envelope_event(event))
-        .map(|event| format_path(&event.path))
+        .map(|event| aeon_core::format_legacy_assignment_path(&event.path))
         .collect::<Vec<_>>();
     let mut filtered = events
         .iter()
         .filter(|event| {
-            let path = format_path(&event.path);
+            let path = aeon_core::format_legacy_assignment_path(&event.path);
             !envelope_roots
                 .iter()
                 .any(|root| path == *root || path.starts_with(&format!("{root}.")))
         })
         .collect::<Vec<_>>();
-    filtered.sort_by_key(|event| format_path(&event.path));
+    filtered.sort_by_key(|event| aeon_core::format_legacy_assignment_path(&event.path));
     filtered
         .into_iter()
         .map(|event| {
             format!(
                 "{}\t{}\n",
-                format_path(&event.path),
+                aeon_core::format_legacy_assignment_path(&event.path),
                 serialize_canonical_value(&event.value)
             )
         })
@@ -3992,6 +3992,11 @@ fn core_events_to_aeos(events: &[AssignmentEvent]) -> Vec<AesEvent> {
                     .iter()
                     .filter_map(|segment| match segment {
                         aeon_core::PathSegment::Root => None,
+                        aeon_core::PathSegment::Header => Some(PathSegmentInput {
+                            segment_type: String::from("header"),
+                            key: None,
+                            index: None,
+                        }),
                         aeon_core::PathSegment::Member(key) => Some(PathSegmentInput {
                             segment_type: String::from("member"),
                             key: Some(key.clone()),

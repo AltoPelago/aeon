@@ -237,6 +237,10 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 ## CTS
 
+The pure Python runtime retains the historical header address and reference
+behavior. Its next Core CTS run includes the isolated header namespace cases
+for tracking adoption.
+
 ```bash
 node ../../scripts/cts-source-lane-runner.mjs --sut ./bin/aeon-python --cts "$AEONITE_CTS_ROOT/core/v1/core-cts.v1.next.json" --lane core
 node ../../scripts/cts-source-lane-runner.mjs --sut ./bin/aeon-python --cts "$AEONITE_CTS_ROOT/aes/v1/aes-cts.v1.next.json" --lane aes

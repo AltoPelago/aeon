@@ -78,14 +78,14 @@ describe('Assignment Event Emission', () => {
             const result = emit('aeon:version = 2.0\naeon:mode = "strict"\na = 1');
 
             const paths = result.events.map(e => formatPath(e.path));
-            assert.deepStrictEqual(paths, ['$.["aeon:version"]', '$.["aeon:mode"]', '$.a']);
+            assert.deepStrictEqual(paths, ['$.<"aeon">.version', '$.<"aeon">.mode', '$.a']);
         });
 
         it('should emit events for structured header fields as aeon:* bindings', () => {
             const result = emit('aeon:header = { version = 2.0, profile = "core" }\na = 1');
 
             const paths = result.events.map(e => formatPath(e.path));
-            assert.deepStrictEqual(paths, ['$.["aeon:version"]', '$.["aeon:profile"]', '$.a']);
+            assert.deepStrictEqual(paths, ['$.<"aeon">.version', '$.<"aeon">.profile', '$.a']);
             assert.deepStrictEqual(result.events.map((event) => event.sourcePlane), ['header', 'header', 'body']);
         });
 

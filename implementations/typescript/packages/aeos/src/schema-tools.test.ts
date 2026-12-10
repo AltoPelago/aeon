@@ -1,14 +1,30 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
+import { compile } from '@altopelago/aeon-core';
 import {
     diffSchemaSources,
     inferSchemaFromAeon,
+    inferSchemaFromEvents,
     projectSchemaSourceToAeon,
     SchemaInferenceError,
     validateSchemaEvolutionSources,
 } from './schema-tools.js';
 
 describe('schema tools', () => {
+    it('excludes the structural header namespace when event plane metadata is omitted', () => {
+        const source = 'aeon:header = { meta = { title = "header" } }\n"aeon:meta" = { title = "body" }';
+        const { events, errors } = compile(source);
+        assert.deepStrictEqual(errors, []);
+        const eventsWithoutHeaderPlane = events.map(event => {
+            if (event.sourcePlane !== 'header') return event;
+            const { sourcePlane: _sourcePlane, ...rest } = event;
+            return rest;
+        });
+        const result = inferSchemaFromEvents(eventsWithoutHeaderPlane);
+        assert.deepStrictEqual(result.schema.rules.map(rule => rule.path), ['$.["aeon:meta"]', '$.["aeon:meta"].title']);
+    });
+
+
     it('derives an open-world editable candidate from bootstrap AEON', () => {
         const result = inferSchemaFromAeon(`
 contacts = [

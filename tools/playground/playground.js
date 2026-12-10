@@ -279,6 +279,8 @@ document.addEventListener("DOMContentLoaded", async () => {
       for (const segment of path.segments) {
         if (segment.type === "root") {
           result = "$";
+        } else if (segment.type === "header") {
+          result += '.<"aeon">';
         } else if (segment.type === "member") {
           result += /^[A-Za-z_][A-Za-z0-9_]*$/.test(segment.key)
             ? `.${segment.key}`

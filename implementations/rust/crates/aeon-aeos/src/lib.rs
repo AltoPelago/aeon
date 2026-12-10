@@ -5335,6 +5335,7 @@ fn format_canonical_path(path: &EventPath) -> String {
     for segment in &path.segments {
         match segment.segment_type.as_str() {
             "root" => {}
+            "header" => rendered.push_str(".<\"aeon\">"),
             "member" => {
                 let key = segment.key.as_deref().unwrap_or_default();
                 if is_identifier(key) {

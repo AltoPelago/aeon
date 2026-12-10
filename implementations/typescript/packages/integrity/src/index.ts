@@ -1,6 +1,6 @@
 import { createHash, sign as signData, verify as verifyData, generateKeyPairSync } from 'node:crypto';
 import type { AssignmentEvent } from '@altopelago/aeon-aes';
-import { formatPath } from '@altopelago/aeon-aes';
+import { formatLegacyAssignmentPath } from '@altopelago/aeon-aes';
 
 type Value = AssignmentEvent['value'];
 type ObjectValue = Extract<Value, { type: 'ObjectNode'; bindings: readonly unknown[] }>;
@@ -141,10 +141,10 @@ export function serializeCanonicalEvents(events: readonly AssignmentEvent[]): st
     const envelopeRoots = new Set(
         events
             .filter((event) => isEnvelopeEvent(event))
-            .map((event) => formatPath(event.path))
+            .map((event) => formatLegacyAssignmentPath(event.path))
     );
     const filtered = events.filter((event) => {
-        const path = formatPath(event.path);
+        const path = formatLegacyAssignmentPath(event.path);
         for (const root of envelopeRoots) {
             if (path === root || path.startsWith(`${root}.`)) {
                 return false;
@@ -152,8 +152,8 @@ export function serializeCanonicalEvents(events: readonly AssignmentEvent[]): st
         }
         return true;
     });
-    const ordered = [...filtered].sort((a, b) => formatPath(a.path).localeCompare(formatPath(b.path)));
-    return ordered.map((event) => `${formatPath(event.path)}\t${serializeCanonicalValue(event.value)}\n`).join('');
+    const ordered = [...filtered].sort((a, b) => formatLegacyAssignmentPath(a.path).localeCompare(formatLegacyAssignmentPath(b.path)));
+    return ordered.map((event) => `${formatLegacyAssignmentPath(event.path)}\t${serializeCanonicalValue(event.value)}\n`).join('');
 }
 
 /** Hash the legacy AEON canonical assignment projection. */

@@ -1,11 +1,15 @@
 use crate::{CanonicalPath, PathSegment, ReferenceSegment};
 
+pub(crate) const HEADER_ROOT_SUFFIX: &str = ".<\"aeon\">";
+pub(crate) const HEADER_ROOT: &str = "$.<\"aeon\">";
+
 #[must_use]
 pub fn format_path(path: &CanonicalPath) -> String {
     let mut rendered = String::from("$");
     for segment in &path.segments {
         match segment {
             PathSegment::Root => {}
+            PathSegment::Header => rendered.push_str(HEADER_ROOT_SUFFIX),
             PathSegment::Member(key) => push_member_segment(&mut rendered, key),
             PathSegment::Index(index) => {
                 rendered.push('[');
@@ -15,6 +19,23 @@ pub fn format_path(path: &CanonicalPath) -> String {
         }
     }
     rendered
+}
+
+/// Preserve the serialized spelling used by the legacy assignment projection.
+#[must_use]
+pub fn format_legacy_assignment_path(path: &CanonicalPath) -> String {
+    if let [
+        PathSegment::Root,
+        PathSegment::Header,
+        PathSegment::Member(field),
+        rest @ ..,
+    ] = path.segments.as_slice()
+    {
+        let mut legacy = CanonicalPath::root().member(format!("aeon:{field}"));
+        legacy.segments.extend_from_slice(rest);
+        return format_path(&legacy);
+    }
+    format_path(path)
 }
 
 #[must_use]

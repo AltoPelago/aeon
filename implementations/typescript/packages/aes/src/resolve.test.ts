@@ -27,8 +27,6 @@ describe('Reference Resolution (Resolved AES)', () => {
             ['attribute clone chain', 'x@{a=7,b=~x.@.a}=1\nz=~x.@.b', '7'],
             ['own already available metadata', 'x@{y=8}=~x.@.y\nz=~x', '8'],
             ['anonymous item metadata', 'x=[@{y=9}=1]\nz=~x[0].@.y', '9'],
-            ['header descendant after root collision', 'aeon:header={x={leaf=10}}\n"aeon:x"=2\nz=~["aeon:x"].leaf', '10'],
-            ['header descendant metadata after root collision', 'aeon:header={x={leaf@{y=11}=0}}\n"aeon:x"=2\nz=~["aeon:x"].leaf.@.y', '11'],
             ['body metadata over header metadata', 'aeon:header={x@{y=1}=0}\n"aeon:x"@{y=12}=2\nz=~["aeon:x"].@.y', '12'],
             ['literal attribute-like member key', 'x={"a.@.b"=13}\nz=~x.["a.@.b"]', '13'],
         ] as const) {
@@ -52,6 +50,8 @@ describe('Reference Resolution (Resolved AES)', () => {
             ['forward sibling metadata', 'x@{a=~x.@.b,b=0}=1', 'RESOLVE_FORWARD_REFERENCE'],
             ['self metadata', 'x@{a=~x.@.a}=1', 'RESOLVE_SELF_REFERENCE'],
             ['metadata referring to its owner', 'x@{a=~x}=1', 'RESOLVE_SELF_REFERENCE'],
+            ['header descendant after root collision', 'aeon:header={x={leaf=10}}\n"aeon:x"=2\nz=~["aeon:x"].leaf', 'RESOLVE_MISSING_TARGET'],
+            ['header descendant metadata after root collision', 'aeon:header={x={leaf@{y=11}=0}}\n"aeon:x"=2\nz=~["aeon:x"].leaf.@.y', 'RESOLVE_MISSING_TARGET'],
             ['shadowed header metadata', 'aeon:header={x@{y=0}=1}\n"aeon:x"=2\nz=~["aeon:x"].@.y', 'RESOLVE_MISSING_TARGET'],
         ] as const) {
             it(`retains ${name} diagnostics in ${mode} mode`, () => {

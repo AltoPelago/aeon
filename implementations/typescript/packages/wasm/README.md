@@ -57,8 +57,8 @@ Node event summaries expose the intrinsic `tag` at the binding's path. For
 example, `<tag("Hello")>` emits the node at `$.tag` and its direct child at
 `$.tag[0]`. An indexed node retains its tag in the summary while its path uses
 the index. In one-shot results, compiled header descendants remain visible when
-finalizing the payload. Header summaries carry `sourcePlane: 'header'` so
-callers can distinguish paths shared by both planes.
+finalizing the payload. Header summaries have paths rooted at `$.<"aeon">`
+and carry `sourcePlane: 'header'`.
 
 For Core conformance or event-processing workloads that do not need a JSON
 document, pass `finalize: false`. This compiles Sofia directly and returns Core

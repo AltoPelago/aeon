@@ -41,7 +41,7 @@
   },
   {
     "id": "newline-header-key",
-    "source": "aeon:header={\"z\\n\"=1}\na=~[\"aeon:z\\n\"]",
+    "source": "aeon:header={\"z\\n\"=1}\n\"aeon:z\\n\"=2\na=~[\"aeon:z\\n\"]",
     "fragment": "~[\"aeon:z\\n\"]"
   },
   {

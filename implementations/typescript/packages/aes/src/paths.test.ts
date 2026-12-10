@@ -20,30 +20,30 @@ describe('Canonical Path Resolution', () => {
     // ============================================
 
     describe('header fields', () => {
-        it('should resolve shorthand header fields as bindings under root', () => {
+        it('should resolve shorthand header fields under the header root', () => {
             const result = resolve('aeon:version = 2.0\naeon:mode = "strict"\na = 1');
 
             assert.strictEqual(result.errors.length, 0);
             const paths = result.bindings.map(b => formatPath(b.path));
-            assert.ok(paths.includes('$.["aeon:version"]'));
-            assert.ok(paths.includes('$.["aeon:mode"]'));
+            assert.ok(paths.includes('$.<"aeon">.version'));
+            assert.ok(paths.includes('$.<"aeon">.mode'));
             assert.ok(paths.includes('$.a'));
         });
 
-        it('should resolve structured header fields as aeon:* bindings', () => {
+        it('should resolve structured header fields under the header root', () => {
             const result = resolve('aeon:header = { version = 2.0, profile = "core" }\na = 1');
 
             assert.strictEqual(result.errors.length, 0);
             const paths = result.bindings.map(b => formatPath(b.path));
-            assert.ok(paths.includes('$.["aeon:version"]'));
-            assert.ok(paths.includes('$.["aeon:profile"]'));
+            assert.ok(paths.includes('$.<"aeon">.version'));
+            assert.ok(paths.includes('$.<"aeon">.profile'));
             assert.ok(paths.includes('$.a'));
         });
 
         it('should format escaped keys using dot+bracket form', () => {
             const result = resolve('aeon:version = 2.0');
             assert.strictEqual(result.errors.length, 0);
-            assert.strictEqual(formatPath(result.bindings[0]!.path), '$.["aeon:version"]');
+            assert.strictEqual(formatPath(result.bindings[0]!.path), '$.<"aeon">.version');
         });
     });
 

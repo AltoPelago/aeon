@@ -1,0 +1,10 @@
+[
+  {"id": "shorthand-and-body-bindings", "source": "aeon:poem = {sections = [{title = \"header\"}]}\n\"aeon:poem\" = \"body\"\naeon = {poem = \"member\"}", "errors": [], "addresses": ["$.<\"aeon\">.poem", "$.<\"aeon\">.poem.sections", "$.<\"aeon\">.poem.sections[0].title", "$.[\"aeon:poem\"]", "$.aeon.poem"]},
+  {"id": "structured-and-body-bindings", "source": "aeon:header = {poem = {sections = [{title = \"header\"}]}}\n\"aeon:poem\" = \"body\"\naeon = {poem = \"member\"}", "errors": [], "addresses": ["$.<\"aeon\">.poem", "$.<\"aeon\">.poem.sections", "$.<\"aeon\">.poem.sections[0].title", "$.[\"aeon:poem\"]", "$.aeon.poem"]},
+  {"id": "body-target", "source": "aeon:header = {version = 2}\n\"aeon:version\" = 4\ncopy = ~[\"aeon:version\"]\npointer = ~>[\"aeon:version\"]", "errors": []},
+  {"id": "missing-body-target", "source": "aeon:header = {version = 2}\ncopy = ~[\"aeon:version\"]\npointer = ~>[\"aeon:version\"]", "errors": ["MISSING_REFERENCE_TARGET", "MISSING_REFERENCE_TARGET"]},
+  {"id": "later-body-target", "source": "aeon:version = 2\ncopy = ~[\"aeon:version\"]\npointer = ~>[\"aeon:version\"]\n\"aeon:version\" = 4", "errors": ["FORWARD_REFERENCE", "FORWARD_REFERENCE"]},
+  {"id": "missing-body-descendant", "source": "aeon:header = {poem = {title = \"header\"}}\n\"aeon:poem\" = {}\ncopy = ~[\"aeon:poem\"].title", "errors": ["MISSING_REFERENCE_TARGET"]},
+  {"id": "header-reference-and-attribute", "source": "aeon:header = {version = 2, links@{pointer = ~>body} = [~[\"aeon:version\"]]}\nbody = 4\n\"aeon:version\" = 5", "errors": ["MISSING_REFERENCE_TARGET", "MISSING_REFERENCE_TARGET"]},
+  {"id": "shorthand-header-reference", "source": "aeon:copy = ~body\nbody = 4", "errors": ["MISSING_REFERENCE_TARGET"]}
+]

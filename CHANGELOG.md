@@ -8,6 +8,11 @@ repositories.
 
 ## Unreleased
 
+- Give native TypeScript and Rust header addresses the root `$.<"aeon">`.
+  Source clones and pointers are body-only. A legacy reference that obtained
+  a header value now requires an explicit value or a prior body binding.
+  AES and Telex v1 retain their existing header projection and integrity bytes.
+
 ## 0.18.2 - 2026-12-05
 
 - Enable standalone positional Resolve in the JavaScript and Rust SDKs with

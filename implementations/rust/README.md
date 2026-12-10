@@ -75,10 +75,10 @@ the distinction between planning, representability and apply.
 [standalone positional Resolve](experiments/sansa-positional/README.md). It
 uses a pinned SANSA source revision and its own lockfile.
 
-Direct node fields of `aeon:header` use the qualified name in the header plane.
-For example, `aeon:header = { <extra> }` projects a node tagged `aeon:extra`
-at the header address `$.["aeon:extra"]`. Nested and body nodes keep their
-decoded tag.
+The native address of `<extra>` in `aeon:header = { <extra> }` is
+`$.<"aeon">.extra`. The AES v1 document projection emits that node with
+`header=$.["aeon:extra"]` and `tag=aeon:extra`. Nested and body nodes keep
+their decoded tag.
 
 Current verified status:
 

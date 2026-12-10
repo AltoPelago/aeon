@@ -34,7 +34,7 @@ use flatten::{ValidationEvent, flatten_document, flatten_validation_document};
 use gp_attributes::validate_profile_unprojected_datatypes;
 pub use header::strip_leading_bom;
 use header::{extract_header_fields, lower_header, strip_preamble};
-pub use pathing::format_path;
+pub use pathing::{format_legacy_assignment_path, format_path};
 pub use portable::{
     CompileToTelexOptions, CompileToTelexResult, ExportTelexOptions, PortableAesCompatibilityEvent,
     PortableAesCompatibilityOptions, PortableAesCompatibilityResultV1, PortableAesConversionChange,
@@ -150,6 +150,7 @@ impl Span {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PathSegment {
     Root,
+    Header,
     Member(String),
     Index(usize),
 }
@@ -164,6 +165,14 @@ impl CanonicalPath {
     pub fn root() -> Self {
         Self {
             segments: vec![PathSegment::Root],
+        }
+    }
+
+    /// The independent AEON document header address space.
+    #[must_use]
+    pub fn header_root() -> Self {
+        Self {
+            segments: vec![PathSegment::Root, PathSegment::Header],
         }
     }
 
@@ -702,6 +711,16 @@ pub struct HeaderFields {
     pub structural_ids: BTreeMap<String, String>,
 }
 
+impl HeaderFields {
+    /// Canonical address of a retained header field.
+    #[must_use]
+    pub fn field_path(&self, key: &str) -> Option<CanonicalPath> {
+        self.fields
+            .contains_key(key)
+            .then(|| CanonicalPath::header_root().member(key))
+    }
+}
+
 impl fmt::Debug for HeaderFields {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut fields = formatter.debug_struct("HeaderFields");
@@ -1150,6 +1169,13 @@ fn finalize_compile(
     // metadata. Pass these diagnostics through the compact path unchanged.
     let mut errors = Vec::new();
     let has_nested_duplicate_keys = validate_duplicate_object_member_keys(&bindings, &mut errors);
+    let mut header_head_claims = Vec::new();
+    for binding in bindings
+        .iter()
+        .filter(|binding| binding.is_header && binding.key == "aeon:header")
+    {
+        flatten::append_structured_header_head_references(binding, &mut header_head_claims);
+    }
     let bindings = match lower_header(bindings) {
         Ok(bindings) => bindings,
         Err(error) => {
@@ -1164,6 +1190,12 @@ fn finalize_compile(
             };
         }
     };
+    validate_compact_reference_steps(
+        &header_head_claims,
+        &Default::default(),
+        options.max_attribute_depth,
+        &mut errors,
+    );
     let root = CanonicalPath::root();
     let has_top_level_duplicate_paths =
         validation::top_level_canonical_paths_have_duplicates(&bindings);
@@ -4203,7 +4235,7 @@ z = 7"###,
     }
 
     #[test]
-    fn datatype_references_can_reach_header_descendants_of_shadowed_roots() {
+    fn datatype_references_cannot_reach_header_descendants() {
         for source in [
             r#"aeon:header = {x = {leaf@{meta = 7} = 2}}
 "aeon:x" = 0
@@ -4226,7 +4258,10 @@ value:number = ~>["aeon:x"][0].@.meta"#,
                         implementation,
                     );
                     assert!(
-                        result.errors.is_empty(),
+                        result
+                            .errors
+                            .iter()
+                            .any(|error| error.code == "MISSING_REFERENCE_TARGET"),
                         "{source}\n{implementation:?}, validation_only={validation_only}: {:?}",
                         result.errors
                     );
@@ -4315,7 +4350,7 @@ indexed:number = ~>["aeon:items"][0].leaf"#;
     }
 
     #[test]
-    fn reference_validation_publishes_metadata_only_for_visible_header_owners() {
+    fn reference_validation_publishes_only_body_metadata() {
         let header = r#"aeon:header = {x = {leaf@{meta = 7} = 2}, items = [@{meta = 8} = 4]}"#;
         for (body, expected) in [
             (
@@ -4346,7 +4381,7 @@ out = ~>["aeon:x"].leaf.@.meta"#,
             (
                 r#""aeon:x" = 3
 out = ~>["aeon:x"].leaf.@.meta"#,
-                &[][..],
+                &["MISSING_REFERENCE_TARGET"][..],
             ),
         ] {
             let source = format!("{header}\n{body}");
@@ -4572,7 +4607,7 @@ aeon:yes = "two"
                 assert_eq!(result.errors.len(), 1, "{implementation:?}");
                 let error = &result.errors[0];
                 assert_eq!(error.code, "DUPLICATE_KEY");
-                assert_eq!(error.path.as_deref(), Some(r#"$.["aeon:yes"]"#));
+                assert_eq!(error.path.as_deref(), Some(r#"$.<"aeon">.yes"#));
                 assert_eq!(error.span.map(|span| span.start.line), Some(2));
                 assert!(result.events.is_empty());
             }

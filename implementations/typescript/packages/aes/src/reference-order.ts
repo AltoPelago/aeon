@@ -1,6 +1,6 @@
 import type { Attribute, ReferencePathSegment, Value } from '@altopelago/aeon-parser';
 import type { AssignmentEvent, AttributeEntry } from './events.js';
-import { formatPath } from './paths.js';
+import { createHeaderRootPath, formatPath, isHeaderPath } from './paths.js';
 import { formatReferenceTargetPath } from './reference-target.js';
 
 type Path = readonly ReferencePathSegment[];
@@ -9,6 +9,8 @@ type Reference = Extract<Value, { type: 'CloneReference' | 'PointerReference' }>
 export interface ReferenceClaim {
     readonly reference: Reference;
     readonly path: Path;
+    readonly sourcePath: string;
+    readonly header: boolean;
     readonly ordinal: number;
     readonly eventIndex: number;
 }
@@ -25,22 +27,24 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
     claims: readonly ReferenceClaim[];
 } {
     const targets = new Map<string, ReferenceTarget>();
-    const candidates = new Map<string, { path: Path; key: string; plane: string; target: ReferenceTarget }>();
+    const candidates = new Map<string, { path: Path; key: string; target: ReferenceTarget }>();
     const payloads = new Map<string, { event: AssignmentEvent; index: number }>();
-    const retainedByPlane = new Map<string, Set<Value>>();
+    const retained = new Set<Value>();
     const claims: ReferenceClaim[] = [];
     let ordinal = 0;
     let eventIndex = 0;
-    let plane = 'body';
+    let header = false;
+    let legacyHeaderSubtree = false;
+    const headerReferences = new Set<Reference>();
+    const legacyHeaderSequences: { readonly event: AssignmentEvent; readonly index: number; readonly path: Path }[] = [];
+    const hasIndexedHeader = events.some(event => (event.sourcePlane === 'header' || isHeaderPath(event.path))
+        && event.path.segments.some(segment => segment.type === 'index'));
+    const headerRoot = formatPath(createHeaderRootPath());
 
-    // Body bindings take precedence over colliding header paths. Within each
-    // plane, retain the first occurrence, matching path-resolution recovery.
     for (const [index, event] of events.entries()) {
+        if (event.sourcePlane === 'header' || isHeaderPath(event.path)) continue;
         const key = formatPath(event.path);
-        const previous = payloads.get(key);
-        if (!previous || (previous.event.sourcePlane === 'header' && event.sourcePlane !== 'header')) {
-            payloads.set(key, { event, index });
-        }
+        if (!payloads.has(key)) payloads.set(key, { event, index });
     }
 
     function attributes(entries: ReadonlyMap<string, AttributeEntry> | undefined, path: Path): void {
@@ -74,13 +78,19 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
         }
         // A reference is checked before its own value becomes available. A
         // container becomes available before walking its members/positions.
-        if (value.type === 'CloneReference' || value.type === 'PointerReference') {
-            claims.push({ reference: value, path: targetable ? path : owner, ordinal: ordinal++, eventIndex });
+        if ((value.type === 'CloneReference' || value.type === 'PointerReference')
+            && (!legacyHeaderSubtree || !headerReferences.has(value))) {
+            if (header) headerReferences.add(value);
+            const source = targetable ? path : owner;
+            const address = formatReferenceTargetPath(source);
+            const sourcePath = header && isHeaderPath(events[eventIndex]!.path)
+                ? headerRoot + address.slice(1)
+                : address;
+            claims.push({ reference: value, path: source, sourcePath, header, ordinal: ordinal++, eventIndex });
         }
         const key = formatReferenceTargetPath(path);
-        const candidateKey = `${plane}\0${key}`;
-        if (targetable && !candidates.has(candidateKey)) {
-            candidates.set(candidateKey, { path, key, plane, target: { ordinal, eventIndex, value: targetValue } });
+        if (!header && targetable && !candidates.has(key)) {
+            candidates.set(key, { path, key, target: { ordinal, eventIndex, value: targetValue } });
         }
         ordinal += 1;
         if (!descend) return;
@@ -103,21 +113,34 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
     // needs recursive AST traversal: it has no separate AssignmentEvents.
     const seenEvents = new Set<string>();
     for (const [index, event] of events.entries()) {
-        plane = event.sourcePlane ?? 'body';
+        header = event.sourcePlane === 'header' || isHeaderPath(event.path);
         eventIndex = index;
-        const key = `${plane}\0${formatPath(event.path)}`;
+        const key = `${header}\0${formatPath(event.path)}`;
         if (seenEvents.has(key)) continue;
         seenEvents.add(key);
-        const retained = retainedByPlane.get(plane) ?? new Set<Value>();
-        retained.add(event.value);
-        retainedByPlane.set(plane, retained);
+        if (!header) retained.add(event.value);
         const path: ReferencePathSegment[] = [];
         for (const segment of event.path.segments) {
-            if (segment.type !== 'root') path.push(segment.type === 'member' ? segment.key : segment.index);
+            if (segment.type === 'member') path.push(segment.key);
+            if (segment.type === 'index') path.push(segment.index);
         }
         headed(event.value, path, event.annotations, true, path, false);
+        if (header && !hasIndexedHeader) {
+            const { value } = event;
+            if (value.type === 'ListNode' || value.type === 'TupleLiteral' || value.type === 'NodeLiteral') {
+                legacyHeaderSequences.push({ event, index, path });
+            }
+        }
     }
-    for (const { path, key, plane, target } of candidates.values()) {
+    // Legacy topology omits sequence slots and can flatten object members
+    // through a list. Check the remaining header claims using the retained AST.
+    header = true;
+    legacyHeaderSubtree = true;
+    for (const { event, index, path } of legacyHeaderSequences) {
+        eventIndex = index;
+        headed(event.value, path, event.annotations);
+    }
+    for (const { path, key, target } of candidates.values()) {
         if (path.length === 0) continue;
         // An emitted payload usually owns its own occurrence. Metadata still
         // finds the nearest emitted owner via the structural prefix.
@@ -125,15 +148,17 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
         for (let length = path.length - 1; !payload && length > 0; length -= 1) {
             payload = payloads.get(formatReferenceTargetPath(path.slice(0, length)));
         }
-        if (payload && (payload.event.sourcePlane ?? 'body') === plane && payload.index === target.eventIndex) {
+        if (payload && payload.index === target.eventIndex) {
             targets.set(key, target);
         }
     }
     // The legacy resolver also permits subpaths of non-emitted list/tuple
     // values. Preserve that fallback without replacing actual emitted paths
     // or bypassing the precise metadata occurrences indexed above.
-    if (!events.some(event => event.path.segments.some(segment => segment.type === 'index'))) {
-        for (const { reference } of claims) {
+    if (!events.some(event => event.sourcePlane !== 'header' && !isHeaderPath(event.path)
+        && event.path.segments.some(segment => segment.type === 'index'))) {
+        for (const { reference, header } of claims) {
+            if (header) continue;
             const key = formatReferenceTargetPath(reference.path);
             if (targets.has(key)) continue;
             for (let length = reference.path.length; length > 0; length -= 1) {
@@ -144,7 +169,7 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
                 const target = targets.get(prefixKey);
                 const value = payload && target ? compatibilitySubpath(
                     payload.event, reference.path.slice(length),
-                    retainedByPlane.get(payload.event.sourcePlane ?? 'body')!,
+                    retained,
                 ) : undefined;
                 if (target && value) {
                     targets.set(key, { ...target, value });

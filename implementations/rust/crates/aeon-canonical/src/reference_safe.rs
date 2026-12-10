@@ -328,6 +328,7 @@ fn convert_value(value: &aeon_core::Value) -> Value {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) enum Segment {
+    Header,
     Key(String),
     Index(usize),
     Attr(String),
@@ -347,6 +348,7 @@ pub(super) fn render_path(path: &[Segment]) -> String {
     let mut result = String::new();
     for (index, segment) in path.iter().enumerate() {
         match segment {
+            Segment::Header => result.push_str("<\"aeon\">"),
             Segment::Index(index) => result.push_str(&format!("[{index}]")),
             Segment::Key(key) | Segment::Attr(key) => {
                 if matches!(segment, Segment::Attr(_)) {
@@ -451,12 +453,13 @@ impl Index {
             owner: 0,
             actual: true,
         };
-        index.bindings(header, &[], context, &[]);
+        index.bindings(header, &[Segment::Header], context, &[Segment::Header]);
         index.bindings(
             body,
             &[],
             Context {
                 header: false,
+                targetable: true,
                 ..context
             },
             &[],
@@ -501,15 +504,7 @@ impl Index {
     fn owner(&mut self, path: &[Segment], plane: bool) -> usize {
         let owner = self.next_owner;
         self.next_owner += 1;
-        // Exact-path selection: body wins; descendants remain independent.
-        self.payloads
-            .entry(path.to_vec())
-            .and_modify(|selected| {
-                if selected.0 && !plane {
-                    *selected = (plane, owner);
-                }
-            })
-            .or_insert((plane, owner));
+        self.payloads.entry(path.to_vec()).or_insert((plane, owner));
         owner
     }
 
@@ -530,11 +525,7 @@ impl Index {
         for (position, entry) in entries.iter().enumerate() {
             let member = self.member(scope, position, context.membership);
             let mut child = path.to_vec();
-            child.push(Segment::Key(if context.header && path.is_empty() {
-                format!("aeon:{}", entry.key)
-            } else {
-                entry.key.clone()
-            }));
+            child.push(Segment::Key(entry.key.clone()));
             let owner = if context.actual {
                 self.owner(&child, context.header)
             } else {
@@ -626,7 +617,7 @@ impl Index {
             });
             self.ordinal += 1;
         }
-        if context.targetable {
+        if context.targetable && !context.header {
             self.candidates
                 .entry((context.header, path.to_vec()))
                 .or_insert(Candidate {
@@ -675,7 +666,11 @@ impl Index {
         self.claims
             .iter()
             .filter_map(|claim| {
-                let target = self.targets.get(&claim.target);
+                let target = if matches!(claim.source.first(), Some(Segment::Header)) {
+                    None
+                } else {
+                    self.targets.get(&claim.target)
+                };
                 let code = if claim
                     .target
                     .iter()
@@ -1458,16 +1453,23 @@ mod tests {
     }
 
     #[test]
-    fn partial_header_collisions_preserve_exact_descendants_not_shadowed_metadata() {
+    fn header_only_targets_are_unavailable_to_canonical_ordering() {
         for source in [
             "aeon:header={x={leaf=1}}\n\"aeon:x\"=2\ncopy=~[\"aeon:x\"].leaf",
             "aeon:header={x={leaf@{meta=1}=2}}\n\"aeon:x\"=0\na=~[\"aeon:x\"].leaf.@.meta",
             "aeon:header={x=[@{meta=1}=2]}\n\"aeon:x\"=0\na=~[\"aeon:x\"][0].@.meta",
             "aeon:header={z={leaf=1},b=~[\"aeon:z\"].leaf}\n\"aeon:z\"=2",
-            "aeon:header={x={leaf@{meta=1}=2}}\n\"aeon:x\"={leaf@{meta=3}=4}\na=~[\"aeon:x\"].leaf.@.meta",
         ] {
-            canonical(source);
+            let result = canonicalize_with_options(source, &self::options());
+            assert!(result.text.is_empty());
+            assert_eq!(
+                result.errors[0].code, "MISSING_REFERENCE_TARGET",
+                "{source}"
+            );
         }
+        canonical(
+            "aeon:header={x={leaf@{meta=1}=2}}\n\"aeon:x\"={leaf@{meta=3}=4}\na=~[\"aeon:x\"].leaf.@.meta",
+        );
     }
 
     #[test]
