@@ -8,10 +8,14 @@ repositories.
 
 ## Unreleased
 
+## 0.19.0-rc.1 - 2026-12-11
+
 - Give native TypeScript and Rust header addresses the root `$.<"aeon">`.
   Source clones and pointers are body-only. A legacy reference that obtained
   a header value now requires an explicit value or a prior body binding.
   AES and Telex v1 retain their existing header projection and integrity bytes.
+- Adopt native header paths and body-only source references in pure Python.
+- [Migrate documents and consumers that relied on header fallback](docs/migration-0.19.0.md).
 
 ## 0.18.2 - 2026-12-05
 

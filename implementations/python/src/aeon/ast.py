@@ -49,6 +49,7 @@ class Header:
     has_structured: bool
     has_shorthand: bool
     span: Span
+    wrapper_attributes: list[Attribute] = field(default_factory=list)
 
 
 @dataclass(slots=True)

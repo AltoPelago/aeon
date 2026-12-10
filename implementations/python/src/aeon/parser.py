@@ -58,7 +58,7 @@ from .errors import (
 from .lexer import Token
 from ._reference_path import ReferenceCursor
 from .sansa import parse_address
-from .spans import Span
+from .spans import Position, Span
 
 RESERVED_ATTRIBUTE_KEYS = {"@", "@items", "__proto__", "constructor", "prototype"}
 
@@ -194,7 +194,7 @@ class Parser:
         return (
             field_token.kind == "IDENT"
             and field_token.value == "header"
-            and equals_index is not None
+            and (equals_index is not None or self.tokens[self.skip_layout_index(field_index + 1)].kind == "AT")
         )
 
     def skip_layout_index(self, index: int) -> int:
@@ -220,6 +220,7 @@ class Parser:
         start = self.peek().span.start
         bindings: list[Binding] = []
         fields: dict[str, Value] = {}
+        wrapper_attributes: list[Attribute] = []
         has_structured = False
         has_shorthand = False
         end = start
@@ -232,46 +233,43 @@ class Parser:
             self.skip_separators()
             field_token = self.consume_one_of(BARE_KEY_TOKEN_KINDS, "Expected header field name")
             field_name = field_token.value
-            self.skip_separators()
-            self.consume("EQUALS", "Expected '=' in header")
-            self.skip_layout()
-            # The structured header groups fields without adding a value nesting level.
-            value = self.parse_object() if field_name == "header" and self.check("LBRACE") else self.parse_value(allow_node=False)
-            end = self.previous().span.end
-            if field_name == "header" and isinstance(value, ObjectNode):
+            binding = self.parse_binding(header_key=field_name, header_start=field_start)
+            end = binding.span.end
+            if field_name == "header" and isinstance(binding.value, ObjectNode):
                 has_structured = True
-                for binding in value.bindings:
-                    if isinstance(binding.value, NodeLiteral) and binding.key.startswith("aeon:") and len(binding.key) > 5:
-                        binding.key = binding.key[5:]
-                    bindings.append(binding)
-                    fields[binding.key] = binding.value
+                wrapper_attributes.extend(binding.attributes)
+                for field in binding.value.bindings:
+                    if isinstance(field.value, NodeLiteral) and field.key.startswith("aeon:") and len(field.key) > 5:
+                        field.key = field.key[5:]
+                    bindings.append(field)
+                    fields[field.key] = field.value
             else:
                 has_shorthand = True
-                bindings.append(
-                    Binding(
-                        key=field_name,
-                        value=value,
-                        datatype=None,
-                        attributes=[],
-                        span=Span(start=field_start, end=value.span.end if value.span else end),
-                    )
-                )
-                fields[field_name] = value
+                bindings.append(binding)
+                fields[field_name] = binding.value
             if not self.check("EOF") and not self.check("NEWLINE") and not self.check("COMMA"):
                 raise SyntaxError("Expected header binding delimiter", self.peek().span)
             self.skip_separators()
         if has_structured and has_shorthand:
             self.errors.append(HeaderConflictError(Span(start=start, end=end)))
-        return Header(bindings=bindings, fields=fields, has_structured=has_structured, has_shorthand=has_shorthand, span=Span(start=start, end=end))
+        return Header(
+            bindings=bindings, fields=fields, has_structured=has_structured,
+            has_shorthand=has_shorthand, span=Span(start=start, end=end),
+            wrapper_attributes=wrapper_attributes,
+        )
 
-    def parse_binding(self) -> Binding:
-        start = self.peek().span.start
-        if self.check("LANGLE"):
-            node = cast(NodeLiteral, self.parse_value())
-            return Binding(key=node.tag, value=node, datatype=None, attributes=[], span=cast(Span, node.span))
-        key_token = self.consume_key_token("Expected binding key")
-        key = self.key_from_token(key_token)
-        self.skip_layout()
+    def parse_binding(self, *, header_key: str | None = None, header_start: Position | None = None) -> Binding:
+        start = header_start or self.peek().span.start
+        if header_key is None:
+            if self.check("LANGLE"):
+                node = cast(NodeLiteral, self.parse_value())
+                return Binding(key=node.tag, value=node, datatype=None, attributes=[], span=cast(Span, node.span))
+            key = self.key_from_token(self.consume_key_token("Expected binding key"))
+        else:
+            key = header_key
+            self.skip_separators()
+        if header_key is None:
+            self.skip_layout()
         structural_id = self.parse_optional_structural_identity()
         self.skip_layout()
         attributes: list[Attribute] = []
@@ -287,8 +285,12 @@ class Parser:
             datatype = self.parse_type_annotation()
             self.skip_layout()
         self.consume("EQUALS", f"Expected '=' after key '{key}'")
-        self.skip_separators()
-        value = self.parse_value(allow_node=False)
+        if header_key is None:
+            self.skip_separators()
+        else:
+            self.skip_layout()
+        # The structured header groups fields without adding a value nesting level.
+        value = self.parse_object() if header_key == "header" and self.check("LBRACE") else self.parse_value(allow_node=False)
         end = self.previous().span.end
         if self.check("AT"):
             raise SyntaxError("Postfix literal attributes are not valid Core v1 syntax", self.peek().span)

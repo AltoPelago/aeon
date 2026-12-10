@@ -5,6 +5,7 @@ import json
 from typing import Iterable
 
 from ._numbers import normalize_number_literal, format_clarifier
+from .core import HEADER_ROOT
 from .telex import AEON_DOCUMENT_PROJECTION, encode_telex, parse_datatype_descriptor
 
 
@@ -107,7 +108,7 @@ def project_portable_events(events: Iterable[dict[str, object]]) -> list[Portabl
 
     projected: list[PortableEvent] = []
     for event in events:
-        path = str(event.get("path", "$"))
+        path = portable_header_path(str(event.get("path", "$")))
         value = unwrap_typed_value(event.get("value"))
         projected.append(
             make_event(
@@ -511,6 +512,8 @@ def is_legacy_header_event(
     path = event.get("path")
     if not isinstance(path, str):
         return False
+    if path.startswith(HEADER_ROOT + "."):
+        return True
     try:
         segments = parse_canonical_path(path)
     except (TypeError, ValueError):
@@ -518,6 +521,26 @@ def is_legacy_header_event(
     if not segments or not isinstance(segments[0], str) or not segments[0].startswith("aeon:"):
         return False
     return header_field_names is None or segments[0][len("aeon:"):] in header_field_names
+
+
+def portable_header_path(path: str) -> str:
+    """Translate the first header member to the existing AES v1 spelling."""
+    prefix = HEADER_ROOT + "."
+    if not path.startswith(prefix):
+        return path
+    tail = path[len(prefix):]
+    if tail.startswith('["'):
+        try:
+            key, end = json.JSONDecoder().raw_decode(tail[1:])
+        except ValueError:
+            return path
+        if not isinstance(key, str) or tail[end + 1:end + 2] != "]":
+            return path
+        suffix = tail[end + 2:]
+    else:
+        end = next((index for index, char in enumerate(tail) if char in ".["), len(tail))
+        key, suffix = tail[:end], tail[end:]
+    return "$" + format_member("aeon:" + key) + suffix
 
 
 def create_source_context(source_bytes: bytes | bytearray | memoryview) -> tuple[str, list[int]]:
@@ -620,7 +643,7 @@ def compatibility_changes(
     for event in source_events:
         source_path = str(event.get("path", "$"))
         header = is_legacy_header_event(event, header_field_names)
-        target_path = None if header and not include_headers else source_path
+        target_path = (portable_header_path(source_path) if include_headers else None) if header else source_path
         if not source_backed:
             changes.append(conversion_change(
                 "omitted",
@@ -654,7 +677,7 @@ def compatibility_changes(
                 "path",
                 "The recognized synthetic AEON header event is moved to the header address plane.",
                 source_path=source_path,
-                target_path=source_path,
+                target_path=target_path,
             ))
     for event in projected:
         target_path = optional_string(event.get("path")) or optional_string(event.get("header"))

@@ -1,6 +1,6 @@
 {
   "name": "@altopelago/aeon-lexer",
-  "version": "0.18.2",
+  "version": "0.19.0-rc.1",
   "description": "Tokenize AEON source text for parsers, editors, and tooling.",
   "license": "MIT",
   "type": "module",

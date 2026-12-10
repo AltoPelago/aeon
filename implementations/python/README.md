@@ -2,7 +2,7 @@
 
 Dependency-free Python implementation of the AEON Core v1 parser surface.
 
-Current package line: `0.18.2`.
+Current package line: `0.19.0-rc.1`.
 This is the implementation/package version, not the AEON language version.
 See [`VERSIONING.md`](../../VERSIONING.md).
 
@@ -237,9 +237,10 @@ python3 -m unittest discover -s tests -p 'test_*.py'
 
 ## CTS
 
-The pure Python runtime retains the historical header address and reference
-behavior. Its next Core CTS run includes the isolated header namespace cases
-for tracking adoption.
+The 0.19 candidate uses the Core header namespace in pure and native Python.
+Both spellings of a header field have the native address `$.<"aeon">.field`.
+Source clones and pointers are confined to the body. AES and Telex v1 retain
+their existing header projection. [Migration guide](../../docs/migration-0.19.0.md)
 
 ```bash
 node ../../scripts/cts-source-lane-runner.mjs --sut ./bin/aeon-python --cts "$AEONITE_CTS_ROOT/core/v1/core-cts.v1.next.json" --lane core

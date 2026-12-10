@@ -115,6 +115,11 @@ def canonicalize(source: str, options: CanonicalizeOptions | None = None) -> Can
 
             result = canonicalize_document(parse_result.document, effective)
         else:
+            header = parse_result.document.header
+            if header is not None and header.wrapper_attributes:
+                return CanonicalResult(text="", errors=[CanonicalOrderingError(
+                    "CANONICAL_ORDERING_CONFLICT", "Structured header wrapper metadata cannot be rendered", header.span
+                )])
             result = CanonicalResult(text=render_document(parse_result.document), errors=[])
         span = parse_result.non_lf_string_span
         if not result.errors and span is not None:

@@ -95,6 +95,20 @@ CI runs this candidate in strict mode. The published AEOS v1 snapshot remains
 the authority for the earlier behavior. The AEOS candidate version tracks
 the validator contract independently of the AEON language and package versions.
 
+### AEON 0.19.0-rc.1 header qualification
+
+Use the [0.19 migration guide](docs/migration-0.19.0.md) for the breaking native
+address and reference changes. The 29-case header suite is part of the mutable
+next Core lane. Report it as focused candidate evidence. Retain the published
+CTS claims and their snapshot pins in `conformance/cts-claims.json`.
+
+Qualify packed TypeScript and Rust artifacts, the regenerated WASM package, and
+both Python routes. Compare the full next Core failure IDs with the pre-header
+baseline. Verify the current POEM Telex bytes from both source spellings.
+The local native wheels cover macOS arm64 with CPython 3.12, 3.13 and 3.14.
+Use the normal platform wheel matrix and non-publishing workflows at exact
+merged main for release acceptance. Package publication is on hold.
+
 ### Historical 0.18.0-rc.1 preparation
 
 The TypeScript, Rust and Python package lines share the `0.18.0-rc.1` release
