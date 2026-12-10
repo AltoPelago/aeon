@@ -516,15 +516,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const { runRuntime } = await runtimeReady;
       if (requestId !== state.requestId) return;
-      const limits = parserLimits.options;
-      const runtimeResult = runRuntime(text, runtimeOptions(state.mode, "json"));
+      const options = runtimeOptions(state.mode, "json");
+      const runtimeResult = runRuntime(text, options);
       const payload = formatRuntimeResult(runtimeResult, state.view);
       const sourceErrors = (runtimeResult.meta?.errors ?? []).filter((diag) => diag.phase !== 8);
       let relevantErrors = sourceErrors;
       if (state.view === "canonical") {
         const { canonicalize } = await canonicalReady;
         if (requestId !== state.requestId) return;
-        const canonical = canonicalize(text, limits);
+        const canonical = canonicalize(text, {
+          ...parserLimits.options,
+          maxClarifierValues: options.maxClarifierValues ?? options.profile.coreDefaults?.maxClarifierValues
+        });
         payload.canonical = canonical.text;
         payload.errors = formatDiagnostics(runtimeResult.meta, state.view, canonical.errors);
         if (relevantErrors.length === 0) relevantErrors = canonical.errors;

@@ -68,13 +68,11 @@ export interface CollectionSemantics {
 export interface ObjectContainerSemantics {
   ordered: boolean;
   heterogeneous: boolean;
-  uniqueKeys: boolean;
 }
 
 export interface NodeContainerSemantics {
   ordered: boolean;
   heterogeneous: boolean;
-  uniqueAttributes: boolean;
   mixedContent: boolean;
 }
 

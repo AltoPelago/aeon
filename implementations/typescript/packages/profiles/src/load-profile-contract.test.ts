@@ -37,7 +37,7 @@ test('loads contract metadata and immutable rules into a reusable executable pro
     assert.equal(policy.datatypePolicyDefault, 'allow_custom');
     assert.equal(policy.collections?.list?.fixedLength, false);
     assert.deepEqual(policy.containers?.node, {
-        ordered: true, heterogeneous: true, uniqueAttributes: true, mixedContent: true,
+        ordered: true, heterogeneous: true, mixedContent: true,
     });
     assert.equal(policy.datatypeSemantics.decimal?.equivalentTo, 'radix[10]');
     assert.ok(Object.isFrozen(policy));
@@ -54,6 +54,26 @@ test('loads contract metadata and immutable rules into a reusable executable pro
     const rejected = compile('duration:symbol<time>["minutes"] = |1min|', { profile });
     assert.equal(rejected.meta?.errors?.[0]?.code, 'PROFILE_DATATYPE_CLARIFIER_NOT_ALLOWED');
     assert.equal(compile('duration:symbol<time> = |1min|', { profile }).aes.length, 1);
+});
+
+test('container uniqueness is a Core guarantee for profiles with or without legacy fields', () => {
+    const current = contract.replace(', unique_keys = true', '').replace('unique_attributes = true, ', '');
+    const policy = loadProfileContract(current);
+    const historical = contract.replace('unique_keys = true', 'unique_keys = false')
+        .replace('unique_attributes = true', 'unique_attributes = false');
+    assert.deepEqual(loadProfileContract(contract).containers, policy.containers);
+    assert.deepEqual(loadProfileContract(historical).containers, policy.containers);
+    assert.deepEqual(policy.containers, {
+        object: { ordered: false, heterogeneous: true },
+        node: { ordered: true, heterogeneous: true, mixedContent: true },
+    });
+    for (const source of [current, historical]) {
+        const options = { profile: createProfile(loadProfileContract(source)) };
+        for (const sample of ['o = { k = 1, k = 2 }', '<tag@{k = 1, k = 2}>']) {
+            assert.ok(compile(sample, options).meta?.errors?.some(error => error.code === 'DUPLICATE_KEY'), sample);
+        }
+    }
+    assert.throws(() => loadProfileContract(contract.replace('unique_keys = true', 'unique_keys = "false"')), /unique_keys: expected a boolean/);
 });
 
 test('reads generic admission and clarifier decisions from the artifact', () => {
@@ -115,6 +135,29 @@ test('applies loaded defaults and honors trusted overrides', () => {
     assert.deepEqual(errors(compile('aeon:mode = "strict"\na = 3', { profile: unspecified })), ['UNTYPED_VALUE_IN_STRICT_MODE']);
 });
 
+test('limits generic arguments to the named custom datatypes without restricting bare names', () => {
+    const restricted = contract.replace('custom_labels = true', 'custom_labels = true\n  custom_datatypes = ["Box"]');
+    const policy = loadProfileContract(restricted);
+    assert.deepEqual(policy.genericAdmission.customDatatypes, ['Box']);
+    assert.ok(Object.isFrozen(policy.genericAdmission.customDatatypes));
+    const profile = createProfile(policy);
+    const errors = (sample: string, selected = profile) => compile(sample, { profile: selected }).meta?.errors ?? [];
+    for (const sample of ['a:Box<number> = [1]', 'a:Other = [1]', 'a:list<number> = [1]', 'a:list<Other> = [1]', 'a:list<Box<number>> = []']) {
+        assert.deepEqual(errors(sample), [], sample);
+    }
+    for (const sample of ['a:Other<number> = [1]', 'a:Other<number> = "value"', 'a:box<number> = [1]', 'a:list<Other<number>> = []']) {
+        assert.deepEqual(errors(sample).map(error => error.code), ['PROFILE_DATATYPE_GENERIC_NOT_ALLOWED'], sample);
+    }
+    assert.equal(errors('a:Box<number> = "value"')[0]?.code, 'DATATYPE_LITERAL_MISMATCH');
+    assert.deepEqual(errors('a:Other<number> = [1]', createProfile(loadProfileContract(contract))), []);
+    for (const source of [restricted.replace('["Box"]', '[]'), restricted.replace('custom_labels = true', 'custom_labels = false')]) {
+        assert.equal(errors('a:Box<number> = [1]', createProfile(loadProfileContract(source)))[0]?.code, 'PROFILE_DATATYPE_GENERIC_NOT_ALLOWED');
+    }
+    for (const list of ['["list"]', '["Box", "Box"]', '["Box<number>"]']) {
+        assert.throws(() => loadProfileContract(restricted.replace('["Box"]', list)), /generic_admission\.custom_datatypes/);
+    }
+});
+
 test('checks the declared literal family of an admitted alias', () => {
     const profile = createProfile(loadProfileContract(contract.replace('custom_labels = true', 'custom_labels = false')));
     for (const [source, effectiveMode, datatypePolicy, path] of [
@@ -140,6 +183,27 @@ test('checks the declared literal family of an admitted alias', () => {
     assert.equal(result.aes.at(-1)?.value.type, 'CloneReference');
 });
 
+test('uses a declared literal family for custom generics before the fallback list', () => {
+    const source = contract.replace('mode_default = "transport"', 'mode_default = "strict"')
+        .replace('datatype_semantics = {', 'datatype_semantics = {\n  blog = { literal_family = "StringLiteral", clarifiers = "none" }')
+        .replace('custom_labels = true', 'custom_labels = true\n  custom_datatypes = ["blog", "Box"]');
+    const noFallback = createProfile(loadProfileContract(source.replace('["ListNode", "TupleLiteral"]', '[]')));
+    for (const sample of ['a:blog<string> = "a"', 'base:string = "a"\na:blog<string> = ~base']) {
+        assert.deepEqual(compile(sample, { profile: noFallback }).meta?.errors ?? [], [], sample);
+    }
+    const wrongValue = compile('a:blog<string> = [1]', { profile: noFallback }).meta?.errors?.[0];
+    assert.equal(wrongValue?.code, 'DATATYPE_LITERAL_MISMATCH');
+    assert.match(wrongValue?.message ?? '', /expects StringLiteral, got ListNode/);
+    const missingFallback = compile('a:Box<number> = [1]', { profile: noFallback }).meta?.errors?.[0];
+    assert.equal(missingFallback?.code, 'DATATYPE_LITERAL_MISMATCH');
+    assert.match(missingFallback?.message ?? '', /admits no value kinds/);
+
+    const profile = createProfile(loadProfileContract(source));
+    assert.deepEqual(compile('a:Box<number> = [1]', { profile }).meta?.errors ?? [], []);
+    const blocked = createProfile(loadProfileContract(source.replace('["blog", "Box"]', '["Box"]')));
+    assert.equal(compile('a:blog<string> = "a"', { profile: blocked }).meta?.errors?.[0]?.code, 'PROFILE_DATATYPE_GENERIC_NOT_ALLOWED');
+});
+
 test('rejects invalid syntax, versions, and unsupported policy rules', () => {
     for (const [source, expected] of [
         [contract + 'unknown = true\n', /\$\.unknown: unsupported field/],
@@ -158,6 +222,103 @@ test('rejects invalid syntax, versions, and unsupported policy rules', () => {
     ] as const) {
         assert.throws(() => loadProfileContract(source), expected);
     }
+});
+
+const namedShapes = contract
+    .replace('collections = {', `collections = {
+      recipes = { base = "list", ordered = true, unique = true }
+      pair = { base = "tuple", length = 2 }\n`)
+    .replace('containers = {', `containers = {
+      directory = { base = "object", heterogeneous = false }
+      menu = { base = "node", child_content = "scalar", unique_children = true }
+      tree = { base = "node", child_content = "structural", unique_children = true }\n`);
+
+test('compiles named collection and container rules against values in every authored position', () => {
+    const policy = loadProfileContract(namedShapes);
+    assert.ok(Object.isFrozen(policy.collections?.recipes));
+    const profile = createProfile(policy);
+    for (const sample of [
+        'dinner:recipes = [{ name = "Soup" }, { name = "Curry" }]',
+        'dinner:recipes = [1, "1"]',
+        'two:pair = (1, 2)',
+        'labels:directory = { en = "Hello", fr = "Bonjour" }',
+        '<lunch:menu("Soup", 42)>',
+        '<root:tree(<item>, <other>, [], [])>',
+    ]) {
+        assert.deepEqual(compile(sample, { profile }).meta?.errors ?? [], [], sample);
+    }
+    for (const [sample, code, path] of [
+        ['dinner:recipes = ["Soup", "Soup"]', 'PROFILE_SHAPE_DUPLICATE', '$.dinner[1]'],
+        ['dinner:recipes = [2e1, 20.0]', 'PROFILE_SHAPE_DUPLICATE', '$.dinner[1]'],
+        ['dinner:recipes = [{ name = "Soup", hot = true }, { hot = true, name = "Soup" }]', 'PROFILE_SHAPE_DUPLICATE', '$.dinner[1]'],
+        ['dinner:recipes = { name = "Soup" }', 'DATATYPE_LITERAL_MISMATCH', '$.dinner'],
+        ['two:pair = (1, 2, 3)', 'PROFILE_SHAPE_LENGTH_MISMATCH', '$.two'],
+        ['labels:directory = { en = "Hello", count = 3 }', 'PROFILE_SHAPE_MIXED_KINDS', '$.labels.count'],
+        ['<lunch:menu(<item>)>', 'PROFILE_SHAPE_CHILD_CONTENT', '$.lunch[0]'],
+        ['<lunch:menu("Soup", "Soup")>', 'PROFILE_SHAPE_DUPLICATE', '$.lunch[1]'],
+        ['<root:tree("leaf")>', 'PROFILE_SHAPE_CHILD_CONTENT', '$.root[0]'],
+        ['<root:tree(<item("Soup")>, <item("Salad")>)>', 'PROFILE_SHAPE_DUPLICATE', '$.root[1]'],
+        ['base = [1, 1]\ncopy:recipes = ~base', 'PROFILE_SHAPE_DUPLICATE', '$.copy[1]'],
+        ['base = 1\ndinner:recipes = [~base, 1]', 'PROFILE_SHAPE_DUPLICATE', '$.dinner[1]'],
+        ['a@{meta:recipes = [1, 1]} = true', 'PROFILE_SHAPE_DUPLICATE', '$.a.@.meta[1]'],
+        ['a = [:recipes = [1, 1]]', 'PROFILE_SHAPE_DUPLICATE', '$.a[0][1]'],
+    ] as const) {
+        const diagnostics = compile(sample, { profile }).meta?.errors ?? [];
+        assert.deepEqual(diagnostics.map(error => [error.code, error.path]), [[code, path]], sample);
+    }
+    const accepted = compile('dinner:recipes = [3, 1, 2]', { profile });
+    assert.deepEqual(accepted.aes.slice(1).map(event => event.value.type === 'NumberLiteral' && event.value.value), ['3', '1', '2']);
+});
+
+test('validates named shape definitions and rejects conflicting datatype declarations', () => {
+    for (const [source, expected] of [
+        [namedShapes.replace('recipes = { base = "list"', 'int = { base = "list"'), /expected a custom datatype name/],
+        [namedShapes.replace('recipes = { base = "list"', 'recipes = { base = "object"'), /collections\.recipes\.base: unsupported value/],
+        [namedShapes.replace('length = 2', 'fixed_length = true'), /collections\.pair\.length/],
+        [namedShapes.replace('length = 2', 'length = -2'), /expected a nonnegative safe integer/],
+        [namedShapes.replace('menu = { base', 'recipes = { base'), /collections\.recipes: datatype already has another definition/],
+        [namedShapes.replace('directory = { base', 'separator = { base'), /containers\.separator: datatype already has another definition/],
+        [namedShapes.replace('child_content = "structural"', 'child_content = "mixed"'), /containers\.tree\.child_content/],
+    ] as const) assert.throws(() => loadProfileContract(source), expected);
+});
+
+const pairRule = 'clarifier_rules = { pair = { value_kind = "integer", min_count = 2, max_count = 2 } }\n';
+
+test('loads named clarifier rules and validates the count and exact value types', () => {
+    const source = contract.replace('clarifiers = "none"', 'clarifiers = "pair"') + pairRule;
+    const policy = loadProfileContract(source);
+    assert.deepEqual(policy.clarifierRules?.pair, { valueKind: 'integer', minCount: 2, maxCount: 2 });
+    assert.ok(Object.isFrozen(policy.clarifierRules) && Object.isFrozen(policy.clarifierRules?.pair));
+    const profile = createProfile(policy);
+    const sample = (clarifiers: string) => `a:symbol${clarifiers} = |ok|`;
+    for (const value of ['[1, -2]', '[3.0, 120e-1]', '[0, 1e400]', '[1e9007199254740993, -0]']) {
+        assert.deepEqual(compile(sample(value), { profile }).meta?.errors ?? [], [], value);
+    }
+    for (const value of ['', '[1]', '[1, "2"]', '[1, 2, 3]', '[1, 1e-400]', '[1, 9007199254740992.00000000000000001]']) {
+        const errors = compile(sample(value), { profile }).meta?.errors ?? [];
+        assert.deepEqual(errors.map(({ code, path }) => [code, path]), [['PROFILE_DATATYPE_CLARIFIER_INVALID', '$.a']], value);
+        assert.match(errors[0]!.message, /pair.*exactly 2 integer/);
+    }
+    assert.equal(compile(sample('[1, 2]'), { profile, maxClarifierValues: 1 }).meta?.errors?.[0]?.code, 'CLARIFIER_VALUES_EXCEEDED');
+
+    for (const [kind, valid, invalid] of [['string', '["one"]', '[1]'], ['number', '[0.5]', '["one"]']] as const) {
+        const optional = createProfile(loadProfileContract(source.replace('"integer", min_count = 2', `"${kind}", min_count = 0`)));
+        for (const value of ['', valid]) assert.deepEqual(compile(sample(value), { profile: optional }).meta?.errors ?? [], []);
+        assert.equal(compile(sample(invalid), { profile: optional }).meta?.errors?.[0]?.code, 'PROFILE_DATATYPE_CLARIFIER_INVALID');
+    }
+});
+
+test('rejects malformed named clarifier definitions and dangling rule references', () => {
+    for (const [rule, expected] of [
+        [pairRule.replace('pair =', 'none ='), /clarifier_rules\.none: cannot redefine/],
+        [pairRule.replace('pair =', '"bad-name" ='), /expected a rule name/],
+        [pairRule.replace('"integer"', '"boolean"'), /value_kind: unsupported value/],
+        [pairRule.replace('min_count = 2', 'min_count = 3'), /min_count: must be less/],
+        [pairRule.replace('max_count = 2', 'max_count = 9'), /max_count: expected an integer/],
+        [pairRule.replace('min_count = 2', 'min_count = 2.00000000000001'), /min_count: expected an integer/],
+        [pairRule.replace('max_count = 2', 'max_count = 2, unknown = true'), /unknown: unsupported field/],
+    ] as const) assert.throws(() => loadProfileContract(contract + rule), expected);
+    assert.throws(() => loadProfileContract(contract.replace('clarifiers = "none"', 'clarifiers = "pair"')), /unknown clarifier rule/);
 });
 
 test('distinguishes general encoding and base64 when classifying a shared reference target', () => {

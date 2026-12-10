@@ -57,8 +57,8 @@ interface CompileOptions {
   custom arguments. On node heads, only `node` may carry generic arguments.
   Disallowed generic claims raise `PROFILE_DATATYPE_GENERIC_NOT_ALLOWED`.
   GP rejects clarifiers on node heads and on `symbol` annotations. When the
-  effective datatype policy admits custom labels, GP requires a parameterized
-  custom value to bind a list or tuple.
+  effective datatype policy admits custom labels, GP uses list and tuple as
+  the fallback value kinds for parameterized custom datatypes.
 - `set.to.eleven.v1` is an opt-in test profile that accepts generic arguments
   and clarifiers together on any Core-valid datatype annotation, including
   `duration:symbol<time>["minutes"] = |1min|`. Configure the usual Core
@@ -97,13 +97,108 @@ Explicit `effectiveMode` and `datatypePolicy` options override the respective de
 When neither the caller nor the profile selects an effective mode, Core uses the
 document's declared mode or its transport default. Generic and clarifier rules come
 from the artifact. Core checks the declared literal family of admitted custom labels
-such as `separator`. Collection semantics and capabilities are exposed as metadata.
+such as `separator`. Built-in collection and container semantics and processor
+capabilities are exposed as metadata.
+Core enforces unique object keys and node attribute names. The loader accepts
+and discards the legacy `containers.object.unique_keys` and
+`containers.node.unique_attributes` booleans. New container records can omit
+both fields.
 
 Run `pnpm test:cts:gp:next` from `implementations/typescript` to test the
 official artifact alongside the built-in TypeScript and WASM profiles against
 the same draft cases. `AEONITE_SPECS_ROOT` and `AEONITE_CTS_ROOT` can select the
 local specs checkout and CTS manifest directory. The runner verifies the
 artifact against the specs registry before loading it.
+
+### Define named collections and containers
+
+The TypeScript profile compiler supports named shape rules as a working
+extension. Each name is a custom datatype. `collections` accepts a named
+`list` or `tuple` base. `containers` accepts a named `object` or `node` base.
+Names are case-sensitive and have one definition per profile.
+
+```aeon
+collections = {
+  recipes = { base = "list", ordered = true, heterogeneous = true, unique = true, fixed_length = false }
+}
+containers = {
+  directory = { base = "object", heterogeneous = false }
+  menu = { base = "node", child_content = "scalar", unique_children = true }
+}
+```
+
+- `recipes` applies to values such as `dinner:recipes = ["Soup", "Salad"]`.
+  `unique` compares whole element values. Object member names and values
+  participate regardless of member order, sequence positions count, and
+  attributes, datatype annotations, and structural identities are ignored.
+  `fixed_length = true` requires a nonnegative integer `length`.
+- `directory` applies to a binding such as `labels:directory = { en:string = "Hello" }`.
+  With `heterogeneous = false`, immediate member values must share one AEON value kind.
+- `menu` applies to an inline declaration such as `<lunch:menu("Soup")>`.
+  `child_content` accepts `any`, `scalar`, or `structural`. `unique_children`
+  checks direct scalar values and intrinsic child tags separately. Attributes,
+  identities, and the datatype or contents of a tagged child play no part in
+  that comparison. Lists, tuples, and objects are outside this node uniqueness check.
+
+The compiler checks directly referenced values for these rules. In whole-value
+comparisons, references nested inside structural elements compare by reference
+kind and target path. Exact decimal number values compare without rounding.
+`heterogeneous` defaults to `true` and compares immediate values by AEON value
+kind. `ordered` records whether positions matter, and source order is preserved.
+Enable custom datatypes to use these names. Named inline nodes use Custom or
+Transport mode.
+
+### Restrict custom datatype generics
+
+The TypeScript loader accepts an optional `generic_admission.custom_datatypes`
+list of case-sensitive custom names. With `custom_labels = true` and
+`custom_datatypes = ["Box"]`, `Box<number>` can take generic arguments, while
+`Other<number>` fails with `PROFILE_DATATYPE_GENERIC_NOT_ALLOWED`. `Other`
+can still appear without generic arguments. The datatype policy also has to
+allow custom datatypes.
+
+Omit `custom_datatypes` to permit generics on any custom name admitted by the
+datatype policy. An empty list admits none. Setting `custom_labels = false`
+disables custom datatype generics regardless of the list.
+
+A custom datatype declared in `datatype_semantics` uses its `literal_family`
+with or without generic arguments. `custom_value_kinds` supplies the fallback
+for generic custom datatypes with no declaration. For example, if `blog`
+declares `StringLiteral`, `post:blog<string> = "hello"` can pass with an empty
+fallback list.
+
+### Define a clarifier rule
+
+The TypeScript loader supports an optional `clarifier_rules` map as a working
+extension. Each entry names a validation rule that can be shared by multiple
+entries in `datatype_semantics`. For example, this fragment requires exactly
+two integer clarifiers whenever `symbol` is explicitly used as a datatype.
+
+```aeon
+clarifier_rules = {
+  integer_pair = { value_kind = "integer", min_count = 2, max_count = 2 }
+}
+datatype_semantics = {
+  symbol = { literal_family = "SymbolicLiteral", clarifiers = "integer_pair" }
+}
+```
+
+- `value_kind` is `string`, `number`, or `integer`. An integer is an exact
+  numeric value with no fractional part, including spellings such as `2.0`.
+- `min_count` is between 0 and 8. `max_count` is between 1 and 8 and must
+  equal or exceed `min_count`. A minimum of zero permits omission.
+- Names start with an ASCII letter or underscore and can also contain ASCII
+  digits. Built-in names are reserved. A datatype must refer to a built-in
+  rule or a rule defined in the same contract.
+- The rule validates count and value type, including the absence of required
+  clarifiers. A profile that assigns a custom rule defaults to a parser limit
+  of eight clarifiers per descriptor. An explicit caller limit takes precedence.
+
+With the example above, `sample:symbol[2, 3] = |ok|` passes, while
+`sample:symbol[2, "3"] = |ok|` fails with `PROFILE_DATATYPE_CLARIFIER_INVALID`.
+Custom rules use the existing AEON syntax and payload interpretation. The
+published GP artifact and the built-in rules continue to use their existing
+definitions. This extension is implemented in the TypeScript path.
 
 ## Example
 

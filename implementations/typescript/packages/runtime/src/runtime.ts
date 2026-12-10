@@ -289,7 +289,6 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
     const scope = options.scope ?? 'payload';
     const maxInputBytes = options.maxInputBytes;
     const maxAttributeDepth = options.maxAttributeDepth ?? 1;
-    const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1;
     const maxGenericDepth = options.maxGenericDepth ?? 1;
     const maxGenericArguments = options.maxGenericArguments ?? 32;
     const maxDatatypeComponents = options.maxDatatypeComponents ?? 64;
@@ -320,6 +319,7 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
     }
 
     const effectiveMode = options.effectiveMode ?? profile.coreDefaults?.mode;
+    const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? profile.coreDefaults?.maxClarifierValues ?? 1;
     const legacyDefaults = profile.coreDefaults === undefined && options.effectiveMode === undefined;
     const datatypePolicy = options.datatypePolicy
         ?? (options.preset === 'rich' ? 'allow_custom' : profile.coreDefaults?.datatypePolicy)

@@ -17,6 +17,7 @@ pub struct ProfileDatatypeRules {
 pub struct GenericAdmissionPolicy {
     pub reserved_datatypes: BTreeSet<String>,
     pub custom_labels: bool,
+    /// Fallback value kinds for generic custom datatypes without a declared literal family.
     pub custom_value_kinds: BTreeSet<String>,
     pub node_head_datatypes: BTreeSet<String>,
     pub binding_node_reserved_arguments: BTreeSet<String>,
@@ -140,43 +141,38 @@ impl DatatypeProfile<'_> {
         {
             return None;
         }
-        let generic = datatype_has_generic_args(datatype);
-        let expected = match self {
+        let expectation = match self {
             Self::BuiltinGp if matches!(kind, "ListNode" | "TupleLiteral") => return None,
-            Self::BuiltinGp => "ListNode or TupleLiteral".to_owned(),
+            Self::BuiltinGp => "expects ListNode or TupleLiteral".to_owned(),
             Self::Loaded(rules) => {
-                let generic_kinds = rules
-                    .generic_admission
-                    .as_ref()
-                    .filter(|admission| generic && admission.custom_labels)
-                    .map(|admission| &admission.custom_value_kinds);
                 if let Some(rule) = rules.datatype_semantics.get(datatype_base(datatype)) {
-                    if rule.literal_family == kind
-                        && generic_kinds.is_none_or(|kinds| kinds.contains(kind))
-                    {
+                    if rule.literal_family == kind {
                         return None;
                     }
-                    if generic_kinds.is_some_and(|kinds| !kinds.contains(&rule.literal_family)) {
-                        "no literal family admitted by the profile".to_owned()
-                    } else {
-                        rule.literal_family.clone()
-                    }
+                    format!("expects {}", rule.literal_family)
                 } else {
-                    let kinds = generic_kinds?;
+                    let kinds = &rules.generic_admission.as_ref()?.custom_value_kinds;
                     if kinds.contains(kind) {
                         return None;
                     }
-                    kinds
-                        .iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .join(" or ")
+                    if kinds.is_empty() {
+                        "admits no value kinds".to_owned()
+                    } else {
+                        format!(
+                            "expects {}",
+                            kinds
+                                .iter()
+                                .map(String::as_str)
+                                .collect::<Vec<_>>()
+                                .join(" or ")
+                        )
+                    }
                 }
             }
         };
         Some(Diagnostic::new(
             "DATATYPE_LITERAL_MISMATCH",
-            format!("Datatype/literal mismatch at '{path}': datatype ':{datatype}' expects {expected}, got {kind}"),
+            format!("Datatype/literal mismatch at '{path}': datatype ':{datatype}' {expectation}, got {kind}"),
         ).at_path(path))
     }
 }

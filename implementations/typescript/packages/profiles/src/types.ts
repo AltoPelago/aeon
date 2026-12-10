@@ -1,5 +1,6 @@
 import type { AssignmentEvent, Mode } from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
+import type { CLARIFIER_VALUE_KINDS } from './clarifier-rules.js';
 
 export type DiagnosticLevel = 'error' | 'warning';
 
@@ -78,31 +79,50 @@ export interface CollectionSemantics {
     readonly fixedLength: boolean;
 }
 
+export interface NamedCollectionSemantics extends CollectionSemantics {
+    readonly base: 'list' | 'tuple';
+    readonly length?: number;
+}
+
 export interface ObjectContainerSemantics {
     readonly ordered: boolean;
     readonly heterogeneous: boolean;
-    readonly uniqueKeys: boolean;
 }
 
 export interface NodeContainerSemantics {
     readonly ordered: boolean;
     readonly heterogeneous: boolean;
-    readonly uniqueAttributes: boolean;
     readonly mixedContent: boolean;
 }
 
-export type ContainerSemantics = ObjectContainerSemantics | NodeContainerSemantics;
+export interface NamedObjectSemantics extends ObjectContainerSemantics {
+    readonly base: 'object';
+}
+
+export interface NamedNodeSemantics extends ObjectContainerSemantics {
+    readonly base: 'node';
+    readonly childContent: 'any' | 'scalar' | 'structural';
+    readonly uniqueChildren: boolean;
+}
+
+export type NamedShapeSemantics = NamedCollectionSemantics | NamedObjectSemantics | NamedNodeSemantics;
+export type ContainerSemantics = ObjectContainerSemantics | NodeContainerSemantics | NamedObjectSemantics | NamedNodeSemantics;
 
 export interface ProfileCapabilities {
     readonly references: boolean;
     readonly clones: boolean;
 }
 
-export type DatatypeClarifierSemantics = 'none' | 'radix_base' | 'separator_chars' | 'encoding_name';
+export interface ClarifierRule {
+    readonly valueKind: typeof CLARIFIER_VALUE_KINDS[number];
+    readonly minCount: number;
+    readonly maxCount: number;
+}
 
 export interface DatatypeSemantics {
     readonly literalFamily: string;
-    readonly clarifiers: DatatypeClarifierSemantics;
+    /** Name of a built-in rule or a rule declared in the same profile. */
+    readonly clarifiers: string;
     readonly aliasOf?: string;
     readonly equivalentTo?: string;
 }
@@ -116,10 +136,12 @@ export interface Profile {
     readonly coreDefaults?: {
         readonly mode?: Mode;
         readonly datatypePolicy?: CompileOptions['datatypePolicy'];
+        readonly maxClarifierValues?: number;
     };
-    readonly collections?: Readonly<Record<string, CollectionSemantics>>;
+    readonly collections?: Readonly<Record<string, CollectionSemantics | NamedCollectionSemantics>>;
     readonly containers?: Readonly<Record<string, ContainerSemantics>>;
     readonly datatypeSemantics?: Readonly<Record<string, DatatypeSemantics>>;
+    readonly clarifierRules?: Readonly<Record<string, ClarifierRule>>;
     readonly capabilities?: ProfileCapabilities;
     compile(input: unknown, ctx: CompileCtx): readonly AssignmentEvent[] | void;
     readonly processors?: readonly Processor[];
@@ -128,6 +150,9 @@ export interface Profile {
 export interface GenericAdmissionPolicy {
     readonly reservedDatatypes: readonly string[];
     readonly customLabels: boolean;
+    /** An omitted list admits every custom name when customLabels is enabled. */
+    readonly customDatatypes?: readonly string[];
+    /** Fallback value kinds for generic custom datatypes without a declared literal family. */
     readonly customValueKinds: readonly string[];
     readonly nodeHeadDatatypes: readonly string[];
     readonly bindingNodeReservedArguments: readonly string[];

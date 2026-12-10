@@ -240,12 +240,10 @@ test('aeon.gp.profile.v1 exposes GP collection, container, datatype, and capabil
         object: {
             ordered: false,
             heterogeneous: true,
-            uniqueKeys: true,
         },
         node: {
             ordered: true,
             heterogeneous: true,
-            uniqueAttributes: true,
             mixedContent: true,
         },
     });

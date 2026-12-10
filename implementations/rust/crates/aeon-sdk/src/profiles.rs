@@ -81,7 +81,6 @@ pub struct ContainerPolicies {
 pub struct ObjectPolicy {
     pub ordered: bool,
     pub heterogeneous: bool,
-    pub unique_keys: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -89,7 +88,6 @@ pub struct ObjectPolicy {
 pub struct NodePolicy {
     pub ordered: bool,
     pub heterogeneous: bool,
-    pub unique_attributes: bool,
     pub mixed_content: bool,
 }
 
@@ -225,8 +223,26 @@ pub fn load_profile_contract(source: &str) -> Result<ProfilePolicy, ProfileContr
             },
         )
     })?;
-    let document = plain_object(bindings, "$")?;
+    let mut document = plain_object(bindings, "$")?;
     validate_record_shapes(&document)?;
+    if let Some(containers) = document
+        .get_mut("containers")
+        .and_then(JsonValue::as_object_mut)
+    {
+        // Older contracts describe Core guarantees as booleans. Validate and discard them.
+        for (name, field) in [("object", "unique_keys"), ("node", "unique_attributes")] {
+            if let Some(record) = containers.get_mut(name).and_then(JsonValue::as_object_mut)
+                && record
+                    .remove(field)
+                    .is_some_and(|value| !value.is_boolean())
+            {
+                return Err(invalid(
+                    format!("$.containers.{name}.{field}"),
+                    "expected a boolean",
+                ));
+            }
+        }
+    }
     let parsed: ProfileDocument =
         serde_json::from_value(document).map_err(|error| invalid("$", error.to_string()))?;
     if parsed.profile_id.is_empty() || parsed.profile_id.trim() != parsed.profile_id {

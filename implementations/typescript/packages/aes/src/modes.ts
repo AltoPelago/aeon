@@ -123,8 +123,9 @@ export class HeaderConflictError extends ModeEnforcementError {
  */
 export class DatatypeLiteralMismatchError extends ModeEnforcementError {
     constructor(span: Span, path: string, datatype: string, actualKind: string, expectedKinds: readonly string[]) {
+        const expectation = expectedKinds.length === 0 ? 'admits no value kinds' : `expects ${expectedKinds.join(' or ')}`;
         super(
-            `Datatype/literal mismatch at '${path}': datatype ':${datatype}' expects ${expectedKinds.join(' or ')}, got ${actualKind}`,
+            `Datatype/literal mismatch at '${path}': datatype ':${datatype}' ${expectation}, got ${actualKind}`,
             span,
             'DATATYPE_LITERAL_MISMATCH',
             path
