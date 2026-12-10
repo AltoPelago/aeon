@@ -98,7 +98,7 @@ test('reference validation uses the supplied event order across descendants and 
         ['z = {a = 1}\ny = ~z.a', [0, 2, 1]],
         ['z = [1]\ny = ~>z[0]', [0, 2, 1]],
         ['z@{unit = "cm"} = 1\ny = ~z.@.unit', [1, 0]],
-        ['aeon:header = {x = 1}\ny = ~"aeon:x"', [1, 0]],
+        ['aeon:header = {x = 1}\n"aeon:x" = 2\ny = ~"aeon:x"', [0, 2, 1]],
     ] as const) {
         const input = assignments(source);
         assert.deepEqual(canonicalizeAes(input), canonicalize(source));

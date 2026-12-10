@@ -8,7 +8,7 @@ import type {
     FinalizedEntry,
     FinalizedMap,
 } from './types.js';
-import { formatPath } from '@altopelago/aeon-aes';
+import { isHeaderPath, formatPath } from '@altopelago/aeon-aes';
 import { createProjectionState, shouldIncludeProjectedPath } from './projection.js';
 
 function toDiagnostic(level: 'error' | 'warning', message: string, path?: string, span?: unknown): Diagnostic {
@@ -38,7 +38,8 @@ export function finalizeMap(
     if (scope === 'payload' || scope === 'full') {
         for (const event of aes) {
         const topLevelKey = topLevelMemberKey(event);
-        if (topLevelKey && isHeaderEvent(event, topLevelKey, options.header)) {
+        if (event.sourcePlane === 'header' || isHeaderPath(event.path)
+            || (topLevelKey !== null && isHeaderEvent(event, topLevelKey, options.header))) {
             continue;
         }
         const basePath = formatPath(event.path);

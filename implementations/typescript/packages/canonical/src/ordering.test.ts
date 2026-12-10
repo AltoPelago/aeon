@@ -178,7 +178,6 @@ const scenarios = [
     'a=(@{z=1}=~>a[0].@.z,2)\nb=~a[1]',
     '<a(@{z=1}=~a[0].@.z,2)>\nb=~a[1]',
     '"literal.@key"={"z.z"=1,b=~["literal.@key"].["z.z"]}\na=~["literal.@key"].b',
-    'aeon:header={z=1,b=~["aeon:z"]}\na=~["aeon:b"]',
     'aeon:version=2.0\n"aeon:version"@{z=2}=7\na=~["aeon:version"].@.z',
     '<z\\TARGET\\@{meta\\META\\=1,x=2}>\na\\REF\\=~>z.@.meta',
     'a=|~missing|\nb="~missing"\nc=^~missing\nd=$.missing',
@@ -216,20 +215,13 @@ for (const source of [
     'aeon:header={x={"literal.@leaf"@{"z.z"=1}=2}}\n"aeon:x"=0\na=~["aeon:x"].["literal.@leaf"].@.["z.z"]',
     'aeon:header={z={leaf=1},b=~["aeon:z"].leaf}\n"aeon:z"=2',
     'aeon:header={x={leaf=1}}\n<a@{meta=~["aeon:x"].leaf}>\n"aeon:x"=0',
+    'aeon:header={z=1,b=~["aeon:z"]}\na=~["aeon:b"]',
 ] as const) {
-    test(`partial header collision preserves independent payloads: ${source}`, () => {
+    test(`canonical ordering rejects a reference across the header boundary: ${source}`, () => {
         const result = canonicalize(source, options);
-        assert.deepEqual(result.errors, []);
-        assert.deepEqual(semanticGraph(result.text), semanticGraph(source));
-        assert.equal(canonicalize(result.text, options).text, result.text);
-        if (source.includes('\na=')) {
-            // The header descendant is already available. Its shadowed root
-            // body binding must not become an invented local predecessor.
-            assert.deepEqual(document(result.text).bindings.map(binding => binding.key), ['a', 'aeon:x']);
-        }
-        if (source.startsWith('aeon:header={z=')) {
-            assert.deepEqual(document(result.text).header!.bindings.map(binding => binding.key), ['z', 'b']);
-        }
+        assert.equal(result.text, '');
+        assert.ok(result.errors.length > 0);
+        assert.ok(result.errors.every(error => error.code === 'MISSING_REFERENCE_TARGET'));
     });
 }
 

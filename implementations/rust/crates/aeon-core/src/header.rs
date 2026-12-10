@@ -76,7 +76,7 @@ impl IncrementalHeaderState {
                                 format!("Duplicate header key: 'aeon:{key}'"),
                             )
                             .at_path(crate::format_path(
-                                &crate::CanonicalPath::root().member(format!("aeon:{key}")),
+                                &crate::CanonicalPath::header_root().member(key),
                             ))
                             .with_span(field.span),
                         );
@@ -227,7 +227,7 @@ pub(crate) fn extract_header_fields(bindings: &[Binding]) -> HeaderFields {
     }
 }
 
-fn structured_header_key(field: &Binding) -> &str {
+pub(crate) fn structured_header_key(field: &Binding) -> &str {
     if matches!(field.value, Value::NodeLiteral { .. }) {
         field
             .key

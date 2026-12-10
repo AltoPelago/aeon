@@ -838,6 +838,11 @@ pub fn assignment_events_to_aeos(events: &[AssignmentEvent]) -> Vec<AesEvent> {
                     .iter()
                     .filter_map(|segment| match segment {
                         PathSegment::Root => None,
+                        PathSegment::Header => Some(PathSegmentInput {
+                            segment_type: String::from("header"),
+                            key: None,
+                            index: None,
+                        }),
                         PathSegment::Member(key) => Some(PathSegmentInput {
                             segment_type: String::from("member"),
                             key: Some(key.clone()),
@@ -1176,11 +1181,11 @@ mod tests {
     #[test]
     fn rejects_header_node_aliases_with_the_same_portable_name() {
         for (header, path) in [
-            (r#"<extra>, <"aeon:extra">"#, r#"$.["aeon:extra"]"#),
-            ("extra=1, <extra>", r#"$.["aeon:extra"]"#),
-            ("<extra>, extra=1", r#"$.["aeon:extra"]"#),
-            (r#""aeon:"=1, <"aeon:">"#, r#"$.["aeon:aeon:"]"#),
-            (r#"<"aeon:">, "aeon:"=1"#, r#"$.["aeon:aeon:"]"#),
+            (r#"<extra>, <"aeon:extra">"#, r#"$.<"aeon">.extra"#),
+            ("extra=1, <extra>", r#"$.<"aeon">.extra"#),
+            ("<extra>, extra=1", r#"$.<"aeon">.extra"#),
+            (r#""aeon:"=1, <"aeon:">"#, r#"$.<"aeon">.["aeon:"]"#),
+            (r#"<"aeon:">, "aeon:"=1"#, r#"$.<"aeon">.["aeon:"]"#),
         ] {
             let source = format!("aeon:header = {{ {header} }}\n<main>");
             let compiled = aeon_to_telex(&source, CompileToTelexOptions::default());

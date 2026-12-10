@@ -1,4 +1,4 @@
-import { formatPath, type AssignmentEvent, type AttributeEntry } from '@altopelago/aeon-aes';
+import { createHeaderRootPath, formatPath, type AssignmentEvent, type AttributeEntry } from '@altopelago/aeon-aes';
 import { tokenize, type Span } from '@altopelago/aeon-lexer';
 import { AttributeDepthExceededError, NestingDepthExceededError, parse, type Attribute, type AttributeValue, type Binding, type Document, type Header, type ParserOptions, type TypeAnnotation, type Value } from '@altopelago/aeon-parser';
 
@@ -43,24 +43,29 @@ export function documentFromAes(
     const body: EventNode[] = [];
     const header: EventNode[] = [];
     const nodes = new Map<string, EventNode>();
+    const eventOrder: string[] = [];
     for (const event of input.events) {
         const { segments } = event.path;
         const segment = segments.at(-1);
         const path = formatPath(event.path);
-        if (segments[0]?.type !== 'root' || segment === undefined || segment.type === 'root'
-            || segments.slice(1).some(part => part.type === 'root')) {
+        if (segments[0]?.type !== 'root' || segment === undefined || segment.type === 'root' || segment.type === 'header'
+            || segments.slice(1).some((part, index) => part.type === 'root' || (part.type === 'header' && index !== 0))) {
             throw new CanonicalAesError(path, event.span, 'Expected an assignment path');
         }
         const key = segment.type === 'member' ? segment.key : String(segment.index);
         if (event.key !== key) throw new CanonicalAesError(path, event.span, 'Assignment key differs from its path');
 
-        const plane = event.sourcePlane ?? 'body';
+        const headerPath = segments[1]?.type === 'header';
+        const plane = event.sourcePlane ?? (headerPath ? 'header' : 'body');
+        if (headerPath && plane !== 'header') {
+            throw new CanonicalAesError(path, event.span, 'Header path requires a header assignment');
+        }
         const address = nativeEventKey(plane, path);
         if (nodes.has(address)) throw new CanonicalAesError(path, event.span, 'Duplicate assignment');
         let siblings: EventNode[];
         let parentValueDepth = 0;
-        if (segments.length === 2) {
-            if (segment.type !== 'member' || (plane === 'header' && !key.startsWith('aeon:'))) {
+        if (segments.length === (headerPath ? 3 : 2)) {
+            if (segment.type !== 'member' || (plane === 'header' && !headerPath && !key.startsWith('aeon:'))) {
                 throw new CanonicalAesError(path, event.span, 'Invalid top-level assignment');
             }
             siblings = plane === 'header' ? header : body;
@@ -83,10 +88,17 @@ export function documentFromAes(
         const node: EventNode = { event, path, parentValueDepth, children: [] };
         siblings.push(node);
         nodes.set(address, node);
+        const field = segments[1];
+        const normalized = plane === 'header' && !headerPath && field?.type === 'member'
+            ? formatPath({ segments: [...createHeaderRootPath().segments,
+                { type: 'member', key: field.key.slice('aeon:'.length) }, ...segments.slice(2)] })
+            : path;
+        eventOrder.push(nativeEventKey(plane, normalized));
     }
 
     const context: ReadContext = { ...options, readDatatype: datatypeReader(options) };
-    const headerBindings = header.map(node => readBinding(node, node.event.key.slice('aeon:'.length), context));
+    const headerBindings = header.map(node => readBinding(node,
+        node.event.path.segments[1]?.type === 'header' ? node.event.key : node.event.key.slice('aeon:'.length), context));
     const span = input.header?.span ?? input.events[0]?.span ?? fallbackSpan;
     const document: Document = {
         type: 'Document',
@@ -103,7 +115,7 @@ export function documentFromAes(
         bindings: body.map(node => readBinding(node, node.event.key, context)),
         envelope: null,
     };
-    return { document, eventOrder: [...nodes.keys()] };
+    return { document, eventOrder };
 }
 
 function readBinding(node: EventNode, key: string, context: ReadContext): Binding {

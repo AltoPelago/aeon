@@ -283,7 +283,7 @@ export function inferSchemaFromEvents(
     const seen = new Set<string>();
     for (const event of events) {
         const path = formatEventPath(event.path);
-        if (path === '$' || isHeaderPath(path) || seen.has(path)) continue;
+        if (path === '$' || event.sourcePlane === 'header' || seen.has(path)) continue;
         seen.add(path);
         const declarationId = generatedRuleIdentity(path);
         rules.push({
@@ -503,6 +503,7 @@ function formatEventPath(path: AssignmentEvent['path']): string {
     let result = '';
     for (const segment of path.segments) {
         if (segment.type === 'root') result = '$';
+        if (segment.type === 'header') result += '.<"aeon">';
         if (segment.type === 'member') {
             result += /^[A-Za-z_][A-Za-z0-9_]*$/.test(segment.key)
                 ? `.${segment.key}`
@@ -511,10 +512,6 @@ function formatEventPath(path: AssignmentEvent['path']): string {
         if (segment.type === 'index') result += `[${segment.index}]`;
     }
     return result || '$';
-}
-
-function isHeaderPath(path: string): boolean {
-    return path.startsWith('$.[') && path.includes('"aeon:');
 }
 
 function formatDiagnostic(error: unknown): string {

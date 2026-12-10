@@ -2,6 +2,7 @@ import { resolveEventSubpath,
     resolveAeonRadixBaseFromDatatype,
     aeonRadixDigitValue,
     formatPath,
+    isHeaderPath,
     type AssignmentEvent,
     type AttributeEntry,
 } from '@altopelago/aeon-aes';
@@ -111,7 +112,11 @@ function finalizeJsonInternal(
     const pathToIndex = new Map<string, number>();
 
     for (let i = 0; i < aes.length; i++) {
-        pathToIndex.set(formatPath(aes[i]!.path), i);
+        const event = aes[i]!;
+        const rootKey = topLevelPayloadMemberKey(event);
+        if (!isHeaderPath(event.path) && (rootKey === null || !isHeaderEvent(event, rootKey, options.header))) {
+            pathToIndex.set(formatPath(event.path), i);
+        }
     }
 
     const mapResult = finalizeMap(aes, options);
@@ -969,7 +974,7 @@ function endpointFromCanonicalPath(
     if (segments.length === 0) return null;
     const parentSegments = segments.slice(0, -1);
     const last = segments[segments.length - 1];
-    if (!last || last.type === 'root') return null;
+    if (!last || last.type === 'root' || last.type === 'header') return null;
     const owner = traverseCanonicalSegments(root, parentSegments, ctx);
     if (!owner) return null;
     return locateJsonEndpoint(owner, last.type === 'member' ? last.key : last.index, ctx);
@@ -998,7 +1003,7 @@ function traverseCanonicalSegments(
     let node: JsonValue = current;
     for (const segment of segments) {
         if (segment.type === 'root') continue;
-        if (!isContainer(node)) return null;
+        if (segment.type === 'header' || !isContainer(node)) return null;
         const next: JsonValue | undefined = segment.type === 'member'
             ? readContainerValue(node, segment.key, ctx)
             : readContainerValue(node, segment.index, ctx);

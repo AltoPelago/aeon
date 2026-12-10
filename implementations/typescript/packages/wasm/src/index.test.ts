@@ -705,9 +705,10 @@ test('WASM retains header node metadata and separates colliding header and paylo
   const key = 'aeon:with"dot';
   const full = runtime.processAeon(source, { finalizeScope: 'full', validationMode: 'loose' });
   assert.deepEqual(full.errors, []);
+  const headerPath = '$.<"aeon">.[' + JSON.stringify('with"dot') + ']';
   const header = [
-    { path, key, datatype: 'node', valueType: 'NodeLiteral', tag: key, structuralId: 'head', sourcePlane: 'header' },
-    { path: path + '[0]', key: '0', datatype: null, valueType: 'StringLiteral', sourcePlane: 'header' },
+    { path: headerPath, key: 'with"dot', datatype: 'node', valueType: 'NodeLiteral', tag: key, structuralId: 'head', sourcePlane: 'header' },
+    { path: headerPath + '[0]', key: '0', datatype: null, valueType: 'StringLiteral', sourcePlane: 'header' },
   ];
   const payload = [
     { path, key, datatype: null, valueType: 'NodeLiteral', tag: key, structuralId: 'body' },
@@ -726,7 +727,7 @@ test('WASM Core summaries retain ordinary header descendants when selecting payl
       const result = runtime.processAeon(source, { finalize: false, ...scopeOptions });
       assert.deepEqual(result.errors, []);
       assert.deepEqual(result.events.map(({ path, sourcePlane }) => [path, sourcePlane]), [
-        ['$.["aeon:meta"].document', 'header'],
+        ['$.<"aeon">.meta.document', 'header'],
         ['$.body', undefined],
       ]);
     }

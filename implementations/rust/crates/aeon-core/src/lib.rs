@@ -34,7 +34,7 @@ use flatten::{ValidationEvent, flatten_document, flatten_validation_document};
 use gp_attributes::validate_profile_unprojected_datatypes;
 pub use header::strip_leading_bom;
 use header::{extract_header_fields, lower_header, strip_preamble};
-pub use pathing::format_path;
+pub use pathing::{format_legacy_assignment_path, format_path};
 pub use portable::{
     CompileToTelexOptions, CompileToTelexResult, ExportTelexOptions, PortableAesCompatibilityEvent,
     PortableAesCompatibilityOptions, PortableAesCompatibilityResultV1, PortableAesConversionChange,
@@ -150,6 +150,7 @@ impl Span {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PathSegment {
     Root,
+    Header,
     Member(String),
     Index(usize),
 }
@@ -164,6 +165,14 @@ impl CanonicalPath {
     pub fn root() -> Self {
         Self {
             segments: vec![PathSegment::Root],
+        }
+    }
+
+    /// The independent AEON document header address space.
+    #[must_use]
+    pub fn header_root() -> Self {
+        Self {
+            segments: vec![PathSegment::Root, PathSegment::Header],
         }
     }
 
@@ -700,6 +709,14 @@ pub struct HeaderFields {
     pub datatypes: BTreeMap<String, String>,
     /// Declared field occurrence identities, keyed like `fields` without `aeon:`.
     pub structural_ids: BTreeMap<String, String>,
+}
+
+impl HeaderFields {
+    /// Canonical address of a retained header field.
+    #[must_use]
+    pub fn field_path(&self, key: &str) -> Option<CanonicalPath> {
+        self.fields.contains_key(key).then(|| CanonicalPath::header_root().member(key))
+    }
 }
 
 impl fmt::Debug for HeaderFields {
@@ -4203,7 +4220,7 @@ z = 7"###,
     }
 
     #[test]
-    fn datatype_references_can_reach_header_descendants_of_shadowed_roots() {
+    fn datatype_references_cannot_reach_header_descendants() {
         for source in [
             r#"aeon:header = {x = {leaf@{meta = 7} = 2}}
 "aeon:x" = 0
@@ -4226,7 +4243,7 @@ value:number = ~>["aeon:x"][0].@.meta"#,
                         implementation,
                     );
                     assert!(
-                        result.errors.is_empty(),
+                        result.errors.iter().any(|error| error.code == "MISSING_REFERENCE_TARGET"),
                         "{source}\n{implementation:?}, validation_only={validation_only}: {:?}",
                         result.errors
                     );
@@ -4315,7 +4332,7 @@ indexed:number = ~>["aeon:items"][0].leaf"#;
     }
 
     #[test]
-    fn reference_validation_publishes_metadata_only_for_visible_header_owners() {
+    fn reference_validation_publishes_only_body_metadata() {
         let header = r#"aeon:header = {x = {leaf@{meta = 7} = 2}, items = [@{meta = 8} = 4]}"#;
         for (body, expected) in [
             (
@@ -4346,7 +4363,7 @@ out = ~>["aeon:x"].leaf.@.meta"#,
             (
                 r#""aeon:x" = 3
 out = ~>["aeon:x"].leaf.@.meta"#,
-                &[][..],
+                &["MISSING_REFERENCE_TARGET"][..],
             ),
         ] {
             let source = format!("{header}\n{body}");

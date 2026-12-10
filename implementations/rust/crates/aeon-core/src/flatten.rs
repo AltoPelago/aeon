@@ -6,7 +6,7 @@ use crate::pathing::{
     format_path, render_child_index_path, render_child_member_path, render_member_segment,
 };
 use crate::validation::{
-    AuthoredPayloadPaths, CompactDatatypeValue, CompactReferenceStep,
+    CompactDatatypeValue, CompactReferenceStep,
     append_compact_value_references,
 };
 use crate::{
@@ -635,7 +635,7 @@ fn queue_reference_scan_attribute<'a>(
         .is_some_and(|value| queue_reference_scan_value(value, pending))
 }
 
-fn bindings_contain_references(bindings: &[Binding]) -> bool {
+pub(crate) fn bindings_contain_references(bindings: &[Binding]) -> bool {
     let mut pending = Vec::new();
     for binding in bindings {
         if queue_reference_scan_binding(binding, &mut pending) {
@@ -831,34 +831,29 @@ fn track_reference_sequence_item<'a>(
     reference_steps.push(ValidationReferenceStep::VisibleTarget(item_target));
 }
 
-struct CompactReferences<'a> {
+struct CompactReferences {
     enabled: bool,
     targets: HashSet<String>,
     steps: Vec<CompactReferenceStep>,
-    bindings: &'a [Binding],
-    overlapping_payloads: Option<AuthoredPayloadPaths<'a>>,
 }
 
-impl<'a> CompactReferences<'a> {
-    fn new(bindings: &'a [Binding]) -> Self {
+impl CompactReferences {
+    fn new(bindings: &[Binding]) -> Self {
         Self {
             enabled: bindings_contain_references(bindings),
             targets: HashSet::new(),
             steps: Vec::new(),
-            bindings,
-            overlapping_payloads: None,
         }
     }
 
     fn binding(
         &mut self,
-        path: &CanonicalPath,
         path_text: &str,
         source_plane: SourcePlane,
         binding: &Binding,
         shallow_event_values: bool,
     ) {
-        let visible = self.owner_is_visible(source_plane, path);
+        let visible = source_plane == SourcePlane::Body;
         if visible {
             self.targets.insert(path_text.to_owned());
             self.steps
@@ -885,7 +880,6 @@ impl<'a> CompactReferences<'a> {
 
     fn item(
         &mut self,
-        path: &CanonicalPath,
         parent_path: &str,
         index: usize,
         source_plane: SourcePlane,
@@ -893,7 +887,7 @@ impl<'a> CompactReferences<'a> {
         shallow_event_values: bool,
     ) {
         let item_target = render_child_index_path(parent_path, index);
-        let visible = self.owner_is_visible(source_plane, path);
+        let visible = source_plane == SourcePlane::Body;
         if let Value::TypedValue {
             attributes,
             attribute_order,
@@ -931,14 +925,6 @@ impl<'a> CompactReferences<'a> {
         }
     }
 
-    fn owner_is_visible(&mut self, source_plane: SourcePlane, path: &CanonicalPath) -> bool {
-        source_plane == SourcePlane::Body
-            || !self
-                .overlapping_payloads
-                .get_or_insert_with(|| AuthoredPayloadPaths::for_header_collisions(self.bindings))
-                .body_shadows_header(path)
-    }
-
     fn metadata(
         &mut self,
         path_text: &str,
@@ -951,8 +937,7 @@ impl<'a> CompactReferences<'a> {
             return;
         }
         if !visible {
-            // Validate claims authored in hidden metadata without publishing
-            // its targets. In particular it cannot make later body metadata visible.
+            // Header metadata can contain claims, but publishes no targets.
             let mut hidden_steps = Vec::new();
             collect_compact_attribute_reference_steps(
                 path_text,
@@ -1000,7 +985,7 @@ fn flatten_validation_bindings<'a>(
     inherited_source_plane: SourcePlane,
     shallow_event_values: bool,
     events: &mut Vec<ValidationEvent<'a>>,
-    references: &mut CompactReferences<'_>,
+    references: &mut CompactReferences,
 ) {
     events.reserve(bindings.iter().filter(|binding| !binding.is_header).count());
     let parent_path = format_path(parent);
@@ -1010,11 +995,17 @@ fn flatten_validation_bindings<'a>(
         } else {
             inherited_source_plane
         };
-        let path = parent.member(binding.key.clone());
-        let path_text = render_child_member_path(&parent_path, &binding.key);
+        let (path, path_text) = if binding.is_header {
+            let key = binding.key.strip_prefix("aeon:").unwrap_or(&binding.key);
+            (
+                CanonicalPath::header_root().member(key),
+                render_child_member_path(crate::pathing::HEADER_ROOT, key),
+            )
+        } else {
+            (parent.member(binding.key.clone()), render_child_member_path(&parent_path, &binding.key))
+        };
         if references.enabled {
             references.binding(
-                &path,
                 &path_text,
                 source_plane,
                 binding,
@@ -1041,7 +1032,6 @@ fn flatten_validation_bindings<'a>(
                     let item_path = path.index(index);
                     if references.enabled {
                         references.item(
-                            &item_path,
                             &path_text,
                             index,
                             source_plane,
@@ -1075,7 +1065,6 @@ fn flatten_validation_bindings<'a>(
                     let item_path = path.index(index);
                     if references.enabled {
                         references.item(
-                            &item_path,
                             &path_text,
                             index,
                             source_plane,
@@ -1119,7 +1108,6 @@ fn flatten_validation_bindings<'a>(
                     let child_path = path.index(index);
                     if references.enabled {
                         references.item(
-                            &child_path,
                             &path_text,
                             index,
                             source_plane,
@@ -1157,7 +1145,7 @@ fn flatten_validation_value<'a>(
     source_plane: SourcePlane,
     shallow_event_values: bool,
     events: &mut Vec<ValidationEvent<'a>>,
-    references: &mut CompactReferences<'_>,
+    references: &mut CompactReferences,
 ) {
     match unwrap_typed_value(value) {
         Value::ObjectNode { bindings } => flatten_validation_bindings(
@@ -1175,7 +1163,6 @@ fn flatten_validation_value<'a>(
                 let item_path = parent.index(index);
                 if references.enabled {
                     references.item(
-                        &item_path,
                         &parent_path,
                         index,
                         source_plane,
@@ -1210,7 +1197,6 @@ fn flatten_validation_value<'a>(
                 let child_path = parent.index(index);
                 if references.enabled {
                     references.item(
-                        &child_path,
                         &parent_path,
                         index,
                         source_plane,
@@ -1243,7 +1229,6 @@ fn flatten_validation_value<'a>(
                 let item_path = parent.index(index);
                 if references.enabled {
                     references.item(
-                        &item_path,
                         &parent_path,
                         index,
                         source_plane,
@@ -1296,7 +1281,7 @@ fn flatten_bindings(
     events: &mut Vec<AssignmentEvent>,
     rendered_event_paths: &mut Vec<String>,
     bindings_out: &mut Vec<BindingProjection>,
-    references: &mut CompactReferences<'_>,
+    references: &mut CompactReferences,
 ) {
     reserve_flatten_output(
         bindings.len(),
@@ -1313,11 +1298,17 @@ fn flatten_bindings(
         } else {
             inherited_source_plane
         };
-        let path = parent.member(binding.key.clone());
-        let path_text = render_child_member_path(&parent_path, &binding.key);
+        let (path, path_text) = if binding.is_header {
+            let key = binding.key.strip_prefix("aeon:").unwrap_or(&binding.key);
+            (
+                CanonicalPath::header_root().member(key),
+                render_child_member_path(crate::pathing::HEADER_ROOT, key),
+            )
+        } else {
+            (parent.member(binding.key.clone()), render_child_member_path(&parent_path, &binding.key))
+        };
         if references.enabled {
             references.binding(
-                &path,
                 &path_text,
                 source_plane,
                 binding,
@@ -1380,7 +1371,6 @@ fn flatten_bindings(
                     let item_text = render_child_index_path(&path_text, index);
                     if references.enabled {
                         references.item(
-                            &item_path,
                             &path_text,
                             index,
                             source_plane,
@@ -1439,7 +1429,6 @@ fn flatten_bindings(
                     let item_text = render_child_index_path(&path_text, index);
                     if references.enabled {
                         references.item(
-                            &item_path,
                             &path_text,
                             index,
                             source_plane,
@@ -1513,7 +1502,6 @@ fn flatten_bindings(
                     let child_text = render_child_index_path(&path_text, index);
                     if references.enabled {
                         references.item(
-                            &child_path,
                             &path_text,
                             index,
                             source_plane,
@@ -1572,7 +1560,7 @@ fn flatten_container_item(
     events: &mut Vec<AssignmentEvent>,
     rendered_event_paths: &mut Vec<String>,
     bindings_out: &mut Vec<BindingProjection>,
-    references: &mut CompactReferences<'_>,
+    references: &mut CompactReferences,
     span: Span,
 ) {
     match unwrap_typed_value(value) {
@@ -1604,7 +1592,6 @@ fn flatten_container_item(
                 let item_text = render_child_index_path(&parent_path, index);
                 if references.enabled {
                     references.item(
-                        &item_path,
                         &parent_path,
                         index,
                         source_plane,
@@ -1664,7 +1651,6 @@ fn flatten_container_item(
                 let child_text = render_child_index_path(&parent_path, index);
                 if references.enabled {
                     references.item(
-                        &child_path,
                         &parent_path,
                         index,
                         source_plane,
@@ -1719,7 +1705,7 @@ fn reserve_flatten_output(
     events: &mut Vec<AssignmentEvent>,
     rendered_event_paths: &mut Vec<String>,
     bindings_out: &mut Vec<BindingProjection>,
-    references: &mut CompactReferences<'_>,
+    references: &mut CompactReferences,
 ) {
     events.reserve_exact(additional);
     rendered_event_paths.reserve_exact(additional);
@@ -2317,7 +2303,6 @@ mod tests {
         for shallow_event_values in [false, true] {
             for binding in &bindings {
                 let parent_path = "$";
-                let path = CanonicalPath::root().member(&binding.key);
                 let path_text = render_child_member_path(parent_path, &binding.key);
                 let mut legacy_targets = HashSet::new();
                 let mut legacy_steps = Vec::new();
@@ -2334,7 +2319,6 @@ mod tests {
 
                 let mut compact = CompactReferences::new(&bindings);
                 compact.binding(
-                    &path,
                     &path_text,
                     SourcePlane::Body,
                     binding,
@@ -2358,7 +2342,6 @@ mod tests {
 
                         let mut compact = CompactReferences::new(&bindings);
                         compact.item(
-                            &path.index(index),
                             &path_text,
                             index,
                             SourcePlane::Body,

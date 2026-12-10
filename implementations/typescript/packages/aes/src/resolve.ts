@@ -8,7 +8,7 @@
 import { buildAnnotations, type AssignmentEvent, type AttributeEntry } from './events.js';
 import type { Value, Attribute, AttributeValue, Binding, ReferencePathSegment } from '@altopelago/aeon-parser';
 import type { Span } from '@altopelago/aeon-lexer';
-import { formatPath } from './paths.js';
+import { formatPath, isHeaderPath } from './paths.js';
 import { formatReferenceTargetPath } from './reference-target.js';
 import { indexReferenceOrder, isReferenceToSelf } from './reference-order.js';
 
@@ -131,9 +131,11 @@ export function resolveRefs(
     ): Value {
         const targetPath = formatReferenceTargetPath(ref.path);
         const claim = claimByReference.get(ref);
-        sourcePath = claim ? formatReferenceTargetPath(claim.path) : sourcePath;
+        sourcePath = claim?.sourcePath ?? sourcePath;
+        const event = aes[sourceIndex];
+        const header = claim?.header ?? (event !== undefined && (event.sourcePlane === 'header' || isHeaderPath(event.path)));
 
-        if (claim ? isReferenceToSelf(claim.path, ref.path) : targetPath === sourcePath) {
+        if (!header && (claim ? isReferenceToSelf(claim.path, ref.path) : targetPath === sourcePath)) {
             addDiag(
                 strict ? 'error' : 'warning',
                 `Self reference: '${sourcePath}' references itself`,
@@ -144,7 +146,7 @@ export function resolveRefs(
             return { ...ref, type: 'CloneReference' } as Value;
         }
 
-        const target = targets.get(targetPath);
+        const target = header ? undefined : targets.get(targetPath);
         if (target === undefined) {
             addDiag(
                 strict ? 'error' : 'warning',

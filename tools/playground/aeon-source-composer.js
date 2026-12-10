@@ -289,6 +289,8 @@ function formatEventPath(path) {
     for (const segment of path.segments) {
       if (segment.type === "root") {
         result = "$";
+      } else if (segment.type === "header") {
+        result += '.<"aeon">';
       } else if (segment.type === "member") {
         result += formatSourceMemberPath(segment.key);
       } else if (segment.type === "index") {
@@ -877,7 +879,8 @@ function mountAeonSourceComposer(options) {
     let mode = selectedMode;
     if (mode === undefined) {
       const event = result.aes.find(entry => entry.sourcePlane === "header"
-        && entry.path.segments.length === 2 && entry.key === "aeon:mode");
+        && ((entry.path.segments.length === 3 && entry.path.segments[1]?.type === "header" && entry.key === "mode")
+          || (entry.path.segments.length === 2 && entry.key === "aeon:mode")));
       mode = extractMode(event ? {fields: new Map([["mode", event.value]])} : null);
     }
     const rows = sourceRowsFromRuntimeResult(result);

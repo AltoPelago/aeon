@@ -315,7 +315,7 @@ fn resolve_target(comment_span: Span, bindables: &[Bindable]) -> AnnotationTarge
         .collect::<Vec<_>>();
     forward.sort_by_key(|bindable| bindable.span.start.offset);
     if let Some(hit) = forward.first() {
-        if hit.path == "$.[\"aeon:header\"]" {
+        if hit.path == AEON_HEADER_ROOT {
             let descendants = bindables
                 .iter()
                 .filter(|candidate| bindable_descends_from(hit, candidate))
@@ -340,7 +340,7 @@ fn should_keep_comment_on_container_before_descendant(
     nearest: &Bindable,
     descendants: &[&Bindable],
 ) -> bool {
-    if container.path == "$.[\"aeon:header\"]" {
+    if container.path == AEON_HEADER_ROOT {
         return false;
     }
     if descendants
@@ -479,10 +479,7 @@ fn is_descendant_path(parent: &str, candidate: &str) -> bool {
 fn bindable_descends_from(container: &Bindable, candidate: &Bindable) -> bool {
     candidate.path != container.path
         && span_contains(container.span, candidate.span)
-        && (is_descendant_path(&container.path, &candidate.path)
-            || (container.path == "$.[\"aeon:header\"]"
-                && candidate.path.starts_with("$.[\"aeon:")
-                && candidate.path != "$.[\"aeon:header\"]"))
+        && is_descendant_path(&container.path, &candidate.path)
 }
 
 fn scan_structured_comments(source: &str) -> Vec<CommentRecord> {
@@ -1197,7 +1194,7 @@ struct AnnotationParser<'a, 'positions> {
     positions: &'positions SourcePositions,
 }
 
-const AEON_HEADER_CHILD_PARENT: &str = "$<aeon_header>";
+const AEON_HEADER_ROOT: &str = "$.<\"aeon\">";
 
 impl<'a, 'positions> AnnotationParser<'a, 'positions> {
     fn new(source: &'a str, positions: &'positions SourcePositions) -> Self {
@@ -1227,7 +1224,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
         if self.scanner.peek() == Some('<') {
             return self.parse_node_binding(parent_path, start);
         }
-        let (key, key_span) = self.parse_key_with_span()?;
+        let (key, key_span, is_header) = self.parse_key_with_span(parent_path == "$")?;
         let mut landmarks = vec![PlacementLandmark {
             part: AnnotationPlacementPart::Key,
             span: key_span,
@@ -1271,20 +1268,17 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
         });
         self.skip_trivia(false);
         let value_start = self.scanner.position();
-        let path = format_path(parent_path, &key);
+        let path = match (is_header, key.as_str()) {
+            (true, "header") => AEON_HEADER_ROOT.to_owned(),
+            (true, field) => format_path(AEON_HEADER_ROOT, field),
+            (false, _) => format_path(parent_path, &key),
+        };
         let mut bindables = Vec::new();
         let (end, value_kind) = match self.scanner.peek()? {
-            '{' => {
-                let child_parent_path = if parent_path == "$" && key == "aeon:header" {
-                    AEON_HEADER_CHILD_PARENT
-                } else {
-                    &path
-                };
-                (
-                    self.capture_object(child_parent_path, &mut bindables),
-                    BindableValueKind::Other,
-                )
-            }
+            '{' => (
+                self.capture_object(&path, &mut bindables),
+                BindableValueKind::Other,
+            ),
             '[' => (
                 self.capture_sequence('[', ']', &path, &mut bindables),
                 BindableValueKind::Other,
@@ -1343,7 +1337,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
         let fragment = format!("<{}>", &self.scanner.source[tag_start..self.scanner.index]);
         let mut parsed = aeon_core::parse_document(&fragment, &Default::default()).ok()?;
         let tag = parsed.pop()?.key;
-        let key = if parent_path == AEON_HEADER_CHILD_PARENT {
+        let key = if parent_path == AEON_HEADER_ROOT {
             tag.strip_prefix("aeon:")
                 .filter(|suffix| !suffix.is_empty())
                 .unwrap_or(&tag)
@@ -1911,7 +1905,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
         self.scanner.position()
     }
 
-    fn parse_key_with_span(&mut self) -> Option<(String, Span)> {
+    fn parse_key_with_span(&mut self, allow_header: bool) -> Option<(String, Span, bool)> {
         self.skip_trivia(false);
         let start_position = self.scanner.position();
         match self.scanner.peek()? {
@@ -1924,6 +1918,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
                         start: start_position,
                         end,
                     },
+                    false,
                 ))
             }
             _ => {
@@ -1947,7 +1942,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
                     None
                 } else {
                     let key = self.scanner.source[start..self.scanner.index].to_owned();
-                    if key == "aeon" {
+                    if allow_header && key == "aeon" {
                         let saved_index = self.scanner.index;
                         let saved_line = self.scanner.line;
                         let saved_column = self.scanner.column;
@@ -1975,13 +1970,16 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
                                 let suffix = self.scanner.source[suffix_start..self.scanner.index]
                                     .to_owned();
                                 let end = self.scanner.position();
-                                return Some((
-                                    format!("aeon:{suffix}"),
-                                    Span {
-                                        start: start_position,
-                                        end,
-                                    },
-                                ));
+                                if suffix != "envelope" {
+                                    return Some((
+                                        suffix,
+                                        Span {
+                                            start: start_position,
+                                            end,
+                                        },
+                                        true,
+                                    ));
+                                }
                             }
                         }
                         self.scanner.index = saved_index;
@@ -1995,6 +1993,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
                             start: start_position,
                             end,
                         },
+                        false,
                     ))
                 }
             }
@@ -2246,9 +2245,7 @@ impl<'a> Scanner<'a> {
 }
 
 fn format_path(parent: &str, key: &str) -> String {
-    if parent == AEON_HEADER_CHILD_PARENT {
-        format!("$.[\"aeon:{}\"]", escape_key(key))
-    } else if parent == "$" {
+    if parent == "$" {
         if is_identifier(key) {
             format!("$.{key}")
         } else {
@@ -2598,7 +2595,7 @@ mod tests {
         assert_eq!(
             records[0].target,
             AnnotationTarget::Path {
-                path: String::from("$.[\"aeon:version\"]")
+                path: String::from("$.<\"aeon\">.version")
             }
         );
         assert!(matches!(
@@ -2614,7 +2611,7 @@ mod tests {
         );
         assert_eq!(records.len(), 3);
         assert!(records.iter().all(
-            |record| matches!(record.target, AnnotationTarget::Path { ref path } if path == "$.[\"aeon:version\"]")
+            |record| matches!(record.target, AnnotationTarget::Path { ref path } if path == "$.<\"aeon\">.version")
         ));
     }
 
@@ -2626,7 +2623,7 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert!(matches!(
             records[0].target,
-            AnnotationTarget::Path { ref path } if path == "$.[\"aeon:mode\"]"
+            AnnotationTarget::Path { ref path } if path == "$.<\"aeon\">.mode"
         ));
     }
 }

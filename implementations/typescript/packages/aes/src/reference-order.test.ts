@@ -43,10 +43,10 @@ for (const indexedPaths of [false, true]) {
     for (const fixture of [
         { id: 'header collision forward', source: 'aeon:version = 2.0\ncopy = ~["aeon:version"]\n"aeon:version" = 7', errors: ['FORWARD_REFERENCE'] },
         { id: 'header collision backward', source: 'aeon:version = 2.0\n"aeon:version" = 7\ncopy = ~["aeon:version"]', errors: [] },
-        { id: 'header only', source: 'aeon:version = 2.0\ncopy = ~["aeon:version"]', errors: [] },
+        { id: 'header only', source: 'aeon:version = 2.0\ncopy = ~["aeon:version"]', errors: ['MISSING_REFERENCE_TARGET'] },
         { id: 'body hides header attributes', source: 'aeon:header = {version@{z = 1} = 2.0}\n"aeon:version" = 7\ncopy = ~["aeon:version"].@.z', errors: ['MISSING_REFERENCE_TARGET'] },
         { id: 'body attribute forward', source: 'aeon:header = {version@{z = 1} = 2.0}\ncopy = ~["aeon:version"].@.z\n"aeon:version"@{z = 2} = 7', errors: ['FORWARD_REFERENCE'] },
-        { id: 'header attribute only', source: 'aeon:header = {version@{z = 1} = 2.0}\ncopy = ~["aeon:version"].@.z', errors: [] },
+        { id: 'header attribute only', source: 'aeon:header = {version@{z = 1} = 2.0}\ncopy = ~["aeon:version"].@.z', errors: ['MISSING_REFERENCE_TARGET'] },
         { id: 'discarded duplicate target', source: 'a = {b = 1, b = {z = 2}}\ncopy = ~a.b.z', errors: ['MISSING_REFERENCE_TARGET'] },
         { id: 'discarded duplicate claim', source: 'a = {b = 1, b = {z = ~missing}}', errors: [] },
         { id: 'retained first duplicate', source: 'a = {b = {z = 2}, b = 1}\ncopy = ~a.b.z', errors: [] },
