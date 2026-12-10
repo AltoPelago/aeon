@@ -235,15 +235,13 @@ impl ProgressiveValidationState {
     fn observe_bindings(&mut self, bindings: &[Binding]) {
         for binding in bindings {
             self.header.observe(binding);
-            if binding.is_header && crate::flatten::bindings_contain_references(std::slice::from_ref(binding)) {
-                // Header projections are separate from the provisional body stream.
-                // Validate their claims through the same lowering and path walk as Core.
-                if let Ok(fields) = lower_header(vec![binding.clone()]) {
-                    let flattened = crate::flatten::flatten_validation_document(
-                        &fields, &CanonicalPath::root(), self.options.shallow_event_values,
-                    );
-                    self.reference_steps.extend(flattened.reference_steps);
-                }
+        }
+        if self.source_resource_error.is_none() {
+            self.source_resource_error = validate_binding_resource_limits(bindings, &self.options);
+        }
+        if self.source_resource_error.is_none() {
+            for binding in bindings.iter().filter(|binding| binding.is_header) {
+                crate::flatten::append_header_reference_steps(binding, &mut self.reference_steps);
             }
         }
         let can_check_custom_values = self.can_check_custom_values();
@@ -261,9 +259,6 @@ impl ProgressiveValidationState {
                 &mut self.gp_unprojected_errors,
                 value_checks,
             );
-        }
-        if self.source_resource_error.is_none() {
-            self.source_resource_error = validate_binding_resource_limits(bindings, &self.options);
         }
         for binding in bindings {
             validate_duplicate_object_member_keys(

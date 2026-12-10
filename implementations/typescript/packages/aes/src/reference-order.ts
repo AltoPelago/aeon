@@ -34,6 +34,11 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
     let ordinal = 0;
     let eventIndex = 0;
     let header = false;
+    let legacyHeaderSubtree = false;
+    const headerReferences = new Set<Reference>();
+    const legacyHeaderSequences: { readonly event: AssignmentEvent; readonly index: number; readonly path: Path }[] = [];
+    const hasIndexedHeader = events.some(event => (event.sourcePlane === 'header' || isHeaderPath(event.path))
+        && event.path.segments.some(segment => segment.type === 'index'));
     const headerRoot = formatPath(createHeaderRootPath());
 
     for (const [index, event] of events.entries()) {
@@ -73,7 +78,9 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
         }
         // A reference is checked before its own value becomes available. A
         // container becomes available before walking its members/positions.
-        if (value.type === 'CloneReference' || value.type === 'PointerReference') {
+        if ((value.type === 'CloneReference' || value.type === 'PointerReference')
+            && (!legacyHeaderSubtree || !headerReferences.has(value))) {
+            if (header) headerReferences.add(value);
             const source = targetable ? path : owner;
             const address = formatReferenceTargetPath(source);
             const sourcePath = header && isHeaderPath(events[eventIndex]!.path)
@@ -118,6 +125,20 @@ export function indexReferenceOrder(events: readonly AssignmentEvent[]): {
             if (segment.type === 'index') path.push(segment.index);
         }
         headed(event.value, path, event.annotations, true, path, false);
+        if (header && !hasIndexedHeader) {
+            const { value } = event;
+            if (value.type === 'ListNode' || value.type === 'TupleLiteral' || value.type === 'NodeLiteral') {
+                legacyHeaderSequences.push({ event, index, path });
+            }
+        }
+    }
+    // Legacy topology omits sequence slots and can flatten object members
+    // through a list. Check the remaining header claims using the retained AST.
+    header = true;
+    legacyHeaderSubtree = true;
+    for (const { event, index, path } of legacyHeaderSequences) {
+        eventIndex = index;
+        headed(event.value, path, event.annotations);
     }
     for (const { path, key, target } of candidates.values()) {
         if (path.length === 0) continue;

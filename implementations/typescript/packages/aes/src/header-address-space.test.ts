@@ -4,7 +4,7 @@ import { tokenize } from '@altopelago/aeon-lexer';
 import { parse } from '@altopelago/aeon-parser';
 import fixtures from '../../../../../test-fixtures/header-address-space.json' with { type: 'json' };
 import {
-    adaptTypeScriptAssignmentEventsToPortableAes, emitEvents, formatPath, resolvePaths,
+    adaptTypeScriptAssignmentEventsToPortableAes, createPortableEventPathMap, emitEvents, enforceMode, formatPath, resolvePaths,
     resolveRefs, validateReferences,
 } from './index.js';
 
@@ -27,6 +27,11 @@ for (const fixture of fixtures) {
                 assert.deepEqual(document.filter(event => event.path !== undefined), body);
                 assert.ok(document.some(event => event.header === '$.["aeon:poem"].sections[0].title'));
                 assert.ok(body.some(event => event.path === '$.["aeon:poem"]'));
+                const report = adaptTypeScriptAssignmentEventsToPortableAes(events, { includeHeaders: true }).report;
+                const change = report.changes.find(item =>
+                    item.code === 'AES_COMPAT_HEADER_PROJECTED' && item.sourcePath === '$.<"aeon">.poem.sections[0].title');
+                assert.equal(change?.targetPath, '$.["aeon:poem"].sections[0].title');
+                assert.equal(createPortableEventPathMap(events).get(change.sourcePath!), change.targetPath);
             }
             if (fixture.id === 'body-target') {
                 const resolved = resolveRefs(events);
@@ -41,3 +46,11 @@ for (const fixture of fixtures) {
         });
     }
 }
+
+test('strict mode identifies the structural header without an explicit source plane', () => {
+    const parsed = parse(tokenize('aeon:mode = "strict"\nbody:number = 4').tokens);
+    assert.ok(parsed.document);
+    const { events } = emitEvents(resolvePaths(parsed.document, { indexedPaths: true }));
+    const eventsWithoutPlane = events.map(({ sourcePlane: _sourcePlane, ...event }) => event);
+    assert.deepEqual(enforceMode(eventsWithoutPlane, parsed.document.header).errors, []);
+});

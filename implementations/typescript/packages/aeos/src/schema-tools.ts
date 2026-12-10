@@ -283,7 +283,7 @@ export function inferSchemaFromEvents(
     const seen = new Set<string>();
     for (const event of events) {
         const path = formatEventPath(event.path);
-        if (path === '$' || event.sourcePlane === 'header' || seen.has(path)) continue;
+        if (path === '$' || event.sourcePlane === 'header' || event.path.segments[1]?.type === 'header' || seen.has(path)) continue;
         seen.add(path);
         const declarationId = generatedRuleIdentity(path);
         rules.push({

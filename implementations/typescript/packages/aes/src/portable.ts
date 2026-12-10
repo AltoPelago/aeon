@@ -230,7 +230,7 @@ function projectPortableEventsWithLocalSpans(
 export function createPortableEventPathMap(events: readonly AssignmentEvent[]): ReadonlyMap<string, string> {
     return new Map(events.map(event => {
         const path = formatPath(event.path);
-        return [path, path];
+        return [path, isHeaderPath(event.path) ? formatLegacyAssignmentPath(event.path) : path];
     }));
 }
 
@@ -528,7 +528,7 @@ function compatibilityChanges(
                 field: 'path',
                 message: 'The recognized synthetic AEON header event is moved to the header address plane.',
                 sourcePath,
-                targetPath: sourcePath,
+                ...(targetPath !== undefined ? { targetPath } : {}),
                 requiresAuthorization: false,
             });
         }

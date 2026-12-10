@@ -1207,8 +1207,10 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
     fn parse_document(&mut self) -> Vec<Bindable> {
         let mut bindables = Vec::new();
         self.skip_trivia(true);
+        let mut header_block = true;
         while !self.scanner.is_eof() {
-            if let Some(binding) = self.parse_binding("$") {
+            if let Some(binding) = self.parse_binding("$", header_block) {
+                header_block &= binding.first().is_some_and(|entry| entry.path.starts_with(AEON_HEADER_ROOT));
                 bindables.extend(binding);
             } else {
                 break;
@@ -1218,13 +1220,13 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
         bindables
     }
 
-    fn parse_binding(&mut self, parent_path: &str) -> Option<Vec<Bindable>> {
+    fn parse_binding(&mut self, parent_path: &str, allow_header: bool) -> Option<Vec<Bindable>> {
         self.skip_trivia(false);
         let start = self.scanner.position();
         if self.scanner.peek() == Some('<') {
             return self.parse_node_binding(parent_path, start);
         }
-        let (key, key_span, is_header) = self.parse_key_with_span(parent_path == "$")?;
+        let (key, key_span, is_header) = self.parse_key_with_span(allow_header)?;
         let mut landmarks = vec![PlacementLandmark {
             part: AnnotationPlacementPart::Key,
             span: key_span,
@@ -1367,7 +1369,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
         self.skip_trivia(true);
         while !self.scanner.is_eof() && self.scanner.peek() != Some('}') {
             let before = self.scanner.index;
-            if let Some(children) = self.parse_binding(parent_path) {
+            if let Some(children) = self.parse_binding(parent_path, false) {
                 bindables.extend(children);
             } else {
                 self.capture_scalar();
@@ -1960,7 +1962,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
                                 }
                                 if matches!(
                                     ch,
-                                    '@' | '=' | ' ' | '\t' | '\n' | '\r' | ',' | '}' | ']'
+                                    ':' | '@' | '=' | ' ' | '\t' | '\n' | '\r' | ',' | '}' | ']'
                                 ) {
                                     break;
                                 }
@@ -1970,16 +1972,14 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
                                 let suffix = self.scanner.source[suffix_start..self.scanner.index]
                                     .to_owned();
                                 let end = self.scanner.position();
-                                if suffix != "envelope" {
-                                    return Some((
-                                        suffix,
-                                        Span {
-                                            start: start_position,
-                                            end,
-                                        },
-                                        true,
-                                    ));
-                                }
+                                return Some((
+                                    suffix,
+                                    Span {
+                                        start: start_position,
+                                        end,
+                                    },
+                                    true,
+                                ));
                             }
                         }
                         self.scanner.index = saved_index;
@@ -2626,4 +2626,13 @@ mod tests {
             AnnotationTarget::Path { ref path } if path == "$.<\"aeon\">.mode"
         ));
     }
+
+    #[test]
+    fn header_annotations_follow_the_authored_binding_position() {
+        let source = "aeon:envelope = 1 //@header\naeon:poem:string = \"title\" //@typed\nfirst = 1\naeon:string = \"body\" //@body";
+        let paths: Vec<_> = extract_annotations(source).into_iter().map(|record| record.target).collect();
+        let expected = [r#"$.<"aeon">.envelope"#, r#"$.<"aeon">.poem"#, "$.aeon"];
+        assert_eq!(paths, expected.map(|path| AnnotationTarget::Path { path: String::from(path) }));
+    }
+
 }

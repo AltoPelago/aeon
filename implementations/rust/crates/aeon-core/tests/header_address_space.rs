@@ -116,3 +116,95 @@ fn document_projection_preserves_wire_addresses_and_integrity_scopes() {
         digest(&edited.records, AES_DOCUMENT_SCOPE)
     );
 }
+
+#[test]
+fn structured_header_head_cannot_reference_body() {
+    let source = "aeon:header@{copy=~body,pointer=~>body}={version=2}\nbody=4";
+    for validation_only in [false, true] {
+        let result = compile(
+            source,
+            CompileOptions {
+                shallow_event_values: validation_only,
+                emit_binding_projections: !validation_only,
+                include_header: !validation_only,
+                include_event_annotations: !validation_only,
+                ..CompileOptions::default()
+            },
+        );
+        assert_eq!(
+            result
+                .errors
+                .iter()
+                .map(|error| error.code.as_str())
+                .collect::<Vec<_>>(),
+            ["MISSING_REFERENCE_TARGET", "MISSING_REFERENCE_TARGET"]
+        );
+    }
+}
+
+#[test]
+fn conversion_report_maps_native_header_descendants_to_wire_paths() {
+    use aeon_core::{
+        PortableAesCompatibilityOptions, adapt_rust_assignment_events_to_portable_aes,
+    };
+    let compiled = compile(
+        "aeon:header={x={leaf=1}}\nbody=4",
+        CompileOptions::default(),
+    );
+    let projected = adapt_rust_assignment_events_to_portable_aes(
+        &compiled.events,
+        &PortableAesCompatibilityOptions {
+            include_headers: true,
+            header: compiled.header,
+            ..PortableAesCompatibilityOptions::default()
+        },
+    )
+    .unwrap();
+    let change = projected
+        .report
+        .changes
+        .iter()
+        .find(|change| change.code == "AES_COMPAT_HEADER_PROJECTED")
+        .expect("header descendant conversion");
+    assert_eq!(change.source_path.as_deref(), Some(r#"$.<"aeon">.x.leaf"#));
+    assert_eq!(change.target_path.as_deref(), Some(r#"$.["aeon:x"].leaf"#));
+    assert!(
+        projected
+            .events
+            .iter()
+            .any(|event| event.header == change.target_path)
+    );
+}
+
+#[cfg(feature = "sofia")]
+#[test]
+fn progressive_header_claims_are_admitted_after_source_limits() {
+    use aeon_core::{SofiaStreamCompiler, SofiaStreamTerminal};
+    use std::num::NonZeroUsize;
+    let one = NonZeroUsize::new(1).unwrap();
+    let source = "aeon:header = { data = [~body, 1] }\nbody = 4\n";
+    for (allowance, claims, expected) in [
+        (1, 0, "MAX_LIST_ITEMS_EXCEEDED"),
+        (2, 1, "MISSING_REFERENCE_TARGET"),
+    ] {
+        let options = CompileOptions {
+            max_list_items: allowance,
+            shallow_event_values: true,
+            emit_binding_projections: false,
+            include_header: false,
+            include_event_annotations: false,
+            ..CompileOptions::default()
+        };
+        let mut stream = SofiaStreamCompiler::new(options, one, one);
+        stream.push_str(source).unwrap();
+        assert_eq!(stream.retention().validation_reference_claim_count, claims);
+        while stream.pull_batch().unwrap().is_some() {}
+        stream.finish().unwrap();
+        while stream.pull_batch().unwrap().is_some() {}
+        let SofiaStreamTerminal::Invalidated { errors, .. } = stream.take_terminal().unwrap()
+        else {
+            panic!("reference must invalidate the stream");
+        };
+        assert_eq!(errors[0].code, expected);
+    }
+}

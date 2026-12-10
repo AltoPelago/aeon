@@ -109,7 +109,8 @@ impl IncrementalHeaderState {
                             format!("Duplicate header key: '{}'", binding.key),
                         )
                         .at_path(crate::format_path(
-                            &crate::CanonicalPath::root().member(&binding.key),
+                            &crate::CanonicalPath::header_root()
+                                .member(binding.key.strip_prefix("aeon:").unwrap_or(&binding.key)),
                         ))
                         .with_span(binding.span),
                     );

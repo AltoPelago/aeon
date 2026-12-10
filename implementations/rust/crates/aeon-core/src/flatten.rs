@@ -635,7 +635,7 @@ fn queue_reference_scan_attribute<'a>(
         .is_some_and(|value| queue_reference_scan_value(value, pending))
 }
 
-pub(crate) fn bindings_contain_references(bindings: &[Binding]) -> bool {
+fn bindings_contain_references(bindings: &[Binding]) -> bool {
     let mut pending = Vec::new();
     for binding in bindings {
         if queue_reference_scan_binding(binding, &mut pending) {
@@ -864,10 +864,9 @@ impl CompactReferences {
             visible,
             &binding.attributes,
             &binding.attribute_order,
-            shallow_event_values,
         );
         for (attributes, order) in ordered_node_attributes(&binding.value) {
-            self.metadata(path_text, visible, attributes, order, shallow_event_values);
+            self.metadata(path_text, visible, attributes, order);
         }
         append_compact_value_references(
             unwrap_typed_value(&binding.value),
@@ -899,7 +898,6 @@ impl CompactReferences {
                 visible,
                 attributes,
                 attribute_order,
-                shallow_event_values,
             );
         }
         for (attributes, order) in ordered_node_attributes(value) {
@@ -908,7 +906,6 @@ impl CompactReferences {
                 visible,
                 attributes,
                 order,
-                shallow_event_values,
             );
         }
         append_compact_value_references(
@@ -931,42 +928,25 @@ impl CompactReferences {
         visible: bool,
         attributes: &BTreeMap<String, AttributeValue>,
         attribute_order: &[String],
-        shallow_event_values: bool,
     ) {
         if attribute_order.is_empty() {
             return;
         }
-        if !visible {
-            // Header metadata can contain claims, but publishes no targets.
-            let mut hidden_steps = Vec::new();
-            collect_compact_attribute_reference_steps(
+        if visible {
+            collect_attribute_targets(
                 path_text,
                 attributes,
                 attribute_order,
-                &mut hidden_steps,
-                shallow_event_values,
+                &mut self.targets,
                 String::new(),
             );
-            self.steps.extend(
-                hidden_steps
-                    .into_iter()
-                    .filter(CompactReferenceStep::is_claim),
-            );
-            return;
         }
-        collect_attribute_targets(
-            path_text,
-            attributes,
-            attribute_order,
-            &mut self.targets,
-            String::new(),
-        );
         collect_compact_attribute_reference_steps(
             path_text,
             attributes,
             attribute_order,
             &mut self.steps,
-            shallow_event_values,
+            visible,
             String::new(),
         );
     }
@@ -1922,7 +1902,7 @@ fn collect_compact_attribute_reference_steps(
     attributes: &BTreeMap<String, AttributeValue>,
     attribute_order: &[String],
     steps: &mut Vec<CompactReferenceStep>,
-    shallow_event_values: bool,
+    publish_targets: bool,
     prefix: String,
 ) {
     for key in attribute_order {
@@ -1941,10 +1921,10 @@ fn collect_compact_attribute_reference_steps(
             &value.nested_attrs,
             &value.nested_attr_order,
             steps,
-            shallow_event_values,
+            publish_targets,
             next_prefix.clone(),
         );
-        if !value.object_members.is_empty() {
+        if publish_targets && !value.object_members.is_empty() {
             steps.push(CompactReferenceStep::VisibleTarget(current_path.clone()));
         }
         if let Some(entry_value) = &value.value {
@@ -1952,7 +1932,7 @@ fn collect_compact_attribute_reference_steps(
                 entry_value,
                 &current_path,
                 &current_path,
-                false, // Metadata payloads have no separate flattened events.
+                publish_targets,
                 steps,
             );
         }
@@ -1961,10 +1941,12 @@ fn collect_compact_attribute_reference_steps(
             &value.object_members,
             &value.object_member_order,
             steps,
-            shallow_event_values,
+            publish_targets,
             next_prefix.clone(),
         );
-        steps.push(CompactReferenceStep::VisibleTarget(current_path));
+        if publish_targets {
+            steps.push(CompactReferenceStep::VisibleTarget(current_path));
+        }
     }
 }
 
@@ -1973,7 +1955,7 @@ fn collect_compact_attribute_object_reference_steps(
     members: &BTreeMap<String, AttributeValue>,
     member_order: &[String],
     steps: &mut Vec<CompactReferenceStep>,
-    shallow_event_values: bool,
+    publish_targets: bool,
     prefix: String,
 ) {
     for key in member_order {
@@ -1987,10 +1969,10 @@ fn collect_compact_attribute_object_reference_steps(
             &value.nested_attrs,
             &value.nested_attr_order,
             steps,
-            shallow_event_values,
+            publish_targets,
             next_prefix.clone(),
         );
-        if !value.object_members.is_empty() {
+        if publish_targets && !value.object_members.is_empty() {
             steps.push(CompactReferenceStep::VisibleTarget(current_path.clone()));
         }
         if let Some(entry_value) = &value.value {
@@ -1998,7 +1980,7 @@ fn collect_compact_attribute_object_reference_steps(
                 entry_value,
                 &current_path,
                 &current_path,
-                false, // Metadata payloads have no separate flattened events.
+                publish_targets,
                 steps,
             );
         }
@@ -2007,10 +1989,12 @@ fn collect_compact_attribute_object_reference_steps(
             &value.object_members,
             &value.object_member_order,
             steps,
-            shallow_event_values,
+            publish_targets,
             next_prefix.clone(),
         );
-        steps.push(CompactReferenceStep::VisibleTarget(current_path));
+        if publish_targets {
+            steps.push(CompactReferenceStep::VisibleTarget(current_path));
+        }
     }
 }
 
@@ -2108,7 +2092,7 @@ fn append_ordered_compact_value_steps(
     raw_value: &Value,
     current_path: &str,
     owner_path: &str,
-    shallow_value: bool,
+    publish_targets: bool,
     steps: &mut Vec<CompactReferenceStep>,
 ) {
     if let Value::TypedValue {
@@ -2122,23 +2106,12 @@ fn append_ordered_compact_value_steps(
             attributes,
             attribute_order,
             steps,
-            false,
+            publish_targets,
             String::new(),
         );
     }
     let value = unwrap_typed_value(raw_value);
-    if shallow_value
-        && matches!(
-            value,
-            Value::ObjectNode { .. }
-                | Value::ListNode { .. }
-                | Value::TupleLiteral { .. }
-                | Value::NodeLiteral { .. }
-        )
-    {
-        return;
-    }
-    if has_flattened_descendants(value) {
+    if publish_targets && has_flattened_descendants(value) {
         steps.push(CompactReferenceStep::VisibleTarget(current_path.to_owned()));
     }
     match value {
@@ -2149,45 +2122,110 @@ fn append_ordered_compact_value_steps(
                     attributes,
                     order,
                     steps,
-                    false,
+                    publish_targets,
                     String::new(),
                 );
             }
             for (index, child) in children.iter().enumerate() {
+                if !publish_targets && !may_contain_reference(child) {
+                    continue;
+                }
                 let child_path = format!("{current_path}[{index}]");
-                append_ordered_compact_value_steps(child, &child_path, current_path, false, steps);
-                steps.push(CompactReferenceStep::VisibleTarget(child_path));
+                append_ordered_compact_value_steps(child, &child_path, current_path, publish_targets, steps);
+                if publish_targets {
+                    steps.push(CompactReferenceStep::VisibleTarget(child_path));
+                }
             }
         }
         Value::ListNode { items } | Value::TupleLiteral { items } => {
             for (index, item) in items.iter().enumerate() {
+                if !publish_targets && !may_contain_reference(item) {
+                    continue;
+                }
                 let item_path = format!("{current_path}[{index}]");
-                append_ordered_compact_value_steps(item, &item_path, current_path, false, steps);
-                steps.push(CompactReferenceStep::VisibleTarget(item_path));
+                append_ordered_compact_value_steps(item, &item_path, current_path, publish_targets, steps);
+                if publish_targets {
+                    steps.push(CompactReferenceStep::VisibleTarget(item_path));
+                }
             }
         }
         Value::ObjectNode { bindings } => {
             for binding in bindings {
+                if !publish_targets && binding.attributes.is_empty() && !may_contain_reference(&binding.value) {
+                    continue;
+                }
                 let binding_path = format!("{current_path}{}", render_member_segment(&binding.key));
-                steps.push(CompactReferenceStep::VisibleTarget(binding_path.clone()));
+                if publish_targets {
+                    steps.push(CompactReferenceStep::VisibleTarget(binding_path.clone()));
+                }
                 collect_compact_attribute_reference_steps(
                     &binding_path,
                     &binding.attributes,
                     &binding.attribute_order,
                     steps,
-                    false,
+                    publish_targets,
                     String::new(),
                 );
                 append_ordered_compact_value_steps(
                     &binding.value,
                     &binding_path,
                     &binding_path,
-                    false,
+                    publish_targets,
                     steps,
                 );
             }
         }
         _ => append_compact_value_references(value, current_path, owner_path, false, steps),
+    }
+}
+
+fn may_contain_reference(value: &Value) -> bool {
+    matches!(
+        value,
+        Value::CloneReference { .. } | Value::PointerReference { .. } | Value::TypedValue { .. }
+            | Value::ObjectNode { .. } | Value::ListNode { .. } | Value::TupleLiteral { .. }
+            | Value::NodeLiteral { .. }
+    )
+}
+
+pub(crate) fn append_structured_header_head_references(
+    binding: &Binding,
+    steps: &mut Vec<CompactReferenceStep>,
+) {
+    collect_compact_attribute_reference_steps(
+        crate::pathing::HEADER_ROOT,
+        &binding.attributes,
+        &binding.attribute_order,
+        steps,
+        false,
+        String::new(),
+    );
+}
+
+/// Collect authored header claims without publishing targets or producing provisional events.
+pub(crate) fn append_header_reference_steps(
+    binding: &Binding,
+    steps: &mut Vec<CompactReferenceStep>,
+) {
+    fn field(binding: &Binding, key: &str, steps: &mut Vec<CompactReferenceStep>) {
+        if binding.attributes.is_empty() && !may_contain_reference(&binding.value) {
+            return;
+        }
+        let path = render_child_member_path(crate::pathing::HEADER_ROOT, key);
+        collect_compact_attribute_reference_steps(
+            &path, &binding.attributes, &binding.attribute_order, steps, false, String::new(),
+        );
+        append_ordered_compact_value_steps(&binding.value, &path, &path, false, steps);
+    }
+    if binding.key == "aeon:header" {
+        if let Value::ObjectNode { bindings } = &binding.value {
+            append_structured_header_head_references(binding, steps);
+            for binding in bindings {
+                field(binding, crate::header::structured_header_key(binding), steps);
+            }
+        }
+    } else if let Some(key) = binding.key.strip_prefix("aeon:") {
+        field(binding, key, steps);
     }
 }
 

@@ -1430,8 +1430,8 @@ fn compatibility_changes(
                 "AES_COMPAT_HEADER_PROJECTED",
                 "path",
                 "The recognized synthetic AEON header event is moved to the header address plane.",
-                Some(source_path.clone()),
-                Some(source_path.clone()),
+                Some(source_path),
+                target_path,
             ));
         }
     }

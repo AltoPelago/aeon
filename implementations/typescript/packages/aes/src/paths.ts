@@ -272,7 +272,7 @@ class PathResolver {
 
     private resolveList(list: ListNode, parentPath: CanonicalPath, sourcePlane: 'header' | 'body'): void {
         // Core v1: list elements introduce indexed canonical paths.
-        if (this.options.indexedPaths || sourcePlane === 'header') {
+        if (this.options.indexedPaths) {
             for (let index = 0; index < list.elements.length; index++) {
                 const element = list.elements[index]!;
                 const indexedPath = extendPathIndex(parentPath, index);
@@ -296,7 +296,7 @@ class PathResolver {
     }
 
     private resolveTuple(tuple: Extract<Value, { type: 'TupleLiteral' }>, parentPath: CanonicalPath, sourcePlane: 'header' | 'body'): void {
-        if (!this.options.indexedPaths && sourcePlane !== 'header') {
+        if (!this.options.indexedPaths) {
             // Compatibility gate: tuples should not be emitted into AES path space.
             return;
         }
@@ -310,7 +310,7 @@ class PathResolver {
     }
 
     private resolveNode(node: Extract<Value, { type: 'NodeLiteral' }>, parentPath: CanonicalPath, sourcePlane: 'header' | 'body'): void {
-        if (!this.options.indexedPaths && sourcePlane !== 'header') {
+        if (!this.options.indexedPaths) {
             return;
         }
 

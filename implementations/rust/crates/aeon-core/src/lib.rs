@@ -1167,6 +1167,10 @@ fn finalize_compile(
     // metadata. Pass these diagnostics through the compact path unchanged.
     let mut errors = Vec::new();
     let has_nested_duplicate_keys = validate_duplicate_object_member_keys(&bindings, &mut errors);
+    let mut header_head_claims = Vec::new();
+    for binding in bindings.iter().filter(|binding| binding.is_header && binding.key == "aeon:header") {
+        flatten::append_structured_header_head_references(binding, &mut header_head_claims);
+    }
     let bindings = match lower_header(bindings) {
         Ok(bindings) => bindings,
         Err(error) => {
@@ -1181,6 +1185,9 @@ fn finalize_compile(
             };
         }
     };
+    validate_compact_reference_steps(
+        &header_head_claims, &Default::default(), options.max_attribute_depth, &mut errors,
+    );
     let root = CanonicalPath::root();
     let has_top_level_duplicate_paths =
         validation::top_level_canonical_paths_have_duplicates(&bindings);
@@ -4589,7 +4596,7 @@ aeon:yes = "two"
                 assert_eq!(result.errors.len(), 1, "{implementation:?}");
                 let error = &result.errors[0];
                 assert_eq!(error.code, "DUPLICATE_KEY");
-                assert_eq!(error.path.as_deref(), Some(r#"$.["aeon:yes"]"#));
+                assert_eq!(error.path.as_deref(), Some(r#"$.<"aeon">.yes"#));
                 assert_eq!(error.span.map(|span| span.start.line), Some(2));
                 assert!(result.events.is_empty());
             }
