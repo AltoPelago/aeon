@@ -53,10 +53,13 @@
       ]
     },
     {
-      "id": "header-descendant-isolated",
-      "source": "aeon:header={x={leaf=1}}\n\"aeon:x\"=2\ncopy=~>[\"aeon:x\"].leaf",
-      "ok": false,
-      "code": "MISSING_REFERENCE_TARGET"
+      "id": "body-descendant-with-colliding-header",
+      "source": "aeon:header={x={leaf=1}}\n\"aeon:x\"={leaf=2}\ncopy=~>[\"aeon:x\"].leaf",
+      "ok": true,
+      "target": [
+        "aeon:x",
+        "leaf"
+      ]
     },
     {
       "id": "identity-metadata",
