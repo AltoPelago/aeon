@@ -104,6 +104,13 @@
 .profile-editor-body details { border: 1px solid #c6c8be; border-radius: 0.25rem; background: #fcfaf4; }
 .profile-editor-body details + details { margin-top: 0.45rem; }
 .profile-editor-body summary { padding: 0.65rem 0.8rem; font-size: 0.92rem; font-weight: 650; cursor: pointer; }
+.profile-editor-scope {
+  margin-inline-start: 0.35rem;
+  color: #4f534c;
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
 .profile-editor-fields { display: grid; gap: 0.65rem; padding: 0 0.8rem 0.8rem; }
 .profile-editor-fields details + details, .profile-editor-fields p { margin: 0; }
 .profile-editor-field { display: grid; gap: 0.3rem; font-size: 0.85rem; }
