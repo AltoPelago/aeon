@@ -81,6 +81,7 @@ function runVector(runtimeValue, vector) {
   const result = runtimeValue.processAeon(String(vector.input?.source ?? ''), {
     ...toWasmOptions(vector.input ?? {}),
     finalize: false,
+    finalizeScope: 'full',
   });
   return {
     ok: result.ok,
@@ -128,8 +129,12 @@ function setDefined(target, key, value) {
 }
 
 function normalizeBindings(events) {
-  const byPath = new Map(events.map((event) => [normalizePath(event.path), event]));
-  return events
+  // Core's bindings include compiled header descendants. The WASM summary
+  // also synthesizes rows for the top-level fields from the header record.
+  const headerField = /^\$\.<"aeon">\.(?:[A-Za-z_][A-Za-z0-9_]*|\["(?:[^"\\]|\\.)*"\])$/u;
+  const bindings = events.filter((event) => event.sourcePlane !== 'header' || !headerField.test(event.path));
+  const byPath = new Map(bindings.map((event) => [normalizePath(event.path), event]));
+  return bindings
     .filter((event) => {
       const pathValue = normalizePath(event.path);
       const match = /^(.*)\[(\d+)\]$/u.exec(pathValue);
