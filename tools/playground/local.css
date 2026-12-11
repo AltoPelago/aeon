@@ -64,7 +64,12 @@
   outline: 2px solid #366751;
   outline-offset: 2px;
 }
-.profile-editor-footer { padding-top: 0.45rem; border-top: 1px solid #c6c8be; }
+.profile-editor-footer {
+  max-height: min(7rem, 20dvh);
+  overflow: auto;
+  padding-top: 0.45rem;
+  border-top: 1px solid #c6c8be;
+}
 .profile-editor-body { min-height: 0; overflow: auto; }
 .profile-editor-section-tabs {
   position: sticky;

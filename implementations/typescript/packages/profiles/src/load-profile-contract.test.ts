@@ -183,6 +183,19 @@ test('checks the declared literal family of an admitted alias', () => {
     assert.equal(result.aes.at(-1)?.value.type, 'CloneReference');
 });
 
+test('honors the closed custom generic kinds in the published GP contract', () => {
+    const profile = createProfile(loadProfileContract(contract.replace('test.generic.profile.v1', 'aeon.gp.profile.v1')));
+    for (const sample of [
+        'a:separator<string>["."] = ^x.y',
+        'base:separator["."] = ^x.y\na:separator<string>["."] = ~base',
+    ]) {
+        assert.equal(compile(sample, { profile }).meta?.errors?.[0]?.code, 'DATATYPE_LITERAL_MISMATCH', sample);
+    }
+    for (const sample of ['a:separator["."] = ^x.y', 'a:Box<string> = ["x"]']) {
+        assert.deepEqual(compile(sample, { profile }).meta?.errors ?? [], [], sample);
+    }
+});
+
 test('uses a declared literal family for custom generics before the fallback list', () => {
     const source = contract.replace('mode_default = "transport"', 'mode_default = "strict"')
         .replace('datatype_semantics = {', 'datatype_semantics = {\n  blog = { literal_family = "StringLiteral", clarifiers = "none" }')
@@ -240,6 +253,7 @@ test('compiles named collection and container rules against values in every auth
     for (const sample of [
         'dinner:recipes = [{ name = "Soup" }, { name = "Curry" }]',
         'dinner:recipes = [1, "1"]',
+        'dinner:recipes = [#Ff_00_Aa, #ff00ab]',
         'two:pair = (1, 2)',
         'labels:directory = { en = "Hello", fr = "Bonjour" }',
         '<lunch:menu("Soup", 42)>',
@@ -250,6 +264,9 @@ test('compiles named collection and container rules against values in every auth
     for (const [sample, code, path] of [
         ['dinner:recipes = ["Soup", "Soup"]', 'PROFILE_SHAPE_DUPLICATE', '$.dinner[1]'],
         ['dinner:recipes = [2e1, 20.0]', 'PROFILE_SHAPE_DUPLICATE', '$.dinner[1]'],
+        ['dinner:recipes = [#Ff_00_Aa, #ff00aa]', 'PROFILE_SHAPE_DUPLICATE', '$.dinner[1]'],
+        ['dinner:recipes = [{ value = #Ff_00_Aa }, { value = #ff00aa }]', 'PROFILE_SHAPE_DUPLICATE', '$.dinner[1]'],
+        ['<lunch:menu(#Ff_00_Aa, #ff00aa)>', 'PROFILE_SHAPE_DUPLICATE', '$.lunch[1]'],
         ['dinner:recipes = [{ name = "Soup", hot = true }, { hot = true, name = "Soup" }]', 'PROFILE_SHAPE_DUPLICATE', '$.dinner[1]'],
         ['dinner:recipes = { name = "Soup" }', 'DATATYPE_LITERAL_MISMATCH', '$.dinner'],
         ['two:pair = (1, 2, 3)', 'PROFILE_SHAPE_LENGTH_MISMATCH', '$.two'],
@@ -268,6 +285,15 @@ test('compiles named collection and container rules against values in every auth
     }
     const accepted = compile('dinner:recipes = [3, 1, 2]', { profile });
     assert.deepEqual(accepted.aes.slice(1).map(event => event.value.type === 'NumberLiteral' && event.value.value), ['3', '1', '2']);
+});
+
+test('keeps each claim’s path when multiple annotations validate a shared shape', () => {
+    const profile = createProfile(loadProfileContract(namedShapes));
+    const result = compile('base = [1, 1]\nfirst:recipes = ~base\nsecond:recipes = ~base', { profile });
+    assert.deepEqual(result.meta?.errors?.map(({ code, path }) => [code, path]), [
+        ['PROFILE_SHAPE_DUPLICATE', '$.first[1]'],
+        ['PROFILE_SHAPE_DUPLICATE', '$.second[1]'],
+    ]);
 });
 
 test('validates named shape definitions and rejects conflicting datatype declarations', () => {

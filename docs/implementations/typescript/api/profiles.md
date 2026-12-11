@@ -162,8 +162,10 @@ datatype policy. An empty list admits none. Setting `custom_labels = false`
 disables custom datatype generics regardless of the list.
 
 A custom datatype declared in `datatype_semantics` uses its `literal_family`
-with or without generic arguments. `custom_value_kinds` supplies the fallback
-for generic custom datatypes with no declaration. For example, if `blog`
+with or without generic arguments. For custom profiles, `custom_value_kinds`
+supplies the fallback for generic custom datatypes with no declaration.
+The published `aeon.gp.profile.v1` policy also requires a declared family to
+appear in its closed `custom_value_kinds` list for a custom generic datatype. For example, if `blog`
 declares `StringLiteral`, `post:blog<string> = "hello"` can pass with an empty
 fallback list.
 

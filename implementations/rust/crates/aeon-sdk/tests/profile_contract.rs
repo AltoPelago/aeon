@@ -96,7 +96,27 @@ fn defaults_and_custom_literal_rules_flow_to_native_compilation() {
         "custom_value_kinds = [\"ListNode\"]",
     ))
     .expect("altered literal rules");
-    assert!(other.compile(source, options.clone()).errors.is_empty());
+    assert_eq!(
+        other.compile(source, options.clone()).errors[0].code,
+        "DATATYPE_LITERAL_MISMATCH"
+    );
+    assert_eq!(
+        other
+            .compile("other:marker<symbol> = |alpha|", options.clone())
+            .errors[0]
+            .code,
+        "DATATYPE_LITERAL_MISMATCH"
+    );
+    let custom = load_profile_contract(
+        &PROFILE
+            .replace("aeon.gp.profile.v1", "local.profile.v1")
+            .replace(
+                "custom_value_kinds = [\"SymbolicLiteral\"]",
+                "custom_value_kinds = []",
+            ),
+    )
+    .expect("custom policy");
+    assert!(custom.compile(source, options.clone()).errors.is_empty());
     assert!(
         other
             .compile("other:unlisted<symbol> = [|alpha|]", options.clone())

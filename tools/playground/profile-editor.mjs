@@ -76,9 +76,10 @@ function syncSource(text, fromForm, validation = validate(text)) {
   updateStatus();
 }
 
-function makeField(parent, label, path, { choices, multiline, minimum, maximum = MAX_PROFILE_CLARIFIER_VALUES, fallback, changeSource } = {}) {
+function makeField(parent, label, path, { choices, choicesOnFocus, multiline, minimum, maximum = MAX_PROFILE_CLARIFIER_VALUES, fallback, changeSource } = {}) {
   const node = sourceIndex.fields.get(path);
   const initialValue = node?.value ?? fallback;
+  let savedValue = initialValue;
   const checkbox = typeof initialValue === "boolean";
   const wrapper = document.createElement("label");
   wrapper.className = checkbox ? "profile-editor-checkbox" : "profile-editor-field";
@@ -90,7 +91,18 @@ function makeField(parent, label, path, { choices, multiline, minimum, maximum =
     input.max = String(maximum);
     input.required = true;
   }
-  if (choices) {
+  if (choicesOnFocus) {
+    // Keep one menu's full choice list in the DOM while it is being edited.
+    const retainSelection = value => input.replaceChildren(new Option(choices[value], value));
+    retainSelection(initialValue);
+    input.addEventListener("focus", () => {
+      const selected = input.value;
+      input.replaceChildren();
+      for (const [value, name] of Object.entries(choices)) input.add(new Option(name, value));
+      input.value = selected;
+    });
+    input.addEventListener("blur", () => retainSelection(input.value));
+  } else if (choices) {
     for (const [value, name] of Object.entries(choices)) input.add(new Option(name, value));
   }
   if (checkbox) {
@@ -116,7 +128,11 @@ function makeField(parent, label, path, { choices, multiline, minimum, maximum =
       }
       return;
     }
-    if (numeric && !input.reportValidity()) return;
+    if (numeric && !input.checkValidity()) {
+      setNotice(input.validationMessage, true);
+      input.value = String(savedValue);
+      return;
+    }
     const value = checkbox ? input.checked : numeric ? input.valueAsNumber : input.value;
     if (changeSource) {
       if (!applyRuleChange(input, index => changeSource(index, value))) input.checked = initialValue;
@@ -128,7 +144,9 @@ function makeField(parent, label, path, { choices, multiline, minimum, maximum =
       const text = fallback === undefined ? writeProfileField(draft.text, index, path, value)
         : writeNamedShapeField(draft.text, index, path, value);
       if (text !== draft.text) syncSource(text, true);
+      if (numeric) savedValue = value;
     } catch (error) {
+      if (numeric) input.value = String(savedValue);
       setNotice(error.message, true);
     }
   });
@@ -438,7 +456,7 @@ function renderForm() {
       fieldGroup(group, name, row => {
         const path = `datatype_semantics.${name}`;
         makeField(row, "Literal family", `${path}.literal_family`);
-        makeField(row, "Clarifier rule", `${path}.clarifiers`, { choices: clarifierChoices });
+        makeField(row, "Clarifier rule", `${path}.clarifiers`, { choices: clarifierChoices, choicesOnFocus: true });
         optionalText(row, "Alias", `${path}.alias_of`);
         optionalText(row, "Equivalent datatype", `${path}.equivalent_to`);
         ruleButton(row, `Remove ${name} rule`, index => removeProfileEntry(draft.text, index, index.bindingsByPath.get(path)));
@@ -598,8 +616,9 @@ function downloadSource() {
   if (!draft) return;
   const original = draft.file && draft.text === draft.originalText;
   const profileId = draft.policy?.id.replace(/[^a-zA-Z0-9._-]/g, "_") ?? "profile-draft";
-  const bytes = original ? draft.file : new Blob([draft.text], { type: "text/plain;charset=utf-8" });
-  const url = URL.createObjectURL(bytes);
+  // Use the same inert media type for authored text and original file bytes.
+  const blob = new Blob([original ? draft.file : draft.text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = original && /\.aeon$/i.test(draft.file.name) ? draft.file.name : `${profileId}.aeon`;

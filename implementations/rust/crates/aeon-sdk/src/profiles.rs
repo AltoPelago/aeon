@@ -42,6 +42,7 @@ impl ProfilePolicy {
     pub fn compile_options(&self, mut options: CompileOptions) -> CompileOptions {
         options.mode = options.mode.or(self.mode_default);
         options.datatype_policy = options.datatype_policy.or(self.datatype_policy_default);
+        options.profile = Some(self.id.clone());
         options.profile_datatype_rules = Some(Arc::clone(&self.datatype_rules));
         options
     }

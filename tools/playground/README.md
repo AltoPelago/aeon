@@ -192,7 +192,8 @@ The editor starts a draft with its own profile ID and artifact version.
 
 Open **Settings → Parser limits** to change generic nesting depth, generic
 arguments, clarifier values, datatype components, attribute depth, or value
-nesting depth. Changes apply across profiles and views, including Canonical and
+nesting depth. Leave the clarifier value blank to use the active profile’s
+limit. Changes apply across profiles and views, including Canonical and
 AEON Composer, and stay in the current browser tab. **Reset limits** restores
 the parser defaults. Value nesting counts containers in each header field and
 body value. The braces around a structured header group its fields.

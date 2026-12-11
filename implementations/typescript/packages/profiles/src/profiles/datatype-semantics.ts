@@ -7,6 +7,7 @@ import type { NamedShapeChecker } from './named-shapes.js';
 
 type DatatypePosition = 'binding' | 'node' | 'argument';
 type DatatypePolicy = Pick<ProfilePolicy, 'datatypeSemantics' | 'genericAdmission'> & {
+    readonly allowsCustomGeneric: (name: string) => boolean;
     readonly clarifierRules: ProfilePolicy['clarifierRules'];
     readonly allowLegacyReservedClarifiers: boolean;
 };
@@ -135,7 +136,7 @@ function validateParsedDatatype(
     if (args.length > 0) {
         const admission = policy.genericAdmission;
         const allowsGenerics = isReservedDatatypeName(name) ? admission.reservedDatatypes.includes(name)
-            : admission.customLabels && (admission.customDatatypes?.includes(name) ?? true);
+            : policy.allowsCustomGeneric(name);
         let message: string | undefined;
         if (position === 'node' && !admission.nodeHeadDatatypes.includes(name)) {
             message = `Profile does not allow generic arguments on inline node datatype ':${name}'`;

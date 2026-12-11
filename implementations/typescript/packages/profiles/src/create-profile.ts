@@ -12,6 +12,9 @@ export function createProfile(policy: ProfilePolicy): Profile {
 export function createProfileFromPolicy(policy: ProfilePolicy, legacy: boolean): Profile {
     const { coreId: _coreId, description: _description, genericAdmission, ...metadata } = policy;
     const { customLabels, customDatatypes, customValueKinds } = genericAdmission;
+    const customGenericNames = customDatatypes && new Set(customDatatypes);
+    const allowsCustomGeneric = (name: string): boolean => customLabels && (customGenericNames?.has(name) ?? true);
+    const closedGenericKinds = metadata.id === 'aeon.gp.profile.v1' ? new Set(customValueKinds) : undefined;
     const { modeDefault, datatypePolicyDefault, clarifierRules } = metadata;
     const usesCustomClarifiers = clarifierRules !== undefined
         && Object.values(metadata.datatypeSemantics).some(({ clarifiers }) => Object.hasOwn(clarifierRules, clarifiers));
@@ -29,19 +32,23 @@ export function createProfileFromPolicy(policy: ProfilePolicy, legacy: boolean):
             literalKinds.set(name, [SHAPE_KINDS[shape.base]]);
         }
     }
+    // Published GP keeps the declared generic kind inside its closed list.
+    const genericLiteralKinds = closedGenericKinds && new Map(Array.from(literalKinds,
+        ([name, kinds]) => [name, kinds.filter(kind => closedGenericKinds.has(kind))]));
     const customKinds = (datatype: string): readonly string[] | null => {
         const checkGenericKind = customLabels && datatypeHasGenericArgs(datatype);
         if (!legacy) {
             const [name = ''] = datatype.split(/[<\[]/, 1);
             // Let profile admission report a blocked name before checking its payload kind.
-            if (checkGenericKind && customDatatypes && !customDatatypes.includes(name)) return null;
-            const kinds = literalKinds.get(name);
+            if (checkGenericKind && !allowsCustomGeneric(name)) return null;
+            const kinds = (checkGenericKind && genericLiteralKinds ? genericLiteralKinds : literalKinds).get(name);
             if (kinds) return kinds;
         }
         return checkGenericKind ? customValueKinds : null;
     };
     const datatypePolicy = {
         genericAdmission,
+        allowsCustomGeneric,
         datatypeSemantics: metadata.datatypeSemantics,
         clarifierRules,
         allowLegacyReservedClarifiers: legacy,

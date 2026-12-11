@@ -295,17 +295,18 @@ test('parser limit settings restore valid tab values, reject invalid edits and r
     get valueAsNumber() { return this.value === '' ? NaN : Number(this.value); },
   });
   const depth = input('maxGenericDepth', '1', '64');
-  const clarifiers = input('maxClarifierValues', '1', '4096');
+  const clarifiers = input('maxClarifierValues', '', '4096');
   const values = input('maxValueNestingDepth', '256', '512');
   const form = Object.assign(new EventTarget(), {
     querySelectorAll: () => [depth, clarifiers, values],
     checkValidity: () => [depth, clarifiers, values].every(field =>
-      Number.isSafeInteger(field.valueAsNumber) && field.valueAsNumber >= 0 && field.valueAsNumber <= Number(field.max)),
+      (field === clarifiers && field.value === '') ||
+      (Number.isSafeInteger(field.valueAsNumber) && field.valueAsNumber >= 0 && field.valueAsNumber <= Number(field.max))),
   });
   let changes = 0;
   const settings = mountParserLimits(form, () => { changes++; });
   assert.deepEqual(settings.options, {maxGenericDepth: 3});
-  assert.equal(clarifiers.value, '1');
+  assert.equal(clarifiers.value, '');
   assert.equal(values.value, '256');
   depth.value = '1.5';
   form.dispatchEvent(new Event('input'));
@@ -314,11 +315,17 @@ test('parser limit settings restore valid tab values, reject invalid edits and r
   depth.value = '0';
   form.dispatchEvent(new Event('input'));
   assert.equal(settings.options.maxGenericDepth, 0);
+  clarifiers.value = '2';
+  form.dispatchEvent(new Event('input'));
+  clarifiers.value = '1';
+  form.dispatchEvent(new Event('input'));
+  assert.deepEqual(settings.options, {maxGenericDepth: 0, maxClarifierValues: 1});
   assert.deepEqual(JSON.parse(storage.get('aeon:playground-parser-limits')), settings.options);
   form.dispatchEvent(new Event('reset', {cancelable: true}));
   assert.deepEqual(settings.options, {});
   assert.equal(depth.value, '1');
-  assert.equal(changes, 2);
+  assert.equal(clarifiers.value, '');
+  assert.equal(changes, 4);
 });
 
 test('all six parser limits are honored by runtime and Canonical', async () => {

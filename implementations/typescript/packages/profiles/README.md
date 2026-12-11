@@ -55,64 +55,16 @@ export type CompileResult = {
 };
 ```
 
-Profile metadata:
+### Profile metadata
 
-```ts
-export interface CollectionSemantics {
-  ordered: boolean;
-  heterogeneous: boolean;
-  unique: boolean;
-  fixedLength: boolean;
-}
+The exported `Profile` and `ProfilePolicy` types describe the metadata.
+`datatypeSemantics` entries specify a literal family and a string-valued
+`clarifiers` rule name. Use a built-in name such as `none` or a name defined
+in the profile's `clarifierRules` map. The `collections` and `containers`
+maps also describe custom named shapes. See the [contract examples and
+rules](../../../../docs/implementations/typescript/api/profiles.md#load-a-profile-contract).
 
-export interface ObjectContainerSemantics {
-  ordered: boolean;
-  heterogeneous: boolean;
-}
-
-export interface NodeContainerSemantics {
-  ordered: boolean;
-  heterogeneous: boolean;
-  mixedContent: boolean;
-}
-
-export interface ProfileCapabilities {
-  references: boolean;
-  clones: boolean;
-}
-
-export type DatatypeClarifierSemantics = 'none' | 'radix_base' | 'separator_chars' | 'encoding_name';
-
-export interface DatatypeSemantics {
-  literalFamily: string;
-  clarifiers: DatatypeClarifierSemantics;
-  aliasOf?: string;
-  equivalentTo?: string;
-}
-```
-
-Processor contract:
-
-```ts
-export interface Processor {
-  id: string;
-  order?: number;
-  apply(aes: readonly AssignmentEvent[], ctx: ProcessorCtx): readonly AssignmentEvent[];
-}
-
-export interface Profile {
-  id: string;
-  version?: string;
-  modeDefault?: 'strict' | 'loose';
-  datatypePolicyDefault?: 'reserved_only' | 'allow_custom';
-  collections?: Readonly<Record<string, CollectionSemantics>>;
-  containers?: Readonly<Record<string, ObjectContainerSemantics | NodeContainerSemantics>>;
-  datatypeSemantics?: Readonly<Record<string, DatatypeSemantics>>;
-  capabilities?: ProfileCapabilities;
-  compile(input: unknown, ctx: CompileCtx): readonly AssignmentEvent[] | void;
-  processors?: readonly Processor[];
-}
-```
+### Processors
 
 Processor ordering:
 - Sorted by `order` (default `0`)

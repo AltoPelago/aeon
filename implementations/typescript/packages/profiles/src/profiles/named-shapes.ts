@@ -57,6 +57,7 @@ function createValueKeys(): (value: Payload) => number {
             case 'NodeLiteral': content = [value.tag, value.children.map(child => key(payload(child)))]; break;
             case 'ListNode':
             case 'TupleLiteral': content = value.elements.map(element => key(payload(element))); break;
+            case 'HexLiteral': content = value.value.replaceAll('_', '').toLowerCase(); break;
             case 'NumberLiteral': content = numericKey(value.value); break;
             case 'NullLiteral': content = [value.mode, value.value]; break;
             case 'CloneReference':
@@ -77,7 +78,9 @@ export function createNamedShapeChecker(
     aes: readonly AssignmentEvent[],
     ctx: Pick<CompileCtx, 'error'>,
 ): NamedShapeChecker {
+    type Issue = Omit<Parameters<CompileCtx['error']>[0], 'path'> & { suffix?: string };
     const key = createValueKeys();
+    const checked = new WeakMap<Payload, Map<string, readonly Issue[]>>();
     let targets: Map<Payload, Payload> | undefined;
 
     function inspect(value: Value): Payload | undefined {
@@ -102,34 +105,55 @@ export function createNamedShapeChecker(
         if (!rule) return;
         const shape = inspect(value);
         if (!shape) return; // Core already diagnosed the reference.
+        let summaries = checked.get(shape);
+        if (!summaries) {
+            summaries = new Map();
+            checked.set(shape, summaries);
+        }
+        let issues = summaries.get(name);
+        if (!issues) {
+            issues = check(name, rule, shape);
+            summaries.set(name, issues);
+        }
+        for (const { suffix, ...issue } of issues) {
+            ctx.error({ ...issue, path: path + (suffix ?? ''), span: issue.span ?? span });
+        }
+    };
+
+    function check(name: string, rule: NamedShapeSemantics, shape: Payload): Issue[] {
         const expected = SHAPE_KINDS[rule.base];
         if (shape.type !== expected || !isStructure(shape)) {
-            ctx.error({ code: 'PROFILE_SHAPE_KIND_MISMATCH', message: `:${name} requires a ${rule.base}`, path, span });
-            return;
+            return [{ code: 'PROFILE_SHAPE_KIND_MISMATCH', message: `:${name} requires a ${rule.base}` }];
         }
 
-        const items = shape.type === 'ObjectNode' ? shape.bindings.map(binding => binding.value)
-            : shape.type === 'NodeLiteral' ? shape.children : shape.elements;
-        if ('length' in rule && rule.length !== undefined && items.length !== rule.length) {
-            ctx.error({ code: 'PROFILE_SHAPE_LENGTH_MISMATCH', message: `:${name} expects ${rule.length} elements, got ${items.length}`, path, span });
+        const issues: Issue[] = [];
+        const size = shape.type === 'ObjectNode' ? shape.bindings.length
+            : shape.type === 'NodeLiteral' ? shape.children.length : shape.elements.length;
+        if ('length' in rule && rule.length !== undefined && size !== rule.length) {
+            issues.push({ code: 'PROFILE_SHAPE_LENGTH_MISMATCH', message: `:${name} expects ${rule.length} elements, got ${size}` });
         }
         const unique = ('unique' in rule && rule.unique) || ('uniqueChildren' in rule && rule.uniqueChildren);
         const seen = unique ? new Set<number | string>() : undefined;
+        const content = 'childContent' in rule ? rule.childContent : 'any';
+        if (!seen && rule.heterogeneous && content === 'any') return issues;
+
+        const items = shape.type === 'ObjectNode' ? shape.bindings.map(binding => binding.value)
+            : shape.type === 'NodeLiteral' ? shape.children : shape.elements;
         let firstKind: string | undefined;
         for (const [index, child] of items.entries()) {
             const item = inspect(child);
             if (!item) continue;
-            const childPath = shape.type === 'ObjectNode'
-                ? path + formatPath({ segments: [{ type: 'root' }, { type: 'member', key: shape.bindings[index]!.key }] }).slice(1)
-                : `${path}[${index}]`;
-            const location = { path: childPath, span: child.span };
+            const suffix = shape.type === 'ObjectNode'
+                ? formatPath({ segments: [{ type: 'root' }, { type: 'member', key: shape.bindings[index]!.key }] }).slice(1)
+                : `[${index}]`;
+            const location = { suffix, span: child.span };
             const structural = isStructure(item);
-            if ('childContent' in rule && rule.childContent !== 'any' && structural !== (rule.childContent === 'structural')) {
-                ctx.error({ code: 'PROFILE_SHAPE_CHILD_CONTENT', message: `:${name} allows ${rule.childContent} children only`, ...location });
+            if (content !== 'any' && structural !== (content === 'structural')) {
+                issues.push({ code: 'PROFILE_SHAPE_CHILD_CONTENT', message: `:${name} allows ${content} children only`, ...location });
             }
             firstKind ??= item.type;
             if (!rule.heterogeneous && item.type !== firstKind) {
-                ctx.error({ code: 'PROFILE_SHAPE_MIXED_KINDS', message: `:${name} expects ${firstKind}, got ${item.type}`, ...location });
+                issues.push({ code: 'PROFILE_SHAPE_MIXED_KINDS', message: `:${name} expects ${firstKind}, got ${item.type}`, ...location });
             }
             if (!seen) continue;
             // Node rules use tags and scalar values. Collection rules compare whole values.
@@ -139,9 +163,10 @@ export function createNamedShapeChecker(
             if (identity === undefined) continue;
             if (seen.has(identity)) {
                 const repeated = typeof identity === 'string' ? `child tag ${JSON.stringify(identity)}` : 'value';
-                ctx.error({ code: 'PROFILE_SHAPE_DUPLICATE', message: `:${name} has a duplicate ${repeated}`, ...location });
+                issues.push({ code: 'PROFILE_SHAPE_DUPLICATE', message: `:${name} has a duplicate ${repeated}`, ...location });
             }
             seen.add(identity);
         }
-    };
+        return issues;
+    }
 }

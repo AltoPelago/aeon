@@ -2,7 +2,7 @@ const STORAGE_KEY = "aeon:playground-parser-limits";
 
 function storedLimit(input, value) {
   return Number.isSafeInteger(value) && value >= Number(input.min) && value <= Number(input.max)
-    ? value : Number(input.defaultValue);
+    ? value : input.defaultValue;
 }
 
 export function mountParserLimits(form, onChange) {
@@ -17,7 +17,7 @@ export function mountParserLimits(form, onChange) {
   }
   // Leave defaults implicit so Core can distinguish them from explicit overrides.
   const readLimits = () => Object.fromEntries(inputs
-    .filter(input => input.valueAsNumber !== Number(input.defaultValue))
+    .filter(input => input.value !== "" && (input.defaultValue === "" || input.valueAsNumber !== Number(input.defaultValue)))
     .map(input => [input.name, input.valueAsNumber]));
   let options = readLimits();
 

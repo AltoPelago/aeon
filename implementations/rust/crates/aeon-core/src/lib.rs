@@ -321,9 +321,9 @@ impl Default for CompileOptions {
 
 impl CompileOptions {
     pub(crate) fn loaded_datatype_profile(&self) -> Option<DatatypeProfile<'_>> {
-        self.profile_datatype_rules
-            .as_deref()
-            .map(DatatypeProfile::Loaded)
+        self.profile_datatype_rules.as_deref().map(|rules| {
+            DatatypeProfile::Loaded(rules, self.profile.as_deref() == Some(AEON_GP_PROFILE_ID))
+        })
     }
 
     #[must_use]
@@ -1588,7 +1588,7 @@ fn validate_profile_datatype_surface(
                     "Profile only allows generic arguments on node declaration datatype :node"
                         .to_owned()
                 }
-                DatatypeProfile::Loaded(_) => format!(
+                DatatypeProfile::Loaded(..) => format!(
                     "Profile does not allow generic arguments on node declaration datatype ':{name}'"
                 ),
             })
@@ -1601,7 +1601,7 @@ fn validate_profile_datatype_surface(
         {
             Some(match profile {
                 DatatypeProfile::BuiltinGp => "Profile binding datatype :node accepts only node or custom datatype arguments",
-                DatatypeProfile::Loaded(_) => "Profile does not allow this reserved generic argument on binding datatype :node",
+                DatatypeProfile::Loaded(..) => "Profile does not allow this reserved generic argument on binding datatype :node",
             }.to_owned())
         } else if (validation::is_reserved_datatype(name) && !profile.allows_reserved_generic(name))
             || (!validation::is_reserved_datatype(name) && !profile.allows_custom_generic())
