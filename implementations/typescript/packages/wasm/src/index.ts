@@ -203,7 +203,7 @@ export interface EventSummary {
   /** Intrinsic tag of a node occurrence, including an indexed node. */
   tag?: string;
   structuralId?: string;
-  /** Header events may share an address with a payload occurrence. */
+  /** Header events are rooted at `$.<"aeon">`. */
   sourcePlane?: 'header';
 }
 
