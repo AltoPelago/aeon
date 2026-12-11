@@ -12,7 +12,7 @@ const aliases = {runtime:'aeon-runtime', profiles:'aeon-profiles', core:'aeon-co
   tonic:'aeon-tonic', finalize:'aeon-finalize', lexer:'aeon-lexer', parser:'aeon-parser',
   'annotation-stream':'aeon-annotation-stream', canonical:'aeon-canonical'};
 const types = {'.js':'text/javascript', '.mjs':'text/javascript', '.css':'text/css',
-  '.json':'application/json', '.map':'application/json', '.ts':'text/plain', '.wasm':'application/wasm'};
+  '.json':'application/json', '.map':'application/json', '.ts':'text/plain', '.aeon':'text/plain', '.wasm':'application/wasm'};
 
 export function playgroundModules(repoRoot = defaultRoot) {
   const packages = join(repoRoot, 'implementations/typescript/packages');

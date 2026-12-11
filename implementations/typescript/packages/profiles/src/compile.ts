@@ -82,7 +82,7 @@ export function compile(input: unknown, options: CompileOptions): CompileResult 
 
     const effectiveMode = options.effectiveMode ?? profile.coreDefaults?.mode;
     const datatypePolicy = options.datatypePolicy ?? profile.coreDefaults?.datatypePolicy;
-    const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1;
+    const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? profile.coreDefaults?.maxClarifierValues ?? 1;
     const ctx: CompileCtx = {
         strict,
         ...(effectiveMode ? { effectiveMode } : {}),

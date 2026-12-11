@@ -18,6 +18,7 @@
             <div class="playground-toolbar-groups playground-toolbar-primary">
                 <button class="playground-examples-button" type="button" data-examples-open aria-controls="playground-examples-modal" aria-expanded="false">Examples</button>
                 <button class="playground-examples-button playground-composer-button" type="button" data-source-builder-open aria-controls="source-builder-modal" aria-expanded="false"><span class="playground-composer-icon" aria-hidden="true">&#9998;</span><span>AEON Composer</span></button>
+                <button class="playground-examples-button" type="button" data-profile-editor-open aria-haspopup="dialog" aria-controls="profile-editor">Profile Editor</button>
                 <div class="playground-toggle-group" role="group" aria-label="Validation mode">
                     <button class="playground-toggle is-active" type="button" data-mode="transport" data-tooltip="Transport mode keeps the broader transport-friendly surface. AEOS schemas are not applied here." title="Transport mode keeps the broader transport-friendly surface. AEOS schemas are not applied here." aria-pressed="true">Transport</button>
                     <button class="playground-toggle" type="button" data-mode="custom" data-tooltip="Custom mode allows ecosystem-defined custom datatypes. AEOS schemas are not applied here." title="Custom mode allows ecosystem-defined custom datatypes. AEOS schemas are not applied here." aria-pressed="false">Custom</button>
@@ -107,7 +108,7 @@ summary:prose = &gt;`
                                 <input type="number" name="maxGenericArguments" min="0" max="4096" step="1" value="32" required>
                             </label>
                             <label class="local-settings-field">Clarifier values per datatype
-                                <input type="number" name="maxClarifierValues" min="0" max="4096" step="1" value="1" required>
+                                <input type="number" name="maxClarifierValues" min="0" max="4096" step="1" placeholder="Profile default">
                             </label>
                             <label class="local-settings-field">Datatype components
                                 <input type="number" name="maxDatatypeComponents" min="0" max="4096" step="1" value="64" required>
@@ -203,6 +204,66 @@ summary:prose = &gt;`
                 </div>
             </section>
         </div>
+        <dialog class="playground-modal-panel profile-editor" id="profile-editor" aria-labelledby="profile-editor-title">
+            <div class="playground-modal-head">
+                <h2 id="profile-editor-title">Profile Editor</h2>
+                <button class="playground-modal-close" type="button" data-profile-editor-close aria-label="Close Profile Editor"></button>
+            </div>
+            <div class="profile-editor-toolbar">
+                <div class="profile-editor-actions">
+                    <button class="playground-examples-button" type="button" data-profile-editor-new>New from GP</button>
+                    <div class="profile-editor-file-actions">
+                        <button class="playground-examples-button" type="button" data-profile-editor-import>Open .aeon</button>
+                        <button class="button-link button-link-primary" type="button" data-profile-editor-download disabled>Download profile</button>
+                    </div>
+                    <button class="playground-examples-button" type="button" data-profile-editor-save-draft hidden>Save draft source</button>
+                    <input type="file" accept=".aeon" data-profile-editor-file hidden>
+                </div>
+                <div class="playground-toggle-group" role="group" aria-label="Profile editor view">
+                    <button class="playground-toggle" type="button" data-profile-editor-view="form" aria-controls="profile-editor-form" aria-pressed="true">Form</button>
+                    <button class="playground-toggle" type="button" data-profile-editor-view="source" aria-controls="profile-editor-source" aria-pressed="false">Source</button>
+                    <button class="playground-toggle" type="button" data-profile-editor-view="test" aria-controls="profile-editor-test" aria-pressed="false">Test</button>
+                </div>
+            </div>
+            <div class="profile-editor-body">
+                <p class="profile-editor-status" role="status" data-profile-editor-notice hidden></p>
+                <section id="profile-editor-form" data-profile-editor-panel="form" aria-label="Guided profile form">
+                    <p data-profile-editor-form-help>Loading the GP starter…</p>
+                    <div data-profile-editor-fields hidden>
+                        <div class="profile-editor-section-tabs" role="tablist" aria-label="Profile form sections">
+                            <button type="button" role="tab" id="profile-tab-details" aria-controls="profile-section-details" aria-selected="true">Details</button>
+                            <button type="button" role="tab" id="profile-tab-defaults" aria-controls="profile-section-defaults" aria-selected="false" tabindex="-1">Defaults</button>
+                            <button type="button" role="tab" id="profile-tab-generics" aria-controls="profile-section-generics" aria-selected="false" tabindex="-1">Generics</button>
+                            <button type="button" role="tab" id="profile-tab-datatypes" aria-controls="profile-section-datatypes" aria-selected="false" tabindex="-1">Datatype rules</button>
+                            <button type="button" role="tab" id="profile-tab-shapes" aria-controls="profile-section-shapes" aria-selected="false" tabindex="-1">Collections &amp; containers</button>
+                            <button type="button" role="tab" id="profile-tab-support" aria-controls="profile-section-support" aria-selected="false" tabindex="-1">Processor support</button>
+                        </div>
+                        <section class="profile-editor-section profile-editor-fields" id="profile-section-details" role="tabpanel" aria-labelledby="profile-tab-details" data-profile-group="details" tabindex="0"></section>
+                        <section class="profile-editor-section profile-editor-fields" id="profile-section-defaults" role="tabpanel" aria-labelledby="profile-tab-defaults" data-profile-group="defaults" tabindex="0" hidden></section>
+                        <section class="profile-editor-section profile-editor-fields" id="profile-section-generics" role="tabpanel" aria-labelledby="profile-tab-generics" data-profile-group="generics" tabindex="0" hidden></section>
+                        <section class="profile-editor-section profile-editor-fields" id="profile-section-datatypes" role="tabpanel" aria-labelledby="profile-tab-datatypes" data-profile-group="datatypes" tabindex="0" hidden></section>
+                        <section class="profile-editor-section profile-editor-fields" id="profile-section-shapes" role="tabpanel" aria-labelledby="profile-tab-shapes" data-profile-group="shapes" tabindex="0" hidden></section>
+                        <section class="profile-editor-section profile-editor-fields" id="profile-section-support" role="tabpanel" aria-labelledby="profile-tab-support" data-profile-group="support" tabindex="0" hidden></section>
+                    </div>
+                </section>
+                <section id="profile-editor-source" data-profile-editor-panel="source" hidden>
+                    <label class="profile-editor-field">Profile contract source
+                        <textarea data-profile-editor-source spellcheck="false" placeholder="Paste an AEON profile contract" rows="18"></textarea>
+                    </label>
+                </section>
+                <section id="profile-editor-test" data-profile-editor-panel="test" hidden>
+                    <label class="profile-editor-field">Sample AEON document
+                        <textarea data-profile-editor-sample spellcheck="false" rows="8">duration:symbol&lt;time&gt; = |1min|</textarea>
+                    </label>
+                    <div class="profile-editor-actions">
+                        <button class="playground-examples-button" type="button" data-profile-editor-run disabled>Run test</button>
+                        <button class="playground-examples-button" type="button" data-profile-editor-use-sample>Use playground source</button>
+                    </div>
+                    <pre class="profile-editor-result" data-profile-editor-result role="status" hidden></pre>
+                </section>
+            </div>
+            <p class="profile-editor-status profile-editor-footer" role="status" data-profile-editor-status></p>
+        </dialog>
     </section>
     </main>
 <script defer src="./accessibility.js"></script>
@@ -212,4 +273,5 @@ summary:prose = &gt;`
 <script defer src="./walkthrough.js"></script>
 <script type="module" src="./aeon-source-composer.js"></script>
 <script type="module" src="./playground.js"></script>
+<script type="module" src="./profile-editor.mjs"></script>
 </body></html>

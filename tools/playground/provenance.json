@@ -55,7 +55,8 @@
     "Composer preserves runtime AST metadata/composite attribute values; selected SANSA parser/renderer owns row-path syntax and member/attribute roles",
     "Index Composer child rows per render/build; remove duplicate fallback Composer and format only the selected output view",
     "Follow-up: classify runtime header events structurally, preserve typed WTC, require clean parser results and unchanged source before Apply, and bound optional AES alignment padding without truncating values",
-    "Replace copied token/JSON/presentation renderers with the workspace aeon-highlight public API; retain only the editor/diagnostic adapter"
+    "Replace copied token/JSON/presentation renderers with the workspace aeon-highlight public API; retain only the editor/diagnostic adapter",
+    "Add a local profile contract editor using workspace parser spans and the TypeScript profile loader and compiler"
   ],
   "highlighterBase": {
     "repository": "AltoPelago/sansa",

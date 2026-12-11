@@ -96,7 +96,34 @@ fn defaults_and_custom_literal_rules_flow_to_native_compilation() {
         "custom_value_kinds = [\"ListNode\"]",
     ))
     .expect("altered literal rules");
-    let result = other.compile(source, options.clone());
+    assert_eq!(
+        other.compile(source, options.clone()).errors[0].code,
+        "DATATYPE_LITERAL_MISMATCH"
+    );
+    assert_eq!(
+        other
+            .compile("other:marker<symbol> = |alpha|", options.clone())
+            .errors[0]
+            .code,
+        "DATATYPE_LITERAL_MISMATCH"
+    );
+    let custom = load_profile_contract(
+        &PROFILE
+            .replace("aeon.gp.profile.v1", "local.profile.v1")
+            .replace(
+                "custom_value_kinds = [\"SymbolicLiteral\"]",
+                "custom_value_kinds = []",
+            ),
+    )
+    .expect("custom policy");
+    assert!(custom.compile(source, options.clone()).errors.is_empty());
+    assert!(
+        other
+            .compile("other:unlisted<symbol> = [|alpha|]", options.clone())
+            .errors
+            .is_empty()
+    );
+    let result = other.compile("other:unlisted<symbol> = |alpha|", options.clone());
     assert_eq!(result.errors[0].code, "DATATYPE_LITERAL_MISMATCH");
     assert_eq!(result.errors[0].path.as_deref(), Some("$.other"));
     let result = policy.compile("x@{meta:marker = 0} = 0", options);
@@ -132,6 +159,47 @@ fn malformed_or_decorated_artifacts_are_rejected() {
     ] {
         assert!(load_profile_contract(&source).is_err(), "{source}");
     }
+}
+
+#[test]
+fn container_uniqueness_is_a_core_guarantee_without_profile_flags() {
+    let current = PROFILE.replace(
+        "containers = {}",
+        "containers = { object = { ordered = false, heterogeneous = true }, node = { ordered = true, heterogeneous = true, mixed_content = true } }",
+    );
+    let historical = current
+        .replace(
+            "ordered = false, heterogeneous = true",
+            "ordered = false, heterogeneous = true, unique_keys = false",
+        )
+        .replace(
+            "mixed_content = true",
+            "mixed_content = true, unique_attributes = false",
+        );
+    let policy = load_profile_contract(&current).expect("current profile");
+    let older = load_profile_contract(&historical).expect("legacy profile");
+    assert_eq!(policy.containers, older.containers);
+    for selected in [policy, older] {
+        for sample in [
+            "o:object = { k:number = 1, k:number = 2 }",
+            "<tag@{k:number = 1, k:number = 2}>",
+        ] {
+            assert!(
+                selected
+                    .compile(sample, CompileOptions::default())
+                    .errors
+                    .iter()
+                    .any(|error| error.code == "DUPLICATE_KEY"),
+                "{sample}"
+            );
+        }
+    }
+    assert!(
+        load_profile_contract(
+            &historical.replace("unique_keys = false", "unique_keys = \"false\"")
+        )
+        .is_err()
+    );
 }
 
 #[test]

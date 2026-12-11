@@ -1,6 +1,6 @@
 const GP_PROFILE = "aeon.gp.profile.v1";
 const PROFILE_STORAGE_KEY = "aeon:playground-profile";
-const MAX_PROFILE_BYTES = 256 * 1024;
+export const MAX_PROFILE_BYTES = 256 * 1024;
 
 export function mountProfileControls(shell, { loadContract, onChange }) {
   const select = shell.querySelector("[data-playground-profile]");

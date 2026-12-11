@@ -71,12 +71,10 @@ export const aeonGpCoreProfile = createProfileFromPolicy({
         object: {
             ordered: false,
             heterogeneous: true,
-            uniqueKeys: true,
         },
         node: {
             ordered: true,
             heterogeneous: true,
-            uniqueAttributes: true,
             mixedContent: true,
         },
     },

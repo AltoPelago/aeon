@@ -33,9 +33,123 @@
 .local-theme-settings-panel input { grid-column: 1 / -1; width: 100%; accent-color: #355b48; }
 .local-theme-settings-panel output { font-variant-numeric: tabular-nums; }
 .local-theme-settings-panel button { justify-self: start; }
+
+.profile-editor {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(74rem, calc(100% - 1.5rem));
+  height: min(44rem, calc(100dvh - 1.5rem));
+  max-height: none;
+  gap: 0.65rem;
+  border-radius: 0.5rem;
+  overflow: hidden;
+  color: #2f3033;
+  font-family: system-ui, sans-serif;
+}
+.profile-editor:not([open]), .profile-editor [hidden] { display: none; }
+.profile-editor::backdrop { background: rgb(20 22 17 / 50%); }
+.profile-editor .playground-modal-head h2 { font-size: 1.25rem; }
+.profile-editor-toolbar, .profile-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.profile-editor-toolbar { justify-content: space-between; padding-bottom: 0.55rem; border-bottom: 1px solid #c6c8be; }
+.profile-editor-file-actions { display: flex; align-items: center; gap: 0.5rem; }
+.profile-editor-toolbar .button-link { min-height: 2.75rem; padding: 0.48rem 0.9rem; border-radius: 999px; }
+.profile-editor .playground-toggle[aria-pressed="true"] { color: #fff; background: #23271f; }
+.profile-editor :is(button, summary, input, select, textarea):focus-visible {
+  outline: 2px solid #366751;
+  outline-offset: 2px;
+}
+.profile-editor-footer {
+  max-height: min(7rem, 20dvh);
+  overflow: auto;
+  padding-top: 0.45rem;
+  border-top: 1px solid #c6c8be;
+}
+.profile-editor-body { min-height: 0; overflow: auto; }
+.profile-editor-section-tabs {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.4rem;
+  margin-bottom: 0.7rem;
+  padding: 0.2rem 0.2rem 0;
+  border-bottom: 1px solid #c6c8be;
+  background: #f4f2ea;
+}
+.profile-editor-section-tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 0.5rem 0.65rem;
+  background: transparent;
+  color: #4f534c;
+  font: 600 0.85rem/1.25 system-ui, sans-serif;
+  cursor: pointer;
+}
+.profile-editor-section-tabs button[aria-selected="true"] {
+  border-bottom-color: #366751;
+  background: #e4ebe0;
+  color: #203c2f;
+}
+.profile-editor .profile-editor-section { padding: 0.15rem 0.35rem 0.5rem; }
+.profile-editor-section:focus-visible { outline: 2px solid #366751; outline-offset: -2px; }
+#profile-section-details > .profile-editor-field, #profile-section-defaults > .profile-editor-field { width: min(100%, 36rem); }
+.profile-editor-body p { margin: 0 0 0.65rem; font-size: 0.88rem; }
+.profile-editor-body details { border: 1px solid #c6c8be; border-radius: 0.25rem; background: #fcfaf4; }
+.profile-editor-body details + details { margin-top: 0.45rem; }
+.profile-editor-body summary { padding: 0.65rem 0.8rem; font-size: 0.92rem; font-weight: 650; cursor: pointer; }
+.profile-editor-fields { display: grid; gap: 0.65rem; padding: 0 0.8rem 0.8rem; }
+.profile-editor-fields details + details, .profile-editor-fields p { margin: 0; }
+.profile-editor-field { display: grid; gap: 0.3rem; font-size: 0.85rem; }
+.profile-editor-checkbox { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; }
+.profile-editor-field :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  padding: 0.48rem 0.6rem;
+  border: 1px solid #a6aea1;
+  border-radius: 0.25rem;
+  background: #fffdf7;
+  color: #26362c;
+  font: inherit;
+}
+.profile-editor-field input:disabled { opacity: 0.7; }
+.profile-editor-field textarea { resize: vertical; }
+.profile-editor-rule-button { justify-self: start; padding: 0.4rem 0.65rem; }
+.profile-editor-rule-adder { display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; }
+.profile-editor-rule-adder label { flex: 1 1 12rem; min-width: 0; }
+.profile-editor-rule-adder button { min-height: 2.2rem; }
+.profile-editor-rule-list { display: flex; flex-wrap: wrap; gap: 0.35rem; padding: 0; margin: 0; list-style: none; }
+.profile-editor-rule-list li { display: inline-flex; align-items: center; gap: 0.3rem; padding: 0.2rem 0.35rem; border: 1px solid #c6c8be; border-radius: 0.25rem; min-width: 0; }
+.profile-editor-rule-list code { overflow-wrap: anywhere; }
+.profile-editor-rule-list button { padding: 0.1rem 0.35rem; font-size: 0.95rem; line-height: 1; }
+.profile-editor-body > section > .profile-editor-field textarea,
+.profile-editor-result { font: 0.85rem/1.5 ui-monospace, monospace; }
+.profile-editor-body section > .profile-editor-actions { margin-top: 0.65rem; }
+.profile-editor-result {
+  padding: 0.7rem;
+  margin: 0.65rem 0 0;
+  border: 1px solid #c6c8be;
+  border-radius: 0.25rem;
+  background: #fffdf7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.profile-editor-status { margin: 0; font-size: 0.83rem; color: #365949; overflow-wrap: anywhere; }
+.profile-editor-status.is-error { color: #9b2828; }
+.profile-editor button:disabled { opacity: 0.5; cursor: default; }
+
 @media (max-width: 760px) {
   .local-header { gap: 12px; padding: 12px; flex-wrap: wrap; }
   .page--playground { height: auto; min-height: calc(100dvh - 88px); overflow: visible; }
+  .profile-editor-toolbar :is(.profile-editor-actions, .profile-editor-file-actions) { gap: 0.35rem; }
+  .profile-editor-toolbar .profile-editor-actions button { padding: 0.5rem; font-size: 0.68rem; letter-spacing: 0.035em; }
+  .profile-editor-section-tabs button { padding-inline: 0.5rem; }
 }
 
 /* Node tag names are distinct from structural identity metadata. */

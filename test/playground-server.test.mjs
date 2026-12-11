@@ -9,6 +9,7 @@ import {setImmediate} from 'node:timers/promises';
 import {createPlaygroundServer, playgroundModules, watchWorkspace, defaultRoot} from '../scripts/playground.mjs';
 import {mountParserLimits} from '../tools/playground/parser-limits.mjs';
 import {mountProfileControls} from '../tools/playground/profile-controls.mjs';
+import {addProfileEntry, hasProfileFieldComments, indexProfileSource, removeProfileEntry, writeProfileField} from '../tools/playground/profile-editor-source.mjs';
 import {composerUnsupportedReason, COMPOSER_MAX_SOURCE_CODE_UNITS} from '../tools/playground/composer-policy.mjs';
 
 function mockSessionStorage(t) {
@@ -124,6 +125,63 @@ test('real workspace examples compile and retain local identities, references an
   const positional=resolveAddress('$.[""].[""]',ns),identity=resolveAddress('$.\\empty\\.[""]',ns);
   assert.equal(positional.ok,true);assert.equal(identity.ok,true);assert.equal(identity.bindings[0],positional.bindings[0]);
 });
+test('guided profile edits preserve surrounding source and change the sample compile result', async () => {
+  const { tokenize } = await import('../implementations/typescript/packages/lexer/dist/index.js');
+  const { parse } = await import('../implementations/typescript/packages/parser/dist/index.js');
+  const { compile, createProfile, loadProfileContract } = await import('../implementations/typescript/packages/profiles/dist/index.js');
+  const starter = await readFile(join(defaultRoot, 'tools/playground/gp-profile-starter.aeon'), 'utf8');
+  const source = '// Draft 🧭\r\n' + starter.replaceAll('\n', '\r\n');
+  const path = 'generic_admission.reserved_datatypes';
+  const index = indexProfileSource(source, { parse, tokenize });
+  const starting = loadProfileContract(source);
+  const edited = writeProfileField(source, index, path, starting.genericAdmission.reservedDatatypes.filter(name => name !== 'symbol'));
+  assert.equal(edited, source.replace(', "symbol"]', ']'));
+  assert.equal(writeProfileField(source, index, path, starting.genericAdmission.reservedDatatypes), source);
+
+  const sample = 'duration:symbol<time> = |1min|';
+  assert.deepEqual(compile(sample, { profile: createProfile(starting) }).meta?.errors ?? [], []);
+  const profile = createProfile(loadProfileContract(edited));
+  assert.equal(compile(sample, { profile }).meta.errors[0]?.code, 'PROFILE_DATATYPE_GENERIC_NOT_ALLOWED');
+  assert.deepEqual(compile('duration:symbol = |1min|', { profile }).meta?.errors ?? [], []);
+
+  const commented = source.replace('["list",', '[/* keep this */ "list",');
+  const commentIndex = indexProfileSource(commented, { parse, tokenize });
+  assert.ok(hasProfileFieldComments(commentIndex.fields.get(path), commentIndex.comments));
+  assert.throws(() => writeProfileField(commented, commentIndex, path, []), /retain its comments/);
+});
+test('guided rule additions and removals retain adjacent comments and valid separators', async () => {
+  const { tokenize } = await import('../implementations/typescript/packages/lexer/dist/index.js');
+  const { parse } = await import('../implementations/typescript/packages/parser/dist/index.js');
+  const { loadProfileContract } = await import('../implementations/typescript/packages/profiles/dist/index.js');
+  const index = source => indexProfileSource(source, { parse, tokenize });
+  const remove = (source, path) => {
+    const entries = index(source);
+    return removeProfileEntry(source, entries, entries.bindingsByPath.get(path));
+  };
+  const original = await readFile(join(defaultRoot, 'tools/playground/gp-profile-starter.aeon'), 'utf8');
+  const inline = original.replace('mode_default = "strict"\n', 'mode_default = "strict", /* keep default note */ ')
+    .replace('["node"]\n  binding_node_reserved_arguments', '[/* keep list note */ "node",]\n  binding_node_reserved_arguments')
+    .replaceAll('\n', '\r\n');
+  const withoutMode = remove(inline, 'mode_default');
+  assert.equal(loadProfileContract(withoutMode).modeDefault, undefined);
+  assert.match(withoutMode, /\/\* keep default note \*\/ datatype_policy_default/);
+
+  const path = 'generic_admission.node_head_datatypes';
+  const beforeRemoval = index(withoutMode);
+  const withoutName = removeProfileEntry(withoutMode, beforeRemoval, beforeRemoval.fields.get(path).elements[0]);
+  assert.match(withoutName, /\[\/\* keep list note \*\/ \]/);
+  assert.deepEqual(loadProfileContract(withoutName).genericAdmission.nodeHeadDatatypes, []);
+  const restored = addProfileEntry(withoutName, index(withoutName), path, undefined, 'node');
+  assert.deepEqual(loadProfileContract(restored).genericAdmission.nodeHeadDatatypes, ['node']);
+  assert.doesNotMatch(restored, /(?<!\r)\n/);
+
+  const rule = { literal_family: 'StringLiteral', clarifiers: 'none' };
+  const withRule = addProfileEntry(restored, index(restored), 'datatype_semantics', 'caption', rule);
+  const withAlias = addProfileEntry(withRule, index(withRule), 'datatype_semantics.caption', 'alias_of', 'string');
+  assert.equal(loadProfileContract(withAlias).datatypeSemantics.caption.aliasOf, 'string');
+  assert.equal(remove(withAlias, 'datatype_semantics.caption'), restored);
+  assert.equal(loadProfileContract(remove(restored, 'containers.node')).containers.node, undefined);
+});
 test('composer identifies unsupported reference/address forms without treating quoted punctuation as syntax',async()=>{
   const {tokenize}=await import('../implementations/typescript/packages/lexer/dist/index.js');
   for(const text of ['value=1\ncopy=~value','value=1\nlink=~>value','selector:sansa=$.items.\\id\\','value@{selector:sansa=$.[""]}=1']) {
@@ -237,17 +295,18 @@ test('parser limit settings restore valid tab values, reject invalid edits and r
     get valueAsNumber() { return this.value === '' ? NaN : Number(this.value); },
   });
   const depth = input('maxGenericDepth', '1', '64');
-  const clarifiers = input('maxClarifierValues', '1', '4096');
+  const clarifiers = input('maxClarifierValues', '', '4096');
   const values = input('maxValueNestingDepth', '256', '512');
   const form = Object.assign(new EventTarget(), {
     querySelectorAll: () => [depth, clarifiers, values],
     checkValidity: () => [depth, clarifiers, values].every(field =>
-      Number.isSafeInteger(field.valueAsNumber) && field.valueAsNumber >= 0 && field.valueAsNumber <= Number(field.max)),
+      (field === clarifiers && field.value === '') ||
+      (Number.isSafeInteger(field.valueAsNumber) && field.valueAsNumber >= 0 && field.valueAsNumber <= Number(field.max))),
   });
   let changes = 0;
   const settings = mountParserLimits(form, () => { changes++; });
   assert.deepEqual(settings.options, {maxGenericDepth: 3});
-  assert.equal(clarifiers.value, '1');
+  assert.equal(clarifiers.value, '');
   assert.equal(values.value, '256');
   depth.value = '1.5';
   form.dispatchEvent(new Event('input'));
@@ -256,11 +315,17 @@ test('parser limit settings restore valid tab values, reject invalid edits and r
   depth.value = '0';
   form.dispatchEvent(new Event('input'));
   assert.equal(settings.options.maxGenericDepth, 0);
+  clarifiers.value = '2';
+  form.dispatchEvent(new Event('input'));
+  clarifiers.value = '1';
+  form.dispatchEvent(new Event('input'));
+  assert.deepEqual(settings.options, {maxGenericDepth: 0, maxClarifierValues: 1});
   assert.deepEqual(JSON.parse(storage.get('aeon:playground-parser-limits')), settings.options);
   form.dispatchEvent(new Event('reset', {cancelable: true}));
   assert.deepEqual(settings.options, {});
   assert.equal(depth.value, '1');
-  assert.equal(changes, 2);
+  assert.equal(clarifiers.value, '');
+  assert.equal(changes, 4);
 });
 
 test('all six parser limits are honored by runtime and Canonical', async () => {

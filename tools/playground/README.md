@@ -114,11 +114,86 @@ The browser reads up to 256 KiB from a local file and keeps one loaded profile p
 tab when session storage is available. **Remove** clears it. If a replacement
 file fails validation, the previous profile and current document remain available.
 
+## Edit a profile contract
+
+Choose **Profile Editor** in the playground toolbar. Start from **New from GP**
+or choose **Open .aeon** to edit a local contract. The **Form** has tabs for
+profile details, defaults, generic admission, datatype rules, collection and
+container rules, and processor support. Add or remove generic names, datatype
+rules, and shape records from their tabs. Optional text fields have add and
+remove controls.
+Select **Inherit runtime default** to remove an explicit default, or clear a
+capability checkbox to remove its requirement. Required contract fields stay
+present. Use **Source** to paste a contract or edit an entry with internal
+comments. Guided edits preserve surrounding text. An unchanged file can be
+downloaded with its original bytes.
+
+New drafts and new container records omit `unique_keys` and `unique_attributes`.
+Core already requires unique object keys and attribute names. The editor
+preserves older profile source on import, and the loader accepts the legacy
+booleans for compatibility. Built-in collection and container settings are
+saved as metadata.
+
+Under **Collections & containers**, use **Add named shape** to define a custom
+datatype based on a list, tuple, object, or node. Select **Allow custom
+datatypes** in **Defaults**. To test a named node, select **Transport** as the
+validation mode. The shared TypeScript profile compiler enforces the named
+shape when a sample uses its datatype. For example, add a list called
+`recipes`, enable **Elements must be unique**, and run
+`menu:recipes = ["Soup", "Soup"]` in **Test**. The duplicate is reported at
+the second item. The definitions are included in the downloaded profile.
+
+Under **Generics**, set **Custom datatype generics** to **Only listed
+datatypes** and add names such as `Box`. With the datatype policy set to
+**Allow custom datatypes**, `value:Box<number> = [1]` can pass while
+`value:Other<number> = [1]` fails. The setting saves the names in
+`generic_admission.custom_datatypes`. A custom datatype uses the literal
+family from **Datatype rules** when it has one. **Fallback value kinds for
+custom generics** applies to undeclared custom datatypes.
+
+The generic settings distinguish inline declarations from typed references.
+**Datatypes that accept generics in inline node declarations** controls the
+outer datatype in `<title:node<string>("Hello")>`. It admits the claim that the
+children are strings. The playground's profile compiler does not validate each
+child against that claim. **Reserved generic arguments on typed node
+references** controls reserved argument names such as `node` in
+`copy:node<node> = ~title`. In the intrinsic node model, a literal node carries
+its datatype inside its own declaration, so the binding-side gate is relevant
+to typed references to nodes.
+
+Under **Datatype rules → Custom clarifier rules**, add a named rule and set
+the value type and how many values to accept. Select it in a datatype's
+**Clarifier rule** dropdown. For example, set both counts to `2`, choose
+**Integer**, and assign the rule to `symbol`. In **Test**, run
+`sample:symbol[2, 3] = |ok|`, then try replacing `3` with `"3"` to see the
+profile diagnostic. A minimum of zero permits the clarifier list to be
+omitted. A rule can be removed once its datatypes use another rule.
+Downloads include the definitions in `clarifier_rules`. This is a working
+extension of the TypeScript profile loader used by the playground.
+
+In **Test**, run the starter sample, write your own, or copy the main playground
+source. The result shows the current profile's ID, version, defaults and any
+compiler diagnostics. For example, run the starter sample from a new GP draft,
+then remove `symbol` from the reserved datatypes that accept generics and
+rerun the sample to see the current profile reject `symbol<time>`.
+
+**Download profile** exports a loader-validated `.aeon` file, ready to load in
+the playground. A contract can download even if a sample is rejected. Invalid
+or unsupported contract text stays available in Source and can be recovered
+with **Save draft source**. The editor keeps the draft when closed until the
+page reloads. File reads, validation, and sample tests happen in the browser.
+Profiles and samples have a 256 KiB limit for validation and testing.
+
+The bundled starter is the published GP contract, artifact version `1.1.0`,
+from the [Aeonite specifications checkout](https://github.com/aeonite-org/aeonite-specs/blob/0f2b046ce5f49ffe670533c8610848037df2db1e/resources/contracts/v1/profiles/aeon.gp.profile.v1.aeon).
+The editor starts a draft with its own profile ID and artifact version.
+
 ## Parser limits
 
 Open **Settings → Parser limits** to change generic nesting depth, generic
 arguments, clarifier values, datatype components, attribute depth, or value
-nesting depth. Changes apply across profiles and views, including Canonical and
+nesting depth. Leave the clarifier value blank to use the active profile’s
+limit. Changes apply across profiles and views, including Canonical and
 AEON Composer, and stay in the current browser tab. **Reset limits** restores
 the parser defaults. Value nesting counts containers in each header field and
 body value. The braces around a structured header group its fields.

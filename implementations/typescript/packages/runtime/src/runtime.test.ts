@@ -125,6 +125,13 @@ capabilities = { references = true, clones = true }
     const correctLiteral = runRuntime('a:separator["."] = ^a.b', { profile, output: 'map' });
     assert.deepEqual(correctLiteral.meta.errors, []);
     assert.equal(correctLiteral.aes[0]?.value.type, 'SeparatorLiteral');
+
+    const pairProfile = createProfile(loadProfileContract(contract.replace('clarifiers = "separator_chars"', 'clarifiers = "pair"')
+        + 'clarifier_rules = { pair = { value_kind = "string", min_count = 2, max_count = 2 } }\n'));
+    const pair = 'a:separator[".", ":"] = ^a.b:c';
+    const withAnnotations = { profile: pairProfile, output: 'map', includeAnnotations: true } as const;
+    assert.deepEqual(runRuntime(pair, withAnnotations).meta.errors, []);
+    assert.equal(runRuntime(pair, { ...withAnnotations, maxClarifierValues: 1 }).meta.errors[0]?.code, 'CLARIFIER_VALUES_EXCEEDED');
 });
 
 for (const mode of ['strict', 'loose'] as const) {

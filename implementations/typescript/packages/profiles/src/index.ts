@@ -10,6 +10,7 @@ export { createDefaultRegistry } from './default-registry.js';
 export { createRegistry } from './registry.js';
 export { createProfile } from './create-profile.js';
 export { loadProfileContract } from './load-profile-contract.js';
+export { BUILTIN_CLARIFIER_RULES, CLARIFIER_VALUE_KINDS, MAX_PROFILE_CLARIFIER_VALUES } from './clarifier-rules.js';
 export { coreProfile } from './profiles/altopelago-core.js';
 export { aeonGpCoreProfile } from './profiles/aeon-gp-core.js';
 export { jsonProfile } from './profiles/json.js';
@@ -29,4 +30,6 @@ export type {
     ProfileRegistry,
     ProfilePolicy,
     GenericAdmissionPolicy,
+    ClarifierRule,
+    NamedShapeSemantics,
 } from './types.js';

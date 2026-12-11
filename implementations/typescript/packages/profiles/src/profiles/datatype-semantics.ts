@@ -1,10 +1,14 @@
 import { aeonRadixBaseFromNumber, formatPath, type AesNumberLiteral, type AssignmentEvent, type AttributeEntry, type TypeAnnotation } from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
+import { isIntegralClarifier } from '../clarifier-rules.js';
 import { isReservedDatatypeName } from '../reserved-datatypes.js';
 import type { CompileCtx, ProfilePolicy } from '../types.js';
+import type { NamedShapeChecker } from './named-shapes.js';
 
 type DatatypePosition = 'binding' | 'node' | 'argument';
 type DatatypePolicy = Pick<ProfilePolicy, 'datatypeSemantics' | 'genericAdmission'> & {
+    readonly allowsCustomGeneric: (name: string) => boolean;
+    readonly clarifierRules: ProfilePolicy['clarifierRules'];
     readonly allowLegacyReservedClarifiers: boolean;
 };
 
@@ -17,16 +21,19 @@ interface ParsedDatatype {
 export function validateDatatypeSemantics(
     aes: readonly AssignmentEvent[],
     policy: DatatypePolicy,
-    ctx: Pick<CompileCtx, 'error'>
+    ctx: Pick<CompileCtx, 'error'>,
+    checkShape?: NamedShapeChecker,
 ): void {
     for (const event of aes) {
         if (event.datatype === undefined) continue;
         const parsed = parseDatatype(event.datatype);
         if (!parsed) continue;
-        validateParsedDatatype(parsed, policy, ctx, formatPath(event.path), event.value.type,
+        const path = formatPath(event.path);
+        validateParsedDatatype(parsed, policy, ctx, path, event.value.type,
             event.value.type === 'NodeLiteral' ? 'node' : 'binding');
+        checkShape?.(parsed.name, event.value, path, event.span);
     }
-    validateUnprojectedClaims(aes, policy, ctx);
+    validateUnprojectedClaims(aes, policy, ctx, checkShape);
 }
 
 type Value = AssignmentEvent['value'];
@@ -44,7 +51,7 @@ function parsedAnnotation(annotation: TypeAnnotation | null): ParsedDatatype | n
 
 /** Payload descendants already have events; attribute descendants do not.
  * Walk each authored body root once, independently of metadata projection. */
-function validateUnprojectedClaims(aes: readonly AssignmentEvent[], policy: DatatypePolicy, ctx: Pick<CompileCtx, 'error'>): void {
+function validateUnprojectedClaims(aes: readonly AssignmentEvent[], policy: DatatypePolicy, ctx: Pick<CompileCtx, 'error'>, checkShape?: NamedShapeChecker): void {
     interface Task {
         value: Value;
         path: string;
@@ -66,7 +73,10 @@ function validateUnprojectedClaims(aes: readonly AssignmentEvent[], policy: Data
     }
     function check(datatype: ParsedDatatype | null | undefined, value: Value, path: string, span?: Span, position: DatatypePosition = 'binding'): void {
         while (value.type === 'TypedValue') value = value.value;
-        if (datatype) validateParsedDatatype(datatype, policy, { error: diagnostic => ctx.error({ ...diagnostic, ...(span ? { span } : {}) }) }, path, value.type, position);
+        if (datatype) {
+            validateParsedDatatype(datatype, policy, { error: diagnostic => ctx.error({ ...diagnostic, ...(span ? { span } : {}) }) }, path, value.type, position);
+            checkShape?.(datatype.name, value, path, span ?? value.span);
+        }
     }
     function attributes(entries: Attributes | undefined, path: string): void {
         for (const block of [...(entries ?? [])].reverse()) {
@@ -125,24 +135,28 @@ function validateParsedDatatype(
     const location = path === undefined ? {} : { path };
     if (args.length > 0) {
         const admission = policy.genericAdmission;
+        const allowsGenerics = isReservedDatatypeName(name) ? admission.reservedDatatypes.includes(name)
+            : policy.allowsCustomGeneric(name);
         let message: string | undefined;
         if (position === 'node' && !admission.nodeHeadDatatypes.includes(name)) {
             message = `Profile does not allow generic arguments on inline node datatype ':${name}'`;
         } else if (position === 'binding' && name === 'node'
             && args.some(arg => isReservedDatatypeName(arg.name) && !admission.bindingNodeReservedArguments.includes(arg.name))) {
             message = 'Profile does not allow this reserved generic argument on binding datatype :node';
-        } else if (isReservedDatatypeName(name) ? !admission.reservedDatatypes.includes(name) : !admission.customLabels) {
+        } else if (!allowsGenerics) {
             message = `Profile does not allow generic arguments on datatype ':${name}'`;
         }
         if (message) ctx.error({ code: 'PROFILE_DATATYPE_GENERIC_NOT_ALLOWED', message, ...location });
     }
 
-    if (position === 'node' && clarifiers.length > 0) {
-        ctx.error({
-            code: 'PROFILE_DATATYPE_CLARIFIER_NOT_ALLOWED',
-            message: 'Profile does not allow clarifiers on inline node datatypes',
-            ...location,
-        });
+    if (position === 'node') {
+        if (clarifiers.length > 0) {
+            ctx.error({
+                code: 'PROFILE_DATATYPE_CLARIFIER_NOT_ALLOWED',
+                message: 'Profile does not allow clarifiers on inline node datatypes',
+                ...location,
+            });
+        }
     } else {
         validateOwnClarifiers(datatype, policy, ctx, path, literalFamily);
     }
@@ -158,10 +172,29 @@ function validateOwnClarifiers(
     path: string | undefined,
     literalFamily: string | undefined
 ): void {
-    if (datatype.clarifiers.length === 0) return;
-
+    if (datatype.clarifiers.length === 0 && !policy.clarifierRules) return;
     const semantics = policy.datatypeSemantics;
     const rule = Object.hasOwn(semantics, datatype.name) ? semantics[datatype.name] : undefined;
+    const ruleName = rule?.clarifiers;
+    const custom = ruleName !== undefined && policy.clarifierRules && Object.hasOwn(policy.clarifierRules, ruleName)
+        ? policy.clarifierRules[ruleName] : undefined;
+    if (custom) {
+        const { valueKind, minCount, maxCount } = custom;
+        const count = datatype.clarifiers.length;
+        const validValues = datatype.clarifiers.every(value => valueKind === 'string'
+            ? typeof value === 'string'
+            : typeof value !== 'string' && (valueKind === 'number' || isIntegralClarifier(value.value)));
+        if (count < minCount || count > maxCount || !validValues) {
+            const expected = minCount === maxCount ? `exactly ${minCount}` : `${minCount} to ${maxCount}`;
+            ctx.error({
+                code: 'PROFILE_DATATYPE_CLARIFIER_INVALID',
+                message: `Clarifier rule '${ruleName}' for ':${datatype.name}' expects ${expected} ${valueKind} clarifier values`,
+                ...(path !== undefined ? { path } : {}),
+            });
+        }
+        return;
+    }
+    if (datatype.clarifiers.length === 0) return;
     if (!rule && (policy.allowLegacyReservedClarifiers || !isReservedDatatypeName(datatype.name))
         && (literalFamily === 'SeparatorLiteral' || literalFamily === 'RadixLiteral')) {
         return;

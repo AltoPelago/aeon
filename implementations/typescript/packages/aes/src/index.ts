@@ -15,4 +15,5 @@ export * from './telex.js';
 export * from './film.js';
 export * from './radix.js';
 
-export { resolveEventSubpath } from './reference-target.js';
+export { formatReferenceTargetPath, resolveEventSubpath } from './reference-target.js';
+export { indexReferenceOrder } from './reference-order.js';
