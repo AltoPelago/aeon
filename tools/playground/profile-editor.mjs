@@ -76,7 +76,16 @@ function syncSource(text, fromForm, validation = validate(text)) {
   updateStatus();
 }
 
-function makeField(parent, label, path, { choices, choicesOnFocus, multiline, minimum, maximum = MAX_PROFILE_CLARIFIER_VALUES, fallback, changeSource } = {}) {
+function labelWithScope(label, scope) {
+  const text = document.createElement("span");
+  const note = document.createElement("small");
+  note.className = "profile-editor-scope";
+  note.textContent = scope;
+  text.append(label, " ", note);
+  return text;
+}
+
+function makeField(parent, label, path, { choices, choicesOnFocus, multiline, minimum, maximum = MAX_PROFILE_CLARIFIER_VALUES, fallback, changeSource, metadata } = {}) {
   const node = sourceIndex.fields.get(path);
   const initialValue = node?.value ?? fallback;
   let savedValue = initialValue;
@@ -105,15 +114,16 @@ function makeField(parent, label, path, { choices, choicesOnFocus, multiline, mi
   } else if (choices) {
     for (const [value, name] of Object.entries(choices)) input.add(new Option(name, value));
   }
+  const fieldLabel = metadata ? labelWithScope(label, "Metadata") : label;
   if (checkbox) {
     input.type = "checkbox";
     input.checked = initialValue;
-    wrapper.append(input, label);
+    wrapper.append(input, fieldLabel);
   } else {
     input.value = initialValue ?? "";
     input.spellcheck = false;
     if (multiline) input.rows = 2;
-    wrapper.append(label, input);
+    wrapper.append(fieldLabel, input);
   }
   if (hasProfileFieldComments(node, sourceIndex.comments)) {
     input.disabled = true;
@@ -159,12 +169,12 @@ function fieldHelp(parent, help) {
   parent.append(text);
 }
 
-function fieldGroup(parent, title, build, { help } = {}) {
+function fieldGroup(parent, title, build, { help, scope } = {}) {
   const details = document.createElement("details");
   const ancestor = parent.closest("[data-profile-group]");
   details.dataset.profileGroup = `${ancestor.dataset.profileGroup}/${title}`;
   const summary = document.createElement("summary");
-  summary.textContent = title;
+  summary.append(scope ? labelWithScope(title, scope) : title);
   const group = document.createElement("div");
   group.className = "profile-editor-fields";
   if (help) fieldHelp(group, help);
@@ -257,9 +267,9 @@ function ruleAdder(parent, label, buttonLabel, action, { choices, openAddedGroup
   parent.append(form);
 }
 
-function optionalText(parent, label, path, { multiline } = {}) {
+function optionalText(parent, label, path, options) {
   if (sourceIndex.bindingsByPath.has(path)) {
-    makeField(parent, label, path, { multiline });
+    makeField(parent, label, path, options);
     ruleButton(parent, `Remove ${label.toLowerCase()}`, index =>
       removeProfileEntry(draft.text, index, index.bindingsByPath.get(path)));
     return;
@@ -351,7 +361,7 @@ function renderNamedShape(parent, record, name, rule) {
   const path = `${record}.${name}`;
   fieldGroup(parent, name, group => {
     fieldHelp(group, `Base shape: ${rule.base}`);
-    makeField(group, shapeLabels.ordered, `${path}.ordered`, { fallback: rule.ordered });
+    makeField(group, shapeLabels.ordered, `${path}.ordered`, { fallback: rule.ordered, metadata: true });
     makeField(group, shapeLabels.heterogeneous, `${path}.heterogeneous`, { fallback: rule.heterogeneous });
     if (record === "collections") {
       makeField(group, shapeLabels.unique, `${path}.unique`, { fallback: rule.unique });
@@ -372,7 +382,7 @@ function renderNamedShape(parent, record, name, rule) {
       makeField(group, "Unique scalar values and child tags", `${path}.unique_children`, { fallback: rule.uniqueChildren });
     }
     ruleButton(group, `Remove ${name} rules`, index => removeProfileEntry(draft.text, index, index.bindingsByPath.get(path)));
-  });
+  }, { scope: "Test rules" });
 }
 
 const clarifierLabels = {
@@ -424,9 +434,9 @@ function renderForm() {
   sourceIndex = indexProfileSource(draft.text, { parse, tokenize });
   formSection("details", group => {
     makeField(group, "Profile ID", "profile_id");
-    makeField(group, "Artifact version", "profile_version");
-    optionalText(group, "Description", "description", { multiline: true });
-  }, `Target Core specification: ${draft.policy.coreId}`);
+    makeField(group, "Artifact version", "profile_version", { metadata: true });
+    optionalText(group, "Description", "description", { multiline: true, metadata: true });
+  }, `Targets ${draft.policy.coreId}. The profile ID aeon.gp.profile.v1 selects GP’s closed generic value rules.`);
   formSection("defaults", group => {
     makeField(group, "Validation mode", "mode_default", {
       choices: { "": "Inherit runtime default", strict: "Strict", transport: "Transport" }
@@ -434,17 +444,17 @@ function renderForm() {
     makeField(group, "Datatype policy", "datatype_policy_default", {
       choices: { "": "Inherit runtime default", reserved_only: "Reserved datatypes only", allow_custom: "Allow custom datatypes" }
     });
-  });
+  }, "Test uses these defaults to validate the sample.");
   formSection("generics", group => {
     customGenericScope(group);
     genericList(group, "Reserved datatypes that accept generics", "reserved_datatypes");
     genericList(group, "Fallback value kinds for custom generics", "custom_value_kinds",
-      "Applies when a custom datatype has generic arguments and no literal family under Datatype rules.");
+      "Applies to custom generics without a declared literal family. The published GP profile applies this list to all its custom generics.");
     genericList(group, "Datatypes that accept generics in inline node declarations", "node_head_datatypes",
       "List the datatype before the generic argument. In <title:node<string>(\"Hello\")>, that datatype is node.");
     genericList(group, "Reserved generic arguments on typed node references", "binding_node_reserved_arguments",
       "List reserved names allowed as arguments on binding-side :node. For example, node allows copy:node<node> = ~title.");
-  }, "A generic argument looks like <time> in symbol<time>. The datatype policy also has to allow custom datatypes.");
+  }, "Test checks where generic arguments like <time> in symbol<time> are allowed. The datatype policy also has to allow custom datatypes.");
   formSection("datatypes", group => {
     const customRules = draft.policy.clarifierRules ?? {};
     const clarifierChoices = Object.fromEntries([
@@ -457,15 +467,15 @@ function renderForm() {
         const path = `datatype_semantics.${name}`;
         makeField(row, "Literal family", `${path}.literal_family`);
         makeField(row, "Clarifier rule", `${path}.clarifiers`, { choices: clarifierChoices, choicesOnFocus: true });
-        optionalText(row, "Alias", `${path}.alias_of`);
-        optionalText(row, "Equivalent datatype", `${path}.equivalent_to`);
+        optionalText(row, "Alias", `${path}.alias_of`, { metadata: true });
+        optionalText(row, "Equivalent datatype", `${path}.equivalent_to`, { metadata: true });
         ruleButton(row, `Remove ${name} rule`, index => removeProfileEntry(draft.text, index, index.bindingsByPath.get(path)));
       });
     }
     ruleAdder(group, "Datatype name", "Add datatype rule", (index, name) => addProfileEntry(
       draft.text, index, "datatype_semantics", name, { literal_family: "StringLiteral", clarifiers: "none" }
     ), { openAddedGroup: true });
-  });
+  }, "Test checks literal families and assigned clarifier rules. Alias and equivalent datatype are metadata.");
   formSection("shapes", group => {
     const missing = [];
     for (const [record, names] of [["collections", ["list", "tuple"]], ["containers", ["object", "node"]]]) {
@@ -481,7 +491,7 @@ function renderForm() {
             if (Object.hasOwn(shapeLabels, key)) makeField(row, shapeLabels[key], `${path}.${key}`);
           }
           ruleButton(row, `Remove ${name} rules`, index => removeProfileEntry(draft.text, index, index.bindingsByPath.get(path)));
-        });
+        }, { scope: "Metadata" });
       }
     }
     if (missing.length) ruleAdder(group, "Shape to add", "Add shape rules", (index, name) => addProfileEntry(
@@ -499,11 +509,11 @@ function renderForm() {
           : shapeDefaults.object;
       return addProfileEntry(draft.text, index, collection ? "collections" : "containers", name, { base, ...fields });
     }, { bases: ["list", "tuple", "object", "node"], openAddedGroup: true });
-  }, "Named shapes are enforced when used as datatypes. Enable custom datatypes in Defaults. For named nodes, use Custom or Transport mode.");
+  }, "Test checks named shapes when the sample uses their datatype. Enable custom datatypes in Defaults. Use Transport for named nodes.");
   formSection("support", group => {
     makeField(group, "Reference support required", "capabilities.references");
     makeField(group, "Clone support required", "capabilities.clones");
-  }, "Check a capability to require it. Clear it to remove the requirement.");
+  }, "Metadata for processors. Checked features are required for software claiming support for this profile.");
   formCurrent = true;
 }
 
