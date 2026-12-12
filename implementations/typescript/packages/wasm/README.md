@@ -56,15 +56,16 @@ of `diagnostics.errors` and `diagnostics.warnings`.
 Node event summaries expose the intrinsic `tag` at the binding's path. For
 example, `<tag("Hello")>` emits the node at `$.tag` and its direct child at
 `$.tag[0]`. An indexed node retains its tag in the summary while its path uses
-the index. In one-shot results, compiled header descendants remain visible when
-finalizing the payload. Header summaries have paths rooted at `$.<"aeon">`
-and carry `sourcePlane: 'header'`.
+the index. In one-shot results, `finalizeScope` selects the source planes in
+the event summary. The default `payload` includes body events. Use `header`
+for header events or `full` for both planes. Header summaries have paths rooted
+at `$.<"aeon">`, carry `sourcePlane: 'header'`, and retain declared datatypes.
 
 For Core conformance or event-processing workloads that do not need a JSON
 document, pass `finalize: false`. This compiles Sofia directly and returns Core
 events and diagnostics with `canonical.text` empty and
 `finalized.document: null`, avoiding canonicalization and materialization work.
-The one-shot API also accepts the Core resource limits as camel-case options,
+`finalizeScope` still selects which events are returned. The one-shot API also accepts the Core resource limits as camel-case options,
 plus `datatypePolicy: 'reserved_only' | 'allow_custom'`. Use
 `validationMode: 'declared'` to honor a document's declared mode without a host
 override.

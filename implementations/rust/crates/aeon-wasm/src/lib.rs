@@ -1351,22 +1351,26 @@ fn process_events(
             let Some(value) = header.fields.get(key) else {
                 continue;
             };
-            let (tag, datatype, structural_id) = match value {
+            let (value_datatype, value_identity) = match value {
                 Value::NodeLiteral {
-                    tag,
                     datatype,
                     structural_id,
                     ..
-                } => (Some(tag.clone()), datatype.clone(), structural_id.clone()),
-                _ => (None, None, header.structural_ids.get(key).cloned()),
+                }
+                | Value::TypedValue {
+                    datatype,
+                    structural_id,
+                    ..
+                } => (datatype.as_ref(), structural_id.as_ref()),
+                _ => (None, None),
             };
             output.push(ProcessEvent {
                 path: format_path(&CanonicalPath::header_root().member(key)),
                 key: key.clone(),
-                datatype,
+                datatype: header.datatypes.get(key).or(value_datatype).cloned(),
                 value_type: value_type_name(value),
-                tag,
-                structural_id,
+                tag: node_tag(value).map(str::to_owned),
+                structural_id: header.structural_ids.get(key).or(value_identity).cloned(),
                 source_plane: Some("header"),
             });
         }
@@ -1375,7 +1379,11 @@ fn process_events(
     output.extend(
         events
             .iter()
-            .filter(|event| scope != "header" || event.source_plane == SourcePlane::Header)
+            .filter(|event| match scope {
+                "full" => true,
+                "header" => event.source_plane == SourcePlane::Header,
+                _ => event.source_plane == SourcePlane::Body,
+            })
             .map(process_event),
     );
 
@@ -1898,6 +1906,70 @@ mod tests {
                     .collect::<Vec<_>>(),
                 identities
             );
+        }
+    }
+
+    #[test]
+    fn projects_nested_header_events_and_preserves_datatypes() {
+        use serde_json::json;
+
+        let source = concat!(
+            "aeon:header={poem:object={title:string=\"header\"}, version:number=2}\n",
+            "\"aeon:poem\":object={title:string=\"body\"}",
+        );
+        let header_events = [
+            (r#"$.<"aeon">.poem"#, "object", Some("header")),
+            (r#"$.<"aeon">.version"#, "number", Some("header")),
+            (r#"$.<"aeon">.poem.title"#, "string", Some("header")),
+        ];
+        let body_events = [
+            (r#"$.["aeon:poem"]"#, "object", None),
+            (r#"$.["aeon:poem"].title"#, "string", None),
+        ];
+
+        for finalize in [true, false] {
+            for (scope, expected) in [
+                ("payload", body_events.to_vec()),
+                ("header", header_events.to_vec()),
+                (
+                    "full",
+                    [header_events.as_slice(), body_events.as_slice()].concat(),
+                ),
+            ] {
+                let options = json!({
+                    "validationMode": "loose",
+                    "finalizeScope": scope,
+                    "finalize": finalize,
+                });
+                let response = process_aeon_json(source, &options.to_string()).expect("process");
+                let result: JsonValue = serde_json::from_str(&response).expect("process JSON");
+                assert_eq!(result["errors"], json!([]));
+                let events = result["events"]
+                    .as_array()
+                    .expect("events")
+                    .iter()
+                    .map(|event| {
+                        (
+                            event["path"].as_str().expect("path"),
+                            event["datatype"].as_str().expect("datatype"),
+                            event["sourcePlane"].as_str(),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(events, expected, "{scope}, finalize={finalize}");
+                if finalize {
+                    let header = json!({"poem": {"title": "header"}, "version": 2});
+                    let payload = json!({"aeon:poem": {"title": "body"}});
+                    let expected = match scope {
+                        "header" => header,
+                        "full" => json!({"header": header, "payload": payload}),
+                        _ => payload,
+                    };
+                    assert_eq!(result["finalized"], expected, "{scope}");
+                } else {
+                    assert!(result["finalized"].is_null());
+                }
+            }
         }
     }
 
