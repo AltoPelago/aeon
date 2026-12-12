@@ -8,6 +8,14 @@ repositories.
 
 ## Unreleased
 
+## 0.19.0-rc.2 - 2026-12-13
+
+- Respect the selected header or payload scope in WASM event summaries and
+  retain authored datatypes on top-level header rows.
+- Add a browser Profile Editor for GP profile contracts. Expose the supported
+  clarifier and named-shape rules and show which settings the Test action enforces.
+- Advance the TypeScript and Rust package lines to the second release candidate.
+
 ## 0.19.0-rc.1 - 2026-12-11
 
 - Give native TypeScript and Rust header addresses the root `$.<"aeon">`.
