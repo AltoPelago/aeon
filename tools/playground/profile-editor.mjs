@@ -475,7 +475,7 @@ function renderForm() {
     ruleAdder(group, "Datatype name", "Add datatype rule", (index, name) => addProfileEntry(
       draft.text, index, "datatype_semantics", name, { literal_family: "StringLiteral", clarifiers: "none" }
     ), { openAddedGroup: true });
-  }, "Test checks literal families and assigned clarifier rules. Alias and equivalent datatype are metadata.");
+  }, "Test checks assigned clarifier rules and the declared literal families of custom datatypes. Core supplies the family for reserved datatypes. Alias and equivalent datatype are metadata.");
   formSection("shapes", group => {
     const missing = [];
     for (const [record, names] of [["collections", ["list", "tuple"]], ["containers", ["object", "node"]]]) {
