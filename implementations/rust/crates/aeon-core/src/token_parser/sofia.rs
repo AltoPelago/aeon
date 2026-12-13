@@ -3057,6 +3057,7 @@ impl NodeFrame {
     fn push_datatype_or_closure(parser: &mut Parser<'_, '_>, head: PhaseHead<NodeHead>) -> Step {
         if parser.check(TokenKind::Colon) {
             parser.advance();
+            parser.skip_newlines();
             parser.begin_datatype();
             Step::Push {
                 parent: Frame::Node(Self {

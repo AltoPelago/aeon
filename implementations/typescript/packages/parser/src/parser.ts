@@ -743,15 +743,17 @@ class Parser {
         switch (this.peek().type) {
             case TokenType.LeftAngle:
                 return this.parseNode(nodeAttributeDepth);
-            case TokenType.Identifier:
-                // Node values must begin with the '<' introducer.
-                if (this.peekNext()?.type === TokenType.LeftAngle) {
+            case TokenType.Identifier: {
+                // A newline can separate this literal from the next node declaration.
+                const next = this.peekNext();
+                if (next?.type === TokenType.LeftAngle && next.span.start.line === this.peek().span.end.line) {
                     throw new SyntaxError(
                         "Node values must use the '<tag>' or '<tag(...)>' forms",
                         this.peek().span, '<tag>', this.peek().value
                     );
                 }
                 return this.parseLiteral();
+            }
             case TokenType.LeftBrace:
                 return this.parseObject();
             case TokenType.LeftBracket:
