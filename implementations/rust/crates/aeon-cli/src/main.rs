@@ -658,7 +658,7 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
                 "  \"events\": {},",
                 if !portable_aes {
                     render_events(&result.events)
-                } else if !result.errors.is_empty() {
+                } else if !recovery && !result.errors.is_empty() {
                     String::from("[]")
                 } else {
                     let converted = adapt_rust_assignment_events_to_portable_aes(
