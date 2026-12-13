@@ -2678,6 +2678,16 @@ impl DatatypeFrame {
                     product.is_none(),
                     "Sofia datatype frame received an early product"
                 );
+                if parser.check(TokenKind::Newline) {
+                    // Commit available layout before peeking past a streaming chunk.
+                    while parser
+                        .get_token(parser.current)
+                        .is_some_and(|token| token.kind == TokenKind::Newline)
+                    {
+                        parser.advance();
+                    }
+                    return Step::Continue(Frame::Datatype(self));
+                }
                 if let Err(error) = parser.count_datatype_component(parser.peek().span) {
                     return Step::Failed(error);
                 }
@@ -3655,6 +3665,46 @@ literal = ~true.off"#,
             .finish_tokens(Cow::Owned(final_batch.tokens))
             .expect("final lexer batch should finish the parser session");
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn parser_session_commits_chunked_node_datatype_layout() {
+        for newline_count in [8, 16] {
+            let source = format!("<tag:{}node>", "\n".repeat(newline_count));
+            let lexed = tokenize(
+                &source,
+                LexerOptions {
+                    include_newlines: true,
+                    ..LexerOptions::default()
+                },
+            );
+            assert!(lexed.errors.is_empty());
+            let tokens = &lexed.tokens;
+            let layout_start = tokens
+                .iter()
+                .position(|token| token.kind == TokenKind::Newline)
+                .expect("fixture must contain newline tokens");
+            let layout_end = layout_start + newline_count;
+            let mut session = ParserSession::new(TEST_LIMITS, false);
+
+            session
+                .push_tokens(Cow::Borrowed(&tokens[..layout_start]))
+                .expect("node prefix must remain incremental");
+            for (index, token) in tokens[layout_start..layout_end].iter().enumerate() {
+                assert_eq!(token.kind, TokenKind::Newline);
+                assert_eq!(
+                    session
+                        .push_tokens(Cow::Borrowed(std::slice::from_ref(token)))
+                        .expect("newline token must remain incremental"),
+                    ParserSessionProgress::NeedMoreInput
+                );
+                assert_eq!(session.state.current, layout_start + index + 1);
+            }
+            let outcome = session
+                .finish_tokens(Cow::Borrowed(&tokens[layout_end..]))
+                .expect("datatype suffix must finish the node");
+            assert_eq!(outcome, parse(&source));
+        }
     }
 
     #[test]

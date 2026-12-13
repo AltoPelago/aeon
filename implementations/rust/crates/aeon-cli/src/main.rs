@@ -656,7 +656,11 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
             println!("{{");
             println!(
                 "  \"events\": {},",
-                if portable_aes {
+                if !portable_aes {
+                    render_events(&result.events)
+                } else if !recovery && !result.errors.is_empty() {
+                    String::from("[]")
+                } else {
                     let converted = adapt_rust_assignment_events_to_portable_aes(
                         &result.events,
                         &PortableAesCompatibilityOptions {
@@ -667,8 +671,6 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
                     )
                     .map_err(|error| format!("[{}] {}", error.code, error.detail))?;
                     render_portable_compatibility_events(&converted.events)
-                } else {
-                    render_events(&result.events)
                 }
             );
             println!("  \"errors\": {},", render_errors(&result.errors));

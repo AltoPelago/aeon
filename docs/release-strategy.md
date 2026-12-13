@@ -265,6 +265,10 @@ in the immutable Core and WASM 0.5 and 0.6 targets and the AES 0.4 and 0.6 targe
 The snapshot audit checks the exact case IDs and outcomes of superseded
 rejections. A release qualification uses the strict `pnpm test:cts:release`
 command against the release implementation and requires zero mismatches.
+For AEON 0.19, use [CTS revision `9be9777`](https://github.com/aeonite-org/aeonite-cts/tree/9be97779da31eea9d5c7263f25de9f1671d75e95)
+for Core 0.7, AES projection 0.7, and WASM Core 0.7. From
+`implementations/rust`, run `python3 tools/run_cts.py core-released aes-released`
+with `AEONITE_CTS_ROOT` set to the same checkout's `cts` directory.
 The `pnpm test:cts:canonical:next` command selects the draft canonical target
 for development.
 

@@ -241,9 +241,9 @@ python3 tools/run_cts.py node-model-core node-model-sansa
 ```
 
 Run historical published lanes from the implementation revision they qualify.
-The `core` and `aes` lane names select immutable Core 0.6 and AES projection
-0.6, and `canonical` selects immutable canonical 0.5. See the
-[0.17.0 release input record](../../docs/releases/cts-0.17.0-rc.2.json).
+The `core` and `aes` lane names select immutable Core 0.7 and AES projection
+0.7, and `canonical` selects immutable canonical 0.5. For the previous Core
+and AES targets, see the [0.17.0 release input record](../../docs/releases/cts-0.17.0-rc.2.json).
 
 The wrapper resolves manifests from the sibling `aeonite-org/aeonite-cts`
 checkout via `AEONITE_CTS_ROOT` and builds the locked Rust CLI before running

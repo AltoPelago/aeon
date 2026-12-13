@@ -1549,6 +1549,7 @@ impl<'a> TokenParser<'a> {
 
         let mut datatype = None;
         if self.match_kind(TokenKind::Colon) {
+            self.skip_newlines();
             let parsed = self.parse_simple_datatype()?;
             head_end = self.previous_non_newline().span.end;
             datatype = Some(parsed);
