@@ -8,6 +8,22 @@ repositories.
 
 ## Unreleased
 
+## 0.19.0 - 2026-12-14
+
+- Release the isolated native header namespace in TypeScript, Rust, and WASM.
+  Source clones and pointers resolve only within the body. See the
+  [header migration guide](docs/migration-0.19.0.md) for updating documents
+  and native event consumers.
+- Accept physical newlines between an identifier-backed value and the next
+  tagged node in TypeScript, and after a node's datatype colon in Rust and
+  WASM. The incremental Rust parser retains progress through node datatype
+  layout across input chunks.
+- Return zero portable AES JSON records when Rust inspection rejects input
+  in its default mode. Explicit recovery continues to return diagnostic
+  records with the errors.
+- Qualify against Core 0.7 and AES projection 0.7. Portable AES and Telex v1
+  retain the existing header field spelling and integrity scopes.
+
 ## 0.19.0-rc.2 - 2026-12-13
 
 - Respect the selected header or payload scope in WASM event summaries and
