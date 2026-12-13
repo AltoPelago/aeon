@@ -3683,26 +3683,26 @@ literal = ~true.off"#,
             let layout_start = tokens
                 .iter()
                 .position(|token| token.kind == TokenKind::Newline)
-                .unwrap();
+                .expect("fixture must contain newline tokens");
             let layout_end = layout_start + newline_count;
             let mut session = ParserSession::new(TEST_LIMITS, false);
 
             session
                 .push_tokens(Cow::Borrowed(&tokens[..layout_start]))
-                .unwrap();
+                .expect("node prefix must remain incremental");
             for (index, token) in tokens[layout_start..layout_end].iter().enumerate() {
                 assert_eq!(token.kind, TokenKind::Newline);
                 assert_eq!(
                     session
                         .push_tokens(Cow::Borrowed(std::slice::from_ref(token)))
-                        .unwrap(),
+                        .expect("newline token must remain incremental"),
                     ParserSessionProgress::NeedMoreInput
                 );
                 assert_eq!(session.state.current, layout_start + index + 1);
             }
             let outcome = session
                 .finish_tokens(Cow::Borrowed(&tokens[layout_end..]))
-                .unwrap();
+                .expect("datatype suffix must finish the node");
             assert_eq!(outcome, parse(&source));
         }
     }
