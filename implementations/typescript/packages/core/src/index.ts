@@ -55,7 +55,7 @@ export {
 // PUBLIC API
 // =============================================================================
 
-export const VERSION = '0.19.0-rc.2';
+export const VERSION = '0.19.0';
 
 /**
  * Union of all possible AEON errors

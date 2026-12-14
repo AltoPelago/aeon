@@ -1,7 +1,7 @@
 # AEON 0.19 header migration
 
-AEON 0.19 changes native header addresses and source reference validation. The
-next Core suite specifies the behavior for TypeScript, Rust, WASM, and Python.
+AEON 0.19 changes native header addresses and source reference validation.
+Core CTS 0.7 covers the behavior for TypeScript, Rust, and WASM.
 [Core candidate](https://github.com/aeonite-org/aeonite-specs/blob/b548e41b490b704332ac87dfc8e2fa47350d7509/sources/aeon/v1/header-address-space-candidate.aeon)
 
 ## Native addresses
@@ -41,11 +41,11 @@ its metadata is rejected.
 `path=$.["aeon:poem"]`. Body-only projection omits header records.
 Existing AES v1 and Telex v1 integrity scopes and wire formats still apply.
 
-## Candidate qualification
+## Conformance
 
-The 29-case header suite covers native address collisions, both reference
-directions, alternate spellings, and authored order. This is a focused check
-of the mutable next Core manifest. The full next Core manifest has
-pre-existing failures and does not establish a release conformance claim.
-Published snapshots retain their original expectations.
-[Next Core header suite](https://github.com/aeonite-org/aeonite-cts/blob/28c6ad5648077fdf3928137441092da0baf957e1/cts/core/v1/suites/36-next-header-address-space.json)
+Core CTS 0.7 includes 29 header cases covering native address collisions, both
+reference directions, alternate spellings, and authored order. AES projection
+CTS 0.7 checks native and portable header projection and fail-closed output.
+The release uses the pinned CTS authority for both targets.
+[Core 0.7](https://github.com/aeonite-org/aeonite-cts/blob/9be97779da31eea9d5c7263f25de9f1671d75e95/cts/core/v1/core-cts.v1.snapshot-0.7.json) ·
+[AES projection 0.7](https://github.com/aeonite-org/aeonite-cts/blob/9be97779da31eea9d5c7263f25de9f1671d75e95/cts/aes/v1/aes-cts.v1.snapshot-0.7.json)
