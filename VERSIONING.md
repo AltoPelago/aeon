@@ -48,7 +48,7 @@ Examples in this repo today:
 The implementation/package versions on this branch are:
 
 - TypeScript: `0.19.0`
-- Python: `0.19.0-rc.1`
+- Python: `0.19.0`
 - Rust: `0.19.0`
 
 These versions should follow SemVer as implementation releases:
@@ -135,5 +135,5 @@ and the local tag signature verifies.
 - Language/spec line: `AEON v1`
 - CTS line: `v1`
 - TypeScript implementation/package line: `0.19.0`
-- Python implementation/package line: `0.19.0-rc.1`
+- Python implementation/package line: `0.19.0`
 - Rust implementation/package line: `0.19.0`

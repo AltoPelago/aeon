@@ -49,7 +49,7 @@ Examples:
 
 - `release/typescript/0.19.0`
 - `release/rust/0.19.0`
-- `release/python/0.19.0-rc.1`
+- `release/python/0.19.0`
 - `hotfix/typescript/0.19.0`
 
 ## Tagging strategy
@@ -60,7 +60,7 @@ Examples:
 
 - `typescript/v0.19.0`
 - `rust/v0.19.0`
-- `python/v0.19.0-rc.1`
+- `python/v0.19.0`
 
 This keeps the release history honest about what was actually shipped.
 
