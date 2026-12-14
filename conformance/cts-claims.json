@@ -86,7 +86,7 @@
     },
     {
       "implementation": "python",
-      "implementation_version": "0.19.0-rc.1",
+      "implementation_version": "0.19.0",
       "workspace": "implementations/python",
       "claims": [
         {

@@ -10,6 +10,8 @@ repositories.
 
 ## 0.19.0 - 2026-12-14
 
+- Prepare the Rust-backed Python distribution for CPython 3.12, 3.13 and
+  3.14 with the isolated header namespace and the stable Rust parser fixes.
 - Release the isolated native header namespace in TypeScript, Rust, and WASM.
   Source clones and pointers resolve only within the body. See the
   [header migration guide](docs/migration-0.19.0.md) for updating documents
