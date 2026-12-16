@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use aes_telex::{
     TelexLimits, TelexSyntaxError, ValidationResult, parse_telex_with_limits,
     validate_telex_records_with_projection_and_limits,
@@ -364,4 +366,3 @@ mod tests {
         ));
     }
 }
-use std::collections::HashSet;
