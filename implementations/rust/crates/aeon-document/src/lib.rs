@@ -7,7 +7,8 @@ use std::sync::Arc;
 
 use aeon_core::{
     CompileOptions, Diagnostic, PortableAesCompatibilityEvent, PortableAesCompatibilityOptions,
-    SansaSelector, adapt_rust_assignment_events_to_portable_aes, compile, parse_sansa_address,
+    SansaAddress, SansaSelector, adapt_rust_assignment_events_to_portable_aes, compile,
+    parse_sansa_address, render_member_segment,
 };
 use aes_telex::{
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, DatatypeClarifier, GenericArgument,
@@ -339,8 +340,22 @@ impl<'document> DocumentView<'document> {
 
     #[must_use]
     pub fn position(self, index: usize) -> Option<Self> {
-        self.children()
-            .find(|child| child.node().position() == Some(index))
+        let children = self.node().children();
+        if let Some(id) = children.get(index)
+            && self.document.nodes[id.0].position() == Some(index)
+        {
+            return self.document.view(self.scope, *id);
+        }
+        if children
+            .first()
+            .is_some_and(|id| self.document.nodes[id.0].position().is_none())
+        {
+            return None;
+        }
+        let position = children
+            .binary_search_by_key(&Some(index), |id| self.document.nodes[id.0].position())
+            .ok()?;
+        self.document.view(self.scope, children[position])
     }
 
     #[must_use]
@@ -566,6 +581,49 @@ impl From<PortableAesCompatibilityEvent> for GraphEvent {
     }
 }
 
+struct AddressedGraphEvent {
+    plane: DocumentSourcePlane,
+    address: String,
+    parsed: SansaAddress,
+    event: GraphEvent,
+}
+
+impl GraphEvent {
+    fn with_address(mut self) -> Result<AddressedGraphEvent, DocumentError> {
+        let (plane, address) = match (self.path.take(), self.header.take()) {
+            (Some(path), None) => (DocumentSourcePlane::Body, path),
+            (None, Some(path)) => (DocumentSourcePlane::Header, path),
+            (path, header) => {
+                return Err(DocumentError::InvalidEventAddress {
+                    address: path.or(header).unwrap_or_default(),
+                    detail: String::from("exactly one of path or header must be supplied"),
+                });
+            }
+        };
+        let parsed = parse_event_address(&address)?;
+        Ok(AddressedGraphEvent {
+            plane,
+            address,
+            parsed,
+            event: self,
+        })
+    }
+}
+
+fn parse_event_address(address: &str) -> Result<SansaAddress, DocumentError> {
+    let parsed =
+        parse_sansa_address(address).map_err(|error| DocumentError::InvalidEventAddress {
+            address: address.to_owned(),
+            detail: error.message,
+        })?;
+    if !parsed.is_exact || parsed.qualifier_expression.is_some() {
+        return Err(DocumentError::UnsupportedEventAddress {
+            address: address.to_owned(),
+        });
+    }
+    Ok(parsed)
+}
+
 struct DocumentBuilder {
     nodes: Vec<DocumentNode>,
     full_index: HashMap<String, NodeId>,
@@ -644,105 +702,56 @@ impl DocumentBuilder {
     }
 
     fn push_event(&mut self, ordinal: usize, event: GraphEvent) -> Result<(), DocumentError> {
-        let (plane, event_address) = match (event.path, event.header) {
-            (Some(path), None) => (DocumentSourcePlane::Body, path),
-            (None, Some(path)) => (DocumentSourcePlane::Header, path),
-            (path, header) => {
-                return Err(DocumentError::InvalidEventAddress {
-                    address: path.or(header).unwrap_or_default(),
-                    detail: String::from("exactly one of path or header must be supplied"),
-                });
-            }
-        };
-        let parsed = parse_sansa_address(&event_address).map_err(|error| {
-            DocumentError::InvalidEventAddress {
-                address: event_address.clone(),
-                detail: error.message,
-            }
-        })?;
-        if !parsed.is_exact || parsed.qualifier_expression.is_some() {
-            return Err(DocumentError::UnsupportedEventAddress {
-                address: event_address,
-            });
-        }
+        self.push_addressed(ordinal, event.with_address()?, false)
+    }
 
+    fn push_addressed(
+        &mut self,
+        ordinal: usize,
+        addressed: AddressedGraphEvent,
+        allow_sparse_positions: bool,
+    ) -> Result<(), DocumentError> {
+        let AddressedGraphEvent {
+            plane,
+            address: event_address,
+            parsed,
+            event,
+        } = addressed;
         let plane_name = match plane {
             DocumentSourcePlane::Body => "body",
             DocumentSourcePlane::Header => "header",
         };
-        let plane_root = match plane {
-            DocumentSourcePlane::Body => self.payload_root,
-            DocumentSourcePlane::Header => self.header_root,
+        let address = full_address(plane_name, &event_address);
+        let unsupported = || DocumentError::UnsupportedEventAddress {
+            address: event_address.clone(),
         };
-        let mut parent = plane_root;
-        let mut prefix = String::from("$");
-        let mut final_name = None;
-        let mut final_position = None;
+        let (last, ancestors) = parsed.selectors.split_last().ok_or_else(unsupported)?;
+        let (final_name, final_position) = match last {
+            SansaSelector::Member { name, .. } => (Some(name.clone()), None),
+            SansaSelector::Position { index } => (None, Some(*index)),
+            _ => return Err(unsupported()),
+        };
 
-        for (index, selector) in parsed.selectors.iter().enumerate() {
-            let last = index + 1 == parsed.selectors.len();
+        let mut parent_address = format!("$.{plane_name}");
+        let mut attribute_owner_end = None;
+        for selector in ancestors {
+            attribute_owner_end = None;
             match selector {
                 SansaSelector::Member { name, .. } => {
-                    prefix.push_str(&render_member(name));
-                    if last {
-                        final_name = Some(name.clone());
-                    } else if let Some(existing) = self
-                        .full_index
-                        .get(&full_address(plane_name, &prefix))
-                        .copied()
-                    {
-                        parent = existing;
-                    }
+                    parent_address.push_str(&render_member_segment(name));
                 }
                 SansaSelector::Position { index } => {
-                    prefix.push('[');
-                    prefix.push_str(&index.to_string());
-                    prefix.push(']');
-                    if last {
-                        final_position = Some(*index);
-                    } else if let Some(existing) = self
-                        .full_index
-                        .get(&full_address(plane_name, &prefix))
-                        .copied()
-                    {
-                        parent = existing;
-                    }
+                    use std::fmt::Write as _;
+                    write!(parent_address, "[{index}]").expect("writing to String");
                 }
                 SansaSelector::AttributeSpace => {
-                    let owner_address = full_address(plane_name, &prefix);
-                    if self.nodes[parent.0].full_address != owner_address {
-                        return Err(DocumentError::MissingParent {
-                            address: full_address(plane_name, &event_address),
-                            parent: owner_address,
-                        });
-                    }
-                    prefix.push_str(".@");
-                    let address = full_address(plane_name, &prefix);
-                    parent = if let Some(existing) = self.full_index.get(&address).copied() {
-                        existing
-                    } else {
-                        let owner = parent;
-                        let attribute_space = self.push_synthetic(
-                            &address,
-                            Some(owner),
-                            None,
-                            Some(plane),
-                            "attributeSpace",
-                            false,
-                        );
-                        self.nodes[owner.0].attribute_space = Some(attribute_space);
-                        attribute_space
-                    };
+                    attribute_owner_end = Some(parent_address.len());
+                    parent_address.push_str(".@");
                 }
-                _ => {
-                    return Err(DocumentError::UnsupportedEventAddress {
-                        address: event_address,
-                    });
-                }
+                _ => return Err(unsupported()),
             }
         }
 
-        let address = full_address(plane_name, &event_address);
         let invalid_node = match event.kind.as_str() {
             "NodeLiteral" => {
                 event.tag.is_none()
@@ -760,19 +769,38 @@ impl DocumentBuilder {
         if self.full_index.contains_key(&address) {
             return Err(DocumentError::DuplicateAddress { address });
         }
-        let expected_parent = parent_event_address(&event_address);
-        let expected_full_parent = full_address(plane_name, &expected_parent);
-        if self.nodes[parent.0].full_address != expected_full_parent {
+        let parent = if let Some(parent) = self.full_index.get(&parent_address).copied() {
+            parent
+        } else if let Some(owner_end) = attribute_owner_end {
+            let owner_address = &parent_address[..owner_end];
+            let owner = self.full_index.get(owner_address).copied().ok_or_else(|| {
+                DocumentError::MissingParent {
+                    address: address.clone(),
+                    parent: owner_address.to_owned(),
+                }
+            })?;
+            let attribute_space = self.push_synthetic(
+                &parent_address,
+                Some(owner),
+                None,
+                Some(plane),
+                "attributeSpace",
+                false,
+            );
+            self.nodes[owner.0].attribute_space = Some(attribute_space);
+            attribute_space
+        } else {
             return Err(DocumentError::MissingParent {
                 address,
-                parent: expected_full_parent,
+                parent: parent_address,
             });
-        }
+        };
         validate_parent_topology(
             &self.nodes[parent.0],
             final_name.as_deref(),
             final_position,
             &address,
+            allow_sparse_positions,
         )?;
 
         let id = NodeId(self.nodes.len());
@@ -851,6 +879,7 @@ fn validate_parent_topology(
     binding_name: Option<&str>,
     position: Option<usize>,
     address: &str,
+    allow_sparse_positions: bool,
 ) -> Result<(), DocumentError> {
     let invalid = |detail: String| DocumentError::InvalidParentTopology {
         address: address.to_owned(),
@@ -877,7 +906,7 @@ fn validate_parent_topology(
     match parent.representation_kind.as_str() {
         "NodeLiteral" | "ListNode" | "TupleLiteral" => {
             let expected = parent.children.len();
-            if position == expected {
+            if allow_sparse_positions || position == expected {
                 Ok(())
             } else {
                 Err(invalid(format!(
@@ -923,55 +952,6 @@ fn scoped_address(full_address: &str, plane: &str) -> Option<String> {
 fn full_address(plane: &str, event_address: &str) -> String {
     scoped_full_address(plane, event_address)
         .expect("portable event addresses are absolute by construction")
-}
-
-fn parent_event_address(address: &str) -> String {
-    let parsed = parse_sansa_address(address).expect("validated address remains parseable");
-    if parsed.selectors.is_empty() {
-        return String::from("$");
-    }
-    let mut output = String::from("$");
-    for selector in &parsed.selectors[..parsed.selectors.len() - 1] {
-        match selector {
-            SansaSelector::Member { name, .. } => output.push_str(&render_member(name)),
-            SansaSelector::Position { index } => {
-                output.push('[');
-                output.push_str(&index.to_string());
-                output.push(']');
-            }
-            SansaSelector::AttributeSpace => output.push_str(".@"),
-            _ => unreachable!("event paths contain only exact selectors"),
-        }
-    }
-    output
-}
-
-fn render_member(name: &str) -> String {
-    if is_identifier(name) {
-        return format!(".{name}");
-    }
-    let mut quoted = String::from(".[\"");
-    for character in name.chars() {
-        match character {
-            '\\' => quoted.push_str("\\\\"),
-            '"' => quoted.push_str("\\\""),
-            '\n' => quoted.push_str("\\n"),
-            '\r' => quoted.push_str("\\r"),
-            '\t' => quoted.push_str("\\t"),
-            character => quoted.push(character),
-        }
-    }
-    quoted.push_str("\"]");
-    quoted
-}
-
-fn is_identifier(value: &str) -> bool {
-    let mut characters = value.chars();
-    let Some(first) = characters.next() else {
-        return false;
-    };
-    (first == '_' || first.is_ascii_alphabetic())
-        && characters.all(|character| character == '_' || character.is_ascii_alphanumeric())
 }
 
 #[cfg(test)]

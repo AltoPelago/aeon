@@ -5,13 +5,15 @@ use aes_telex::{
 
 use super::{
     AeonDocument, COMPLETE_AES_PROFILE, CapabilityState, DocumentBuilder, DocumentError,
-    DocumentInput, Error, GraphEvent, TelexRecord, fmt,
+    DocumentInput, Error, GraphEvent, NodeLineage, SansaSelector, TelexRecord, fmt,
+    parse_event_address,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TelexGraphError {
     Syntax(TelexSyntaxError),
     UnsupportedProfile(String),
+    HeaderEventOrder { expected: usize, found: usize },
     Validation(ValidationResult),
     Graph(DocumentError),
 }
@@ -31,6 +33,10 @@ impl fmt::Display for TelexGraphError {
                 "complete AES validation failed with {} diagnostic(s)",
                 result.diagnostics.len()
             ),
+            Self::HeaderEventOrder { expected, found } => write!(
+                formatter,
+                "AEON header events must follow preorder: expected record {expected}, found record {found}"
+            ),
             Self::Graph(error) => error.fmt(formatter),
         }
     }
@@ -41,7 +47,9 @@ impl Error for TelexGraphError {
         match self {
             Self::Syntax(error) => Some(error),
             Self::Graph(error) => Some(error),
-            Self::UnsupportedProfile(_) | Self::Validation(_) => None,
+            Self::UnsupportedProfile(_) | Self::HeaderEventOrder { .. } | Self::Validation(_) => {
+                None
+            }
         }
     }
 }
@@ -56,44 +64,70 @@ impl AeonDocument {
             return Err(TelexGraphError::UnsupportedProfile(parsed.profile));
         }
 
-        let mut validation = validate_telex_records_with_projection_and_limits(
+        let mut extensions = false;
+        let mut unknown = false;
+        let mut opaque = HashSet::new();
+        for record in &parsed.records {
+            for (name, _) in record.fields() {
+                match name.as_str() {
+                    "header" | "path" | "kind" | "tag" | "datatype" | "identity" | "value"
+                    | "origin" | "span" => continue,
+                    // The Telex parser has already validated identifier grammar.
+                    name if name
+                        .strip_prefix("x.")
+                        .is_some_and(|suffix| suffix.contains('.')) =>
+                    {
+                        extensions = true;
+                    }
+                    _ => unknown = true,
+                }
+                opaque.insert(name.as_str());
+            }
+        }
+        // Admit these names for structural validation. Their meanings remain
+        // opaque, and their presence limits the semantic fidelity claim.
+        let opaque_names = opaque.into_iter().collect::<Vec<_>>();
+        let validation = validate_telex_records_with_projection_and_limits(
             &parsed.records,
             &parsed.profile,
             parsed.projection.as_deref(),
-            &[],
+            &opaque_names,
             limits,
         );
-        let mut extensions = false;
-        let mut unknown = false;
-        validation.diagnostics.retain(|diagnostic| {
-            if diagnostic.code != "AES_UNKNOWN_FIELD" {
-                return true;
-            }
-            // The Telex parser has already validated the identifier grammar.
-            // AES extension identifiers have an x prefix, owner, and name.
-            if diagnostic
-                .field
-                .as_deref()
-                .and_then(|field| field.strip_prefix("x."))
-                .is_some_and(|suffix| suffix.contains('.'))
-            {
-                extensions = true;
-            } else {
-                unknown = true;
-            }
-            false
-        });
-        if !validation.diagnostics.is_empty() {
+        if !validation.valid {
             return Err(TelexGraphError::Validation(validation));
         }
 
-        let mut builder = DocumentBuilder::new();
+        // Generic complete streams can deliver a parent after its children.
+        // Put parents first for graph construction and keep the original
+        // record ordinal for lineage. Position order belongs to the graph;
+        // member siblings retain their stream order.
+        let mut insertion_order = Vec::with_capacity(parsed.records.len());
         for (ordinal, record) in parsed.records.iter().enumerate() {
+            let address = record
+                .get("path")
+                .or_else(|| record.get("header"))
+                .expect("validated complete AES address");
+            let path = parse_event_address(address).map_err(TelexGraphError::Graph)?;
+            let position = match path.selectors.last() {
+                Some(SansaSelector::Position { index }) => *index,
+                _ => 0,
+            };
+            insertion_order.push((path.selectors.len(), position, ordinal));
+        }
+        insertion_order.sort_unstable();
+        let mut builder = DocumentBuilder::new();
+        for (_, _, ordinal) in insertion_order {
+            let record = &parsed.records[ordinal];
+            let event = GraphEvent::from(record)
+                .with_address()
+                .map_err(TelexGraphError::Graph)?;
             builder
-                .push_event(ordinal, GraphEvent::from(record))
+                .push_addressed(ordinal, event, record.contains("path"))
                 .map_err(TelexGraphError::Graph)?;
         }
         let mut document = builder.finish(&[], DocumentInput::CompleteTelex);
+        document.validate_header_order()?;
         document.telex = Some(parsed.into());
         let capabilities = &mut document.capabilities;
         capabilities.source_bytes = CapabilityState::NotSupplied;
@@ -106,6 +140,26 @@ impl AeonDocument {
             CapabilityState::Complete
         };
         Ok(document)
+    }
+
+    fn validate_header_order(&self) -> Result<(), TelexGraphError> {
+        let mut pending = vec![self.header_root()];
+        let mut expected = 0;
+        while let Some(id) = pending.pop() {
+            let node = &self.nodes[id.0];
+            if let NodeLineage::PortableEvent { ordinal, .. } = node.lineage() {
+                if *ordinal != expected {
+                    return Err(TelexGraphError::HeaderEventOrder {
+                        expected,
+                        found: *ordinal,
+                    });
+                }
+                expected += 1;
+            }
+            pending.extend(node.children().iter().rev().copied());
+            pending.extend(node.attribute_space());
+        }
+        Ok(())
     }
 }
 
@@ -231,4 +285,83 @@ mod tests {
             Err(TelexGraphError::Syntax(error)) if error.counter == Some("max_events")
         ));
     }
+
+    #[test]
+    fn canonical_escaped_members_parent_ordinary_and_attribute_children() {
+        for (wire_key, key) in [
+            (r#"\\b"#, "\u{8}"),
+            (r#"\\f"#, "\u{c}"),
+            (r#"\\u001f"#, "\u{1f}"),
+            (r#"\\n"#, "\n"),
+        ] {
+            let wire = format!(
+                "telex.aes=1\n\npath=$.[\"{wire_key}\"]\nkind=ObjectNode\n\npath=$.[\"{wire_key}\"].child\nkind=ObjectNode\n\npath=$.[\"{wire_key}\"].@.note\nkind=StringLiteral\nvalue=yes\n"
+            );
+            let graph = AeonDocument::from_telex_str(&wire, &TelexLimits::default())
+                .expect("canonical escaped parent");
+            let parent = graph.payload().member(key).expect("parent");
+            assert!(parent.member("child").is_some());
+            assert!(
+                parent
+                    .attribute_space()
+                    .expect("attributes")
+                    .member("note")
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
+    fn unordered_body_keeps_lineage_and_explicit_positions() {
+        let wire = concat!(
+            "telex.aes=1\n",
+            "\npath=$.owner.items[2]\nkind=StringLiteral\nvalue=second supplied position\n",
+            "\npath=$.owner.other\nkind=ObjectNode\n",
+            "\npath=$.owner.items[0]\nkind=ObjectNode\n",
+            "\npath=$.owner.items\nkind=ListNode\n",
+            "\npath=$.owner\nkind=ObjectNode\n",
+        );
+        let graph = AeonDocument::from_telex_str(wire, &TelexLimits::default())
+            .expect("complete streams may supply body children first");
+        let owner = graph.payload().member("owner").expect("owner");
+        assert_eq!(
+            owner
+                .children()
+                .filter_map(|child| child.node().binding_name())
+                .collect::<Vec<_>>(),
+            ["other", "items"]
+        );
+        let items = owner.member("items").expect("items");
+        assert_eq!(
+            items
+                .children()
+                .filter_map(|child| child.node().position())
+                .collect::<Vec<_>>(),
+            [0, 2]
+        );
+        assert!(items.position(1).is_none());
+        let late_position = items.position(2).expect("explicit sparse position");
+        assert_eq!(
+            graph.telex_record(late_position.id()),
+            graph.telex().expect("sidecar").records.first()
+        );
+    }
+
+    #[test]
+    fn document_projection_checks_header_subtree_order() {
+        let prefix = "telex.aes=1\nprojection=aeon.document.v1\n";
+        let a = "\nheader=$.[\"aeon:a\"]\nkind=ObjectNode\n";
+        let child = "\nheader=$.[\"aeon:a\"].leaf\nkind=ObjectNode\n";
+        let b = "\nheader=$.[\"aeon:b\"]\nkind=ObjectNode\n";
+        let limits = TelexLimits::default();
+        assert!(AeonDocument::from_telex_str(&format!("{prefix}{a}{child}{b}"), &limits).is_ok());
+        assert!(matches!(
+            AeonDocument::from_telex_str(&format!("{prefix}{a}{b}{child}"), &limits),
+            Err(TelexGraphError::HeaderEventOrder {
+                expected: 1,
+                found: 2
+            })
+        ));
+    }
 }
+use std::collections::HashSet;

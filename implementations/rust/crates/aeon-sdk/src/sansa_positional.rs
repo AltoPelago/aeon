@@ -194,15 +194,11 @@ impl PositionIndex<AeonSansaBinding> for Adapter<'_> {
         parent: &AeonSansaBinding,
         index: usize,
     ) -> PositionAdapterResult<Option<AeonSansaBinding>> {
-        let mut children = self
-            .namespace
-            .ordered_children(parent)
-            .ok_or(PositionAdapterError)?;
-        // Document construction requires explicit indexes to be contiguous
-        // ordinals. Named children have no explicit indexes.
-        Ok(children
-            .nth(index)
-            .filter(|child| child.index() == Some(index)))
+        if self.namespace.owns_binding(parent) {
+            Ok(parent.position(index))
+        } else {
+            Err(PositionAdapterError)
+        }
     }
 }
 

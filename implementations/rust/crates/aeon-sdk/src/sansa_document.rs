@@ -736,11 +736,7 @@ impl AeonSansaBinding {
                 canonical: value.to_owned(),
             }),
             "CloneReference" | "PointerReference" => value.map(|value| {
-                let path = if self.scope == DocumentScope::Full {
-                    address_in_plane(node.source_plane(), value)
-                } else {
-                    value.to_owned()
-                };
+                let path = self.reference_target(value);
                 let kind = if node.representation_kind() == "PointerReference" {
                     AeonSansaReferenceKind::Pointer
                 } else {
@@ -759,6 +755,17 @@ impl AeonSansaBinding {
             }),
             _ => None,
         }
+    }
+
+    fn reference_target(&self, address: &str) -> String {
+        if self.scope == DocumentScope::Full
+            && let Some(suffix) = address.strip_prefix('$')
+        {
+            // Complete AES targets are body-relative, including references
+            // declared in the separate header plane.
+            return format!("$.body{suffix}");
+        }
+        address.to_owned()
     }
 
     #[cfg(feature = "sansa")]
@@ -826,17 +833,10 @@ impl AeonSansaBinding {
             "NullLiteral" => Value::ExplicitNull {
                 reason: payload.unwrap_or_default().to_owned(),
             },
-            "CloneReference" | "PointerReference" => {
-                let target = if self.scope == DocumentScope::Full {
-                    address_in_plane(node.source_plane(), payload?)
-                } else {
-                    payload?.to_owned()
-                };
-                Value::ReferenceForm {
-                    kind: node.representation_kind().to_owned(),
-                    target,
-                }
-            }
+            "CloneReference" | "PointerReference" => Value::ReferenceForm {
+                kind: node.representation_kind().to_owned(),
+                target: self.reference_target(payload?),
+            },
             _ => Value::String(payload?.to_owned()),
         })
     }
@@ -1067,18 +1067,6 @@ fn is_sequence_kind(kind: &str) -> bool {
     matches!(kind, "ListNode" | "TupleLiteral")
 }
 
-fn address_in_plane(plane: Option<DocumentSourcePlane>, address: &str) -> String {
-    let plane = match plane {
-        Some(DocumentSourcePlane::Header) => "header",
-        Some(DocumentSourcePlane::Body) | None => "body",
-    };
-    if address == "$" {
-        format!("$.{plane}")
-    } else {
-        format!("$.{plane}{}", &address[1..])
-    }
-}
-
 fn radix_scale(value: &str, base: Option<u32>) -> Option<usize> {
     let mut saw_digit = false;
     let mut saw_point = false;
@@ -1131,6 +1119,45 @@ mod tests {
         CapabilityState, CompileToTelexOptions, DocumentInput, TelexLimits, aeon_to_telex,
         load_telex_graph_str,
     };
+
+    #[test]
+    fn full_telex_namespace_resolves_reference_forms_in_the_body_plane() {
+        let wire = concat!(
+            "telex.aes=1\nprojection=aeon.document.v1\n",
+            "\nheader=$.[\"aeon:link\"]\nkind=PointerReference\nvalue=$.target\n",
+            "\nheader=$.[\"aeon:copy\"]\nkind=CloneReference\nvalue=$.target\n",
+            "\npath=$.target\nkind=StringLiteral\nvalue=body\n",
+        );
+        let graph = load_telex_graph_str(wire, &TelexLimits::default()).expect("Telex graph");
+        let namespace = AeonSansaNamespace::new(
+            graph,
+            AeonSansaScope::Full,
+            AeonNumericMaterialization::Lossless,
+        );
+        assert!(namespace.at_exact("$.body.target").is_some());
+        for (member, kind, sigil) in [
+            ("aeon:link", AeonSansaReferenceKind::Pointer, "~>"),
+            ("aeon:copy", AeonSansaReferenceKind::Clone, "~"),
+        ] {
+            let binding = namespace
+                .at_exact(&format!("$.header.[\"{member}\"]"))
+                .expect("header reference");
+            assert_eq!(
+                binding.value(),
+                Some(AeonSansaValue::Reference {
+                    kind,
+                    path: "$.body.target".to_owned(),
+                    canonical: format!("{sigil}$.body.target"),
+                }),
+            );
+            #[cfg(feature = "sansa")]
+            assert!(matches!(
+                binding.runtime_value(),
+                Some(runtime::value_semantics::Value::ReferenceForm { target, .. })
+                    if target == "$.body.target"
+            ));
+        }
+    }
 
     #[test]
     fn source_and_complete_telex_match_shared_namespace_projection() {

@@ -15,6 +15,11 @@ record and field order, structured datatypes, and opaque fields.
 The stream can be re-encoded with the Telex codec, whose canonical output
 may change field order and wire spelling.
 
+Body records retain their supplied order in the sidecar even when children
+precede their parents. Graph navigation preserves member sibling order and
+uses the explicit indexes of positional children. The AEON document projection
+requires header records in depth-first order.
+
 The graph reports its input route, profile, projection, and capabilities.
 Portable extensions and other unknown fields remain opaque and make
 `semantic_projection` partial. This capability describes what the graph
