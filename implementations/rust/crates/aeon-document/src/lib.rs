@@ -1,4 +1,4 @@
-//! Immutable, capability-aware document graph projected from AEON Core.
+//! Immutable, capability-aware document graph for AEON and complete Telex.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -7,9 +7,16 @@ use std::sync::Arc;
 
 use aeon_core::{
     CompileOptions, Diagnostic, PortableAesCompatibilityEvent, PortableAesCompatibilityOptions,
-    SansaSelector, adapt_rust_assignment_events_to_portable_aes, compile, parse_sansa_address,
+    SansaAddress, SansaSelector, adapt_rust_assignment_events_to_portable_aes, compile,
+    parse_sansa_address, render_member_segment,
 };
-use aes_telex::{DatatypeClarifier, GenericArgument};
+use aes_telex::{
+    AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, DatatypeClarifier, GenericArgument,
+    ParsedTelex, TelexRecord,
+};
+
+mod telex;
+pub use self::telex::TelexGraphError;
 
 /// Stable node identity within one immutable document snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +61,16 @@ pub struct DocumentCapabilities {
     pub unknown_telex_fields: CapabilityState,
     pub event_order: CapabilityState,
     pub lineage: CapabilityState,
+    /// Fidelity of the graph's semantics within its declared profile and
+    /// projection. Opaque Telex fields make this partial.
+    pub semantic_projection: CapabilityState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentInput {
+    AeonSource,
+    PortableEvents,
+    CompleteTelex,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,6 +282,8 @@ impl Error for DocumentError {}
 #[derive(Debug, Clone)]
 pub struct AeonDocument {
     source: Arc<[u8]>,
+    input: DocumentInput,
+    telex: Option<Arc<ParsedTelex>>,
     nodes: Vec<DocumentNode>,
     full_index: HashMap<String, NodeId>,
     identity_index: HashMap<String, Vec<NodeId>>,
@@ -321,8 +340,22 @@ impl<'document> DocumentView<'document> {
 
     #[must_use]
     pub fn position(self, index: usize) -> Option<Self> {
-        self.children()
-            .find(|child| child.node().position() == Some(index))
+        let children = self.node().children();
+        if let Some(id) = children.get(index)
+            && self.document.nodes[id.0].position() == Some(index)
+        {
+            return self.document.view(self.scope, *id);
+        }
+        if children
+            .first()
+            .is_some_and(|id| self.document.nodes[id.0].position().is_none())
+        {
+            return None;
+        }
+        let position = children
+            .binary_search_by_key(&Some(index), |id| self.document.nodes[id.0].position())
+            .ok()?;
+        self.document.view(self.scope, children[position])
     }
 
     #[must_use]
@@ -356,20 +389,34 @@ impl AeonDocument {
             code: error.code,
             detail: error.detail,
         })?;
-        Self::from_portable_events(source.as_bytes(), projected.events)
+        Self::build_from_events(
+            source.as_bytes(),
+            projected.events,
+            DocumentInput::AeonSource,
+        )
     }
 
     pub fn from_portable_events(
         source: &[u8],
         events: Vec<PortableAesCompatibilityEvent>,
     ) -> Result<Self, DocumentError> {
-        let mut builder = DocumentBuilder::new(source);
-        for (ordinal, event) in events.into_iter().enumerate() {
-            builder.push_event(ordinal, event)?;
-        }
-        Ok(builder.finish())
+        Self::build_from_events(source, events, DocumentInput::PortableEvents)
     }
 
+    fn build_from_events(
+        source: &[u8],
+        events: Vec<PortableAesCompatibilityEvent>,
+        input: DocumentInput,
+    ) -> Result<Self, DocumentError> {
+        let mut builder = DocumentBuilder::new();
+        for (ordinal, event) in events.into_iter().enumerate() {
+            builder.push_event(ordinal, event.into())?;
+        }
+        Ok(builder.finish(source, input))
+    }
+
+    /// Original AEON source bytes, or an empty slice when unavailable. Use
+    /// `capabilities().source_bytes` to distinguish unavailable from empty.
     #[must_use]
     pub fn source_bytes(&self) -> &[u8] {
         &self.source
@@ -378,6 +425,46 @@ impl AeonDocument {
     #[must_use]
     pub const fn capabilities(&self) -> &DocumentCapabilities {
         &self.capabilities
+    }
+
+    #[must_use]
+    pub const fn input(&self) -> DocumentInput {
+        self.input
+    }
+
+    #[must_use]
+    pub fn profile(&self) -> Option<&str> {
+        match self.input {
+            DocumentInput::AeonSource => Some(COMPLETE_AES_PROFILE),
+            DocumentInput::PortableEvents => None,
+            DocumentInput::CompleteTelex => self.telex().map(|stream| stream.profile.as_str()),
+        }
+    }
+
+    #[must_use]
+    pub fn projection(&self) -> Option<&str> {
+        match self.input {
+            DocumentInput::AeonSource => Some(AEON_DOCUMENT_PROJECTION),
+            DocumentInput::PortableEvents => None,
+            DocumentInput::CompleteTelex => {
+                self.telex().and_then(|stream| stream.projection.as_deref())
+            }
+        }
+    }
+
+    /// Decoded Telex stream, including record and field order and opaque fields.
+    #[must_use]
+    pub fn telex(&self) -> Option<&ParsedTelex> {
+        self.telex.as_deref()
+    }
+
+    /// Original decoded record associated with an event node.
+    #[must_use]
+    pub fn telex_record(&self, id: NodeId) -> Option<&TelexRecord> {
+        let NodeLineage::PortableEvent { ordinal, .. } = self.node(id)?.lineage() else {
+            return None;
+        };
+        self.telex()?.records.get(*ordinal)
     }
 
     #[must_use]
@@ -462,8 +549,82 @@ impl AeonDocument {
     }
 }
 
+struct GraphEvent {
+    path: Option<String>,
+    header: Option<String>,
+    kind: String,
+    tag: Option<String>,
+    identity: Option<String>,
+    datatype: Option<String>,
+    generics: Vec<GenericArgument>,
+    clarifiers: Vec<DatatypeClarifier>,
+    value: Option<String>,
+    origin: Option<String>,
+    span: Option<String>,
+}
+
+impl From<PortableAesCompatibilityEvent> for GraphEvent {
+    fn from(event: PortableAesCompatibilityEvent) -> Self {
+        Self {
+            path: event.path,
+            header: event.header,
+            kind: event.kind.to_owned(),
+            tag: event.tag,
+            identity: event.identity,
+            datatype: event.datatype,
+            generics: event.generics,
+            clarifiers: event.clarifiers,
+            value: event.value,
+            origin: event.origin,
+            span: event.span,
+        }
+    }
+}
+
+struct AddressedGraphEvent {
+    plane: DocumentSourcePlane,
+    address: String,
+    parsed: SansaAddress,
+    event: GraphEvent,
+}
+
+impl GraphEvent {
+    fn with_address(mut self) -> Result<AddressedGraphEvent, DocumentError> {
+        let (plane, address) = match (self.path.take(), self.header.take()) {
+            (Some(path), None) => (DocumentSourcePlane::Body, path),
+            (None, Some(path)) => (DocumentSourcePlane::Header, path),
+            (path, header) => {
+                return Err(DocumentError::InvalidEventAddress {
+                    address: path.or(header).unwrap_or_default(),
+                    detail: String::from("exactly one of path or header must be supplied"),
+                });
+            }
+        };
+        let parsed = parse_event_address(&address)?;
+        Ok(AddressedGraphEvent {
+            plane,
+            address,
+            parsed,
+            event: self,
+        })
+    }
+}
+
+fn parse_event_address(address: &str) -> Result<SansaAddress, DocumentError> {
+    let parsed =
+        parse_sansa_address(address).map_err(|error| DocumentError::InvalidEventAddress {
+            address: address.to_owned(),
+            detail: error.message,
+        })?;
+    if !parsed.is_exact || parsed.qualifier_expression.is_some() {
+        return Err(DocumentError::UnsupportedEventAddress {
+            address: address.to_owned(),
+        });
+    }
+    Ok(parsed)
+}
+
 struct DocumentBuilder {
-    source: Arc<[u8]>,
     nodes: Vec<DocumentNode>,
     full_index: HashMap<String, NodeId>,
     identity_index: HashMap<String, Vec<NodeId>>,
@@ -473,9 +634,8 @@ struct DocumentBuilder {
 }
 
 impl DocumentBuilder {
-    fn new(source: &[u8]) -> Self {
+    fn new() -> Self {
         let mut builder = Self {
-            source: Arc::from(source),
             nodes: Vec::new(),
             full_index: HashMap::new(),
             identity_index: HashMap::new(),
@@ -541,111 +701,58 @@ impl DocumentBuilder {
         id
     }
 
-    fn push_event(
+    fn push_event(&mut self, ordinal: usize, event: GraphEvent) -> Result<(), DocumentError> {
+        self.push_addressed(ordinal, event.with_address()?, false)
+    }
+
+    fn push_addressed(
         &mut self,
         ordinal: usize,
-        event: PortableAesCompatibilityEvent,
+        addressed: AddressedGraphEvent,
+        allow_sparse_positions: bool,
     ) -> Result<(), DocumentError> {
-        let (plane, event_address) = match (&event.path, &event.header) {
-            (Some(path), None) => (DocumentSourcePlane::Body, path.clone()),
-            (None, Some(path)) => (DocumentSourcePlane::Header, path.clone()),
-            _ => {
-                return Err(DocumentError::InvalidEventAddress {
-                    address: event.path.or(event.header).unwrap_or_default(),
-                    detail: String::from("exactly one of path or header must be supplied"),
-                });
-            }
-        };
-        let parsed = parse_sansa_address(&event_address).map_err(|error| {
-            DocumentError::InvalidEventAddress {
-                address: event_address.clone(),
-                detail: error.message,
-            }
-        })?;
-        if !parsed.is_exact || parsed.qualifier_expression.is_some() {
-            return Err(DocumentError::UnsupportedEventAddress {
-                address: event_address,
-            });
-        }
-
+        let AddressedGraphEvent {
+            plane,
+            address: event_address,
+            parsed,
+            event,
+        } = addressed;
         let plane_name = match plane {
             DocumentSourcePlane::Body => "body",
             DocumentSourcePlane::Header => "header",
         };
-        let plane_root = match plane {
-            DocumentSourcePlane::Body => self.payload_root,
-            DocumentSourcePlane::Header => self.header_root,
+        let address = full_address(plane_name, &event_address);
+        let unsupported = || DocumentError::UnsupportedEventAddress {
+            address: event_address.clone(),
         };
-        let mut parent = plane_root;
-        let mut prefix = String::from("$");
-        let mut final_name = None;
-        let mut final_position = None;
+        let (last, ancestors) = parsed.selectors.split_last().ok_or_else(unsupported)?;
+        let (final_name, final_position) = match last {
+            SansaSelector::Member { name, .. } => (Some(name.clone()), None),
+            SansaSelector::Position { index } => (None, Some(*index)),
+            _ => return Err(unsupported()),
+        };
 
-        for (index, selector) in parsed.selectors.iter().enumerate() {
-            let last = index + 1 == parsed.selectors.len();
+        let mut parent_address = format!("$.{plane_name}");
+        let mut attribute_owner_end = None;
+        for selector in ancestors {
+            attribute_owner_end = None;
             match selector {
                 SansaSelector::Member { name, .. } => {
-                    prefix.push_str(&render_member(name));
-                    if last {
-                        final_name = Some(name.clone());
-                    } else if let Some(existing) = self
-                        .full_index
-                        .get(&full_address(plane_name, &prefix))
-                        .copied()
-                    {
-                        parent = existing;
-                    }
+                    parent_address.push_str(&render_member_segment(name));
                 }
                 SansaSelector::Position { index } => {
-                    prefix.push('[');
-                    prefix.push_str(&index.to_string());
-                    prefix.push(']');
-                    if last {
-                        final_position = Some(*index);
-                    } else if let Some(existing) = self
-                        .full_index
-                        .get(&full_address(plane_name, &prefix))
-                        .copied()
-                    {
-                        parent = existing;
-                    }
+                    use std::fmt::Write as _;
+                    write!(parent_address, "[{index}]").expect("writing to String");
                 }
                 SansaSelector::AttributeSpace => {
-                    let owner_address = full_address(plane_name, &prefix);
-                    if self.nodes[parent.0].full_address != owner_address {
-                        return Err(DocumentError::MissingParent {
-                            address: full_address(plane_name, &event_address),
-                            parent: owner_address,
-                        });
-                    }
-                    prefix.push_str(".@");
-                    let address = full_address(plane_name, &prefix);
-                    parent = if let Some(existing) = self.full_index.get(&address).copied() {
-                        existing
-                    } else {
-                        let owner = parent;
-                        let attribute_space = self.push_synthetic(
-                            &address,
-                            Some(owner),
-                            None,
-                            Some(plane),
-                            "attributeSpace",
-                            false,
-                        );
-                        self.nodes[owner.0].attribute_space = Some(attribute_space);
-                        attribute_space
-                    };
+                    attribute_owner_end = Some(parent_address.len());
+                    parent_address.push_str(".@");
                 }
-                _ => {
-                    return Err(DocumentError::UnsupportedEventAddress {
-                        address: event_address,
-                    });
-                }
+                _ => return Err(unsupported()),
             }
         }
 
-        let address = full_address(plane_name, &event_address);
-        let invalid_node = match event.kind {
+        let invalid_node = match event.kind.as_str() {
             "NodeLiteral" => {
                 event.tag.is_none()
                     || event.value.is_some()
@@ -662,19 +769,38 @@ impl DocumentBuilder {
         if self.full_index.contains_key(&address) {
             return Err(DocumentError::DuplicateAddress { address });
         }
-        let expected_parent = parent_event_address(&event_address);
-        let expected_full_parent = full_address(plane_name, &expected_parent);
-        if self.nodes[parent.0].full_address != expected_full_parent {
+        let parent = if let Some(parent) = self.full_index.get(&parent_address).copied() {
+            parent
+        } else if let Some(owner_end) = attribute_owner_end {
+            let owner_address = &parent_address[..owner_end];
+            let owner = self.full_index.get(owner_address).copied().ok_or_else(|| {
+                DocumentError::MissingParent {
+                    address: address.clone(),
+                    parent: owner_address.to_owned(),
+                }
+            })?;
+            let attribute_space = self.push_synthetic(
+                &parent_address,
+                Some(owner),
+                None,
+                Some(plane),
+                "attributeSpace",
+                false,
+            );
+            self.nodes[owner.0].attribute_space = Some(attribute_space);
+            attribute_space
+        } else {
             return Err(DocumentError::MissingParent {
                 address,
-                parent: expected_full_parent,
+                parent: parent_address,
             });
-        }
+        };
         validate_parent_topology(
             &self.nodes[parent.0],
             final_name.as_deref(),
             final_position,
             &address,
+            allow_sparse_positions,
         )?;
 
         let id = NodeId(self.nodes.len());
@@ -689,7 +815,7 @@ impl DocumentBuilder {
             binding_name: final_name,
             position: final_position,
             source_plane: Some(plane),
-            representation_kind: event.kind.to_owned(),
+            representation_kind: event.kind,
             tag: event.tag,
             identity: event.identity,
             datatype: event.datatype,
@@ -711,7 +837,7 @@ impl DocumentBuilder {
         Ok(())
     }
 
-    fn finish(self) -> AeonDocument {
+    fn finish(self, source: &[u8], input: DocumentInput) -> AeonDocument {
         let event_nodes = self
             .nodes
             .iter()
@@ -720,7 +846,9 @@ impl DocumentBuilder {
         let origin = supplied_capability(&event_nodes, |node| node.origin.is_some());
         let span = supplied_capability(&event_nodes, |node| node.span.is_some());
         AeonDocument {
-            source: self.source,
+            source: Arc::from(source),
+            input,
+            telex: None,
             nodes: self.nodes,
             full_index: self.full_index,
             identity_index: self.identity_index,
@@ -736,6 +864,11 @@ impl DocumentBuilder {
                 unknown_telex_fields: CapabilityState::NotApplicable,
                 event_order: CapabilityState::Complete,
                 lineage: CapabilityState::Complete,
+                semantic_projection: if input == DocumentInput::AeonSource {
+                    CapabilityState::Complete
+                } else {
+                    CapabilityState::NotCollected
+                },
             },
         }
     }
@@ -746,6 +879,7 @@ fn validate_parent_topology(
     binding_name: Option<&str>,
     position: Option<usize>,
     address: &str,
+    allow_sparse_positions: bool,
 ) -> Result<(), DocumentError> {
     let invalid = |detail: String| DocumentError::InvalidParentTopology {
         address: address.to_owned(),
@@ -772,7 +906,7 @@ fn validate_parent_topology(
     match parent.representation_kind.as_str() {
         "NodeLiteral" | "ListNode" | "TupleLiteral" => {
             let expected = parent.children.len();
-            if position == expected {
+            if allow_sparse_positions || position == expected {
                 Ok(())
             } else {
                 Err(invalid(format!(
@@ -818,55 +952,6 @@ fn scoped_address(full_address: &str, plane: &str) -> Option<String> {
 fn full_address(plane: &str, event_address: &str) -> String {
     scoped_full_address(plane, event_address)
         .expect("portable event addresses are absolute by construction")
-}
-
-fn parent_event_address(address: &str) -> String {
-    let parsed = parse_sansa_address(address).expect("validated address remains parseable");
-    if parsed.selectors.is_empty() {
-        return String::from("$");
-    }
-    let mut output = String::from("$");
-    for selector in &parsed.selectors[..parsed.selectors.len() - 1] {
-        match selector {
-            SansaSelector::Member { name, .. } => output.push_str(&render_member(name)),
-            SansaSelector::Position { index } => {
-                output.push('[');
-                output.push_str(&index.to_string());
-                output.push(']');
-            }
-            SansaSelector::AttributeSpace => output.push_str(".@"),
-            _ => unreachable!("event paths contain only exact selectors"),
-        }
-    }
-    output
-}
-
-fn render_member(name: &str) -> String {
-    if is_identifier(name) {
-        return format!(".{name}");
-    }
-    let mut quoted = String::from(".[\"");
-    for character in name.chars() {
-        match character {
-            '\\' => quoted.push_str("\\\\"),
-            '"' => quoted.push_str("\\\""),
-            '\n' => quoted.push_str("\\n"),
-            '\r' => quoted.push_str("\\r"),
-            '\t' => quoted.push_str("\\t"),
-            character => quoted.push(character),
-        }
-    }
-    quoted.push_str("\"]");
-    quoted
-}
-
-fn is_identifier(value: &str) -> bool {
-    let mut characters = value.chars();
-    let Some(first) = characters.next() else {
-        return false;
-    };
-    (first == '_' || first.is_ascii_alphabetic())
-        && characters.all(|character| character == '_' || character.is_ascii_alphanumeric())
 }
 
 #[cfg(test)]

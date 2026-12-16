@@ -8,6 +8,10 @@ repositories.
 
 ## Unreleased
 
+- Add a Rust SDK loader for complete Telex document graphs. The graph exposes
+  ordered decoded records, opaque fields, and supplied provenance with
+  route-specific fidelity capabilities.
+
 ## 0.19.0 - 2026-12-14
 
 - Prepare the Rust-backed Python distribution for CPython 3.12, 3.13 and

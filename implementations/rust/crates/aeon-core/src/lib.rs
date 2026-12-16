@@ -34,7 +34,7 @@ use flatten::{ValidationEvent, flatten_document, flatten_validation_document};
 use gp_attributes::validate_profile_unprojected_datatypes;
 pub use header::strip_leading_bom;
 use header::{extract_header_fields, lower_header, strip_preamble};
-pub use pathing::{format_legacy_assignment_path, format_path};
+pub use pathing::{format_legacy_assignment_path, format_path, render_member_segment};
 pub use portable::{
     CompileToTelexOptions, CompileToTelexResult, ExportTelexOptions, PortableAesCompatibilityEvent,
     PortableAesCompatibilityOptions, PortableAesCompatibilityResultV1, PortableAesConversionChange,

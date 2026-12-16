@@ -7,7 +7,8 @@ use altopelago_aeon::sansa_document::{
     AeonNumericMaterialization, AeonSansaNamespace, AeonSansaScope, CompileOptions,
 };
 use altopelago_aeon::{
-    CompileToTelexOptions, TelexLimits, TelexLoadOptions, aeon_to_telex, load_telex_str,
+    CompileToTelexOptions, TelexLimits, TelexLoadOptions, aeon_to_telex, load_telex_graph_str,
+    load_telex_str,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -42,22 +43,29 @@ fn empty_node_tags_survive_rust_telex_and_sansa() {
         AeonNumericMaterialization::Lossless,
     )
     .expect("empty node tags must make an indexed document");
+    let telex_namespace = AeonSansaNamespace::new(
+        load_telex_graph_str(&wire, &TelexLimits::default()).expect("load empty-tag graph"),
+        AeonSansaScope::Payload,
+        AeonNumericMaterialization::Lossless,
+    );
     for (query, expected) in [
         ("$.*&tag(\"\")", vec!["$.[\"\"]"]),
         ("$.host.@.*&tag(\"\")", vec!["$.host.@.[\"\"]"]),
         ("$.items.*&tag(\"\")", vec!["$.items[0]"]),
         ("$.items.*&key(\"\")", vec![]),
     ] {
-        let result = namespace.resolve_address(query, &Default::default());
-        assert!(result.is_ok(), "{query}: {:?}", result.errors);
-        assert_eq!(
-            result
-                .bindings
-                .iter()
-                .map(|binding| binding.address())
-                .collect::<Vec<_>>(),
-            expected
-        );
+        for namespace in [&namespace, &telex_namespace] {
+            let result = namespace.resolve_address(query, &Default::default());
+            assert!(result.is_ok(), "{query}: {:?}", result.errors);
+            assert_eq!(
+                result
+                    .bindings
+                    .iter()
+                    .map(|binding| binding.address())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
     }
 }
 
@@ -152,6 +160,11 @@ fn resolves_the_shared_tagged_node_addresses() {
         AeonNumericMaterialization::Lossless,
     )
     .expect("native namespace matching the CTS topology");
+    let telex_namespace = AeonSansaNamespace::new(
+        load_telex_graph_str(&telex, &limits).expect("load the frozen topology as a graph"),
+        AeonSansaScope::Payload,
+        AeonNumericMaterialization::Lossless,
+    );
     let cases = suite["tests"].as_array().expect("cases");
     assert_eq!(cases.len(), 5);
     for case in cases {
@@ -167,6 +180,17 @@ fn resolves_the_shared_tagged_node_addresses() {
             .iter()
             .map(|binding| binding.address())
             .collect();
+        let telex_result = telex_namespace.resolve_address(source, &Default::default());
+        assert_eq!(result.is_ok(), telex_result.is_ok(), "{id}");
+        assert_eq!(
+            addresses,
+            telex_result
+                .bindings
+                .iter()
+                .map(|binding| binding.address())
+                .collect::<Vec<_>>(),
+            "{id}"
+        );
         for address in &addresses {
             assert!(
                 records

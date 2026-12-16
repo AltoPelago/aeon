@@ -32,6 +32,9 @@ pub mod sansa_document;
 pub mod sansa_positional;
 
 pub use aeon_core::{CompileToTelexOptions, CompileToTelexResult};
+pub use aeon_document::{
+    AeonDocument, CapabilityState, DocumentCapabilities, DocumentInput, TelexGraphError,
+};
 pub use aes_telex::{
     ParsedTelex, TelexLimits, TelexRecord, TelexSyntaxError,
     ValidationResult as TelexValidationResult,
@@ -311,6 +314,14 @@ pub fn load_telex_file<T: DeserializeOwned, P: AsRef<Path>>(
 ) -> Result<LoadedTelexDocument<T>, AeonLoadError> {
     let source = fs::read_to_string(path).map_err(AeonLoadError::Read)?;
     load_telex_str(&source, options)
+}
+
+/// Load a complete Telex stream as an immutable, navigable document graph.
+pub fn load_telex_graph_str(
+    source: &str,
+    limits: &TelexLimits,
+) -> Result<AeonDocument, TelexGraphError> {
+    AeonDocument::from_telex_str(source, limits)
 }
 
 /// Encode portable records for transport while retaining the in-memory APIs.

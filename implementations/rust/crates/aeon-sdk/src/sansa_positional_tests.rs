@@ -271,6 +271,45 @@ fn missing_index_range_and_stable_consumers_keep_their_contracts() {
 }
 
 #[test]
+fn explicit_sparse_telex_positions_resolve_by_index() {
+    let wire = concat!(
+        "telex.aes=1\n",
+        "\npath=$.items[2]\nkind=ObjectNode\n",
+        "\npath=$.items\nkind=ListNode\n",
+        "\npath=$.items[0]\nkind=ObjectNode\n",
+        "\npath=$.named\nkind=ObjectNode\n",
+        "\npath=$.named.item\nkind=ObjectNode\n",
+    );
+    let graph = Arc::new(
+        crate::load_telex_graph_str(wire, &crate::TelexLimits::default()).expect("Telex graph"),
+    );
+    let ns = namespace(&graph, AeonSansaScope::Payload);
+    let options = ResolveOptions::default();
+    addresses(
+        &ns,
+        resolve_positional_address("$.items[2]&first", &ns, &options),
+        &["$.items[2]"],
+    );
+    addresses(
+        &ns,
+        resolve_positional_address("$.items[1]&first", &ns, &options),
+        &[],
+    );
+    for (address, expected) in [
+        ("$.items[1]", Vec::<&str>::new()),
+        ("$.items[2]", vec!["$.items[2]"]),
+        ("$.items[1..2]", vec!["$.items[2]"]),
+        ("$.named[0]", vec!["$.named.item"]),
+    ] {
+        addresses(
+            &ns,
+            ns.resolve_address(address, &options.resolve),
+            &expected,
+        );
+    }
+}
+
+#[test]
 fn preparation_cancellation_and_options_precede_adapter_navigation() {
     let ns = namespace(&document(SOURCE), AeonSansaScope::Payload);
     let cancel = || true;
