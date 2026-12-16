@@ -1127,9 +1127,13 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     use super::*;
+    use crate::{
+        CapabilityState, CompileToTelexOptions, DocumentInput, TelexLimits, aeon_to_telex,
+        load_telex_graph_str,
+    };
 
     #[test]
-    fn matches_shared_typescript_namespace_projection_except_partial_sequence_spans() {
+    fn source_and_complete_telex_match_shared_namespace_projection() {
         let contract: Value = serde_json::from_str(include_str!(concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/../../../../test-fixtures/document-projection/aeon-document-projection.v1.json"
@@ -1152,8 +1156,69 @@ mod tests {
             let original = "nodeValue:node = <tag(\"hello\")>";
             let revised = "<tag:node(\"hello\")>";
             let source = historical_source.replace(original, revised);
-            let document =
-                AeonDocument::compile(&source, compile_options).expect("compile fixture document");
+            let document = AeonDocument::compile(&source, compile_options.clone())
+                .expect("compile fixture document");
+            let limits = TelexLimits {
+                max_attribute_depth: compile_options.max_attribute_depth,
+                ..TelexLimits::default()
+            };
+            let mut export_options = CompileToTelexOptions {
+                compile: compile_options,
+                ..CompileToTelexOptions::default()
+            };
+            export_options.telex.include_headers = true;
+            export_options.telex.source_bytes = Some(source.as_bytes().to_vec());
+            export_options.telex.limits = limits;
+            let export = aeon_to_telex(&source, export_options);
+            let wire = export.telex.unwrap_or_else(|| {
+                panic!(
+                    "export fixture {}: {:?}",
+                    fixture["id"], export.encode_error
+                )
+            });
+            let telex_document = load_telex_graph_str(&wire, &limits).expect("load fixture graph");
+            assert_eq!(document.input(), DocumentInput::AeonSource);
+            assert_eq!(telex_document.input(), DocumentInput::CompleteTelex);
+            assert_eq!(telex_document.profile(), document.profile());
+            assert_eq!(telex_document.projection(), document.projection());
+            let source_capabilities = document.capabilities();
+            let telex_capabilities = telex_document.capabilities();
+            assert_eq!(source_capabilities.source_bytes, CapabilityState::Complete);
+            assert_eq!(
+                telex_capabilities.source_bytes,
+                CapabilityState::NotSupplied
+            );
+            assert_eq!(
+                source_capabilities.authored_lexemes,
+                CapabilityState::NotCollected
+            );
+            assert_eq!(
+                telex_capabilities.authored_lexemes,
+                CapabilityState::NotSupplied
+            );
+            assert_eq!(source_capabilities.origin, telex_capabilities.origin);
+            assert_eq!(source_capabilities.span, telex_capabilities.span);
+            assert_eq!(
+                source_capabilities.portable_extensions,
+                CapabilityState::NotCollected
+            );
+            assert_eq!(
+                telex_capabilities.portable_extensions,
+                CapabilityState::NotSupplied
+            );
+            assert_eq!(
+                source_capabilities.unknown_telex_fields,
+                CapabilityState::NotApplicable
+            );
+            assert_eq!(
+                telex_capabilities.unknown_telex_fields,
+                CapabilityState::NotSupplied
+            );
+            assert_eq!(telex_capabilities.event_order, CapabilityState::Complete);
+            assert_eq!(
+                telex_capabilities.semantic_projection,
+                CapabilityState::Complete
+            );
 
             for (scope_name, expected) in fixture["scopes"].as_object().expect("scopes") {
                 let scope = match scope_name.as_str() {
@@ -1168,6 +1233,17 @@ mod tests {
                     AeonNumericMaterialization::Lossless,
                 );
                 let mut actual = snapshot_namespace(&namespace);
+                let telex_namespace = AeonSansaNamespace::new(
+                    telex_document.clone(),
+                    scope,
+                    AeonNumericMaterialization::Lossless,
+                );
+                assert_eq!(
+                    actual,
+                    snapshot_namespace(&telex_namespace),
+                    "source and Telex fixture {} ({scope_name})",
+                    fixture["id"]
+                );
                 let mut expected = expected.clone();
                 if let Some(start) = historical_source.find(original) {
                     revise_fixture_node_rows(

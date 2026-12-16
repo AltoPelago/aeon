@@ -1,4 +1,4 @@
-//! Immutable, capability-aware document graph projected from AEON Core.
+//! Immutable, capability-aware document graph for AEON and complete Telex.
 
 use std::collections::HashMap;
 use std::error::Error;
@@ -9,7 +9,13 @@ use aeon_core::{
     CompileOptions, Diagnostic, PortableAesCompatibilityEvent, PortableAesCompatibilityOptions,
     SansaSelector, adapt_rust_assignment_events_to_portable_aes, compile, parse_sansa_address,
 };
-use aes_telex::{DatatypeClarifier, GenericArgument};
+use aes_telex::{
+    AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, DatatypeClarifier, GenericArgument,
+    ParsedTelex, TelexRecord,
+};
+
+mod telex;
+pub use self::telex::TelexGraphError;
 
 /// Stable node identity within one immutable document snapshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,6 +60,16 @@ pub struct DocumentCapabilities {
     pub unknown_telex_fields: CapabilityState,
     pub event_order: CapabilityState,
     pub lineage: CapabilityState,
+    /// Fidelity of the graph's semantics within its declared profile and
+    /// projection. Opaque Telex fields make this partial.
+    pub semantic_projection: CapabilityState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentInput {
+    AeonSource,
+    PortableEvents,
+    CompleteTelex,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -265,6 +281,8 @@ impl Error for DocumentError {}
 #[derive(Debug, Clone)]
 pub struct AeonDocument {
     source: Arc<[u8]>,
+    input: DocumentInput,
+    telex: Option<Arc<ParsedTelex>>,
     nodes: Vec<DocumentNode>,
     full_index: HashMap<String, NodeId>,
     identity_index: HashMap<String, Vec<NodeId>>,
@@ -356,20 +374,34 @@ impl AeonDocument {
             code: error.code,
             detail: error.detail,
         })?;
-        Self::from_portable_events(source.as_bytes(), projected.events)
+        Self::build_from_events(
+            source.as_bytes(),
+            projected.events,
+            DocumentInput::AeonSource,
+        )
     }
 
     pub fn from_portable_events(
         source: &[u8],
         events: Vec<PortableAesCompatibilityEvent>,
     ) -> Result<Self, DocumentError> {
-        let mut builder = DocumentBuilder::new(source);
-        for (ordinal, event) in events.into_iter().enumerate() {
-            builder.push_event(ordinal, event)?;
-        }
-        Ok(builder.finish())
+        Self::build_from_events(source, events, DocumentInput::PortableEvents)
     }
 
+    fn build_from_events(
+        source: &[u8],
+        events: Vec<PortableAesCompatibilityEvent>,
+        input: DocumentInput,
+    ) -> Result<Self, DocumentError> {
+        let mut builder = DocumentBuilder::new();
+        for (ordinal, event) in events.into_iter().enumerate() {
+            builder.push_event(ordinal, event.into())?;
+        }
+        Ok(builder.finish(source, input))
+    }
+
+    /// Original AEON source bytes, or an empty slice when unavailable. Use
+    /// `capabilities().source_bytes` to distinguish unavailable from empty.
     #[must_use]
     pub fn source_bytes(&self) -> &[u8] {
         &self.source
@@ -378,6 +410,46 @@ impl AeonDocument {
     #[must_use]
     pub const fn capabilities(&self) -> &DocumentCapabilities {
         &self.capabilities
+    }
+
+    #[must_use]
+    pub const fn input(&self) -> DocumentInput {
+        self.input
+    }
+
+    #[must_use]
+    pub fn profile(&self) -> Option<&str> {
+        match self.input {
+            DocumentInput::AeonSource => Some(COMPLETE_AES_PROFILE),
+            DocumentInput::PortableEvents => None,
+            DocumentInput::CompleteTelex => self.telex().map(|stream| stream.profile.as_str()),
+        }
+    }
+
+    #[must_use]
+    pub fn projection(&self) -> Option<&str> {
+        match self.input {
+            DocumentInput::AeonSource => Some(AEON_DOCUMENT_PROJECTION),
+            DocumentInput::PortableEvents => None,
+            DocumentInput::CompleteTelex => {
+                self.telex().and_then(|stream| stream.projection.as_deref())
+            }
+        }
+    }
+
+    /// Decoded Telex stream, including record and field order and opaque fields.
+    #[must_use]
+    pub fn telex(&self) -> Option<&ParsedTelex> {
+        self.telex.as_deref()
+    }
+
+    /// Original decoded record associated with an event node.
+    #[must_use]
+    pub fn telex_record(&self, id: NodeId) -> Option<&TelexRecord> {
+        let NodeLineage::PortableEvent { ordinal, .. } = self.node(id)?.lineage() else {
+            return None;
+        };
+        self.telex()?.records.get(*ordinal)
     }
 
     #[must_use]
@@ -462,8 +534,39 @@ impl AeonDocument {
     }
 }
 
+struct GraphEvent {
+    path: Option<String>,
+    header: Option<String>,
+    kind: String,
+    tag: Option<String>,
+    identity: Option<String>,
+    datatype: Option<String>,
+    generics: Vec<GenericArgument>,
+    clarifiers: Vec<DatatypeClarifier>,
+    value: Option<String>,
+    origin: Option<String>,
+    span: Option<String>,
+}
+
+impl From<PortableAesCompatibilityEvent> for GraphEvent {
+    fn from(event: PortableAesCompatibilityEvent) -> Self {
+        Self {
+            path: event.path,
+            header: event.header,
+            kind: event.kind.to_owned(),
+            tag: event.tag,
+            identity: event.identity,
+            datatype: event.datatype,
+            generics: event.generics,
+            clarifiers: event.clarifiers,
+            value: event.value,
+            origin: event.origin,
+            span: event.span,
+        }
+    }
+}
+
 struct DocumentBuilder {
-    source: Arc<[u8]>,
     nodes: Vec<DocumentNode>,
     full_index: HashMap<String, NodeId>,
     identity_index: HashMap<String, Vec<NodeId>>,
@@ -473,9 +576,8 @@ struct DocumentBuilder {
 }
 
 impl DocumentBuilder {
-    fn new(source: &[u8]) -> Self {
+    fn new() -> Self {
         let mut builder = Self {
-            source: Arc::from(source),
             nodes: Vec::new(),
             full_index: HashMap::new(),
             identity_index: HashMap::new(),
@@ -541,17 +643,13 @@ impl DocumentBuilder {
         id
     }
 
-    fn push_event(
-        &mut self,
-        ordinal: usize,
-        event: PortableAesCompatibilityEvent,
-    ) -> Result<(), DocumentError> {
-        let (plane, event_address) = match (&event.path, &event.header) {
-            (Some(path), None) => (DocumentSourcePlane::Body, path.clone()),
-            (None, Some(path)) => (DocumentSourcePlane::Header, path.clone()),
-            _ => {
+    fn push_event(&mut self, ordinal: usize, event: GraphEvent) -> Result<(), DocumentError> {
+        let (plane, event_address) = match (event.path, event.header) {
+            (Some(path), None) => (DocumentSourcePlane::Body, path),
+            (None, Some(path)) => (DocumentSourcePlane::Header, path),
+            (path, header) => {
                 return Err(DocumentError::InvalidEventAddress {
-                    address: event.path.or(event.header).unwrap_or_default(),
+                    address: path.or(header).unwrap_or_default(),
                     detail: String::from("exactly one of path or header must be supplied"),
                 });
             }
@@ -645,7 +743,7 @@ impl DocumentBuilder {
         }
 
         let address = full_address(plane_name, &event_address);
-        let invalid_node = match event.kind {
+        let invalid_node = match event.kind.as_str() {
             "NodeLiteral" => {
                 event.tag.is_none()
                     || event.value.is_some()
@@ -689,7 +787,7 @@ impl DocumentBuilder {
             binding_name: final_name,
             position: final_position,
             source_plane: Some(plane),
-            representation_kind: event.kind.to_owned(),
+            representation_kind: event.kind,
             tag: event.tag,
             identity: event.identity,
             datatype: event.datatype,
@@ -711,7 +809,7 @@ impl DocumentBuilder {
         Ok(())
     }
 
-    fn finish(self) -> AeonDocument {
+    fn finish(self, source: &[u8], input: DocumentInput) -> AeonDocument {
         let event_nodes = self
             .nodes
             .iter()
@@ -720,7 +818,9 @@ impl DocumentBuilder {
         let origin = supplied_capability(&event_nodes, |node| node.origin.is_some());
         let span = supplied_capability(&event_nodes, |node| node.span.is_some());
         AeonDocument {
-            source: self.source,
+            source: Arc::from(source),
+            input,
+            telex: None,
             nodes: self.nodes,
             full_index: self.full_index,
             identity_index: self.identity_index,
@@ -736,6 +836,11 @@ impl DocumentBuilder {
                 unknown_telex_fields: CapabilityState::NotApplicable,
                 event_order: CapabilityState::Complete,
                 lineage: CapabilityState::Complete,
+                semantic_projection: if input == DocumentInput::AeonSource {
+                    CapabilityState::Complete
+                } else {
+                    CapabilityState::NotCollected
+                },
             },
         }
     }

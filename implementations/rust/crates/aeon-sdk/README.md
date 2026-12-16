@@ -42,6 +42,23 @@ cargo run --locked -p altopelago-aeon --example gp_profile_cts -- \
   /path/to/aeonite-cts/cts/profile/v1/gp-profile-cts.v1.next.json
 ```
 
+## Load a complete Telex graph
+
+```rust
+use altopelago_aeon::{TelexLimits, load_telex_graph_str};
+
+let wire = "telex.aes=1\n\npath=$.answer\nkind=NumberLiteral\nvalue=42\n";
+let document = load_telex_graph_str(wire, &TelexLimits::default())?;
+let answer = document.payload().member("answer").expect("answer");
+assert_eq!(answer.node().value(), Some("42"));
+# Ok::<(), altopelago_aeon::TelexGraphError>(())
+```
+
+The graph exposes ordered decoded records, including opaque fields and
+portable extensions, through `document.telex()`. Use `document.capabilities()`
+to check provenance and semantic fidelity. Use `load_telex_str<T>` when
+you need a deserialized Rust value.
+
 ## SANSA document projection
 
 Property selectors are delivered through the authoritative document
