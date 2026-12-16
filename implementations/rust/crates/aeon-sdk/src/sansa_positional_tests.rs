@@ -277,6 +277,8 @@ fn explicit_sparse_telex_positions_resolve_by_index() {
         "\npath=$.items[2]\nkind=ObjectNode\n",
         "\npath=$.items\nkind=ListNode\n",
         "\npath=$.items[0]\nkind=ObjectNode\n",
+        "\npath=$.named\nkind=ObjectNode\n",
+        "\npath=$.named.item\nkind=ObjectNode\n",
     );
     let graph = Arc::new(
         crate::load_telex_graph_str(wire, &crate::TelexLimits::default()).expect("Telex graph"),
@@ -293,6 +295,18 @@ fn explicit_sparse_telex_positions_resolve_by_index() {
         resolve_positional_address("$.items[1]&first", &ns, &options),
         &[],
     );
+    for (address, expected) in [
+        ("$.items[1]", Vec::<&str>::new()),
+        ("$.items[2]", vec!["$.items[2]"]),
+        ("$.items[1..2]", vec!["$.items[2]"]),
+        ("$.named[0]", vec!["$.named.item"]),
+    ] {
+        addresses(
+            &ns,
+            ns.resolve_address(address, &options.resolve),
+            &expected,
+        );
+    }
 }
 
 #[test]

@@ -15,7 +15,9 @@ mod property_tests;
 
 pub use aeon_core::CompileOptions;
 pub use aeon_document::{AeonDocument, DocumentError};
-use aeon_document::{DocumentNode, DocumentScope, DocumentSourcePlane, NodeId, NodeLineage};
+use aeon_document::{
+    DocumentInput, DocumentNode, DocumentScope, DocumentSourcePlane, NodeId, NodeLineage,
+};
 #[cfg(feature = "sansa")]
 use aes_telex::format_datatype_descriptor;
 use aes_telex::{ClarifierKind, DatatypeClarifier, DatatypeDescriptor, GenericArgument};
@@ -435,6 +437,21 @@ impl runtime::resolve::Namespace for AeonSansaNamespace {
         binding.index()
     }
 
+    fn positional_child(&self, binding: &Self::Binding, index: usize) -> Option<Self::Binding> {
+        let children = binding.node().children();
+        if binding
+            .document
+            .node(*children.first()?)?
+            .position()
+            .is_some()
+        {
+            return binding.position(index);
+        }
+        let id = *children.get(index)?;
+        binding.document.view(binding.scope, id)?;
+        Some(binding.with_id(id))
+    }
+
     fn semantic_type(&self, binding: &Self::Binding) -> Option<String> {
         binding.runtime_semantic_type()
     }
@@ -761,9 +778,16 @@ impl AeonSansaBinding {
         if self.scope == DocumentScope::Full
             && let Some(suffix) = address.strip_prefix('$')
         {
-            // Complete AES targets are body-relative, including references
-            // declared in the separate header plane.
-            return format!("$.body{suffix}");
+            // Complete Telex targets are body-relative. The graph's existing
+            // source and decoded-event routes use the containing plane.
+            let plane = if self.document.input() != DocumentInput::CompleteTelex
+                && self.node().source_plane() == Some(DocumentSourcePlane::Header)
+            {
+                "header"
+            } else {
+                "body"
+            };
+            return format!("$.{plane}{suffix}");
         }
         address.to_owned()
     }
@@ -863,12 +887,7 @@ impl AeonSansaBinding {
         let children = self.children();
         node.insert(
             String::from("children"),
-            ContainerValue::Sequence(
-                children
-                    .iter()
-                    .map(AeonSansaBinding::runtime_container_entry)
-                    .collect(),
-            ),
+            Self::runtime_sequence_payload(&children),
         );
         ContainerValue::Object(node)
     }
@@ -883,12 +902,7 @@ impl AeonSansaBinding {
         let sequence = is_sequence_kind(self.representation_kind())
             || (!children.is_empty() && children.iter().all(|child| child.index().is_some()));
         if sequence {
-            return ContainerValue::Sequence(
-                children
-                    .iter()
-                    .map(AeonSansaBinding::runtime_container_entry)
-                    .collect(),
-            );
+            return Self::runtime_sequence_payload(&children);
         }
 
         let mut entries = BTreeMap::new();
@@ -901,13 +915,48 @@ impl AeonSansaBinding {
     }
 
     #[cfg(feature = "sansa")]
-    fn runtime_container_entry(&self) -> runtime::value_semantics::ContainerValue {
+    fn runtime_sequence_payload(children: &[Self]) -> runtime::value_semantics::ContainerValue {
         use runtime::value_semantics::ContainerValue;
 
-        if self.node().representation_kind() == "NodeLiteral" {
+        if children
+            .iter()
+            .enumerate()
+            .all(|(ordinal, child)| child.index() == Some(ordinal))
+        {
+            return ContainerValue::Sequence(
+                children.iter().map(Self::runtime_container_entry).collect(),
+            );
+        }
+        // Preserve sparse positions for equality without allocating entries
+        // for the missing positions.
+        ContainerValue::Object(
+            children
+                .iter()
+                .filter_map(|child| {
+                    Some((child.index()?.to_string(), child.runtime_container_entry()))
+                })
+                .collect(),
+        )
+    }
+
+    #[cfg(feature = "sansa")]
+    fn runtime_container_entry(&self) -> runtime::value_semantics::ContainerValue {
+        use runtime::value_semantics::{ContainerValue, Value};
+
+        let kind = self.representation_kind();
+        if kind == "NodeLiteral" {
             self.runtime_node_payload()
-        } else if is_container_kind(self.node().representation_kind()) {
-            self.runtime_container_payload()
+        } else if is_container_kind(kind) {
+            let payload = self.runtime_container_payload();
+            if is_sequence_kind(kind) && matches!(payload, ContainerValue::Object(_)) {
+                // Within another container, distinguish a sparse sequence
+                // from a named object with the same numeric keys.
+                return ContainerValue::Scalar(Box::new(Value::Container {
+                    kind: kind.to_owned(),
+                    payload,
+                }));
+            }
+            payload
         } else {
             self.runtime_value()
                 .map(|value| ContainerValue::Scalar(Box::new(value)))
@@ -1116,8 +1165,7 @@ mod tests {
 
     use super::*;
     use crate::{
-        CapabilityState, CompileToTelexOptions, DocumentInput, TelexLimits, aeon_to_telex,
-        load_telex_graph_str,
+        CapabilityState, CompileToTelexOptions, TelexLimits, aeon_to_telex, load_telex_graph_str,
     };
 
     #[test]
@@ -1156,6 +1204,84 @@ mod tests {
                 Some(runtime::value_semantics::Value::ReferenceForm { target, .. })
                     if target == "$.body.target"
             ));
+        }
+    }
+
+    #[test]
+    fn header_reference_from_decoded_events_keeps_its_containing_plane() {
+        use aeon_core::PortableAesCompatibilityEvent;
+
+        let target = PortableAesCompatibilityEvent {
+            path: None,
+            header: Some(r#"$.["aeon:target"]"#.to_owned()),
+            kind: "StringLiteral",
+            tag: None,
+            identity: None,
+            datatype: None,
+            generics: Vec::new(),
+            clarifiers: Vec::new(),
+            value: Some("header".to_owned()),
+            origin: None,
+            span: None,
+        };
+        let reference = PortableAesCompatibilityEvent {
+            header: Some(r#"$.["aeon:link"]"#.to_owned()),
+            kind: "PointerReference",
+            value: target.header.clone(),
+            ..target.clone()
+        };
+        let graph = AeonDocument::from_portable_events(b"", vec![target, reference])
+            .expect("decoded events graph");
+        let namespace = AeonSansaNamespace::new(
+            graph,
+            AeonSansaScope::Full,
+            AeonNumericMaterialization::Lossless,
+        );
+        assert!(matches!(
+            namespace.at_exact(r#"$.header.["aeon:link"]"#).expect("header link").value(),
+            Some(AeonSansaValue::Reference { path, .. }) if path == r#"$.header.["aeon:target"]"#
+        ));
+    }
+
+    #[test]
+    #[cfg(feature = "sansa")]
+    fn telex_query_equality_keeps_sparse_indexes_inside_nested_containers() {
+        let mut wire = String::from("telex.aes=1\n");
+        for (name, kind, child) in [
+            ("left", "ListNode", "[2]"),
+            ("equal", "ListNode", "[2]"),
+            ("dense", "ListNode", "[0]"),
+            ("otherGap", "ListNode", "[3]"),
+            ("named", "ObjectNode", ".[\"2\"]"),
+        ] {
+            use std::fmt::Write as _;
+            write!(
+                wire,
+                "\npath=$.{name}\nkind=ObjectNode\n\npath=$.{name}.items\nkind={kind}\n\npath=$.{name}.items{child}\nkind=StringLiteral\nvalue=same\n"
+            ).expect("write Telex");
+        }
+        let graph = load_telex_graph_str(&wire, &TelexLimits::default()).expect("Telex graph");
+        let namespace = AeonSansaNamespace::new(
+            graph,
+            AeonSansaScope::Payload,
+            AeonNumericMaterialization::Lossless,
+        );
+        for (right, expected) in [("equal", 1), ("dense", 0), ("otherGap", 0), ("named", 0)] {
+            for suffix in ["", ".items"] {
+                let result = namespace.evaluate_query(
+                    &format!("from $.left{suffix}\nwhere . == $.{right}{suffix}\nselect ."),
+                    &Default::default(),
+                );
+                if right == "named" && suffix == ".items" {
+                    assert_eq!(
+                        result.errors[0].code,
+                        "SANSA_QUERY_EVALUATE_INVALID_COMPARISON"
+                    );
+                } else {
+                    assert!(result.is_ok(), "{right}{suffix}: {:?}", result.errors);
+                }
+                assert_eq!(result.results.len(), expected, "{right}{suffix}");
+            }
         }
     }
 

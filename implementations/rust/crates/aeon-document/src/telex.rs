@@ -123,7 +123,7 @@ impl AeonDocument {
                 .with_address()
                 .map_err(TelexGraphError::Graph)?;
             builder
-                .push_addressed(ordinal, event, record.contains("path"))
+                .push_addressed(ordinal, event, true)
                 .map_err(TelexGraphError::Graph)?;
         }
         let mut document = builder.finish(&[], DocumentInput::CompleteTelex);
