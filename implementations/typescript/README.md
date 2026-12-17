@@ -117,13 +117,15 @@ The [TypeScript Tooling workflow](../../.github/workflows/typescript-tooling-com
 builds the tested checkout and the exact 0.19.0 release source in separate
 lanes. Each lane packs the TypeScript packages used by Tooling, verifies the
 SANSA and YAML tarballs against the pinned Tooling locks, and installs the
-complete test graph offline into a fresh consumer. It runs the pinned Projected
+runtime graph declared by the packed manifests offline into a fresh consumer.
+It runs the pinned Projected
 AEON and format-adapter suites with zero skips, including ASP fixture replay,
 reference failures, and provenance byte parity.
 
 For a local run, build the provider with the commands in the workflow. Place
 the four pinned Tooling, SANSA, AES, and Aeonite CTS checkouts in an inputs
-directory under the names used by the workflow. From the AEON repo root, run:
+directory under the names used by the workflow. The runner uses the committed
+tree of each input checkout. From the AEON repo root, run:
 
 ```bash
 node scripts/test-tooling-tarballs.mjs . /path/to/inputs

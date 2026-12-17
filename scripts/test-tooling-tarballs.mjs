@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { basename, join, relative, resolve } from 'node:path';
+import { join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const args = process.argv.slice(2);
@@ -21,7 +21,11 @@ const aliases = {
 const packageDirectories = [...Object.keys(aliases), 'annotation-stream', 'highlight', 'lexer', 'parser'];
 const cleanEnv = { ...process.env, NODE_OPTIONS: '', NODE_PATH: '', npm_config_ignore_scripts: 'true' };
 const readJson = path => JSON.parse(readFileSync(path, 'utf8'));
-const runRoot = realpathSync(mkdtempSync(join(tmpdir(), 'aeon-tooling-tarballs-')));
+const hostTemp = realpathSync(tmpdir());
+// A pinned Tooling CLI test passes a file URL's pathname to Node.
+const urlSafeTemp = process.platform !== 'win32' && pathToFileURL(hostTemp).pathname !== hostTemp
+  ? '/tmp' : hostTemp;
+const runRoot = realpathSync(mkdtempSync(join(urlSafeTemp, 'aeon-tooling-tarballs-')));
 const artifacts = join(runRoot, 'tarballs');
 const tooling = join(runRoot, 'aeon-tooling');
 const tarballs = new Map();
@@ -32,17 +36,25 @@ function recordTarball(name, version, file, expectedIntegrity) {
     assert.equal(integrity, expectedIntegrity, `${name}@${version} differs from the Tooling lockfile`);
   }
   assert.ok(!tarballs.has(name), `Duplicate package ${name}`);
+  const manifest = JSON.parse(execFileSync('tar', ['-xOf', file, 'package/package.json'], { encoding: 'utf8' }));
+  assert.equal(manifest.name, name);
+  assert.equal(manifest.version, version);
   tarballs.set(name, { spec: `file:${relative(runRoot, file)}`, version, integrity });
 }
 
 try {
   mkdirSync(artifacts);
+  const sourceArchive = join(runRoot, 'input.tar');
   for (const sibling of ['aeon-tooling', 'sansa', 'aes', 'aeonite-cts']) {
-    cpSync(join(inputs, sibling), join(runRoot, sibling), {
-      recursive: true,
-      filter: path => !['.git', 'node_modules'].includes(basename(path)),
-    });
+    const input = realpathSync(join(inputs, sibling));
+    const topLevel = execFileSync('git', ['-C', input, 'rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
+    assert.equal(realpathSync(topLevel), input, `Expected a Git checkout at ${input}`);
+    const destination = join(runRoot, sibling);
+    mkdirSync(destination);
+    execFileSync('git', ['-C', input, 'archive', '--output', sourceArchive, 'HEAD']);
+    execFileSync('tar', ['-xf', sourceArchive, '-C', destination]);
   }
+  rmSync(sourceArchive);
 
   for (const directory of packageDirectories) {
     const path = join(sourcePackages, directory);
@@ -70,10 +82,31 @@ try {
     recordTarball(name, version, join(artifacts, packed.filename), integrity);
   }
 
+  const required = new Set([...Object.values(aliases), '@altopelago/aeon-highlight', '@altopelago/aeon-lexer']);
+  for (const directory of ['tools/projected-aeon', 'converters/format-adapters/alog-core', 'converters/format-adapters/yaml-core']) {
+    const manifest = readJson(join(tooling, directory, 'package.json'));
+    for (const name of Object.keys(manifest.dependencies)) required.add(name);
+  }
+  const dependencies = {};
+  for (const name of required) {
+    const artifact = tarballs.get(name);
+    assert.ok(artifact, `No local tarball supplied for ${name}`);
+    dependencies[name] = artifact.spec;
+  }
+  const overrides = {};
+  for (const [name, artifact] of tarballs) {
+    if (!required.has(name)) {
+      // Let npm follow the packed manifests. A supplied archive must still
+      // satisfy the dependency range that requests it.
+      overrides[`${name}@${artifact.version}`] = artifact.spec;
+    }
+  }
+
   writeFileSync(join(runRoot, 'package.json'), JSON.stringify({
     name: 'aeon-tooling-tarball-consumer',
     private: true,
-    dependencies: Object.fromEntries([...tarballs].map(([name, artifact]) => [name, artifact.spec])),
+    dependencies,
+    overrides,
   }, null, 2) + '\n');
   execFileSync('npm', [
     'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund',
@@ -81,11 +114,14 @@ try {
   ], { cwd: runRoot, env: cleanEnv, stdio: 'inherit' });
 
   const { packages } = readJson(join(runRoot, 'package-lock.json'));
-  const expectedPaths = [...tarballs.keys()].map(name => `node_modules/${name}`);
-  assert.deepEqual(Object.keys(packages).filter(Boolean).sort(), expectedPaths.sort(), 'Unexpected install graph');
-  for (const [name, artifact] of tarballs) {
-    const location = `node_modules/${name}`;
-    const entry = packages[location];
+  for (const name of required) {
+    assert.ok(packages[`node_modules/${name}`], `Missing Tooling dependency ${name}`);
+  }
+  for (const [location, entry] of Object.entries(packages)) {
+    if (location === '') continue;
+    const name = location.split('node_modules/').at(-1);
+    const artifact = tarballs.get(name);
+    assert.ok(artifact, `Unexpected package in install graph: ${location}`);
     const installed = join(runRoot, location);
     assert.equal(entry.resolved, artifact.spec, `${name} did not resolve to its supplied tarball`);
     assert.equal(entry.integrity, artifact.integrity, `${name} has an unexpected install digest`);
