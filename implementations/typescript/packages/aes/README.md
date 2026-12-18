@@ -87,6 +87,11 @@ Use the explicit [AES header cutover reader](../../../../docs/implementations/ae
 to try the coordinated header mapping draft. It takes trusted input and route
 revision pins and a separate Film layout pin.
 
+The [opt-in source projector](../../../../docs/implementations/aes-header-cutover-source.md)
+emits complete logical AES records from AEON source under trusted Core and
+output mapping revisions. The published projection helpers keep their current
+mapping. Film remains reader-only.
+
 ## When To Use It
 
 Use this package when you need direct access to assignment events or the

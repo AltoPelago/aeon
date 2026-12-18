@@ -1,0 +1,262 @@
+{
+  "authority_revision": "830e188a6b5bdfd418bdf149ecf1cd6c97be127f",
+  "suite_sha256": "193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9",
+  "cases": [
+    {
+      "id": "structured-literal-prefix",
+      "source": "aeon:header = { \"aeon:poem\" = 1 }",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.<\"aeon\">.[\"aeon:poem\"]"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "header": "$.[\"aeon:aeon:poem\"]",
+            "kind": "NumberLiteral",
+            "value": "1"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n"
+      },
+      "revised": {
+        "records": [
+          {
+            "header": "$.[\"aeon:poem\"]",
+            "kind": "NumberLiteral",
+            "value": "1"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n"
+      }
+    },
+    {
+      "id": "quoted-body-key",
+      "source": "\"aeon:poem\" = {}",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.[\"aeon:poem\"]"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "path": "$.[\"aeon:poem\"]",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+      },
+      "revised": {
+        "records": [
+          {
+            "path": "$.[\"aeon:poem\"]",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+      }
+    },
+    {
+      "id": "unquoted-shorthand",
+      "source": "aeon:poem = {}",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.<\"aeon\">.poem"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "header": "$.[\"aeon:poem\"]",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+      },
+      "revised": {
+        "records": [
+          {
+            "header": "$.poem",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n"
+      }
+    },
+    {
+      "id": "structured-shorthand-equivalent",
+      "source": "aeon:header = { poem = {} }",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.<\"aeon\">.poem"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "header": "$.[\"aeon:poem\"]",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+      },
+      "revised": {
+        "records": [
+          {
+            "header": "$.poem",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n"
+      }
+    },
+    {
+      "id": "quoted-body-header",
+      "source": "\"aeon:header\" = { poem = 2 }",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.[\"aeon:header\"]",
+        "$.[\"aeon:header\"].poem"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "path": "$.[\"aeon:header\"]",
+            "kind": "ObjectNode"
+          },
+          {
+            "path": "$.[\"aeon:header\"].poem",
+            "kind": "NumberLiteral",
+            "value": "2"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:header\"]\nkind=ObjectNode\n\npath=$.[\"aeon:header\"].poem\nkind=NumberLiteral\nvalue=2\n"
+      },
+      "revised": {
+        "records": [
+          {
+            "path": "$.[\"aeon:header\"]",
+            "kind": "ObjectNode"
+          },
+          {
+            "path": "$.[\"aeon:header\"].poem",
+            "kind": "NumberLiteral",
+            "value": "2"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:header\"]\nkind=ObjectNode\n\npath=$.[\"aeon:header\"].poem\nkind=NumberLiteral\nvalue=2\n"
+      }
+    },
+    {
+      "id": "literal-header-and-body",
+      "source": "aeon:header = { \"aeon:poem\" = 1 }\n\"aeon:poem\" = {}",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.<\"aeon\">.[\"aeon:poem\"]",
+        "$.[\"aeon:poem\"]"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "header": "$.[\"aeon:aeon:poem\"]",
+            "kind": "NumberLiteral",
+            "value": "1"
+          },
+          {
+            "path": "$.[\"aeon:poem\"]",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+      },
+      "revised": {
+        "records": [
+          {
+            "header": "$.[\"aeon:poem\"]",
+            "kind": "NumberLiteral",
+            "value": "1"
+          },
+          {
+            "path": "$.[\"aeon:poem\"]",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+      }
+    },
+    {
+      "id": "shorthand-and-body",
+      "source": "aeon:poem = {}\n\"aeon:poem\" = {}",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.<\"aeon\">.poem",
+        "$.[\"aeon:poem\"]"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "header": "$.[\"aeon:poem\"]",
+            "kind": "ObjectNode"
+          },
+          {
+            "path": "$.[\"aeon:poem\"]",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=ObjectNode\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+      },
+      "revised": {
+        "records": [
+          {
+            "header": "$.poem",
+            "kind": "ObjectNode"
+          },
+          {
+            "path": "$.[\"aeon:poem\"]",
+            "kind": "ObjectNode"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+      }
+    },
+    {
+      "id": "empty-header-member",
+      "source": "aeon:header = { \"\" = 1 }",
+      "mappings": [
+        "revised"
+      ],
+      "native_addresses": [
+        "$.<\"aeon\">.[\"\"]"
+      ],
+      "revised": {
+        "records": [
+          {
+            "header": "$.[\"\"]",
+            "kind": "NumberLiteral",
+            "value": "1"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"\"]\nkind=NumberLiteral\nvalue=1\n"
+      }
+    }
+  ]
+}
