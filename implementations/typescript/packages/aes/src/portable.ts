@@ -96,6 +96,8 @@ export interface PortableAesCompatibilityResultV1 {
 
 export interface PortableAesCompatibilityOptions {
     readonly includeHeaders?: boolean;
+    /** Optional cap checked as each projected AES event is produced. */
+    readonly maxProjectedEvents?: number;
     /** Exact unprefixed fields from the retained AEON header model. */
     readonly headerFieldNames?: readonly string[] | ReadonlySet<string>;
     /** Exact, unnormalized UTF-8 source artifact used to derive origin and byte spans. */
@@ -136,10 +138,17 @@ export function adaptTypeScriptAssignmentEventsToPortableAes(
     const isHeader = (event: AssignmentEvent): boolean => isLegacyHeaderEvent(event, headerFieldNames);
     const body = events.filter((event) => !isHeader(event));
     const headers = includeHeaders ? events.filter(isHeader) : [];
+    const maxProjectedEvents = options.maxProjectedEvents;
+    if (maxProjectedEvents !== undefined
+        && (!Number.isSafeInteger(maxProjectedEvents) || maxProjectedEvents < 0)) {
+        throw new TypeError('maxProjectedEvents must be a non-negative safe integer');
+    }
     const provenance = options.sourceBytes === undefined ? null : createPortableSourceContext(options.sourceBytes);
-    const bodyEvents = projectPortableEventsWithLocalSpans(body)
+    const bodyLocal = projectPortableEventsWithLocalSpans(body, false, maxProjectedEvents);
+    const bodyEvents = bodyLocal
         .map((event) => applyPortableProvenance(event, provenance));
-    const headerEvents = projectPortableEventsWithLocalSpans(headers, true).map((local): PortableAesCompatibilityEvent => {
+    const remaining = maxProjectedEvents === undefined ? undefined : maxProjectedEvents - bodyLocal.length;
+    const headerEvents = projectPortableEventsWithLocalSpans(headers, true, remaining).map((local): PortableAesCompatibilityEvent => {
         const event = applyPortableProvenance(local, provenance);
         const { path, span: _span, ...rest } = event;
         if (path === undefined) {
@@ -208,11 +217,16 @@ interface PortableEventWithLocalSpan {
     readonly sourceSpan?: Span;
 }
 
+const PROJECTED_EVENT_LIMIT = Symbol('projected-event-limit');
+type ProjectedEventBuffer = PortableEventWithLocalSpan[] & { [PROJECTED_EVENT_LIMIT]?: number };
+
 function projectPortableEventsWithLocalSpans(
     events: readonly AssignmentEvent[],
     header = false,
+    maxProjectedEvents?: number,
 ): readonly PortableEventWithLocalSpan[] {
-    const projected: PortableEventWithLocalSpan[] = [];
+    const projected: ProjectedEventBuffer = [];
+    if (maxProjectedEvents !== undefined) projected[PROJECTED_EVENT_LIMIT] = maxProjectedEvents;
     for (const event of events) {
         const path = header ? formatLegacyAssignmentPath(event.path) : formatPath(event.path);
         const value = unwrapTypedValue(event.value);
@@ -646,6 +660,11 @@ function pushProjected(
     event: PortableAesEvent,
     sourceSpan?: Span,
 ): void {
+    const limit = (projected as ProjectedEventBuffer)[PROJECTED_EVENT_LIMIT];
+    if (limit !== undefined && projected.length >= limit) {
+        throw new PortableAesSourceError('AES_LIMIT_EXCEEDED',
+            'Projected AES record count exceeds maxProjectedEvents.');
+    }
     projected.push({ event, ...(sourceSpan !== undefined ? { sourceSpan } : {}) });
 }
 

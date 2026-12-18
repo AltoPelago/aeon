@@ -27,7 +27,9 @@ console.log(result.records);
 The existing projection helpers continue using their published mapping. This
 entry point supports `aes.complete.v1` and `aeon.document.v1`. It rejects
 unsupported pins, invalid source and references, and over-limit source or AES
-records before returning a result. Source provenance is omitted. Generic
+records as projection proceeds. An empty first header member has no legacy
+representation and reports `AES_COMPAT_UNREPRESENTABLE` under the legacy pin.
+Source provenance is omitted. Generic
 `encodeTelex(result.records, { profile: 'aes.complete.v1', projection:
 'aeon.document.v1' })` can serialize the validated records. Decode that output
 with `readHeaderCutoverTelex` and the matching trusted revision pins.

@@ -88,7 +88,36 @@ test('source projection fails closed on syntax, references, profile and resource
     }, { maxEvents: 0 }),
     (error: unknown) => error instanceof HeaderCutoverError && error.code === 'AES_LIMIT_EXCEEDED');
     assert.throws(() => project('aeon:header = { "" = 1 }', 'legacy'),
-        (error: unknown) => error instanceof HeaderCutoverError && error.code === 'AES_INVALID_HEADER_PATH');
+        (error: unknown) => error instanceof HeaderCutoverError && error.code === 'AES_COMPAT_UNREPRESENTABLE');
+    for (const count of [8, 512]) {
+        const source = `a@{x = [${Array(count).fill('1').join(',')}]} = 1`;
+        assert.throws(() => projectHeaderCutoverSource(source, {
+            coreRevision: REVISED_HEADER_MAPPING_REVISION, outputMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+        }, { maxEvents: 1 }),
+        (error: unknown) => error instanceof HeaderCutoverError && error.code === 'AES_LIMIT_EXCEEDED'
+            && error.stage === 'aes');
+    }
+});
+
+test('projected event cap stops attribute traversal before later elements are read', async () => {
+    const { tokenize } = await import('@altopelago/aeon-lexer');
+    const { parse } = await import('@altopelago/aeon-parser');
+    const { emitEvents, resolvePaths, adaptTypeScriptAssignmentEventsToPortableAes } = await import('./index.js');
+    const document = parse(tokenize('a@{x = [1,2,3]} = 1').tokens).document!;
+    const event = emitEvents(resolvePaths(document, { indexedPaths: true })).events[0]!;
+    const entry = event.annotations?.get('x');
+    assert.equal(entry?.value.type, 'ListNode');
+    if (entry?.value.type !== 'ListNode') return;
+    const elements = [...entry.value.elements];
+    let reads = 0;
+    Object.defineProperty(elements, 0, { get() { reads += 1; throw new Error('read past cap'); } });
+    const guarded = { ...event, annotations: new Map([['x', {
+        ...entry, value: { ...entry.value, elements },
+    }]]) };
+    assert.throws(() => adaptTypeScriptAssignmentEventsToPortableAes([guarded], {
+        includeHeaders: true, maxProjectedEvents: 1,
+    }), (error: unknown) => error instanceof Error && 'code' in error && error.code === 'AES_LIMIT_EXCEEDED');
+    assert.equal(reads, 0);
 });
 
 test('existing named compatibility adapter still emits the published mapping', async () => {

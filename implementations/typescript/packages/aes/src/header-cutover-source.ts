@@ -11,7 +11,7 @@ import {
 } from './header-cutover.js';
 import { formatMemberSegment } from './path-format.js';
 import { resolvePaths } from './paths.js';
-import { adaptTypeScriptAssignmentEventsToPortableAes } from './portable.js';
+import { adaptTypeScriptAssignmentEventsToPortableAes, PortableAesSourceError } from './portable.js';
 import { validateReferences } from './references.js';
 import { nativeAddressFromValidatedRecord } from './telex-internal.js';
 import {
@@ -65,6 +65,10 @@ function projectHeaderRecord(record: TelexRecord, mapping: Mapping): TelexRecord
             'A projected header must retain its synthetic root member');
     }
     const revisedMember = legacyMember.slice('aeon:'.length);
+    if (mapping === 'legacy' && revisedMember === '') {
+        throw new HeaderCutoverError('AES_COMPAT_UNREPRESENTABLE', 'aes',
+            'An empty first header member cannot be represented in the legacy mapping');
+    }
     const suffix = record.header.slice(match[0].length);
     const header = mapping === 'legacy'
         ? record.header
@@ -127,7 +131,17 @@ export function projectHeaderCutoverSource(
         const first = references.errors[0]!;
         throw new HeaderCutoverError(first.code, 'aes', first.message);
     }
-    const projected = adaptTypeScriptAssignmentEventsToPortableAes(references.events, { includeHeaders: true });
+    let projected;
+    try {
+        projected = adaptTypeScriptAssignmentEventsToPortableAes(references.events, {
+            includeHeaders: true, maxProjectedEvents: limits.maxEvents,
+        });
+    } catch (error) {
+        if (error instanceof PortableAesSourceError && error.code === 'AES_LIMIT_EXCEEDED') {
+            throw new HeaderCutoverError(error.code, 'aes', error.message);
+        }
+        throw error;
+    }
     const records = projected.events.map(event => projectHeaderRecord(event as TelexRecord, mapping));
     const revision = mapping === 'legacy' ? LEGACY_HEADER_MAPPING_REVISION : REVISED_HEADER_MAPPING_REVISION;
     validateHeaderCutoverRecords(records, {
