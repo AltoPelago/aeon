@@ -1,9 +1,7 @@
 // @ts-nocheck
 // Kept behaviorally aligned with the published Film v1 reference decoder.
-import {
-  COMPLETE_AES_PROFILE,
-  validateTelexRecords,
-} from './telex.js';
+import { COMPLETE_AES_PROFILE } from './telex.js';
+import { validateTelexRecordsForMapping } from './telex-internal.js';
 import { normalizeTelexLimits } from './telex-limits-internal.js';
 
 export const FILM_VERSION = '1';
@@ -92,6 +90,11 @@ export function normalizeFilmLimits(options = {}) {
  * accepted. Use decodeFilm for replay, ingestion, or mutation inputs.
  */
 export function decodeFilmSyntax(input, options = {}) {
+  return decodeFilmSyntaxForLayout(input, options, 'tagged');
+}
+
+/** Decode with the independently selected Film kind table. */
+export function decodeFilmSyntaxForLayout(input, options, layout) {
   assertByteInput(input);
   const filmLimits = normalizeFilmLimits(options);
   const aesLimits = normalizeAesLimits(options);
@@ -150,7 +153,7 @@ export function decodeFilmSyntax(input, options = {}) {
     }
     const payloadOffset = reader.absolutePosition();
     const payload = reader.readExact(payloadLength, 'record');
-    records.push(decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits));
+    records.push(decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits, layout));
   }
 
   return {
@@ -408,13 +411,14 @@ export class IncrementalFilmDecoder {
   }
 }
 
-function validateDecodedStream(stream, inputBytes, options) {
-  const validation = validateTelexRecords(stream.records, {
+/** Retain Film's outer diagnostic and all underlying logical AES diagnostics. */
+export function validateDecodedStream(stream, inputBytes, options, headerMapping = 'legacy') {
+  const validation = validateTelexRecordsForMapping(stream.records, {
     profile: stream.profile,
     projection: stream.projection,
     registeredFields: options.registeredFields ?? [],
     limits: normalizeAesLimits(options),
-  });
+  }, headerMapping);
   if (!validation.valid) {
     const first = validation.diagnostics[0];
     throw new FilmDecodeError(
@@ -531,7 +535,7 @@ export function filmV1IsDraft() {
   return true;
 }
 
-function decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits) {
+function decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits, layout = 'tagged') {
   const reader = new Reader(payload, payloadOffset, recordIndex);
   const control = reader.readByte('record-control');
   if ((control & ~0x1f) !== 0) {
@@ -545,7 +549,12 @@ function decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits
 
   const kindOffset = reader.absolutePosition();
   const kindCode = reader.readByte('kind');
-  const kind = KIND_NAMES[kindCode - 1];
+  let kind = KIND_NAMES[kindCode - 1];
+  if (layout === 'legacy') {
+    if (kindCode === 0x14) kind = 'NodeLiteral';
+    if (kindCode === 0x15) kind = 'NodeHead';
+    if (kindCode === 0x19) kind = undefined;
+  }
   if (kind === undefined) {
     throw filmError('FILM_INVALID_KIND', kindOffset, recordIndex, 'kind',
       'Unassigned Film v1 kind code');
@@ -566,7 +575,7 @@ function decodeRecord(payload, payloadOffset, recordIndex, filmLimits, aesLimits
   if ((control & RECORD_IDENTITY) !== 0) {
     record.identity = reader.readString(filmLimits, 'identity');
   }
-  if (kind === 'NodeLiteral') {
+  if (kind === 'NodeLiteral' && layout === 'tagged') {
     record.tag = reader.readString(filmLimits, 'tag');
   } else if (!VALUELESS_KINDS.has(kind)) {
     record.value = reader.readString(filmLimits, 'value');

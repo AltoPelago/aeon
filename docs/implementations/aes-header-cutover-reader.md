@@ -1,0 +1,86 @@
+# Experimental TypeScript AES header cutover reader
+
+This reader implements the header interpretation in the [canonical AES header
+cutover candidate][spec]. The existing TypeScript Telex and Film entry points
+retain their published mapping. POEM v1 continues using its frozen binding, and
+ADTP remains on hold.
+
+Supply both AES revisions from trusted configuration or envelope context.
+Film also takes an independent layout revision. A revision internal to the
+carrier, its preamble or the spelling of an address cannot choose a mapping.
+The reader rejects missing, unknown and mismatched commitments before it
+interprets any record.
+
+```ts
+import {
+    readHeaderCutoverTelex,
+    REVISED_HEADER_MAPPING_REVISION,
+} from '@altopelago/aeon-aes';
+
+const result = readHeaderCutoverTelex(
+    'telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n',
+    {
+        inputMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+        routeMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+        requireDocumentProjection: true,
+    },
+);
+
+console.log(result.nativeAddresses); // ['$.<"aeon">.poem']
+```
+
+Use `readHeaderCutoverFilm(bytes, context)` for Film and set
+`context.filmLayoutRevision` to the explicitly selected layout revision. Both
+readers retain ordered records and their header/body discriminators. Native
+header addresses add the header namespace and retain decoded member identity.
+For example, revised `header=$.["aeon:mode"]` is the literal header member
+`aeon:mode`, while the same wire bytes under the legacy pin represent `mode`.
+
+The reader applies the current logical AES record rules, including tagged
+`NodeLiteral` and complete header ancestry under a partial body profile.
+`validateHeaderCutoverRecords` applies those rules to already decoded records.
+`inspectHeaderCutoverFilmLayout` selects binary framing and may return archived
+tagless node forms or physical descriptor forms that lack current logical AES
+acceptance. Use the historical reader for semantic admission of those archived
+node streams. Complete Telex and Film reads throw on syntax or AES errors and
+give consumers records only after validation. Film logical validation failures
+retain `FILM_AES_INVALID` and the underlying AES diagnostics. Use the existing
+limits options for Telex/AES and Film byte and structural bounds.
+
+## Reproduce the reader checks
+
+Build the TypeScript AES package and its dependencies from the AEON checkout.
+
+```sh
+cd implementations/typescript
+corepack pnpm install --frozen-lockfile
+corepack pnpm --filter '@altopelago/aeon-aes...' build
+corepack pnpm --filter @altopelago/aeon-aes test
+```
+
+From an [aeonite-cts checkout at the merged runner revision][cts], set
+`AEON_CHECKOUT` to the absolute AEON checkout path and run this subset.
+
+```sh
+python3 runners/run_aes_header_cutover.py \
+  --sut "node '$AEON_CHECKOUT/scripts/aes-header-cutover-reader-cts.mjs'" \
+  --case overlap-revised-literal-mode \
+  --case missing-input-mapping --case missing-route-mapping --case unknown-input-mapping \
+  --case legacy-input-revised-route-overlap --case revised-input-legacy-route-overlap \
+  --case legacy-rejects-revised-bare-address --case partial-body-complete-header \
+  --case partial-body-orphan-header-with-body-parent --case partial-body-allows-missing-body-parent \
+  --case duplicate-header --case late-header --case header-without-document-projection \
+  --case stale-tag-under-revised-address \
+  --case legacy-node-on-matching-layout --case legacy-node-on-other-layout \
+  --case tagged-node-on-matching-layout --case tagged-node-on-other-layout
+```
+
+This runs 18 cases and 24 adapter calls for reading, logical validation and
+Film layout selection. The legacy overlap case in CTS additionally requires
+canonical Film re-encoding. The unit suite checks its read behavior directly.
+Source projection and writing, reprojection, migration evidence and staged
+release are outside this reader qualification. Full candidate qualification
+and canonical carrier adoption are separate work.
+
+[spec]: https://github.com/aeonite-org/aeonite-specs/blob/197989f5f30a7181dd57f794f4ffdb96ea02a127/sources/aes/v1/aes-header-projection-cutover-v1.aeon
+[cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f

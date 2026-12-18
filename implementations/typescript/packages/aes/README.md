@@ -81,6 +81,12 @@ that does not grant them the validated writer input type.
   - `CandidateAttributeEntry`
   - `CandidateValue`
 
+## Experimental document header reader
+
+Use the explicit [AES header cutover reader](../../../../docs/implementations/aes-header-cutover-reader.md)
+to try the coordinated header mapping draft. It takes trusted input and route
+revision pins and a separate Film layout pin.
+
 ## When To Use It
 
 Use this package when you need direct access to assignment events or the

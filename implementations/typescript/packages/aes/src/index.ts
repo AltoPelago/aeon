@@ -13,6 +13,7 @@ export * from './resolve.js';
 export * from './portable.js';
 export * from './telex.js';
 export * from './film.js';
+export * from './header-cutover.js';
 export * from './radix.js';
 
 export { formatReferenceTargetPath, resolveEventSubpath } from './reference-target.js';

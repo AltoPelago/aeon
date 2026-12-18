@@ -13,6 +13,7 @@ import {
   parseDatatypeDescriptor,
 } from './telex-datatype-internal.js';
 import { normalizeDatatypeLimits, normalizeTelexLimits } from './telex-limits-internal.js';
+import { formatMemberSegment } from './path-format.js';
 
 export { DEFAULT_TELEX_LIMITS, normalizeTelexLimits } from './telex-limits-internal.js';
 
@@ -431,16 +432,21 @@ export function validateTelex(input, options = {}) {
 }
 
 export function validateTelexRecords(records, options = {}) {
+  return validateTelexRecordsForMapping(records, options, 'legacy');
+}
+
+/** Internal entry point, used after cutover pin admission. */
+export function validateTelexRecordsForMapping(records, options, headerMapping) {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
-  const state = createTelexValidationState(options);
+  const state = createTelexValidationState(options, headerMapping);
   prepareTelexValidationRecords(state, records, 0);
   return finalizeTelexValidationState(state, records.length);
 }
 
 /** Internal state shared by one-shot and incremental semantic validation. */
-export function createTelexValidationState(options = {}) {
+export function createTelexValidationState(options = {}, headerMapping = 'legacy') {
   const limits = normalizeTelexLimits(options);
 
   const profile = options.profile ?? COMPLETE_AES_PROFILE;
@@ -476,6 +482,7 @@ export function createTelexValidationState(options = {}) {
   return {
     profile,
     projection,
+    headerMapping,
     registeredFields,
     limits,
     diagnostics,
@@ -565,10 +572,12 @@ export function prepareTelexValidationRecords(state, records, firstRecord) {
           { ...context, field: 'header' },
         ));
       }
-      if (pathDetails !== undefined && !isAeonHeaderPath(address, pathDetails)) {
+      if (pathDetails !== undefined && !isAeonHeaderPath(pathDetails, state.headerMapping)) {
         state.diagnostics.push(diagnostic(
           'AES_INVALID_HEADER_PATH',
-          "Header paths must begin with a quoted 'aeon:' member",
+          state.headerMapping === 'revised'
+            ? 'Header paths must begin with a member'
+            : "Header paths must begin with a quoted 'aeon:' member",
           { ...context, field: 'header' },
         ));
         pathDetails = undefined;
@@ -763,6 +772,9 @@ function validateOptionalCoreFields(event, index, diagnostics, datatypeLimits) {
         generics: event.generics,
         clarifiers: event.clarifiers,
       }, datatypeLimits);
+      // Only traverse clarifier strings after the bounded descriptor check succeeds.
+      validateDatatypeStringLimits(event.generics, datatypeLimits, diagnostics, context);
+      validateDatatypeStringLimits(event.clarifiers, datatypeLimits, diagnostics, context);
     } catch (error) {
       diagnostics.push(diagnostic(
         error.code ?? 'AES_INVALID_DATATYPE',
@@ -770,8 +782,6 @@ function validateOptionalCoreFields(event, index, diagnostics, datatypeLimits) {
         { ...context, field: 'datatype' },
       ));
     }
-    validateDatatypeStringLimits(event.generics, datatypeLimits, diagnostics, context);
-    validateDatatypeStringLimits(event.clarifiers, datatypeLimits, diagnostics, context);
   }
 
   if (typeof event.origin === 'string' && !/^sha256:[0-9a-f]{64}$/u.test(event.origin)) {
@@ -910,16 +920,18 @@ function recordAddressField(record) {
   return hasPath === hasHeader ? null : hasHeader ? 'header' : 'path';
 }
 
-function isAeonHeaderPath(path, details) {
-  if (details.segments[0]?.type !== 'member') return false;
-  const first = details.prefixes[0];
-  if (!first?.startsWith('$.[')) return false;
-  try {
-    const member = JSON.parse(first.slice(3, -1));
-    return typeof member === 'string' && member.startsWith('aeon:') && member.length > 5;
-  } catch {
-    return false;
-  }
+function isAeonHeaderPath(details, mapping) {
+  const member = details.segments[0];
+  if (member?.type !== 'member') return false;
+  return mapping === 'revised' || (member.value.startsWith('aeon:') && member.value.length > 5);
+}
+
+/** Use only after validating the entire stream under the same mapping. */
+export function nativeAddressFromValidatedRecord(record, mapping) {
+  if (record.header === undefined) return record.path;
+  const { segments, prefixes } = parseCanonicalDataPath(record.header);
+  const first = mapping === 'legacy' ? segments[0].value.slice(5) : segments[0].value;
+  return '$.<"aeon">' + formatMemberSegment(first) + record.header.slice(prefixes[0].length);
 }
 
 function diagnostic(code, message, context = {}) {
@@ -1246,7 +1258,7 @@ function hasLoneSurrogate(value) {
     const unit = value.charCodeAt(index);
     if (unit >= 0xd800 && unit <= 0xdbff) {
       const next = value.charCodeAt(index + 1);
-      if (next < 0xdc00 || next > 0xdfff) return true;
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
       index += 1;
     } else if (unit >= 0xdc00 && unit <= 0xdfff) {
       return true;
