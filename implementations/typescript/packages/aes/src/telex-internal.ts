@@ -772,6 +772,9 @@ function validateOptionalCoreFields(event, index, diagnostics, datatypeLimits) {
         generics: event.generics,
         clarifiers: event.clarifiers,
       }, datatypeLimits);
+      // Only traverse clarifier strings after the bounded descriptor check succeeds.
+      validateDatatypeStringLimits(event.generics, datatypeLimits, diagnostics, context);
+      validateDatatypeStringLimits(event.clarifiers, datatypeLimits, diagnostics, context);
     } catch (error) {
       diagnostics.push(diagnostic(
         error.code ?? 'AES_INVALID_DATATYPE',
@@ -779,8 +782,6 @@ function validateOptionalCoreFields(event, index, diagnostics, datatypeLimits) {
         { ...context, field: 'datatype' },
       ));
     }
-    validateDatatypeStringLimits(event.generics, datatypeLimits, diagnostics, context);
-    validateDatatypeStringLimits(event.clarifiers, datatypeLimits, diagnostics, context);
   }
 
   if (typeof event.origin === 'string' && !/^sha256:[0-9a-f]{64}$/u.test(event.origin)) {
@@ -1257,7 +1258,7 @@ function hasLoneSurrogate(value) {
     const unit = value.charCodeAt(index);
     if (unit >= 0xd800 && unit <= 0xdbff) {
       const next = value.charCodeAt(index + 1);
-      if (next < 0xdc00 || next > 0xdfff) return true;
+      if (!(next >= 0xdc00 && next <= 0xdfff)) return true;
       index += 1;
     } else if (unit >= 0xdc00 && unit <= 0xdfff) {
       return true;

@@ -1,9 +1,7 @@
 // @ts-nocheck
 // Kept behaviorally aligned with the published Film v1 reference decoder.
-import {
-  COMPLETE_AES_PROFILE,
-  validateTelexRecords,
-} from './telex.js';
+import { COMPLETE_AES_PROFILE } from './telex.js';
+import { validateTelexRecordsForMapping } from './telex-internal.js';
 import { normalizeTelexLimits } from './telex-limits-internal.js';
 
 export const FILM_VERSION = '1';
@@ -413,13 +411,14 @@ export class IncrementalFilmDecoder {
   }
 }
 
-function validateDecodedStream(stream, inputBytes, options) {
-  const validation = validateTelexRecords(stream.records, {
+/** Retain Film's outer diagnostic and all underlying logical AES diagnostics. */
+export function validateDecodedStream(stream, inputBytes, options, headerMapping = 'legacy') {
+  const validation = validateTelexRecordsForMapping(stream.records, {
     profile: stream.profile,
     projection: stream.projection,
     registeredFields: options.registeredFields ?? [],
     limits: normalizeAesLimits(options),
-  });
+  }, headerMapping);
   if (!validation.valid) {
     const first = validation.diagnostics[0];
     throw new FilmDecodeError(
@@ -828,7 +827,7 @@ class Reader {
   }
 }
 
-export function normalizeAesLimits(options) {
+function normalizeAesLimits(options) {
   const {
     filmLimits: _filmLimits,
     maxInputBytes: _maxInputBytes,

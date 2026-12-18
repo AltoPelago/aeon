@@ -5,6 +5,8 @@ import {
     AEON_DOCUMENT_PROJECTION as projection,
     PARTIAL_AES_PROFILE,
     decodeFilm,
+    FilmDecodeError,
+    type HeaderCutoverContext,
     inspectHeaderCutoverFilmLayout,
     LEGACY_FILM_LAYOUT_REVISION,
     LEGACY_HEADER_MAPPING_REVISION,
@@ -44,6 +46,14 @@ describe('experimental header cutover readers', () => {
             assert.throws(() => readHeaderCutoverFilm(Uint8Array.of(0xff), {
                 ...context, filmLayoutRevision: TAGGED_FILM_LAYOUT_REVISION,
             }), { code, stage: 'context' });
+        }
+        for (const missing of [undefined, null] as unknown as HeaderCutoverContext[]) {
+            assert.throws(() => readHeaderCutoverTelex('invalid', missing),
+                { code: 'AES_COMPAT_CONTEXT_REQUIRED', stage: 'context' });
+            assert.throws(() => readHeaderCutoverFilm(Uint8Array.of(0xff), missing),
+                { code: 'AES_COMPAT_CONTEXT_REQUIRED', stage: 'context' });
+            assert.throws(() => validateHeaderCutoverRecords([], missing),
+                { code: 'AES_COMPAT_CONTEXT_REQUIRED', stage: 'context' });
         }
         assert.throws(() => readHeaderCutoverFilm(Uint8Array.of(0xff), revised),
             { code: 'AES_COMPAT_CONTEXT_REQUIRED', stage: 'context' });
@@ -113,6 +123,51 @@ describe('experimental header cutover readers', () => {
         assert.throws(() => readHeaderCutoverFilm(filmOverlap, {
             ...revised, filmLayoutRevision: LEGACY_FILM_LAYOUT_REVISION,
         }, { maxInputBytes: filmOverlap.byteLength - 1 }), { code: 'FILM_LIMIT_EXCEEDED' });
+    });
+
+    it('rejects terminal unpaired surrogates and accepts supplementary scalar keys', () => {
+        const escaped = String.raw`header=$.["\\ud800"]`;
+        assert.throws(() => readHeaderCutoverTelex(frame(escaped + '\nkind=ObjectNode'), revised),
+            { code: 'AES_INVALID_HEADER_PATH' });
+        const valid = frame('header=$.["𐐀"]\nkind=ObjectNode');
+        assert.deepEqual(readHeaderCutoverTelex(valid, revised).nativeAddresses, ['$.<"aeon">.["𐐀"]']);
+    });
+
+    it('does not inspect rejected generic arguments after the count guard', () => {
+        let stringChecks = 0;
+        const leaf = { datatype: 'int', generics: [], clarifiers: [] };
+        Object.defineProperty(leaf, 'kind', { get() { stringChecks += 1; return undefined; } });
+        const record = {
+            header: '$.item', kind: 'ObjectNode', datatype: 'list',
+            generics: [leaf, leaf], clarifiers: [],
+        };
+        assert.throws(() => validateHeaderCutoverRecords([record], revised, {
+            projection, maxGenericArguments: 1,
+        }), { code: 'AES_DATATYPE_LIMIT', stage: 'aes' });
+        assert.equal(stringChecks, 0);
+        validateHeaderCutoverRecords([{ ...record, generics: [leaf] }], revised, {
+            projection, maxGenericArguments: 1,
+        });
+    });
+
+    it('preserves Film logical rejection diagnostics after provisional physical decoding', () => {
+        const historicalGeneric = Buffer.from(
+            '4f5f5fff01010e6165732e7061727469616c2e76316b1e020a242e6974656d735b305d19046c69737402000603696e7400000201330201012e020231300962696e64696e672d300234320123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0a140e782e6578616d706c652e6e6f746505636166c3a9',
+            'hex',
+        );
+        const context = { ...revised, filmLayoutRevision: TAGGED_FILM_LAYOUT_REVISION };
+        const options = {
+            registeredFields: ['x.example.note'],
+            aesLimits: { maxGenericArguments: 2, maxClarifierValues: 2 },
+        };
+        assert.equal(inspectHeaderCutoverFilmLayout(historicalGeneric, context.filmLayoutRevision, options).records.length, 1);
+        assert.throws(() => readHeaderCutoverFilm(historicalGeneric, context, options), (error: unknown) => {
+            assert.ok(error instanceof FilmDecodeError);
+            assert.equal(error.code, 'FILM_AES_INVALID');
+            assert.equal(error.stage, 'aes');
+            assert.deepEqual(error.diagnostics.map(diagnostic => diagnostic.code), ['AES_INVALID_DATATYPE']);
+            return true;
+        });
     });
 
     it('decodes the archived node layouts only under their named Film layout', () => {

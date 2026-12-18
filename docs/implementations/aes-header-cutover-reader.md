@@ -43,8 +43,9 @@ The reader applies the current logical AES record rules, including tagged
 tagless node forms or physical descriptor forms that lack current logical AES
 acceptance. Use the historical reader for semantic admission of those archived
 node streams. Complete Telex and Film reads throw on syntax or AES errors and
-give consumers records only after validation. Use the existing limits options
-for Telex/AES and Film byte and structural bounds.
+give consumers records only after validation. Film logical validation failures
+retain `FILM_AES_INVALID` and the underlying AES diagnostics. Use the existing
+limits options for Telex/AES and Film byte and structural bounds.
 
 ## Reproduce the reader checks
 

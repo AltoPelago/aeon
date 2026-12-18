@@ -1,6 +1,6 @@
 /** Explicit reader for the unpublished AES header projection cutover candidate. */
 
-import { decodeFilmSyntaxForLayout, normalizeAesLimits } from './film-internal.js';
+import { decodeFilmSyntaxForLayout, validateDecodedStream } from './film-internal.js';
 import type { FilmDecodeOptions, FilmSyntaxStream, FilmStream } from './film.js';
 import { nativeAddressFromValidatedRecord, validateTelexRecordsForMapping } from './telex-internal.js';
 import {
@@ -48,8 +48,9 @@ export class HeaderCutoverError extends Error {
 
 type Mapping = 'legacy' | 'revised';
 
-function selectMapping(context: HeaderCutoverContext): Mapping {
-    const { inputMappingRevision: input, routeMappingRevision: route } = context;
+function selectMapping(context: HeaderCutoverContext | null | undefined): Mapping {
+    const input = context?.inputMappingRevision;
+    const route = context?.routeMappingRevision;
     if (input == null || route == null) {
         throw new HeaderCutoverError('AES_COMPAT_CONTEXT_REQUIRED', 'context',
             'Both input and route mapping revisions are required');
@@ -80,16 +81,20 @@ function selectFilmLayout(revision: string | null | undefined): 'legacy' | 'tagg
     }
 }
 
+function enforceRouteProjection(projection: string | null | undefined, context: HeaderCutoverContext): void {
+    if (context.requireDocumentProjection === true && projection !== AEON_DOCUMENT_PROJECTION) {
+        throw new HeaderCutoverError('AES_HEADER_REQUIRES_PROJECTION', 'aes',
+            'The route requires the AEON document projection');
+    }
+}
+
 function validateRecords(
     records: readonly unknown[],
     mapping: Mapping,
     context: HeaderCutoverContext,
     options: TelexValidationOptions,
 ): void {
-    if (context.requireDocumentProjection === true && options.projection !== AEON_DOCUMENT_PROJECTION) {
-        throw new HeaderCutoverError('AES_HEADER_REQUIRES_PROJECTION', 'aes',
-            'The route requires the AEON document projection');
-    }
+    enforceRouteProjection(options.projection, context);
     if (!Array.isArray(records)) throw new TypeError('Expected an array of decoded AES records');
     const limits = normalizeTelexLimits(options);
     if (records.length > limits.maxEvents) {
@@ -144,12 +149,8 @@ export function readHeaderCutoverFilm(
 ): HeaderCutoverRead<FilmStream> {
     const mapping = selectMapping(context);
     const syntax = inspectHeaderCutoverFilmLayout(input, context.filmLayoutRevision, options);
-    validateRecords(syntax.records, mapping, context, {
-        profile: syntax.profile,
-        projection: syntax.projection,
-        limits: normalizeAesLimits(options),
-        ...(options.registeredFields === undefined ? {} : { registeredFields: options.registeredFields }),
-    });
+    enforceRouteProjection(syntax.projection, context);
+    validateDecodedStream(syntax, input.byteLength, options, mapping);
     // Validation above establishes the logical AES record shape.
     const stream = syntax as FilmStream;
     return { stream, nativeAddresses: stream.records.map(record => nativeAddressFromValidatedRecord(record, mapping)) };
