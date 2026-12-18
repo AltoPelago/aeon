@@ -1,0 +1,89 @@
+name: TypeScript Tooling compatibility
+
+on:
+  pull_request:
+    paths:
+      - implementations/typescript/**
+      - scripts/test-tooling-tarballs.mjs
+      - .github/workflows/typescript-tooling-compatibility.yml
+  push:
+    branches: [main]
+    paths:
+      - implementations/typescript/**
+      - scripts/test-tooling-tarballs.mjs
+      - .github/workflows/typescript-tooling-compatibility.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tooling:
+    name: Tooling (${{ matrix.lane }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: packed 0.19.0 control
+            provider: control
+          - lane: packed checkout
+            provider: aeon
+    steps:
+      - name: Check out AEON
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: aeon
+          persist-credentials: false
+      - name: Check out the 0.19.0 release source
+        if: matrix.provider == 'control'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 0e27a4ccf1d3373a6626d2e707ab7208649b0597
+          path: control
+          persist-credentials: false
+      - name: Check out Tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AltoPelago/aeon-tooling
+          ref: 34d898ff6a3408ef094de61ddbe6823d86598d50
+          path: inputs/aeon-tooling
+          persist-credentials: false
+      - name: Check out SANSA
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AltoPelago/sansa
+          ref: 61e906453b65b101d0aefde79f973156bdacbc43
+          path: inputs/sansa
+          persist-credentials: false
+      - name: Check out the AES reference codec
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AltoPelago/aes
+          ref: 7dfd9c859d8a09834d0a7e82d04f1e463c515565
+          path: inputs/aes
+          persist-credentials: false
+      - name: Check out the adapter CTS inputs
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: aeonite-org/aeonite-cts
+          ref: 565aa041a315f8778b0c90a2ffa5095a2baabcd2
+          path: inputs/aeonite-cts
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.34.4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24.22.2
+          package-manager-cache: false
+      - name: Build TypeScript
+        working-directory: ${{ matrix.provider }}/implementations/typescript
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm build
+      - name: Test Tooling against local tarballs
+        env:
+          AEON_PROVIDER: ${{ matrix.provider }}
+        run: node aeon/scripts/test-tooling-tarballs.mjs "$AEON_PROVIDER" inputs
