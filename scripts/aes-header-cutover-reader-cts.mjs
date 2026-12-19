@@ -9,6 +9,7 @@ import {
   projectHeaderCutoverSource,
   readHeaderCutoverFilm,
   readHeaderCutoverTelex,
+  reprojectHeaderCutoverRecords,
   TAGGED_FILM_LAYOUT_REVISION,
   TelexSyntaxError,
   validateHeaderCutoverRecords,
@@ -87,6 +88,16 @@ function run(request) {
     }
     case 'encode-carrier':
       return { wire: encodeCarrier(f) };
+    case 'reproject-records': {
+      if (f.film_layout_revision !== undefined && f.film_layout_revision !== TAGGED_FILM_LAYOUT_REVISION) {
+        throw new HeaderCutoverError('AES_COMPAT_UNSUPPORTED_CONTRACT', 'context',
+          'Unsupported logical node layout');
+      }
+      return reprojectHeaderCutoverRecords(f.records, {
+        sourceMappingRevision: f.source_mapping_revision,
+        targetMappingRevision: f.target_mapping_revision,
+      }, { profile: f.profile, projection: f.projection });
+    }
     case 'admit-carriers': {
       const read = readCarrier(f, context(f.input_mapping_revision, f.route_mapping_revision, f.film_layout_revision));
       return { native_addresses: read.nativeAddresses, stream: streamShape(read.stream) };

@@ -1178,7 +1178,7 @@ function canonicalPathPrefixes(path) {
   return parseCanonicalDataPath(path).prefixes;
 }
 
-function parseCanonicalDataPath(path) {
+export function parseCanonicalDataPath(path) {
   if (!path.startsWith('$')) {
     throw new TypeError(`Expected an absolute canonical path: ${path}`);
   }

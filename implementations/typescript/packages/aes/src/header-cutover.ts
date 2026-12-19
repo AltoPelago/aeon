@@ -3,12 +3,14 @@
 import { decodeFilmSyntaxForLayout, normalizeAesLimits, validateDecodedStream } from './film-internal.js';
 import { encodeFilmForLayout } from './film-writer-internal.js';
 import type { FilmDecodeOptions, FilmSyntaxStream, FilmStream } from './film.js';
-import { nativeAddressFromValidatedRecord, validateTelexRecordsForMapping } from './telex-internal.js';
+import { nativeAddressFromValidatedRecord, parseCanonicalDataPath, validateTelexRecordsForMapping } from './telex-internal.js';
+import { formatMemberSegment } from './path-format.js';
 import {
     AEON_DOCUMENT_PROJECTION,
     normalizeTelexLimits,
     parseTelex,
     type ParsedTelex,
+    type TelexRecord,
     type TelexValidationOptions,
     type TelexValidationResult,
 } from './telex.js';
@@ -30,6 +32,15 @@ export interface HeaderCutoverFilmContext extends HeaderCutoverContext {
     readonly filmLayoutRevision?: string | null;
 }
 
+export interface HeaderCutoverReprojectionContext {
+    readonly sourceMappingRevision?: string | null;
+    readonly targetMappingRevision?: string | null;
+}
+
+export interface HeaderCutoverReprojectionResult {
+    readonly records: readonly TelexRecord[];
+}
+
 export interface HeaderCutoverRead<Stream> {
     readonly stream: Stream;
     /** Native addresses in record order, retaining header and body identity. */
@@ -39,7 +50,7 @@ export interface HeaderCutoverRead<Stream> {
 export class HeaderCutoverError extends Error {
     constructor(
         readonly code: string,
-        readonly stage: 'context' | 'aes',
+        readonly stage: 'context' | 'aes' | 'reprojection',
         message: string,
     ) {
         super(message);
@@ -171,4 +182,58 @@ export function encodeHeaderCutoverFilm(
         limits: normalizeAesLimits(options),
     });
     return encodeFilmForLayout(stream, options, layout);
+}
+
+function reprojectRecord(record: TelexRecord, source: Mapping, target: Mapping): TelexRecord {
+    if (record.header === undefined) return { ...record };
+    const { segments, prefixes } = parseCanonicalDataPath(record.header);
+    // Complete source validation has established a canonical first header member.
+    const sourceMember = segments[0]!.value as string;
+    const nativeMember = source === 'legacy' ? sourceMember.slice('aeon:'.length) : sourceMember;
+    if (target === 'legacy' && nativeMember === '') {
+        throw new HeaderCutoverError('AES_COMPAT_UNREPRESENTABLE', 'reprojection',
+            'An empty first header member cannot be represented in the legacy mapping');
+    }
+    const targetMember = target === 'legacy' ? `aeon:${nativeMember}` : nativeMember;
+    const header = `$${formatMemberSegment(targetMember)}${record.header.slice(prefixes[0]!.length)}`;
+    // Only a named node directly under the header root changes its terminal tag.
+    const rootTag = record.kind === 'NodeLiteral' && segments.length === 1 ? { tag: targetMember } : {};
+    return { ...record, header, ...rootTag };
+}
+
+/** Validate under the source pin, then convert and validate under the target pin. */
+export function reprojectHeaderCutoverRecords(
+    records: readonly TelexRecord[],
+    context: HeaderCutoverReprojectionContext,
+    options: TelexValidationOptions = {},
+): HeaderCutoverReprojectionResult {
+    if (context?.sourceMappingRevision == null || context.targetMappingRevision == null) {
+        throw new HeaderCutoverError('AES_COMPAT_CONTEXT_REQUIRED', 'context',
+            'Both source and target mapping revisions are required for reprojection');
+    }
+    const source = selectMapping({
+        inputMappingRevision: context.sourceMappingRevision,
+        routeMappingRevision: context.sourceMappingRevision,
+    });
+    const target = selectMapping({
+        inputMappingRevision: context.targetMappingRevision,
+        routeMappingRevision: context.targetMappingRevision,
+    });
+    validateRecords(records, source, {
+        inputMappingRevision: context.sourceMappingRevision,
+        routeMappingRevision: context.sourceMappingRevision,
+    }, options);
+    const projected = records.map(record => reprojectRecord(record, source, target));
+    try {
+        validateRecords(projected, target, {
+            inputMappingRevision: context.targetMappingRevision,
+            routeMappingRevision: context.targetMappingRevision,
+        }, options);
+    } catch (error) {
+        if (error instanceof HeaderCutoverError && error.stage === 'aes') {
+            throw new HeaderCutoverError(error.code, 'reprojection', error.message);
+        }
+        throw error;
+    }
+    return { records: projected };
 }
