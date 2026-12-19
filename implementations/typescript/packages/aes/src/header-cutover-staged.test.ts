@@ -97,13 +97,15 @@ test('impossible Telex bytes and Film event count reject before visiting record 
 });
 
 test('Telex byte allowance counts UTF-8 and stanza separators exactly', () => {
-    const records: TelexRecord[] = [{ path: '$.name', kind: 'StringLiteral', value: 'é' }];
-    const wire = encodeTelex(records, telexOptions);
-    const bytes = new TextEncoder().encode(wire).byteLength;
-    assert.equal(encodeTelex(records, { ...telexOptions, maxInputBytes: bytes }), wire);
-    assert.throws(() => encodeTelex(records, {
-        ...telexOptions, maxInputBytes: bytes - 1,
-    }), { code: 'TELEX_LIMIT_EXCEEDED' });
+    for (const value of ['é', '🙂', '漢字', 'é\n🙂']) {
+        const records: TelexRecord[] = [{ path: '$.name', kind: 'StringLiteral', value }];
+        const wire = encodeTelex(records, telexOptions);
+        const bytes = new TextEncoder().encode(wire).byteLength;
+        assert.equal(encodeTelex(records, { ...telexOptions, maxInputBytes: bytes }), wire);
+        assert.throws(() => encodeTelex(records, {
+            ...telexOptions, maxInputBytes: bytes - 1,
+        }), { code: 'TELEX_LIMIT_EXCEEDED' });
+    }
 });
 
 test('staged Telex rejects an oversized raw field and declaration before escaping', () => {

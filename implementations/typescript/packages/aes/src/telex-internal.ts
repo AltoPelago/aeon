@@ -1,11 +1,20 @@
 // @ts-nocheck
 // Implements the TypeScript candidate Telex v1 mapping.
-const UTF8_ENCODER = new TextEncoder();
-const ASCII_ONLY = /^[\x00-\x7F]*$/u;
 const PAYLOAD_REQUIRES_ESCAPING = /[\\\u0000-\u001F\u007F\uD800-\uDFFF]/u;
-const utf8ByteLength = (value: string): number => (
-  ASCII_ONLY.test(value) ? value.length : UTF8_ENCODER.encode(value).byteLength
-);
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (unit < 0x80) bytes += 1;
+    else if (unit < 0x800) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < value.length
+      && value.charCodeAt(index + 1) >= 0xdc00 && value.charCodeAt(index + 1) <= 0xdfff) {
+      bytes += 4;
+      index += 1;
+    } else bytes += 3; // TextEncoder substitutes U+FFFD for a lone surrogate.
+  }
+  return bytes;
+}
 
 import {
   assertDatatypeDescriptor,
