@@ -1162,9 +1162,19 @@ mod tests {
 
     #[test]
     fn projects_named_header_nodes_with_their_lowered_tag() {
-        for source in [
-            "aeon:header = { <extra(\"note\")> }\n<main>",
-            "aeon:header = { <\"aeon:extra\"(\"note\")> }\n<main>",
+        for (source, member, header, tag) in [
+            (
+                "aeon:header = { <extra(\"note\")> }\n<main>",
+                "extra",
+                r#"$.["aeon:extra"]"#,
+                "aeon:extra",
+            ),
+            (
+                "aeon:header = { <\"aeon:extra\"(\"note\")> }\n<main>",
+                "aeon:extra",
+                r#"$.["aeon:aeon:extra"]"#,
+                "aeon:aeon:extra",
+            ),
         ] {
             let mut options = CompileToTelexOptions::default();
             options.telex.include_headers = true;
@@ -1173,16 +1183,16 @@ mod tests {
             let node = compiled
                 .records
                 .iter()
-                .find(|record| record.get("header") == Some(r#"$.["aeon:extra"]"#))
+                .find(|record| record.get("header") == Some(header))
                 .expect("named header node");
-            assert_eq!(node.get("tag"), Some("aeon:extra"));
+            assert_eq!(node.get("tag"), Some(tag));
 
             let mut load_options = TelexLoadOptions::default();
             load_options.finalize.scope = aeon_finalize::FinalizeScope::Full;
             let document =
                 load_telex_str::<JsonValue>(&wire, load_options).expect("load header node");
-            assert_eq!(document.document["header"]["extra"]["$node"], "aeon:extra");
-            assert_eq!(document.document["header"]["extra"]["$children"][0], "note");
+            assert_eq!(document.document["header"][member]["$node"], tag);
+            assert_eq!(document.document["header"][member]["$children"][0], "note");
             assert_eq!(document.document["payload"]["main"]["$node"], "main");
             aeon_document::AeonDocument::compile(source, CompileOptions::default())
                 .expect("SDK accepts the compiled header plane");
@@ -1190,11 +1200,18 @@ mod tests {
     }
 
     #[test]
-    fn rejects_header_node_aliases_with_the_same_portable_name() {
+    fn rejects_duplicate_header_nodes_with_the_same_decoded_name() {
         for (header, path) in [
-            (r#"<extra>, <"aeon:extra">"#, r#"$.<"aeon">.extra"#),
             ("extra=1, <extra>", r#"$.<"aeon">.extra"#),
             ("<extra>, extra=1", r#"$.<"aeon">.extra"#),
+            (
+                r#""aeon:extra"=1, <"aeon:extra">"#,
+                r#"$.<"aeon">.["aeon:extra"]"#,
+            ),
+            (
+                r#"<"aeon:extra">, "aeon:extra"=1"#,
+                r#"$.<"aeon">.["aeon:extra"]"#,
+            ),
             (r#""aeon:"=1, <"aeon:">"#, r#"$.<"aeon">.["aeon:"]"#),
             (r#"<"aeon:">, "aeon:"=1"#, r#"$.<"aeon">.["aeon:"]"#),
         ] {
@@ -1204,6 +1221,30 @@ mod tests {
             assert_eq!(compiled.compile.errors[0].code, "DUPLICATE_KEY");
             assert_eq!(compiled.compile.errors[0].path.as_deref(), Some(path));
         }
+    }
+
+    #[test]
+    fn keeps_ordinary_and_literal_prefix_header_nodes_distinct() {
+        let source = "aeon:header = { <extra>, <\"aeon:extra\"> }\n\"aeon:extra\" = 1";
+        let mut options = CompileToTelexOptions::default();
+        options.telex.include_headers = true;
+        let compiled = aeon_to_telex(source, options);
+        assert!(compiled.compile.errors.is_empty());
+        assert!(compiled.telex.is_some());
+        assert!(compiled.records.iter().any(|record| {
+            record.get("header") == Some(r#"$.["aeon:extra"]"#)
+                && record.get("tag") == Some("aeon:extra")
+        }));
+        assert!(compiled.records.iter().any(|record| {
+            record.get("header") == Some(r#"$.["aeon:aeon:extra"]"#)
+                && record.get("tag") == Some("aeon:aeon:extra")
+        }));
+        assert!(
+            compiled
+                .records
+                .iter()
+                .any(|record| { record.get("path") == Some(r#"$.["aeon:extra"]"#) })
+        );
     }
 
     #[test]

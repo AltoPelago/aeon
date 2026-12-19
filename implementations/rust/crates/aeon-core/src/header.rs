@@ -229,15 +229,9 @@ pub(crate) fn extract_header_fields(bindings: &[Binding]) -> HeaderFields {
 }
 
 pub(crate) fn structured_header_key(field: &Binding) -> &str {
-    if matches!(field.value, Value::NodeLiteral { .. }) {
-        field
-            .key
-            .strip_prefix("aeon:")
-            .filter(|suffix| !suffix.is_empty())
-            .unwrap_or(&field.key)
-    } else {
-        &field.key
-    }
+    // The parser has already decoded the member name. A quoted `aeon:` prefix
+    // belongs to that name; only lowering adds the namespace prefix.
+    &field.key
 }
 
 pub(crate) fn lower_header(bindings: Vec<Binding>) -> Result<Vec<Binding>, Diagnostic> {
