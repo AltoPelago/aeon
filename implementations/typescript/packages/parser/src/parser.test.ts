@@ -371,6 +371,17 @@ b = [\A1\ = 2]`).tokens;
             assert.strictEqual(header.bindings[4]!.value.type, 'ListNode');
         });
 
+        it('should admit named node bindings in the structured header', () => {
+            const result = parse(tokenize('aeon:header = { <extra("note")> }\n<extra("body")>').tokens);
+            assert.deepEqual(result.errors, []);
+            assert.deepEqual(result.document!.header!.bindings.map(binding => binding.key), ['extra']);
+            assert.strictEqual(result.document!.header!.bindings[0]!.value.type, 'NodeLiteral');
+            assert.deepEqual(result.document!.bindings.map(binding => binding.key), ['extra']);
+
+            const duplicate = parse(tokenize('aeon:header = { <extra>, extra = 1 }').tokens);
+            assert.equal(duplicate.errors[0]?.code, 'DUPLICATE_KEY');
+        });
+
         it('should parse contiguous shorthand header bindings before body bindings', () => {
             const tokens = tokenize([
                 'aeon:mode = "strict"',
