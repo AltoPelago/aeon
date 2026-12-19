@@ -1,9 +1,12 @@
-/** One-shot adapter for reader operations in the experimental AES header cutover CTS. */
+/** One-shot adapter for reader and source-carrier operations in the experimental AES cutover CTS. */
 import { readFileSync } from 'node:fs';
 import {
+  encodeHeaderCutoverFilm,
+  encodeTelex,
   FilmDecodeError,
   HeaderCutoverError,
   inspectHeaderCutoverFilmLayout,
+  projectHeaderCutoverSource,
   readHeaderCutoverFilm,
   readHeaderCutoverTelex,
   TAGGED_FILM_LAYOUT_REVISION,
@@ -36,10 +39,54 @@ function streamShape(stream) {
   };
 }
 
+function carrierStream(value) {
+  if (value === null || typeof value !== 'object' || !Array.isArray(value.records)
+      || typeof value.profile !== 'string' || typeof value.profile_explicit !== 'boolean'
+      || typeof value.projection_explicit !== 'boolean'
+      || (value.profile_explicit ? value.profile.length === 0 : value.profile !== 'aes.complete.v1')
+      || (value.projection_explicit
+        ? typeof value.projection !== 'string' || value.projection.length === 0
+        : value.projection !== null)) {
+    throw new TypeError('Invalid CTS carrier stream context');
+  }
+  return {
+    profile: value.profile, profileExplicit: value.profile_explicit,
+    projection: value.projection, projectionExplicit: value.projection_explicit,
+    records: value.records,
+  };
+}
+
+function encodeCarrier(fixture) {
+  const stream = carrierStream(fixture.stream);
+  const pins = context(fixture.mapping_revision, fixture.mapping_revision, fixture.film_layout_revision);
+  if (fixture.carrier === 'telex') {
+    validateHeaderCutoverRecords(stream.records, pins, {
+      profile: stream.profile, projection: stream.projection,
+    });
+    return encodeTelex(stream.records, {
+      ...(stream.profileExplicit ? { profile: stream.profile } : {}),
+      ...(stream.projectionExplicit ? { projection: stream.projection } : {}),
+    });
+  }
+  if (fixture.carrier === 'film_hex') {
+    return Buffer.from(encodeHeaderCutoverFilm(stream, pins)).toString('hex');
+  }
+  throw new TypeError('Unsupported carrier selector');
+}
+
 function run(request) {
   if (request.lane !== 'aes-header-cutover') throw new TypeError('Unsupported CTS lane');
   const f = request.fixture;
   switch (f.operation) {
+    case 'project-source': {
+      if (f.provenance !== 'omit') throw new TypeError('Unsupported source provenance mode');
+      const projected = projectHeaderCutoverSource(f.source, {
+        coreRevision: f.core_revision, outputMappingRevision: f.mapping_revision,
+      }, { profile: f.profile, projection: f.projection });
+      return { native_addresses: projected.nativeAddresses, records: projected.records };
+    }
+    case 'encode-carrier':
+      return { wire: encodeCarrier(f) };
     case 'admit-carriers': {
       const read = readCarrier(f, context(f.input_mapping_revision, f.route_mapping_revision, f.film_layout_revision));
       return { native_addresses: read.nativeAddresses, stream: streamShape(read.stream) };
