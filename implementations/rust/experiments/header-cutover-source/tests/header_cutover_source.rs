@@ -311,6 +311,36 @@ fn retained_header_budget_counts_nested_records_before_legacy_projection() {
         .expect_err("wide header must reject before full projection");
         assert_eq!(error.code, "AES_LIMIT_EXCEEDED");
         assert!(error.detail.contains("before projection"));
+
+        let body = (0..count)
+            .map(|index| format!("b{index} = 1"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mixed = format!("{source}\n{body}");
+        let half = TelexLimits {
+            max_events: count,
+            ..TelexLimits::default()
+        };
+        let error =
+            project_header_cutover_source(&mixed, &context(REVISED_HEADER_MAPPING_REVISION), &half)
+                .expect_err("body event count must reserve header allowance");
+        assert_eq!(error.code, "AES_LIMIT_EXCEEDED");
+        assert!(error.detail.contains("before projection"));
+        let exact = TelexLimits {
+            max_events: count * 2,
+            ..TelexLimits::default()
+        };
+        assert_eq!(
+            project_header_cutover_source(
+                &mixed,
+                &context(REVISED_HEADER_MAPPING_REVISION),
+                &exact
+            )
+            .expect("combined exact cap")
+            .records
+            .len(),
+            count * 2
+        );
     }
     let node = "aeon:header = { <note> }";
     let legacy = project_header_cutover_source(

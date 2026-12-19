@@ -12,7 +12,7 @@ use aes_cutover::{
 };
 
 use aeon_core::{
-    AttributeValue, CompileOptions, ExportTelexOptions, HeaderFields, Value, compile,
+    AttributeValue, CompileOptions, ExportTelexOptions, HeaderFields, SourcePlane, Value, compile,
     project_telex_records,
 };
 use aes_telex as legacy_aes;
@@ -350,10 +350,18 @@ pub fn project_header_cutover_source(
         };
         return Err(HeaderCutoverSourceError::new(code, "aes", &error.message));
     }
+    // Core's event count covers body assignments but not the retained header
+    // tree. Reserve those body slots before considering any header expansion.
+    let body_events = compiled
+        .events
+        .iter()
+        .filter(|event| event.source_plane == SourcePlane::Body)
+        .count();
+    let remaining = limits.max_events.saturating_sub(body_events);
     if compiled
         .header
         .as_ref()
-        .is_some_and(|header| header_exceeds_event_limit(header, limits.max_events))
+        .is_some_and(|header| header_exceeds_event_limit(header, remaining))
     {
         return Err(HeaderCutoverSourceError::new(
             "AES_LIMIT_EXCEEDED",
