@@ -98,6 +98,11 @@ The [opt-in reprojector](../../../../docs/implementations/aes-header-cutover-rep
 converts logical records between pinned header mappings and validates both
 the source and target streams before returning the result.
 
+The [migration evidence gate](../../../../docs/implementations/aes-header-cutover-migration.md)
+requires trusted content and same-claim mapping-binding verification before
+accepting an integrity claim across the cutover. It does not authenticate
+evidence itself.
+
 ## When To Use It
 
 Use this package when you need direct access to assignment events or the

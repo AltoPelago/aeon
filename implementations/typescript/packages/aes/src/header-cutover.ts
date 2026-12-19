@@ -41,6 +41,26 @@ export interface HeaderCutoverReprojectionResult {
     readonly records: readonly TelexRecord[];
 }
 
+/** The application verifier has authenticated this binding, including its claim identity. */
+export interface HeaderCutoverVerifiedMappingBinding {
+    readonly mappingRevision: string;
+    readonly claimId: string;
+}
+
+export interface HeaderCutoverMigrationEvidence {
+    /** Identity of the protected stream or integrity claim, as selected by the caller's verifier. */
+    readonly claimId: string;
+    /** Opaque evidence passed only to the application's binding verifier. */
+    readonly mappingBinding: unknown;
+}
+
+export interface HeaderCutoverMigrationContext extends HeaderCutoverReprojectionContext {
+    /** Verify the protected content against claimId; input data alone has no authority. */
+    readonly verifyContentClaim: (claimId: string) => boolean;
+    /** Authenticate a binding and return the revision and claim identity it covers. */
+    readonly verifyMappingBinding: (evidence: unknown) => HeaderCutoverVerifiedMappingBinding | null;
+}
+
 export interface HeaderCutoverRead<Stream> {
     readonly stream: Stream;
     /** Native addresses in record order, retaining header and body identity. */
@@ -50,7 +70,7 @@ export interface HeaderCutoverRead<Stream> {
 export class HeaderCutoverError extends Error {
     constructor(
         readonly code: string,
-        readonly stage: 'context' | 'aes' | 'reprojection',
+        readonly stage: 'context' | 'aes' | 'reprojection' | 'integrity',
         message: string,
     ) {
         super(message);
@@ -236,4 +256,58 @@ export function reprojectHeaderCutoverRecords(
         throw error;
     }
     return { records: projected };
+}
+
+/** Admit a cross-cutover claim only after trusted content and same-claim mapping verification. */
+export function admitHeaderCutoverMigrationEvidence(
+    evidence: HeaderCutoverMigrationEvidence,
+    context: HeaderCutoverMigrationContext,
+): void {
+    // Resolve both revisions before invoking verifiers or interpreting evidence.
+    const sourceMappingRevision = context?.sourceMappingRevision ?? null;
+    const targetMappingRevision = context?.targetMappingRevision ?? null;
+    selectMapping({
+        inputMappingRevision: sourceMappingRevision,
+        routeMappingRevision: sourceMappingRevision,
+    });
+    selectMapping({
+        inputMappingRevision: targetMappingRevision,
+        routeMappingRevision: targetMappingRevision,
+    });
+    const verifyContentClaim = context.verifyContentClaim;
+    const verifyMappingBinding = context.verifyMappingBinding;
+    if (typeof verifyContentClaim !== 'function'
+        || typeof verifyMappingBinding !== 'function') {
+        throw new HeaderCutoverError('AES_COMPAT_CONTEXT_REQUIRED', 'context',
+            'Trusted content and mapping-binding verifiers are required');
+    }
+    const claimId = evidence?.claimId;
+    if (typeof claimId !== 'string' || claimId.length === 0) {
+        throw new HeaderCutoverError('AES_INTEGRITY_CLAIM_REQUIRED', 'integrity',
+            'A protected stream or claim identity is required');
+    }
+    let authenticated: HeaderCutoverVerifiedMappingBinding | null;
+    try {
+        const mappingBinding = evidence.mappingBinding;
+        authenticated = verifyMappingBinding.call(context, mappingBinding);
+    } catch {
+        throw new HeaderCutoverError('AES_INTEGRITY_VERIFICATION_FAILED', 'integrity',
+            'The trusted mapping-binding verifier failed');
+    }
+    if (!authenticated || authenticated.mappingRevision !== sourceMappingRevision
+        || authenticated.claimId !== claimId) {
+        throw new HeaderCutoverError('AES_INTEGRITY_MAPPING_BINDING_REQUIRED', 'integrity',
+            'The protected claim requires an authenticated binding to its source mapping revision');
+    }
+    let contentVerified: boolean;
+    try {
+        contentVerified = verifyContentClaim.call(context, claimId);
+    } catch {
+        throw new HeaderCutoverError('AES_INTEGRITY_VERIFICATION_FAILED', 'integrity',
+            'The trusted content verifier failed');
+    }
+    if (contentVerified !== true) {
+        throw new HeaderCutoverError('AES_INTEGRITY_CLAIM_MISMATCH', 'integrity',
+            'The protected content does not match its verified claim');
+    }
 }

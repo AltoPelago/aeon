@@ -1,6 +1,8 @@
 /** One-shot adapter for reader and source-carrier operations in the experimental AES cutover CTS. */
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import {
+  admitHeaderCutoverMigrationEvidence,
   encodeHeaderCutoverFilm,
   encodeTelex,
   FilmDecodeError,
@@ -97,6 +99,20 @@ function run(request) {
         sourceMappingRevision: f.source_mapping_revision,
         targetMappingRevision: f.target_mapping_revision,
       }, { profile: f.profile, projection: f.projection });
+    }
+    case 'verify-migration-evidence': {
+      if (typeof f.carriers?.telex !== 'string') throw new TypeError('Missing Telex carrier');
+      const film = filmBytes(f.carriers.film_hex);
+      const claimId = `sha256:${createHash('sha256').update(f.carriers.telex).update(film).digest('hex')}`;
+      admitHeaderCutoverMigrationEvidence({ claimId, mappingBinding: f.carriers }, {
+        sourceMappingRevision: f.source_mapping_revision,
+        targetMappingRevision: f.target_mapping_revision,
+        // The candidate CTS supplies these external verification outcomes as fixture facts.
+        verifyContentClaim: id => f.digest_matches === true && id === claimId,
+        verifyMappingBinding: binding => binding === f.carriers && f.mapping_binding_authenticated === true
+          ? { mappingRevision: f.source_mapping_revision, claimId } : null,
+      });
+      return {};
     }
     case 'admit-carriers': {
       const read = readCarrier(f, context(f.input_mapping_revision, f.route_mapping_revision, f.film_layout_revision));

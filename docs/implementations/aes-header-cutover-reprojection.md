@@ -58,9 +58,9 @@ Use `aeonite-cts` revision
 `830e188a6b5bdfd418bdf149ecf1cd6c97be127f` and suite SHA-256
 `193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9`.
 This is an experimental subset, not a full CTS or stable conformance claim.
-Together with the documented reader and source-carrier subsets, the current
-adapter passes 31 of the 33 candidate cases in 105 calls. Migration-evidence
-admission and staged output are the two remaining cases. POEM v1 and ADTP
-remain on hold.
+Together with the documented reader, source-carrier and
+[migration evidence gate](aes-header-cutover-migration.md) subsets, the
+current adapter passes 32 of the 33 candidate cases in 106 calls. Staged
+output is the remaining case. POEM v1 and ADTP remain on hold.
 
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f
