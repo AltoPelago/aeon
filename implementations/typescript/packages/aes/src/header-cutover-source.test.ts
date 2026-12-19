@@ -2,12 +2,16 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vectors from '../../../../../test-fixtures/header-cutover-source-0.1.json' with { type: 'json' };
 import {
+    encodeHeaderCutoverFilm,
     encodeTelex,
     HeaderCutoverError,
     LEGACY_HEADER_MAPPING_REVISION,
+    LEGACY_FILM_LAYOUT_REVISION,
     projectHeaderCutoverSource,
+    readHeaderCutoverFilm,
     readHeaderCutoverTelex,
     REVISED_HEADER_MAPPING_REVISION,
+    TAGGED_FILM_LAYOUT_REVISION,
 } from './index.js';
 
 const revisions = {
@@ -22,7 +26,7 @@ function project(source: string, mapping: 'legacy' | 'revised') {
     });
 }
 
-test('experimental CTS 0.1 source vectors project both planes and round-trip through Telex', () => {
+test('experimental CTS 0.1 source vectors project both planes through Telex and Film', () => {
     assert.equal(vectors.authority_revision, '830e188a6b5bdfd418bdf149ecf1cd6c97be127f');
     assert.equal(vectors.suite_sha256, '193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9');
     assert.equal(vectors.cases.length, 8);
@@ -44,6 +48,23 @@ test('experimental CTS 0.1 source vectors project both planes and round-trip thr
                 routeMappingRevision: revisions[mapping],
                 requireDocumentProjection: true,
             }).nativeAddresses, vector.native_addresses);
+            const filmContext = {
+                inputMappingRevision: revisions[mapping],
+                routeMappingRevision: revisions[mapping],
+                filmLayoutRevision: vector.film_layout === 'legacy'
+                    ? LEGACY_FILM_LAYOUT_REVISION : TAGGED_FILM_LAYOUT_REVISION,
+                requireDocumentProjection: true,
+            };
+            const film = encodeHeaderCutoverFilm({
+                profile: 'aes.complete.v1', profileExplicit: true,
+                projection: 'aeon.document.v1', projectionExplicit: true,
+                records: result.records,
+            }, filmContext);
+            assert.equal(Buffer.from(film).toString('hex'), expected.film_hex,
+                `${vector.id}: ${mapping} Film`);
+            const decodedFilm = readHeaderCutoverFilm(film, filmContext);
+            assert.deepEqual(decodedFilm.stream.records, result.records);
+            assert.deepEqual(decodedFilm.nativeAddresses, vector.native_addresses);
             runs += 1;
         }
     }

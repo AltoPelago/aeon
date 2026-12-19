@@ -20,7 +20,8 @@
             "value": "1"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n"
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763119010214242e5b2261656f6e3a61656f6e3a706f656d225d0131"
       },
       "revised": {
         "records": [
@@ -30,8 +31,10 @@
             "value": "1"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n"
-      }
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311401020f242e5b2261656f6e3a706f656d225d0131"
+      },
+      "film_layout": "legacy"
     },
     {
       "id": "quoted-body-key",
@@ -50,7 +53,8 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311200110f242e5b2261656f6e3a706f656d225d"
       },
       "revised": {
         "records": [
@@ -59,8 +63,10 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
-      }
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311200110f242e5b2261656f6e3a706f656d225d"
+      },
+      "film_layout": "legacy"
     },
     {
       "id": "unquoted-shorthand",
@@ -79,7 +85,8 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311201110f242e5b2261656f6e3a706f656d225d"
       },
       "revised": {
         "records": [
@@ -88,8 +95,10 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n"
-      }
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763109011106242e706f656d"
+      },
+      "film_layout": "legacy"
     },
     {
       "id": "structured-shorthand-equivalent",
@@ -108,7 +117,8 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311201110f242e5b2261656f6e3a706f656d225d"
       },
       "revised": {
         "records": [
@@ -117,8 +127,10 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n"
-      }
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763109011106242e706f656d"
+      },
+      "film_layout": "legacy"
     },
     {
       "id": "quoted-body-header",
@@ -143,7 +155,8 @@
             "value": "2"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:header\"]\nkind=ObjectNode\n\npath=$.[\"aeon:header\"].poem\nkind=NumberLiteral\nvalue=2\n"
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:header\"]\nkind=ObjectNode\n\npath=$.[\"aeon:header\"].poem\nkind=NumberLiteral\nvalue=2\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763114001111242e5b2261656f6e3a686561646572225d1b000216242e5b2261656f6e3a686561646572225d2e706f656d0132"
       },
       "revised": {
         "records": [
@@ -157,8 +170,10 @@
             "value": "2"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:header\"]\nkind=ObjectNode\n\npath=$.[\"aeon:header\"].poem\nkind=NumberLiteral\nvalue=2\n"
-      }
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\npath=$.[\"aeon:header\"]\nkind=ObjectNode\n\npath=$.[\"aeon:header\"].poem\nkind=NumberLiteral\nvalue=2\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763114001111242e5b2261656f6e3a686561646572225d1b000216242e5b2261656f6e3a686561646572225d2e706f656d0132"
+      },
+      "film_layout": "legacy"
     },
     {
       "id": "literal-header-and-body",
@@ -183,7 +198,8 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763119010214242e5b2261656f6e3a61656f6e3a706f656d225d01311200110f242e5b2261656f6e3a706f656d225d"
       },
       "revised": {
         "records": [
@@ -197,8 +213,10 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
-      }
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=NumberLiteral\nvalue=1\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311401020f242e5b2261656f6e3a706f656d225d01311200110f242e5b2261656f6e3a706f656d225d"
+      },
+      "film_layout": "legacy"
     },
     {
       "id": "shorthand-and-body",
@@ -222,7 +240,8 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=ObjectNode\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:poem\"]\nkind=ObjectNode\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311201110f242e5b2261656f6e3a706f656d225d1200110f242e5b2261656f6e3a706f656d225d"
       },
       "revised": {
         "records": [
@@ -235,8 +254,10 @@
             "kind": "ObjectNode"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n"
-      }
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n\npath=$.[\"aeon:poem\"]\nkind=ObjectNode\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763109011106242e706f656d1200110f242e5b2261656f6e3a706f656d225d"
+      },
+      "film_layout": "legacy"
     },
     {
       "id": "empty-header-member",
@@ -255,8 +276,10 @@
             "value": "1"
           }
         ],
-        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"\"]\nkind=NumberLiteral\nvalue=1\n"
-      }
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"\"]\nkind=NumberLiteral\nvalue=1\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76310b010206242e5b22225d0131"
+      },
+      "film_layout": "legacy"
     }
   ]
 }

@@ -1,7 +1,8 @@
 # @altopelago/aeon-aes
 
-Assignment Event Stream emission, portable projection, Telex v1 codec, and
-reader-only Film v1 decoding.
+Assignment Event Stream emission, portable projection, and Telex v1 codec.
+Film v1 decoding is reader-first, with an opt-in encoder for the pinned AES
+header cutover.
 
 ## Installation
 
@@ -81,7 +82,7 @@ that does not grant them the validated writer input type.
   - `CandidateAttributeEntry`
   - `CandidateValue`
 
-## Experimental document header reader
+## Experimental document header binding
 
 Use the explicit [AES header cutover reader](../../../../docs/implementations/aes-header-cutover-reader.md)
 to try the coordinated header mapping draft. It takes trusted input and route
@@ -89,8 +90,9 @@ revision pins and a separate Film layout pin.
 
 The [opt-in source projector](../../../../docs/implementations/aes-header-cutover-source.md)
 emits complete logical AES records from AEON source under trusted Core and
-output mapping revisions. The published projection helpers keep their current
-mapping. Film remains reader-only.
+output mapping revisions. `encodeHeaderCutoverFilm` writes the resulting logical
+records under explicit mapping and Film layout pins. The published projection
+helpers keep their current mapping.
 
 ## When To Use It
 
@@ -104,8 +106,9 @@ If you want the stable application-facing entry point, prefer `@altopelago/aeon-
 - Candidate AES types describe reconstructed validation input for speculative
   post-commit state. They do not define substrate materialization policy.
 - This package does not materialize application objects.
-- Film support is reader-only. No Film encoder or durable-writer surface is
-  exported.
+- General Film support remains reader-first. The opt-in header cutover encoder
+  is for qualified logical records under trusted revision pins; it does not
+  enable durable Film storage or change the default projection.
 - Film byte limits (`maxInputBytes`, `maxRecordBytes`, `maxFieldBytes`, and
   `maxBufferedBytes`) are format-local. Shared event and structural limits may
   be supplied flat or through `aesLimits`; Telex framing limits are never

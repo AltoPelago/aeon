@@ -33,13 +33,34 @@ Source provenance is omitted. Generic
 `encodeTelex(result.records, { profile: 'aes.complete.v1', projection:
 'aeon.document.v1' })` can serialize the validated records. Decode that output
 with `readHeaderCutoverTelex` and the matching trusted revision pins.
+`encodeHeaderCutoverFilm` can encode the same validated records under an
+additional trusted Film layout revision. Read them with `readHeaderCutoverFilm`
+and the same mapping and layout pins. The encoder requires an explicit `FilmStream`
+context and checks Film field, record, buffering, and total byte limits as it
+builds the canonical bytes. It does not change the general Film reader-first API.
+
+```ts
+import { encodeHeaderCutoverFilm, TAGGED_FILM_LAYOUT_REVISION } from '@altopelago/aeon-aes';
+
+const pins = {
+    inputMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+    routeMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+    filmLayoutRevision: TAGGED_FILM_LAYOUT_REVISION,
+    requireDocumentProjection: true,
+};
+const film = encodeHeaderCutoverFilm({
+    profile: 'aes.complete.v1', profileExplicit: true,
+    projection: 'aeon.document.v1', projectionExplicit: true,
+    records: result.records,
+}, pins);
+```
 
 ## Qualification
 
 The [experimental CTS 0.1 authority][cts] has eight `project-source` cases.
 This step checks all eight cases and their 15 selected mapping runs against
-exact expected records, native addresses, and canonical Telex bytes. It also
-decodes each Telex result under the matching reader pin. The copied vector
+exact expected records, native addresses, canonical Telex and Film bytes. It
+decodes each result under the matching reader pins. The copied vector
 subset records the owning suite SHA-256, and the checker compares it against
 the pinned CTS checkout before running the cases.
 
@@ -54,10 +75,11 @@ AEONITE_CTS_ROOT=/absolute/path/to/aeonite-cts/cts \
 Use `aeonite-cts` revision
 `830e188a6b5bdfd418bdf149ecf1cd6c97be127f`. The checker requires suite
 SHA-256 `193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9`.
-The CTS runner's complete `project-source` operation also requires Film
-encoding and decoding. TypeScript Film remains reader-only, so this step makes
-no full runner pass or Film writer claim. Source provenance, named root header
-node syntax, reprojection, migration evidence, and staged output are later
+The CTS runner's complete `project-source` operation additionally requires the
+CTS request/response adapter. This step qualifies Film output for the source
+subset but makes no full CTS runner or durable Film writer claim. Source
+provenance, named root header node syntax, reprojection, migration evidence,
+and staged output are later
 qualification steps. POEM v1 retains its frozen mapping, and ADTP stays on hold.
 
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f

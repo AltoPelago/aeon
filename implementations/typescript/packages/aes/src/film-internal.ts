@@ -22,7 +22,7 @@ const RECORD_IDENTITY = 0x04;
 const RECORD_ORIGIN = 0x08;
 const RECORD_SPAN = 0x10;
 
-const KIND_NAMES = Object.freeze([
+export const KIND_NAMES = Object.freeze([
   'StringLiteral',
   'NumberLiteral',
   'InfinityLiteral',
@@ -50,7 +50,7 @@ const KIND_NAMES = Object.freeze([
   'NodeLiteral',
 ]);
 
-const VALUELESS_KINDS = new Set([
+export const VALUELESS_KINDS = new Set([
   'ObjectNode',
   'ListNode',
   'TupleLiteral',
@@ -827,7 +827,7 @@ class Reader {
   }
 }
 
-function normalizeAesLimits(options) {
+export function normalizeAesLimits(options) {
   const {
     filmLimits: _filmLimits,
     maxInputBytes: _maxInputBytes,
