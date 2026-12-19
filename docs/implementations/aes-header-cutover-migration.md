@@ -61,7 +61,7 @@ Use `aeonite-cts` revision
 `830e188a6b5bdfd418bdf149ecf1cd6c97be127f` and suite SHA-256
 `193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9`.
 This subset does not establish cryptographic interoperability or full CTS
-qualification. Staged transcode release remains a separate step. POEM v1 and
-ADTP remain on hold.
+qualification. The [staged output subset](aes-header-cutover-staged.md)
+covers terminal release validation. POEM v1 and ADTP remain on hold.
 
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f

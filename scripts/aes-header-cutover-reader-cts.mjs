@@ -4,9 +4,11 @@ import { createHash } from 'node:crypto';
 import {
   admitHeaderCutoverMigrationEvidence,
   encodeHeaderCutoverFilm,
+  encodeHeaderCutoverTelexStaged,
   encodeTelex,
   FilmDecodeError,
   HeaderCutoverError,
+  HeaderCutoverStagedError,
   inspectHeaderCutoverFilmLayout,
   projectHeaderCutoverSource,
   readHeaderCutoverFilm,
@@ -114,6 +116,16 @@ function run(request) {
       });
       return {};
     }
+    case 'release-staged-transcode': {
+      if (f.terminal_validation !== true || f.provisional_output !== true) {
+        throw new TypeError('This CTS operation requires terminal validation of provisional output');
+      }
+      const staged = encodeHeaderCutoverTelexStaged(
+        f.records, context(f.mapping_revision, f.mapping_revision),
+        { profile: f.profile, projection: f.projection },
+      );
+      return { wire: staged.wire, released_bytes: staged.releasedBytes, discard_staging: false };
+    }
     case 'admit-carriers': {
       const read = readCarrier(f, context(f.input_mapping_revision, f.route_mapping_revision, f.film_layout_revision));
       return { native_addresses: read.nativeAddresses, stream: streamShape(read.stream) };
@@ -141,11 +153,19 @@ try {
   const result = run(JSON.parse(readFileSync(0, 'utf8')));
   console.log(JSON.stringify({ ok: true, errors: [], warnings: [], result }));
 } catch (error) {
-  if (!(error instanceof HeaderCutoverError || error instanceof FilmDecodeError || error instanceof TelexSyntaxError)) {
+  if (!(error instanceof HeaderCutoverError || error instanceof HeaderCutoverStagedError
+      || error instanceof FilmDecodeError || error instanceof TelexSyntaxError)) {
     throw error;
   }
   console.log(JSON.stringify({
     ok: false, errors: [{ code: error.code, path: null, span: null, phase: null }], warnings: [],
-    result: { stage: error.stage ?? 'telex' },
+    result: {
+      stage: error.stage ?? 'telex',
+      ...(error instanceof HeaderCutoverStagedError ? {
+        released_bytes: error.releasedBytes,
+        discard_staging: error.discardStaging,
+        staged_bytes: error.stagedBytes,
+      } : {}),
+    },
   }));
 }

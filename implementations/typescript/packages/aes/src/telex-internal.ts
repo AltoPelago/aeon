@@ -1,11 +1,20 @@
 // @ts-nocheck
 // Implements the TypeScript candidate Telex v1 mapping.
-const UTF8_ENCODER = new TextEncoder();
-const ASCII_ONLY = /^[\x00-\x7F]*$/u;
 const PAYLOAD_REQUIRES_ESCAPING = /[\\\u0000-\u001F\u007F\uD800-\uDFFF]/u;
-const utf8ByteLength = (value: string): number => (
-  ASCII_ONLY.test(value) ? value.length : UTF8_ENCODER.encode(value).byteLength
-);
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const unit = value.charCodeAt(index);
+    if (unit < 0x80) bytes += 1;
+    else if (unit < 0x800) bytes += 2;
+    else if (unit >= 0xd800 && unit <= 0xdbff && index + 1 < value.length
+      && value.charCodeAt(index + 1) >= 0xdc00 && value.charCodeAt(index + 1) <= 0xdfff) {
+      bytes += 4;
+      index += 1;
+    } else bytes += 3; // TextEncoder substitutes U+FFFD for a lone surrogate.
+  }
+  return bytes;
+}
 
 import {
   assertDatatypeDescriptor,
@@ -290,6 +299,15 @@ export function parseTelex(input, options = {}) {
 }
 
 export function encodeTelex(records, options = {}) {
+  return encodeTelexInternal(records, options, true);
+}
+
+/** The staged cutover API validates logical records and exact output before release. */
+export function encodeTelexForStaging(records, options = {}) {
+  return encodeTelexInternal(records, options, false);
+}
+
+function encodeTelexInternal(records, options, structuralPrepass) {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
@@ -302,18 +320,32 @@ export function encodeTelex(records, options = {}) {
   if (projection !== undefined && (typeof projection !== 'string' || projection.length === 0)) {
     throw new TypeError('Telex projection must be a non-empty string');
   }
-  assertEncodeStructuralLimits(records, profile ?? COMPLETE_AES_PROFILE, projection ?? null, limits);
+  // Every nonempty record needs at least one one-character field, '=' and the
+  // stanza separators. Reject an impossible byte budget before visiting records.
+  assertTelexLimit('max_input_bytes', VERSION_LINE.length + 1 + (records.length === 0 ? 0 : 4 * records.length), limits.maxInputBytes);
+  if (structuralPrepass) {
+    assertEncodeStructuralLimits(records, profile ?? COMPLETE_AES_PROFILE, projection ?? null, limits);
+  }
   const headerLines = [VERSION_LINE];
   assertTelexLimit('max_line_bytes', VERSION_LINE.length, limits.maxLineBytes, 1);
   let decodedPayloadBytes = 0;
   if (profile !== undefined) {
     decodedPayloadBytes = addDecodedPayloadBytes(decodedPayloadBytes, profile, limits);
+    if (!structuralPrepass) {
+      const floor = PROFILE_FIELD.length + 1 + utf8ByteLength(profile);
+      assertTelexLimit('max_input_bytes', VERSION_LINE.length + 1 + floor + 1, limits.maxInputBytes);
+    }
     const line = `${PROFILE_FIELD}=${encodePayload(profile)}`;
     assertTelexLimit('max_line_bytes', utf8ByteLength(line), limits.maxLineBytes, headerLines.length + 1);
     headerLines.push(line);
   }
   if (projection !== undefined) {
     decodedPayloadBytes = addDecodedPayloadBytes(decodedPayloadBytes, projection, limits);
+    if (!structuralPrepass) {
+      const headerBytes = headerLines.reduce((total, line) => total + utf8ByteLength(line), headerLines.length - 1);
+      const floor = PROJECTION_FIELD.length + 1 + utf8ByteLength(projection);
+      assertTelexLimit('max_input_bytes', headerBytes + 1 + floor + 1, limits.maxInputBytes);
+    }
     const line = `${PROJECTION_FIELD}=${encodePayload(projection)}`;
     assertTelexLimit('max_line_bytes', utf8ByteLength(line), limits.maxLineBytes, headerLines.length + 1);
     headerLines.push(line);
@@ -326,6 +358,8 @@ export function encodeTelex(records, options = {}) {
 
   const datatypeLimits = normalizeDatatypeLimits(limits);
   const stanzas = new Array(records.length);
+  let outputBytes = headerLines.reduce((total, line) => total + utf8ByteLength(line), headerLines.length - 1) + 3;
+  assertTelexLimit('max_input_bytes', outputBytes, limits.maxInputBytes);
   let lineNumber = headerLines.length + 2;
   for (let recordIndex = 0; recordIndex < records.length; recordIndex += 1) {
     const entries = encodeWireRecord(records[recordIndex], recordIndex, datatypeLimits);
@@ -344,8 +378,19 @@ export function encodeTelex(records, options = {}) {
     const lines = new Array(entries.length);
     for (let index = 0; index < entries.length; index += 1) {
       const [field, value] = entries[index];
+      const separatorBytes = (index > 0 ? 1 : 0) + (recordIndex > 0 && index === 0 ? 2 : 0);
+      if (!structuralPrepass) {
+        // Escaping never shortens a valid payload. The raw line is a safe lower
+        // bound, so a small carrier allowance can reject before expansion.
+        const floor = utf8ByteLength(field) + 1 + utf8ByteLength(value);
+        assertTelexLimit('max_line_bytes', floor, limits.maxLineBytes, lineNumber);
+        assertTelexLimit('max_input_bytes', outputBytes + separatorBytes + floor, limits.maxInputBytes, lineNumber);
+      }
       const line = `${field}=${encodePayload(value)}`;
-      assertTelexLimit('max_line_bytes', utf8ByteLength(line), limits.maxLineBytes, lineNumber);
+      const lineBytes = utf8ByteLength(line);
+      assertTelexLimit('max_line_bytes', lineBytes, limits.maxLineBytes, lineNumber);
+      outputBytes += lineBytes + separatorBytes;
+      assertTelexLimit('max_input_bytes', outputBytes, limits.maxInputBytes, lineNumber);
       lines[index] = line;
       lineNumber += 1;
     }

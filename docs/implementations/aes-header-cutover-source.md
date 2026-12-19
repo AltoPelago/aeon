@@ -99,9 +99,10 @@ the candidate's `provenance=omit` source mode. This is an experimental subset
 result, not a full CTS or durable Film writer claim. The separate
 [reprojection subset](aes-header-cutover-reprojection.md) covers record
 conversion. The [migration evidence gate](aes-header-cutover-migration.md)
-covers the cross-cutover integrity rejection. Source provenance, named root
-header node syntax, and staged output are later qualification steps. POEM v1
-retains its frozen mapping, and ADTP stays on hold.
+covers the cross-cutover integrity rejection. Source provenance and named
+root header node syntax remain later qualification steps. The separate
+[staged output subset](aes-header-cutover-staged.md) covers terminal release
+validation. POEM v1 retains its frozen mapping, and ADTP stays on hold.
 
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f
 [runner]: https://github.com/aeonite-org/aeonite-cts/blob/830e188a6b5bdfd418bdf149ecf1cd6c97be127f/runners/run_aes_header_cutover.py
