@@ -1,0 +1,256 @@
+use aeon_header_cutover_source::{HeaderCutoverSourceContext, project_header_cutover_source};
+use aes_cutover::{
+    AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, TelexLimits,
+    film::{FilmLimits, FilmStream},
+    header_cutover::{
+        self, Context, LEGACY_FILM_LAYOUT_REVISION, LEGACY_HEADER_MAPPING_REVISION,
+        REVISED_HEADER_MAPPING_REVISION,
+    },
+};
+use serde_json::{Value, json};
+
+fn context<'a>(mapping: &'a str) -> HeaderCutoverSourceContext<'a> {
+    HeaderCutoverSourceContext {
+        core_revision: Some(REVISED_HEADER_MAPPING_REVISION),
+        output_mapping_revision: Some(mapping),
+        profile: Some(COMPLETE_AES_PROFILE),
+        projection: Some(AEON_DOCUMENT_PROJECTION),
+    }
+}
+
+fn record_json(record: &aes_cutover::TelexRecord) -> Value {
+    Value::Object(
+        record
+            .fields()
+            .iter()
+            .map(|(key, value)| (key.clone(), json!(value)))
+            .collect(),
+    )
+}
+
+#[test]
+fn pinned_source_vectors_match_records_native_addresses_and_both_carriers() {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../../test-fixtures/header-cutover-source-0.1.json"
+    ))
+    .expect("pinned source vectors");
+    assert_eq!(
+        vectors["authority_revision"],
+        "830e188a6b5bdfd418bdf149ecf1cd6c97be127f"
+    );
+    assert_eq!(
+        vectors["suite_sha256"],
+        "193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9"
+    );
+    let mut runs = 0;
+    for vector in vectors["cases"].as_array().expect("cases") {
+        let source = vector["source"].as_str().expect("source");
+        for mapping in vector["mappings"].as_array().expect("mappings") {
+            let mapping = mapping.as_str().expect("mapping");
+            let pin = if mapping == "legacy" {
+                LEGACY_HEADER_MAPPING_REVISION
+            } else {
+                REVISED_HEADER_MAPPING_REVISION
+            };
+            let projected =
+                project_header_cutover_source(source, &context(pin), &TelexLimits::default())
+                    .unwrap_or_else(|error| panic!("{} {mapping}: {error}", vector["id"]));
+            let expected = &vector[mapping];
+            assert_eq!(
+                projected
+                    .records
+                    .iter()
+                    .map(record_json)
+                    .collect::<Vec<_>>(),
+                expected["records"]
+                    .as_array()
+                    .expect("expected records")
+                    .clone(),
+                "{} {mapping} records",
+                vector["id"]
+            );
+            assert_eq!(
+                json!(projected.native_addresses),
+                vector["native_addresses"],
+                "{} {mapping} native",
+                vector["id"]
+            );
+            let pins = Context {
+                input_mapping_revision: Some(pin),
+                route_mapping_revision: Some(pin),
+                require_document_projection: true,
+            };
+            let telex = header_cutover::write_telex(
+                &projected.records,
+                &pins,
+                Some(COMPLETE_AES_PROFILE),
+                Some(AEON_DOCUMENT_PROJECTION),
+                &[],
+                &TelexLimits::default(),
+            )
+            .expect("Telex output");
+            assert_eq!(telex, expected["telex"], "{} {mapping} Telex", vector["id"]);
+            let film = header_cutover::write_film(
+                &FilmStream {
+                    profile: COMPLETE_AES_PROFILE.to_owned(),
+                    profile_explicit: true,
+                    projection: Some(AEON_DOCUMENT_PROJECTION.to_owned()),
+                    projection_explicit: true,
+                    records: projected.records,
+                },
+                &pins,
+                Some(LEGACY_FILM_LAYOUT_REVISION),
+                &[],
+                &FilmLimits::default(),
+                &TelexLimits::default(),
+            )
+            .expect("Film output");
+            let film_hex = film
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect::<String>();
+            assert_eq!(
+                film_hex, expected["film_hex"],
+                "{} {mapping} Film",
+                vector["id"]
+            );
+            runs += 1;
+        }
+    }
+    assert_eq!(runs, 15);
+}
+
+#[test]
+fn pins_precede_source_parsing_and_empty_root_is_legacy_unrepresentable() {
+    let broken = "broken = {";
+    for context in [
+        HeaderCutoverSourceContext {
+            core_revision: None,
+            ..context(REVISED_HEADER_MAPPING_REVISION)
+        },
+        HeaderCutoverSourceContext {
+            output_mapping_revision: None,
+            ..context(REVISED_HEADER_MAPPING_REVISION)
+        },
+    ] {
+        let error = project_header_cutover_source(broken, &context, &TelexLimits::default())
+            .expect_err("missing pin");
+        assert_eq!(
+            (error.code.as_str(), error.stage),
+            ("AES_COMPAT_CONTEXT_REQUIRED", "context")
+        );
+    }
+    let error = project_header_cutover_source(
+        "aeon:header = { \"\" = 1 }",
+        &context(LEGACY_HEADER_MAPPING_REVISION),
+        &TelexLimits::default(),
+    )
+    .expect_err("legacy empty root");
+    assert_eq!(error.code, "AES_COMPAT_UNREPRESENTABLE");
+    let limits = TelexLimits {
+        max_input_bytes: 4,
+        ..TelexLimits::default()
+    };
+    let error = project_header_cutover_source(
+        "aeon:poem = {}",
+        &context(REVISED_HEADER_MAPPING_REVISION),
+        &limits,
+    )
+    .expect_err("source byte cap");
+    assert_eq!(error.code, "AES_LIMIT_EXCEEDED");
+}
+
+#[test]
+fn source_admission_rejects_bad_context_syntax_references_and_event_limits() {
+    let source = "aeon:poem = {}";
+    for bad in [
+        HeaderCutoverSourceContext {
+            core_revision: Some("unsupported"),
+            ..context(REVISED_HEADER_MAPPING_REVISION)
+        },
+        HeaderCutoverSourceContext {
+            output_mapping_revision: Some("unsupported"),
+            ..context(REVISED_HEADER_MAPPING_REVISION)
+        },
+    ] {
+        let error = project_header_cutover_source(source, &bad, &TelexLimits::default())
+            .expect_err("bad pin");
+        assert_eq!(
+            (error.code.as_str(), error.stage),
+            ("AES_COMPAT_UNSUPPORTED_CONTRACT", "context")
+        );
+    }
+    let error = project_header_cutover_source(
+        source,
+        &HeaderCutoverSourceContext {
+            projection: None,
+            ..context(REVISED_HEADER_MAPPING_REVISION)
+        },
+        &TelexLimits::default(),
+    )
+    .expect_err("projection required");
+    assert_eq!(error.code, "AES_HEADER_REQUIRES_PROJECTION");
+    let error = project_header_cutover_source(
+        "aeon:poem = {",
+        &context(REVISED_HEADER_MAPPING_REVISION),
+        &TelexLimits::default(),
+    )
+    .expect_err("broken syntax");
+    assert_eq!(error.stage, "aes");
+    let error = project_header_cutover_source(
+        "aeon:poem = {}\nref = ~[\"aeon:poem\"]",
+        &context(REVISED_HEADER_MAPPING_REVISION),
+        &TelexLimits::default(),
+    )
+    .expect_err("body reference cannot name header");
+    assert_eq!(error.code, "MISSING_REFERENCE_TARGET");
+    let limits = TelexLimits {
+        max_events: 0,
+        ..TelexLimits::default()
+    };
+    let error =
+        project_header_cutover_source(source, &context(REVISED_HEADER_MAPPING_REVISION), &limits)
+            .expect_err("event cap");
+    assert_eq!(
+        (error.code.as_str(), error.stage),
+        ("AES_LIMIT_EXCEEDED", "aes")
+    );
+    let huge = " ".repeat(32_769);
+    let error = project_header_cutover_source(
+        &huge,
+        &context(REVISED_HEADER_MAPPING_REVISION),
+        &TelexLimits::default(),
+    )
+    .expect_err("fixed source cap");
+    assert_eq!(error.code, "AES_LIMIT_EXCEEDED");
+}
+
+#[test]
+fn bridge_preserves_typed_datatype_components_across_aes_crate_identities() {
+    let projected = project_header_cutover_source(
+        "a:list<int> = [2]",
+        &context(REVISED_HEADER_MAPPING_REVISION),
+        &TelexLimits::default(),
+    )
+    .expect("typed source");
+    let descriptor = projected.records[0]
+        .datatype()
+        .expect("datatype descriptor");
+    assert_eq!(descriptor.datatype, "list");
+    assert!(matches!(&descriptor.generics[..],
+        [aes_cutover::GenericArgument::Datatype(inner)] if inner.datatype == "int"));
+    let pins = Context {
+        input_mapping_revision: Some(REVISED_HEADER_MAPPING_REVISION),
+        route_mapping_revision: Some(REVISED_HEADER_MAPPING_REVISION),
+        require_document_projection: true,
+    };
+    header_cutover::write_telex(
+        &projected.records,
+        &pins,
+        Some(COMPLETE_AES_PROFILE),
+        Some(AEON_DOCUMENT_PROJECTION),
+        &[],
+        &TelexLimits::default(),
+    )
+    .expect("typed Telex");
+}
