@@ -105,3 +105,16 @@ test('Telex byte allowance counts UTF-8 and stanza separators exactly', () => {
         ...telexOptions, maxInputBytes: bytes - 1,
     }), { code: 'TELEX_LIMIT_EXCEEDED' });
 });
+
+test('staged Telex rejects an oversized raw field and declaration before escaping', () => {
+    const large = '\\'.repeat(1_000);
+    assert.throws(() => encodeHeaderCutoverTelexStaged([
+        { path: '$.name', kind: 'StringLiteral', value: large },
+    ], context, { ...telexOptions, maxInputBytes: 200 }), { code: 'TELEX_LIMIT_EXCEEDED' });
+    assert.throws(() => encodeHeaderCutoverTelexStaged([], context, {
+        profile: large, maxInputBytes: 200,
+    }), { code: 'TELEX_LIMIT_EXCEEDED' });
+    assert.throws(() => encodeHeaderCutoverTelexStaged([], context, {
+        projection: large, maxInputBytes: 200,
+    }), { code: 'TELEX_LIMIT_EXCEEDED' });
+});

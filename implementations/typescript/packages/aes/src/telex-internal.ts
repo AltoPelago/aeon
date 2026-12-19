@@ -322,12 +322,21 @@ function encodeTelexInternal(records, options, structuralPrepass) {
   let decodedPayloadBytes = 0;
   if (profile !== undefined) {
     decodedPayloadBytes = addDecodedPayloadBytes(decodedPayloadBytes, profile, limits);
+    if (!structuralPrepass) {
+      const floor = PROFILE_FIELD.length + 1 + utf8ByteLength(profile);
+      assertTelexLimit('max_input_bytes', VERSION_LINE.length + 1 + floor + 1, limits.maxInputBytes);
+    }
     const line = `${PROFILE_FIELD}=${encodePayload(profile)}`;
     assertTelexLimit('max_line_bytes', utf8ByteLength(line), limits.maxLineBytes, headerLines.length + 1);
     headerLines.push(line);
   }
   if (projection !== undefined) {
     decodedPayloadBytes = addDecodedPayloadBytes(decodedPayloadBytes, projection, limits);
+    if (!structuralPrepass) {
+      const headerBytes = headerLines.reduce((total, line) => total + utf8ByteLength(line), headerLines.length - 1);
+      const floor = PROJECTION_FIELD.length + 1 + utf8ByteLength(projection);
+      assertTelexLimit('max_input_bytes', headerBytes + 1 + floor + 1, limits.maxInputBytes);
+    }
     const line = `${PROJECTION_FIELD}=${encodePayload(projection)}`;
     assertTelexLimit('max_line_bytes', utf8ByteLength(line), limits.maxLineBytes, headerLines.length + 1);
     headerLines.push(line);
@@ -360,10 +369,18 @@ function encodeTelexInternal(records, options, structuralPrepass) {
     const lines = new Array(entries.length);
     for (let index = 0; index < entries.length; index += 1) {
       const [field, value] = entries[index];
+      const separatorBytes = (index > 0 ? 1 : 0) + (recordIndex > 0 && index === 0 ? 2 : 0);
+      if (!structuralPrepass) {
+        // Escaping never shortens a valid payload. The raw line is a safe lower
+        // bound, so a small carrier allowance can reject before expansion.
+        const floor = utf8ByteLength(field) + 1 + utf8ByteLength(value);
+        assertTelexLimit('max_line_bytes', floor, limits.maxLineBytes, lineNumber);
+        assertTelexLimit('max_input_bytes', outputBytes + separatorBytes + floor, limits.maxInputBytes, lineNumber);
+      }
       const line = `${field}=${encodePayload(value)}`;
       const lineBytes = utf8ByteLength(line);
       assertTelexLimit('max_line_bytes', lineBytes, limits.maxLineBytes, lineNumber);
-      outputBytes += lineBytes + (index > 0 ? 1 : 0) + (recordIndex > 0 && index === 0 ? 2 : 0);
+      outputBytes += lineBytes + separatorBytes;
       assertTelexLimit('max_input_bytes', outputBytes, limits.maxInputBytes, lineNumber);
       lines[index] = line;
       lineNumber += 1;
