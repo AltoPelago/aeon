@@ -254,3 +254,78 @@ fn bridge_preserves_typed_datatype_components_across_aes_crate_identities() {
     )
     .expect("typed Telex");
 }
+
+#[test]
+fn retained_header_budget_counts_nested_records_before_legacy_projection() {
+    for source in [
+        "aeon:header = { x = 1 }",
+        "aeon:header = { x = { leaf = 2 } }",
+        "aeon:header = { x = [1, 2, 3] }",
+        "aeon:header = { x@{m = [{z = 1}]} = 0 }",
+        "aeon:header = { <note> }",
+    ] {
+        let high = project_header_cutover_source(
+            source,
+            &context(REVISED_HEADER_MAPPING_REVISION),
+            &TelexLimits::default(),
+        )
+        .unwrap_or_else(|error| panic!("{source}: {error}"));
+        let exact = TelexLimits {
+            max_events: high.records.len(),
+            ..TelexLimits::default()
+        };
+        let projected = project_header_cutover_source(
+            source,
+            &context(REVISED_HEADER_MAPPING_REVISION),
+            &exact,
+        )
+        .unwrap_or_else(|error| panic!("{source} exact cap: {error}"));
+        assert_eq!(projected.records, high.records, "{source} exact cap");
+        let below = TelexLimits {
+            max_events: high.records.len() - 1,
+            ..TelexLimits::default()
+        };
+        let error = project_header_cutover_source(
+            source,
+            &context(REVISED_HEADER_MAPPING_REVISION),
+            &below,
+        )
+        .expect_err("one below projected record count");
+        assert_eq!(error.code, "AES_LIMIT_EXCEEDED", "{source} below cap");
+    }
+    for count in [100, 1_000] {
+        let fields = (0..count)
+            .map(|index| format!("k{index} = 1"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let source = format!("aeon:header = {{ {fields} }}");
+        let limits = TelexLimits {
+            max_events: 1,
+            ..TelexLimits::default()
+        };
+        let error = project_header_cutover_source(
+            &source,
+            &context(REVISED_HEADER_MAPPING_REVISION),
+            &limits,
+        )
+        .expect_err("wide header must reject before full projection");
+        assert_eq!(error.code, "AES_LIMIT_EXCEEDED");
+        assert!(error.detail.contains("before projection"));
+    }
+    let node = "aeon:header = { <note> }";
+    let legacy = project_header_cutover_source(
+        node,
+        &context(LEGACY_HEADER_MAPPING_REVISION),
+        &TelexLimits::default(),
+    )
+    .expect("legacy named header node");
+    let revised = project_header_cutover_source(
+        node,
+        &context(REVISED_HEADER_MAPPING_REVISION),
+        &TelexLimits::default(),
+    )
+    .expect("revised named header node");
+    assert_eq!(legacy.records[0].get("tag"), Some("aeon:note"));
+    assert_eq!(revised.records[0].get("tag"), Some("note"));
+    assert_eq!(legacy.native_addresses, revised.native_addresses);
+}

@@ -1,7 +1,7 @@
 //! Opt-in AEON source projection under the pinned AES v1 header cutover.
 //! The existing source exporters keep their historical mapping.
 
-use std::{error::Error, fmt};
+use std::{collections::BTreeMap, error::Error, fmt};
 
 use aes_cutover::{
     AEON_DOCUMENT_PROJECTION, AesCanonicalPath, COMPLETE_AES_PROFILE, ClarifierKind,
@@ -11,7 +11,10 @@ use aes_cutover::{
     },
 };
 
-use aeon_core::{CompileOptions, ExportTelexOptions, compile, project_telex_records};
+use aeon_core::{
+    AttributeValue, CompileOptions, ExportTelexOptions, HeaderFields, Value, compile,
+    project_telex_records,
+};
 use aes_telex as legacy_aes;
 
 /// Maximum source size admitted by this experimental bridge, independent of
@@ -53,6 +56,116 @@ fn lift_record(record: &legacy_aes::TelexRecord) -> TelexRecord {
         Some(datatype) => TelexRecord::with_datatype(fields, lift_descriptor(datatype)),
         None => TelexRecord::new(fields),
     }
+}
+
+/// Count the records the retained header tree would contribute, stopping as
+/// soon as the caller's allowance is exceeded. The released Core adapter does
+/// not include retained header fields in its `max_events` compile count.
+fn header_exceeds_event_limit(header: &HeaderFields, limit: usize) -> bool {
+    enum Pending<'a> {
+        Value(&'a Value, Option<&'a BTreeMap<String, AttributeValue>>),
+        Anonymous(&'a Value),
+        Children(&'a Value),
+        Attribute(&'a AttributeValue),
+    }
+
+    fn unwrapped(mut value: &Value) -> &Value {
+        while let Value::TypedValue { value: inner, .. } = value {
+            value = inner;
+        }
+        value
+    }
+
+    if header.fields.len() > limit {
+        return true;
+    }
+    let mut pending: Vec<_> = header
+        .fields
+        .values()
+        .map(|value| Pending::Value(value, None))
+        .collect();
+    let mut count = 0usize;
+    while let Some(next) = pending.pop() {
+        match next {
+            Pending::Value(raw, attributes) => {
+                count += 1;
+                if count > limit {
+                    return true;
+                }
+                pending.push(Pending::Children(unwrapped(raw)));
+                if let Some(attributes) = attributes {
+                    if attributes.len() > limit - count {
+                        return true;
+                    }
+                    pending.extend(attributes.values().map(Pending::Attribute));
+                }
+            }
+            Pending::Anonymous(raw) => match raw {
+                Value::TypedValue {
+                    value, attributes, ..
+                } => {
+                    pending.push(Pending::Value(value, Some(attributes)));
+                }
+                _ => pending.push(Pending::Value(raw, None)),
+            },
+            Pending::Children(value) => {
+                match value {
+                    Value::ObjectNode { bindings } => {
+                        if bindings.len() > limit - count {
+                            return true;
+                        }
+                        pending.extend(bindings.iter().map(|binding| {
+                            Pending::Value(&binding.value, Some(&binding.attributes))
+                        }));
+                    }
+                    Value::ListNode { items } | Value::TupleLiteral { items } => {
+                        if items.len() > limit - count {
+                            return true;
+                        }
+                        pending.extend(items.iter().map(Pending::Anonymous));
+                    }
+                    Value::NodeLiteral {
+                        attributes,
+                        children,
+                        ..
+                    } => {
+                        let minimum = attributes
+                            .iter()
+                            .map(BTreeMap::len)
+                            .sum::<usize>()
+                            .saturating_add(children.len());
+                        if minimum > limit - count {
+                            return true;
+                        }
+                        for block in attributes {
+                            pending.extend(block.values().map(Pending::Attribute));
+                        }
+                        pending.extend(children.iter().map(Pending::Anonymous));
+                    }
+                    _ => {}
+                }
+            }
+            Pending::Attribute(entry) => {
+                count += 1;
+                if count > limit {
+                    return true;
+                }
+                if entry.nested_attrs.len() > limit - count {
+                    return true;
+                }
+                pending.extend(entry.nested_attrs.values().map(Pending::Attribute));
+                if let Some(value) = &entry.value {
+                    pending.push(Pending::Children(unwrapped(value)));
+                } else {
+                    if entry.object_members.len() > limit - count {
+                        return true;
+                    }
+                    pending.extend(entry.object_members.values().map(Pending::Attribute));
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Trusted native Core and output AES revisions, plus the required projection context.
@@ -236,6 +349,17 @@ pub fn project_header_cutover_source(
             error.code.as_str()
         };
         return Err(HeaderCutoverSourceError::new(code, "aes", &error.message));
+    }
+    if compiled
+        .header
+        .as_ref()
+        .is_some_and(|header| header_exceeds_event_limit(header, limits.max_events))
+    {
+        return Err(HeaderCutoverSourceError::new(
+            "AES_LIMIT_EXCEEDED",
+            "aes",
+            "Header source exceeds max_events before projection",
+        ));
     }
     let legacy = project_telex_records(
         &compiled.events,
