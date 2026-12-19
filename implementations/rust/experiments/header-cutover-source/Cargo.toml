@@ -1,0 +1,20 @@
+[package]
+name = "aeon-header-cutover-source-experiment"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+aeon-core.workspace = true
+aes-telex.workspace = true
+aes-cutover = { package = "altopelago-aes-telex", version = "=0.4.1", git = "https://github.com/AltoPelago/aes.git", rev = "33c176eaaf63de7293760e0c41f1dd0daa81a349" }
+serde_json = "1.0.150"
+
+[lib]
+name = "aeon_header_cutover_source"
+path = "src/lib.rs"
+
+[lints]
+workspace = true

@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "experiments/header-cutover-source",
     "crates/aeon-sdk",
     "crates/aeon-aeos",
     "crates/aeon-annotations",

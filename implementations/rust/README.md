@@ -23,6 +23,12 @@ The current Rust work also makes one boundary explicit:
 - `spec + CTS` are enough for the semantic core
 - TypeScript CLI contract tests are still important for full user-facing CLI parity
 
+## Experimental header cutover source proof
+
+The [Rust source projection experiment](experiments/header-cutover-source/README.md)
+checks the pinned AEON header address change against experimental AES CTS 0.1.
+It stays outside the publishable crates and default Rust exporters.
+
 ## Toolchain
 
 - MSRV: Rust `1.93.1`
