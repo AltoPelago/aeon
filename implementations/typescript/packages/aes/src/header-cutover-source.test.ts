@@ -71,6 +71,63 @@ test('experimental CTS 0.1 source vectors project both planes through Telex and 
     assert.equal(runs, 15);
 });
 
+test('named header nodes keep their decoded names and tags across both mappings', () => {
+    const cases = [
+        {
+            source: 'aeon:header = { <extra("note")> }\n<extra("body")>',
+            native: ['$.<"aeon">.extra', '$.<"aeon">.extra[0]', '$.extra', '$.extra[0]'],
+            legacy: '$.["aeon:extra"]', revised: '$.extra',
+            legacyTag: 'aeon:extra', revisedTag: 'extra',
+            body: true,
+        },
+        {
+            source: 'aeon:header = { <"aeon:extra"("note")> }',
+            native: ['$.<"aeon">.["aeon:extra"]', '$.<"aeon">.["aeon:extra"][0]'],
+            legacy: '$.["aeon:aeon:extra"]', revised: '$.["aeon:extra"]',
+            legacyTag: 'aeon:aeon:extra', revisedTag: 'aeon:extra',
+            body: false,
+        },
+    ];
+    for (const vector of cases) {
+        for (const mapping of ['legacy', 'revised'] as const) {
+            const address = vector[mapping];
+            const tag = mapping === 'legacy' ? vector.legacyTag : vector.revisedTag;
+            const records = [
+                { header: address, kind: 'NodeLiteral', tag },
+                { header: `${address}[0]`, kind: 'StringLiteral', value: 'note' },
+                ...(vector.body ? [
+                    { path: '$.extra', kind: 'NodeLiteral', tag: 'extra' },
+                    { path: '$.extra[0]', kind: 'StringLiteral', value: 'body' },
+                ] : []),
+            ];
+            const projected = project(vector.source, mapping);
+            assert.deepEqual(projected.records, records);
+            assert.deepEqual(projected.nativeAddresses, vector.native);
+            const context = {
+                inputMappingRevision: revisions[mapping],
+                routeMappingRevision: revisions[mapping],
+                filmLayoutRevision: TAGGED_FILM_LAYOUT_REVISION,
+                requireDocumentProjection: true,
+            };
+            const telex = encodeTelex(projected.records, {
+                profile: 'aes.complete.v1', projection: 'aeon.document.v1',
+            });
+            assert.deepEqual(readHeaderCutoverTelex(telex, context).stream.records, records);
+            const film = encodeHeaderCutoverFilm({
+                profile: 'aes.complete.v1', profileExplicit: true,
+                projection: 'aeon.document.v1', projectionExplicit: true,
+                records: projected.records,
+            }, context);
+            assert.deepEqual(readHeaderCutoverFilm(film, context).stream.records, records);
+        }
+    }
+    assert.throws(() => projectHeaderCutoverSource('aeon:header = { <extra("note")> }', {
+        coreRevision: REVISED_HEADER_MAPPING_REVISION,
+        outputMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+    }, { maxEvents: 1 }),
+    (error: unknown) => error instanceof HeaderCutoverError && error.code === 'AES_LIMIT_EXCEEDED');
+});
+
 test('source projection checks trusted pins before syntax and preserves legacy admission', () => {
     const source = 'aeon:poem = {}';
     for (const context of [
