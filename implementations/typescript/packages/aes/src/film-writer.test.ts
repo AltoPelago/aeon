@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
     decodeFilm, encodeHeaderCutoverFilm, FilmDecodeError, HeaderCutoverError,
-    LEGACY_HEADER_MAPPING_REVISION, readHeaderCutoverFilm, TAGGED_FILM_LAYOUT_REVISION,
+    LEGACY_HEADER_MAPPING_REVISION, LEGACY_FILM_LAYOUT_REVISION,
+    readHeaderCutoverFilm, TAGGED_FILM_LAYOUT_REVISION,
     type FilmStream,
 } from './index.js';
 
@@ -51,6 +52,19 @@ test('Film writer preserves nested datatype, origin, span and sorted extensions'
     assert.ok(text.indexOf('x.example.alpha') < text.indexOf('x.example.note'));
 });
 
+test('legacy Film rejects a tagged node that its physical layout cannot preserve', () => {
+    const stream: FilmStream = {
+        profile: 'aes.partial.v1', profileExplicit: true,
+        projection: null, projectionExplicit: false,
+        records: [{ path: '$.foo', kind: 'NodeLiteral', tag: 'foo' }],
+    };
+    assert.throws(() => encodeHeaderCutoverFilm(stream, {
+        ...pins, filmLayoutRevision: LEGACY_FILM_LAYOUT_REVISION,
+    }), (error: unknown) => error instanceof FilmDecodeError && error.code === 'FILM_ENCODE_ERROR');
+    const tagged = encodeHeaderCutoverFilm(stream, pins);
+    assert.deepEqual(readHeaderCutoverFilm(tagged, pins).stream, stream);
+});
+
 test('Film writer checks trusted pins before touching stream and enforces each byte budget', () => {
     let reads = 0;
     const stream: FilmStream = {
@@ -78,4 +92,36 @@ test('Film writer checks trusted pins before touching stream and enforces each b
         (error: unknown) => error instanceof HeaderCutoverError && error.code === 'AES_LIMIT_EXCEEDED');
     assert.throws(() => encodeHeaderCutoverFilm(stream, pins, { limits: { maxEvents: 0 } }),
         (error: unknown) => error instanceof HeaderCutoverError && error.code === 'AES_LIMIT_EXCEEDED');
+    const large: FilmStream = {
+        profile: 'aes.complete.v1', profileExplicit: false,
+        projection: null, projectionExplicit: false,
+        records: [{ path: '$.x', kind: 'StringLiteral', value: 'x'.repeat(2048) }],
+    };
+    for (const options of [{ maxRecordBytes: 10 }, { maxBufferedBytes: 10 }, { maxInputBytes: 6 }]) {
+        assert.throws(() => encodeHeaderCutoverFilm(large, pins, options),
+            (error: unknown) => error instanceof FilmDecodeError && error.code === 'FILM_LIMIT_EXCEEDED');
+    }
+});
+
+test('small output budgets reject a large field before its UTF-8 allocation', () => {
+    const stream: FilmStream = {
+        profile: 'aes.complete.v1', profileExplicit: false,
+        projection: null, projectionExplicit: false,
+        records: [{ path: '$.x', kind: 'StringLiteral', value: 'x'.repeat(2048) }],
+    };
+    const original = TextEncoder.prototype.encode;
+    const encodedLengths: number[] = [];
+    TextEncoder.prototype.encode = function(input?: string) {
+        encodedLengths.push(input?.length ?? 0);
+        return original.call(this, input);
+    };
+    try {
+        for (const options of [{ maxRecordBytes: 10 }, { maxInputBytes: 6 }]) {
+            assert.throws(() => encodeHeaderCutoverFilm(stream, pins, options),
+                (error: unknown) => error instanceof FilmDecodeError && error.code === 'FILM_LIMIT_EXCEEDED');
+        }
+    } finally {
+        TextEncoder.prototype.encode = original;
+    }
+    assert.ok(encodedLengths.every(length => length <= 3), `encoded lengths: ${encodedLengths}`);
 });

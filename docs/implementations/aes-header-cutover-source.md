@@ -38,6 +38,8 @@ additional trusted Film layout revision. Read them with `readHeaderCutoverFilm`
 and the same mapping and layout pins. The encoder requires an explicit `FilmStream`
 context and checks Film field, record, buffering, and total byte limits as it
 builds the canonical bytes. It does not change the general Film reader-first API.
+The legacy Film layout cannot carry a `NodeLiteral` tag, so the encoder rejects
+that combination; use the tagged Film layout for tagged nodes.
 
 ```ts
 import { encodeHeaderCutoverFilm, TAGGED_FILM_LAYOUT_REVISION } from '@altopelago/aeon-aes';
