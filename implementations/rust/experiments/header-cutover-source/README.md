@@ -14,9 +14,9 @@ The source call is `project_header_cutover_source(source, context, limits)`. Set
 before source parsing. The result contains validated logical records and native
 addresses. It omits source provenance and does not change the default exporter.
 The bridge admits at most 32,768 source bytes and applies the caller's smaller
-AES byte and event limits. It reserves slots for body events and counts the
-retained header tree against the remaining allowance before materializing
-projected records. The published AEON projection
+AES byte and event limits. It counts body events, their attributes, and the
+retained header tree against the event allowance before materializing projected
+records. The published AEON projection
 layer may apply its own additional limits before final AES validation.
 
 The experiment uses the released AES 0.4.1 crate for AEON's existing adapter and

@@ -12,8 +12,8 @@ use aes_cutover::{
 };
 
 use aeon_core::{
-    AttributeValue, CompileOptions, ExportTelexOptions, HeaderFields, SourcePlane, Value, compile,
-    project_telex_records,
+    AssignmentEvent, AttributeValue, CompileOptions, ExportTelexOptions, HeaderFields, SourcePlane,
+    Value, compile, project_telex_records,
 };
 use aes_telex as legacy_aes;
 
@@ -58,10 +58,14 @@ fn lift_record(record: &legacy_aes::TelexRecord) -> TelexRecord {
     }
 }
 
-/// Count the records the retained header tree would contribute, stopping as
-/// soon as the caller's allowance is exceeded. The released Core adapter does
-/// not include retained header fields in its `max_events` compile count.
-fn header_exceeds_event_limit(header: &HeaderFields, limit: usize) -> bool {
+/// Count the records the released adapter would contribute beyond Core's body
+/// event count, stopping as soon as the caller's allowance is exceeded. Core's
+/// compile count omits the retained header tree and nested attribute records.
+fn projection_exceeds_event_limit(
+    events: &[AssignmentEvent],
+    header: Option<&HeaderFields>,
+    limit: usize,
+) -> bool {
     enum Pending<'a> {
         Value(&'a Value, Option<&'a BTreeMap<String, AttributeValue>>),
         Anonymous(&'a Value),
@@ -76,15 +80,55 @@ fn header_exceeds_event_limit(header: &HeaderFields, limit: usize) -> bool {
         value
     }
 
-    if header.fields.len() > limit {
+    let body_count = events
+        .iter()
+        .filter(|event| event.source_plane == SourcePlane::Body)
+        .count();
+    if body_count > limit {
         return true;
     }
-    let mut pending: Vec<_> = header
-        .fields
-        .values()
-        .map(|value| Pending::Value(value, None))
-        .collect();
-    let mut count = 0usize;
+    let remaining = limit - body_count;
+    let immediate = events
+        .iter()
+        .filter(|event| event.source_plane == SourcePlane::Body)
+        .fold(
+            header.map_or(0, |header| header.fields.len()),
+            |count, event| {
+                let node_attributes = match unwrapped(&event.value) {
+                    Value::NodeLiteral { attributes, .. } => {
+                        attributes.iter().map(BTreeMap::len).sum::<usize>()
+                    }
+                    _ => 0,
+                };
+                count
+                    .saturating_add(event.annotations.len())
+                    .saturating_add(node_attributes)
+            },
+        );
+    if immediate > remaining {
+        return true;
+    }
+    let mut pending = Vec::with_capacity(immediate);
+    if let Some(header) = header {
+        pending.extend(
+            header
+                .fields
+                .values()
+                .map(|value| Pending::Value(value, None)),
+        );
+    }
+    for event in events
+        .iter()
+        .filter(|event| event.source_plane == SourcePlane::Body)
+    {
+        pending.extend(event.annotations.values().map(Pending::Attribute));
+        if let Value::NodeLiteral { attributes, .. } = unwrapped(&event.value) {
+            for block in attributes {
+                pending.extend(block.values().map(Pending::Attribute));
+            }
+        }
+    }
+    let mut count = body_count;
     while let Some(next) = pending.pop() {
         match next {
             Pending::Value(raw, attributes) => {
@@ -350,23 +394,15 @@ pub fn project_header_cutover_source(
         };
         return Err(HeaderCutoverSourceError::new(code, "aes", &error.message));
     }
-    // Core's event count covers body assignments but not the retained header
-    // tree. Reserve those body slots before considering any header expansion.
-    let body_events = compiled
-        .events
-        .iter()
-        .filter(|event| event.source_plane == SourcePlane::Body)
-        .count();
-    let remaining = limits.max_events.saturating_sub(body_events);
-    if compiled
-        .header
-        .as_ref()
-        .is_some_and(|header| header_exceeds_event_limit(header, remaining))
-    {
+    if projection_exceeds_event_limit(
+        &compiled.events,
+        compiled.header.as_ref(),
+        limits.max_events,
+    ) {
         return Err(HeaderCutoverSourceError::new(
             "AES_LIMIT_EXCEEDED",
             "aes",
-            "Header source exceeds max_events before projection",
+            "Source exceeds max_events before projection",
         ));
     }
     let legacy = project_telex_records(

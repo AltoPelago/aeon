@@ -341,6 +341,40 @@ fn retained_header_budget_counts_nested_records_before_legacy_projection() {
             .len(),
             count * 2
         );
+
+        let attrs = (0..count)
+            .map(|index| format!("a{index} = 1"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        for source in [format!("x@{{{attrs}}} = 0"), format!("<x@{{{attrs}}}>")] {
+            let tiny = TelexLimits {
+                max_events: 1,
+                ..TelexLimits::default()
+            };
+            let error = project_header_cutover_source(
+                &source,
+                &context(REVISED_HEADER_MAPPING_REVISION),
+                &tiny,
+            )
+            .expect_err("body attributes must reject before projection");
+            assert_eq!(error.code, "AES_LIMIT_EXCEEDED");
+            assert!(error.detail.contains("before projection"));
+            let exact = TelexLimits {
+                max_events: count + 1,
+                ..TelexLimits::default()
+            };
+            assert_eq!(
+                project_header_cutover_source(
+                    &source,
+                    &context(REVISED_HEADER_MAPPING_REVISION),
+                    &exact
+                )
+                .expect("body attribute exact cap")
+                .records
+                .len(),
+                count + 1
+            );
+        }
     }
     let node = "aeon:header = { <note> }";
     let legacy = project_header_cutover_source(
