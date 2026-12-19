@@ -77,11 +77,29 @@ AEONITE_CTS_ROOT=/absolute/path/to/aeonite-cts/cts \
 Use `aeonite-cts` revision
 `830e188a6b5bdfd418bdf149ecf1cd6c97be127f`. The checker requires suite
 SHA-256 `193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9`.
-The CTS runner's complete `project-source` operation additionally requires the
-CTS request/response adapter. This step qualifies Film output for the source
-subset but makes no full CTS runner or durable Film writer claim. Source
-provenance, named root header node syntax, reprojection, migration evidence,
-and staged output are later
-qualification steps. POEM v1 retains its frozen mapping, and ADTP stays on hold.
+The [experimental CTS runner][runner] also exercises the source and both carriers
+through the one-shot adapter. Run it from the pinned `aeonite-cts` checkout with
+`AEON_CHECKOUT` set to this checkout's absolute path:
+
+```sh
+python3 runners/run_aes_header_cutover.py \
+  --sut "node '$AEON_CHECKOUT/scripts/aes-header-cutover-reader-cts.mjs'" \
+  --case structured-literal-prefix --case quoted-body-key \
+  --case unquoted-shorthand --case structured-shorthand-equivalent \
+  --case quoted-body-header --case literal-header-and-body \
+  --case shorthand-and-body --case empty-header-member \
+  --case equivalent-header-spellings
+```
+
+At the pinned CTS revision this runs eight `project-source` cases and their
+spelling comparison, with 75 adapter calls. The runner checks the ordered
+records and native addresses, exact canonical Telex text and Film bytes, and
+the full decoded stream after each actual encoding. The adapter accepts only
+the candidate's `provenance=omit` source mode. This is an experimental subset
+result, not a full CTS or durable Film writer claim. Source provenance, named
+root header node syntax, reprojection, migration evidence, and staged output
+are later qualification steps. POEM v1 retains its frozen mapping, and ADTP
+stays on hold.
 
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f
+[runner]: https://github.com/aeonite-org/aeonite-cts/blob/830e188a6b5bdfd418bdf149ecf1cd6c97be127f/runners/run_aes_header_cutover.py
