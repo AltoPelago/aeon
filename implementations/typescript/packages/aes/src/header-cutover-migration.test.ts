@@ -81,3 +81,20 @@ test('migration gate fails closed when an external verifier throws', () => {
         verifyContentClaim: () => { throw new Error('content verifier unavailable'); },
     })), rejection('AES_INTEGRITY_VERIFICATION_FAILED', 'integrity'));
 });
+
+test('migration gate uses one claim identity for binding and content verification', () => {
+    let reads = 0;
+    const changingEvidence = { mappingBinding } as { mappingBinding: typeof mappingBinding; claimId: string };
+    Object.defineProperty(changingEvidence, 'claimId', {
+        get() { return ++reads === 1 ? 'claim-A' : 'claim-B'; },
+    });
+    const checked: string[] = [];
+    assert.throws(() => admitHeaderCutoverMigrationEvidence(changingEvidence, context({
+        verifyMappingBinding: () => ({ mappingRevision: sourceMappingRevision, claimId: 'claim-A' }),
+        verifyContentClaim: id => { checked.push(id); return id === 'claim-B'; },
+    })), rejection('AES_INTEGRITY_CLAIM_MISMATCH', 'integrity'));
+    assert.equal(reads, 1);
+    assert.deepEqual(checked, ['claim-A']);
+
+    assert.doesNotThrow(() => admitHeaderCutoverMigrationEvidence(evidence, context()));
+});

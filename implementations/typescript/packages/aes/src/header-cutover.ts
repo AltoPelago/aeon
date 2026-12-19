@@ -264,38 +264,44 @@ export function admitHeaderCutoverMigrationEvidence(
     context: HeaderCutoverMigrationContext,
 ): void {
     // Resolve both revisions before invoking verifiers or interpreting evidence.
+    const sourceMappingRevision = context?.sourceMappingRevision ?? null;
+    const targetMappingRevision = context?.targetMappingRevision ?? null;
     selectMapping({
-        inputMappingRevision: context?.sourceMappingRevision ?? null,
-        routeMappingRevision: context?.sourceMappingRevision ?? null,
+        inputMappingRevision: sourceMappingRevision,
+        routeMappingRevision: sourceMappingRevision,
     });
     selectMapping({
-        inputMappingRevision: context.targetMappingRevision ?? null,
-        routeMappingRevision: context.targetMappingRevision ?? null,
+        inputMappingRevision: targetMappingRevision,
+        routeMappingRevision: targetMappingRevision,
     });
-    if (typeof context.verifyContentClaim !== 'function'
-        || typeof context.verifyMappingBinding !== 'function') {
+    const verifyContentClaim = context.verifyContentClaim;
+    const verifyMappingBinding = context.verifyMappingBinding;
+    if (typeof verifyContentClaim !== 'function'
+        || typeof verifyMappingBinding !== 'function') {
         throw new HeaderCutoverError('AES_COMPAT_CONTEXT_REQUIRED', 'context',
             'Trusted content and mapping-binding verifiers are required');
     }
-    if (typeof evidence?.claimId !== 'string' || evidence.claimId.length === 0) {
+    const claimId = evidence?.claimId;
+    if (typeof claimId !== 'string' || claimId.length === 0) {
         throw new HeaderCutoverError('AES_INTEGRITY_CLAIM_REQUIRED', 'integrity',
             'A protected stream or claim identity is required');
     }
+    const mappingBinding = evidence.mappingBinding;
     let authenticated: HeaderCutoverVerifiedMappingBinding | null;
     try {
-        authenticated = context.verifyMappingBinding(evidence.mappingBinding);
+        authenticated = verifyMappingBinding.call(context, mappingBinding);
     } catch {
         throw new HeaderCutoverError('AES_INTEGRITY_VERIFICATION_FAILED', 'integrity',
             'The trusted mapping-binding verifier failed');
     }
-    if (!authenticated || authenticated.mappingRevision !== context.sourceMappingRevision
-        || authenticated.claimId !== evidence.claimId) {
+    if (!authenticated || authenticated.mappingRevision !== sourceMappingRevision
+        || authenticated.claimId !== claimId) {
         throw new HeaderCutoverError('AES_INTEGRITY_MAPPING_BINDING_REQUIRED', 'integrity',
             'The protected claim requires an authenticated binding to its source mapping revision');
     }
     let contentVerified: boolean;
     try {
-        contentVerified = context.verifyContentClaim(evidence.claimId);
+        contentVerified = verifyContentClaim.call(context, claimId);
     } catch {
         throw new HeaderCutoverError('AES_INTEGRITY_VERIFICATION_FAILED', 'integrity',
             'The trusted content verifier failed');
