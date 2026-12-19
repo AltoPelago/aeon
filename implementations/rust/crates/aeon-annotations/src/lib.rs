@@ -1341,14 +1341,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
         let fragment = format!("<{}>", &self.scanner.source[tag_start..self.scanner.index]);
         let mut parsed = aeon_core::parse_document(&fragment, &Default::default()).ok()?;
         let tag = parsed.pop()?.key;
-        let key = if parent_path == AEON_HEADER_ROOT {
-            tag.strip_prefix("aeon:")
-                .filter(|suffix| !suffix.is_empty())
-                .unwrap_or(&tag)
-        } else {
-            &tag
-        };
-        let path = format_path(parent_path, key);
+        let path = format_path(parent_path, &tag);
         self.scanner = Scanner::new_at(self.scanner.source, start);
         let mut bindables = Vec::new();
         let end = self.capture_node(&path, &mut bindables);
@@ -2426,6 +2419,24 @@ mod tests {
             })
             .collect();
         assert_eq!(paths, ["$.page", "$.page[1]", "$.later"]);
+    }
+
+    #[test]
+    fn literal_prefix_header_node_comment_keeps_its_decoded_target() {
+        let records = extract_annotations(
+            "aeon:header = {\n  //# ordinary\n  <extra>\n  //# literal\n  <\"aeon:extra\">\n}",
+        );
+        let paths: Vec<_> = records
+            .iter()
+            .map(|record| match &record.target {
+                AnnotationTarget::Path { path } => path.as_str(),
+                target => panic!("unbound annotation: {target:?}"),
+            })
+            .collect();
+        assert_eq!(
+            paths,
+            [r#"$.<"aeon">.extra"#, r#"$.<"aeon">.["aeon:extra"]"#]
+        );
     }
 
     #[test]
