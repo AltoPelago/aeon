@@ -72,3 +72,31 @@ test('staged output obeys carrier byte limits before returning anything', () => 
         maxInputBytes: 12,
     }), { code: 'FILM_LIMIT_EXCEEDED' });
 });
+
+test('impossible Telex bytes and Film event count reject before visiting record elements', () => {
+    let reads = 0;
+    const records: TelexRecord[] = new Array(20);
+    for (let index = 0; index < records.length; index += 1) {
+        Object.defineProperty(records, index, {
+            get() { reads += 1; return { path: `$.p${index}`, kind: 'ObjectNode' }; },
+        });
+    }
+    assert.throws(() => encodeHeaderCutoverTelexStaged(records, context, {
+        ...telexOptions, maxInputBytes: 64,
+    }), { code: 'TELEX_LIMIT_EXCEEDED' });
+    assert.equal(reads, 0);
+    assert.throws(() => encodeHeaderCutoverFilmStaged(film(records), filmContext, {
+        aesLimits: { maxEvents: 1 },
+    }), { code: 'AES_LIMIT_EXCEEDED', stage: 'aes' });
+    assert.equal(reads, 0);
+});
+
+test('Telex byte allowance counts UTF-8 and stanza separators exactly', () => {
+    const records: TelexRecord[] = [{ path: '$.name', kind: 'StringLiteral', value: 'é' }];
+    const wire = encodeTelex(records, telexOptions);
+    const bytes = new TextEncoder().encode(wire).byteLength;
+    assert.equal(encodeTelex(records, { ...telexOptions, maxInputBytes: bytes }), wire);
+    assert.throws(() => encodeTelex(records, {
+        ...telexOptions, maxInputBytes: bytes - 1,
+    }), { code: 'TELEX_LIMIT_EXCEEDED' });
+});

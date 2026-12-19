@@ -271,12 +271,17 @@ export function encodeHeaderCutoverFilmStaged(
 ): HeaderCutoverStagedFilm {
     const mapping = selectMapping(context);
     const layout = selectFilmLayout(context.filmLayoutRevision);
+    const aesLimits = normalizeAesLimits(options);
+    if (!Array.isArray(stream.records)) throw new TypeError('Expected an array of decoded AES records');
+    if (stream.records.length > aesLimits.maxEvents) {
+        throw new HeaderCutoverError('AES_LIMIT_EXCEEDED', 'aes', 'AES record count exceeds maxEvents');
+    }
     const bytes = encodeFilmForLayout(stream, options, layout);
     try {
         validateRecords(stream.records, mapping, context, {
             profile: stream.profile, projection: stream.projection,
             registeredFields: options.registeredFields ?? [],
-            limits: normalizeAesLimits(options),
+            limits: aesLimits,
         });
         readHeaderCutoverFilm(bytes, context, options);
     } catch (error) {

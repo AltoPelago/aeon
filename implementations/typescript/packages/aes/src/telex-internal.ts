@@ -302,6 +302,9 @@ export function encodeTelex(records, options = {}) {
   if (projection !== undefined && (typeof projection !== 'string' || projection.length === 0)) {
     throw new TypeError('Telex projection must be a non-empty string');
   }
+  // Every nonempty record needs at least one one-character field, '=' and the
+  // stanza separators. Reject an impossible byte budget before visiting records.
+  assertTelexLimit('max_input_bytes', VERSION_LINE.length + 1 + (records.length === 0 ? 0 : 4 * records.length), limits.maxInputBytes);
   assertEncodeStructuralLimits(records, profile ?? COMPLETE_AES_PROFILE, projection ?? null, limits);
   const headerLines = [VERSION_LINE];
   assertTelexLimit('max_line_bytes', VERSION_LINE.length, limits.maxLineBytes, 1);
@@ -326,6 +329,8 @@ export function encodeTelex(records, options = {}) {
 
   const datatypeLimits = normalizeDatatypeLimits(limits);
   const stanzas = new Array(records.length);
+  let outputBytes = headerLines.reduce((total, line) => total + utf8ByteLength(line), headerLines.length - 1) + 3;
+  assertTelexLimit('max_input_bytes', outputBytes, limits.maxInputBytes);
   let lineNumber = headerLines.length + 2;
   for (let recordIndex = 0; recordIndex < records.length; recordIndex += 1) {
     const entries = encodeWireRecord(records[recordIndex], recordIndex, datatypeLimits);
@@ -345,7 +350,10 @@ export function encodeTelex(records, options = {}) {
     for (let index = 0; index < entries.length; index += 1) {
       const [field, value] = entries[index];
       const line = `${field}=${encodePayload(value)}`;
-      assertTelexLimit('max_line_bytes', utf8ByteLength(line), limits.maxLineBytes, lineNumber);
+      const lineBytes = utf8ByteLength(line);
+      assertTelexLimit('max_line_bytes', lineBytes, limits.maxLineBytes, lineNumber);
+      outputBytes += lineBytes + (index > 0 ? 1 : 0) + (recordIndex > 0 && index === 0 ? 2 : 0);
+      assertTelexLimit('max_input_bytes', outputBytes, limits.maxInputBytes, lineNumber);
       lines[index] = line;
       lineNumber += 1;
     }
