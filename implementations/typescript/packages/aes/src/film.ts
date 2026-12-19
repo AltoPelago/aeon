@@ -101,7 +101,7 @@ export function decodeFilm(input: Uint8Array, options: FilmDecodeOptions = {}): 
     return implementation.decodeFilm(input, options) as FilmStream;
 }
 
-/** Film v1 remains reader-first; this package deliberately exposes no writer. */
+/** General Film v1 remains reader-first; the header cutover has a separately pinned encoder. */
 export function filmV1IsDraft(): true {
     return implementation.filmV1IsDraft() as true;
 }

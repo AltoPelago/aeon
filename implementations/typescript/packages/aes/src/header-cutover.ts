@@ -1,6 +1,7 @@
 /** Explicit reader for the unpublished AES header projection cutover candidate. */
 
-import { decodeFilmSyntaxForLayout, validateDecodedStream } from './film-internal.js';
+import { decodeFilmSyntaxForLayout, normalizeAesLimits, validateDecodedStream } from './film-internal.js';
+import { encodeFilmForLayout } from './film-writer-internal.js';
 import type { FilmDecodeOptions, FilmSyntaxStream, FilmStream } from './film.js';
 import { nativeAddressFromValidatedRecord, validateTelexRecordsForMapping } from './telex-internal.js';
 import {
@@ -154,4 +155,20 @@ export function readHeaderCutoverFilm(
     // Validation above establishes the logical AES record shape.
     const stream = syntax as FilmStream;
     return { stream, nativeAddresses: stream.records.map(record => nativeAddressFromValidatedRecord(record, mapping)) };
+}
+
+/** Encode validated logical AES records under explicit header and Film layout pins. */
+export function encodeHeaderCutoverFilm(
+    stream: FilmStream,
+    context: HeaderCutoverFilmContext,
+    options: FilmDecodeOptions = {},
+): Uint8Array {
+    const mapping = selectMapping(context);
+    const layout = selectFilmLayout(context.filmLayoutRevision);
+    validateRecords(stream.records, mapping, context, {
+        profile: stream.profile, projection: stream.projection,
+        registeredFields: options.registeredFields ?? [],
+        limits: normalizeAesLimits(options),
+    });
+    return encodeFilmForLayout(stream, options, layout);
 }

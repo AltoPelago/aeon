@@ -4,11 +4,15 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
+  encodeHeaderCutoverFilm,
   encodeTelex,
   LEGACY_HEADER_MAPPING_REVISION,
+  LEGACY_FILM_LAYOUT_REVISION,
   projectHeaderCutoverSource,
+  readHeaderCutoverFilm,
   readHeaderCutoverTelex,
   REVISED_HEADER_MAPPING_REVISION,
+  TAGGED_FILM_LAYOUT_REVISION,
 } from '../implementations/typescript/packages/aes/dist/index.js';
 
 const root = process.env.AEONITE_CTS_ROOT;
@@ -19,6 +23,8 @@ assert.equal(manifest.meta.specification_revision, REVISED_HEADER_MAPPING_REVISI
 assert.equal(manifest.core_contract.specification_revision, REVISED_HEADER_MAPPING_REVISION);
 assert.equal(manifest.header_mappings.legacy.specification_revision, LEGACY_HEADER_MAPPING_REVISION);
 assert.equal(manifest.header_mappings.revised.specification_revision, REVISED_HEADER_MAPPING_REVISION);
+assert.equal(manifest.film_layouts.legacy.specification_revision, LEGACY_FILM_LAYOUT_REVISION);
+assert.equal(manifest.film_layouts.tagged.specification_revision, TAGGED_FILM_LAYOUT_REVISION);
 assert.equal(manifest.suites.length, 1);
 const suiteBytes = readFileSync(join(resolve(root), 'aes/v1', manifest.suites[0].file));
 const digest = createHash('sha256').update(suiteBytes).digest('hex');
@@ -32,9 +38,11 @@ const cases = suite.tests.filter(test => test.operation === 'project-source');
 assert.equal(cases.length, 8);
 const selected = cases.map(test => ({
   id: test.id, source: test.input.source, mappings: test.input.mappings,
+  film_layout: test.input.film_layout,
   native_addresses: test.expected.native_addresses,
   ...Object.fromEntries(test.input.mappings.map(mapping => [mapping, {
     records: test.expected[mapping].records, telex: test.expected[mapping].telex,
+    film_hex: test.expected[mapping].film_hex,
   }])),
 }));
 assert.deepEqual(copied.cases, selected, 'copied local vectors drifted from the pinned CTS subset');
@@ -58,10 +66,26 @@ for (const test of cases) {
       requireDocumentProjection: true,
     });
     assert.deepEqual(decoded.nativeAddresses, test.expected.native_addresses, `${test.id} ${mapping} round trip`);
+    const filmLayoutRevision = manifest.film_layouts[test.input.film_layout].specification_revision;
+    const filmContext = {
+      inputMappingRevision: revision, routeMappingRevision: revision,
+      filmLayoutRevision, requireDocumentProjection: true,
+    };
+    const film = encodeHeaderCutoverFilm({
+      profile: test.input.profile, profileExplicit: true,
+      projection: test.input.projection, projectionExplicit: true,
+      records: projected.records,
+    }, filmContext);
+    assert.equal(Buffer.from(film).toString('hex'), test.expected[mapping].film_hex,
+      `${test.id} ${mapping} Film`);
+    const filmDecoded = readHeaderCutoverFilm(film, filmContext);
+    assert.deepEqual(filmDecoded.stream.records, projected.records, `${test.id} ${mapping} Film records`);
+    assert.deepEqual(filmDecoded.nativeAddresses, test.expected.native_addresses,
+      `${test.id} ${mapping} Film native addresses`);
     mappingRuns += 1;
   }
 }
 console.log(JSON.stringify({
-  status: 'source-subset-passed', cases: cases.length, mapping_runs: mappingRuns,
+  status: 'source-carrier-subset-passed', cases: cases.length, mapping_runs: mappingRuns,
   suite_sha256: digest, specification_revision: manifest.meta.specification_revision,
 }));
