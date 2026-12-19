@@ -96,10 +96,11 @@ spelling comparison, with 75 adapter calls. The runner checks the ordered
 records and native addresses, exact canonical Telex text and Film bytes, and
 the full decoded stream after each actual encoding. The adapter accepts only
 the candidate's `provenance=omit` source mode. This is an experimental subset
-result, not a full CTS or durable Film writer claim. Source provenance, named
-root header node syntax, reprojection, migration evidence, and staged output
-are later qualification steps. POEM v1 retains its frozen mapping, and ADTP
-stays on hold.
+result, not a full CTS or durable Film writer claim. The separate
+[reprojection subset](aes-header-cutover-reprojection.md) covers record
+conversion. Source provenance, named root header node syntax, migration
+evidence, and staged output are later qualification steps. POEM v1 retains
+its frozen mapping, and ADTP stays on hold.
 
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f
 [runner]: https://github.com/aeonite-org/aeonite-cts/blob/830e188a6b5bdfd418bdf149ecf1cd6c97be127f/runners/run_aes_header_cutover.py

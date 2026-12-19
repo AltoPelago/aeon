@@ -94,6 +94,10 @@ output mapping revisions. `encodeHeaderCutoverFilm` writes the resulting logical
 records under explicit mapping and Film layout pins. The published projection
 helpers keep their current mapping.
 
+The [opt-in reprojector](../../../../docs/implementations/aes-header-cutover-reprojection.md)
+converts logical records between pinned header mappings and validates both
+the source and target streams before returning the result.
+
 ## When To Use It
 
 Use this package when you need direct access to assignment events or the
