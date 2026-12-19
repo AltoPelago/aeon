@@ -103,6 +103,10 @@ requires trusted content and same-claim mapping-binding verification before
 accepting an integrity claim across the cutover. It does not authenticate
 evidence itself.
 
+The [staged Telex and Film encoders](../../../../docs/implementations/aes-header-cutover-staged.md)
+retain provisional carrier bytes until complete validation of the logical
+records and exact encoded carrier succeeds.
+
 ## When To Use It
 
 Use this package when you need direct access to assignment events or the

@@ -2,15 +2,17 @@
 
 import { decodeFilmSyntaxForLayout, normalizeAesLimits, validateDecodedStream } from './film-internal.js';
 import { encodeFilmForLayout } from './film-writer-internal.js';
-import type { FilmDecodeOptions, FilmSyntaxStream, FilmStream } from './film.js';
+import { FilmDecodeError, type FilmDecodeOptions, type FilmSyntaxStream, type FilmStream } from './film.js';
 import { nativeAddressFromValidatedRecord, parseCanonicalDataPath, validateTelexRecordsForMapping } from './telex-internal.js';
 import { formatMemberSegment } from './path-format.js';
 import {
     AEON_DOCUMENT_PROJECTION,
     normalizeTelexLimits,
     parseTelex,
+    encodeTelex,
     type ParsedTelex,
     type TelexRecord,
+    TelexSyntaxError,
     type TelexValidationOptions,
     type TelexValidationResult,
 } from './telex.js';
@@ -76,6 +78,34 @@ export class HeaderCutoverError extends Error {
         super(message);
         this.name = 'HeaderCutoverError';
     }
+}
+
+/** Terminal validation failed after an internal provisional carrier was produced. */
+export class HeaderCutoverStagedError extends Error {
+    readonly releasedBytes = 0;
+    readonly discardStaging = true;
+
+    constructor(
+        readonly code: string,
+        readonly stage: HeaderCutoverError['stage'] | 'telex' | 'film',
+        readonly stagedBytes: number,
+        cause: Error,
+    ) {
+        super(cause.message, { cause });
+        this.name = 'HeaderCutoverStagedError';
+    }
+}
+
+export interface HeaderCutoverStagedTelex {
+    readonly wire: string;
+    readonly releasedBytes: number;
+    readonly discardStaging: false;
+}
+
+export interface HeaderCutoverStagedFilm {
+    readonly bytes: Uint8Array;
+    readonly releasedBytes: number;
+    readonly discardStaging: false;
 }
 
 type Mapping = 'legacy' | 'revised';
@@ -202,6 +232,59 @@ export function encodeHeaderCutoverFilm(
         limits: normalizeAesLimits(options),
     });
     return encodeFilmForLayout(stream, options, layout);
+}
+
+function discardStaged(error: unknown, stagedBytes: number): never {
+    if (error instanceof HeaderCutoverError || error instanceof FilmDecodeError) {
+        throw new HeaderCutoverStagedError(error.code, error.stage, stagedBytes, error);
+    }
+    if (error instanceof TelexSyntaxError) {
+        throw new HeaderCutoverStagedError(error.code, 'telex', stagedBytes, error);
+    }
+    throw error;
+}
+
+/** Encode privately, then validate the exact Telex bytes before making them available. */
+export function encodeHeaderCutoverTelexStaged(
+    records: readonly TelexRecord[],
+    context: HeaderCutoverContext,
+    options: TelexValidationOptions = {},
+): HeaderCutoverStagedTelex {
+    const mapping = selectMapping(context);
+    const { projection, registeredFields: _registeredFields, ...encodeOptions } = options;
+    const wire = encodeTelex(records, projection == null ? encodeOptions : { ...encodeOptions, projection });
+    const stagedBytes = new TextEncoder().encode(wire).byteLength;
+    try {
+        validateRecords(records, mapping, context, options);
+        readHeaderCutoverTelex(wire, context, options);
+    } catch (error) {
+        discardStaged(error, stagedBytes);
+    }
+    return { wire, releasedBytes: stagedBytes, discardStaging: false };
+}
+
+/** Encode privately, then validate the exact Film bytes before making them available. */
+export function encodeHeaderCutoverFilmStaged(
+    stream: FilmStream,
+    context: HeaderCutoverFilmContext,
+    options: FilmDecodeOptions = {},
+): HeaderCutoverStagedFilm {
+    const mapping = selectMapping(context);
+    const layout = selectFilmLayout(context.filmLayoutRevision);
+    const bytes = encodeFilmForLayout(stream, options, layout);
+    try {
+        validateRecords(stream.records, mapping, context, {
+            profile: stream.profile, projection: stream.projection,
+            registeredFields: options.registeredFields ?? [],
+            limits: normalizeAesLimits(options),
+        });
+        readHeaderCutoverFilm(bytes, context, options);
+    } catch (error) {
+        const stagedBytes = bytes.byteLength;
+        bytes.fill(0);
+        discardStaged(error, stagedBytes);
+    }
+    return { bytes, releasedBytes: bytes.byteLength, discardStaging: false };
 }
 
 function reprojectRecord(record: TelexRecord, source: Mapping, target: Mapping): TelexRecord {

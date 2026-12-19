@@ -82,9 +82,10 @@ canonical Film re-encoding; the adapter now supports it. The separate
 source cases and spelling comparison through the same adapter. The
 [reprojection subset](aes-header-cutover-reprojection.md) covers the three
 record conversion cases. The [migration evidence gate](aes-header-cutover-migration.md)
-covers the cross-cutover integrity rejection. Staged release remains outside
-these subsets. Full candidate qualification and canonical carrier adoption are
-separate work.
+covers the cross-cutover integrity rejection. The [staged output subset](aes-header-cutover-staged.md)
+covers terminal validation before release. The TypeScript adapter passes the
+full 33-case experimental candidate suite; independent Rust qualification and
+canonical carrier adoption remain separate work.
 
 [spec]: https://github.com/aeonite-org/aeonite-specs/blob/197989f5f30a7181dd57f794f4ffdb96ea02a127/sources/aes/v1/aes-header-projection-cutover-v1.aeon
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f
