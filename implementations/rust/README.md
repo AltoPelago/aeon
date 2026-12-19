@@ -84,7 +84,10 @@ uses a pinned SANSA source revision and its own lockfile.
 The native address of `<extra>` in `aeon:header = { <extra> }` is
 `$.<"aeon">.extra`. The AES v1 document projection emits that node with
 `header=$.["aeon:extra"]` and `tag=aeon:extra`. Nested and body nodes keep
-their decoded tag.
+their decoded tag. A quoted node name `<"aeon:extra">` is a distinct literal
+header member: its native address is `$.<"aeon">.["aeon:extra"]`, and the
+current AES projection writes `header=$.["aeon:aeon:extra"]` with
+`tag=aeon:aeon:extra`.
 
 Current verified status:
 

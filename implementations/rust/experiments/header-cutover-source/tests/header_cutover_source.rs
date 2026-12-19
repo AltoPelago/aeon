@@ -4,7 +4,7 @@ use aes_cutover::{
     film::{FilmLimits, FilmStream},
     header_cutover::{
         self, Context, LEGACY_FILM_LAYOUT_REVISION, LEGACY_HEADER_MAPPING_REVISION,
-        REVISED_HEADER_MAPPING_REVISION,
+        REVISED_HEADER_MAPPING_REVISION, TAGGED_FILM_LAYOUT_REVISION,
     },
 };
 use serde_json::{Value, json};
@@ -118,6 +118,100 @@ fn pinned_source_vectors_match_records_native_addresses_and_both_carriers() {
         }
     }
     assert_eq!(runs, 15);
+}
+
+#[test]
+fn literal_prefix_named_header_node_keeps_its_decoded_member() {
+    let source = "aeon:header = { <extra>, <\"aeon:extra\"> }\n\"aeon:extra\" = 1";
+    for (mapping, ordinary, literal) in [
+        (
+            LEGACY_HEADER_MAPPING_REVISION,
+            r#"$.["aeon:extra"]"#,
+            r#"$.["aeon:aeon:extra"]"#,
+        ),
+        (
+            REVISED_HEADER_MAPPING_REVISION,
+            "$.extra",
+            r#"$.["aeon:extra"]"#,
+        ),
+    ] {
+        let projected =
+            project_header_cutover_source(source, &context(mapping), &TelexLimits::default())
+                .expect("distinct named header members");
+        assert_eq!(projected.records.len(), 3);
+        assert_eq!(projected.records[0].get("header"), Some(ordinary));
+        assert_eq!(
+            projected.records[0].get("tag"),
+            Some(if mapping == LEGACY_HEADER_MAPPING_REVISION {
+                "aeon:extra"
+            } else {
+                "extra"
+            })
+        );
+        assert_eq!(projected.records[1].get("header"), Some(literal));
+        assert_eq!(
+            projected.records[1].get("tag"),
+            Some(if mapping == LEGACY_HEADER_MAPPING_REVISION {
+                "aeon:aeon:extra"
+            } else {
+                "aeon:extra"
+            })
+        );
+        assert_eq!(
+            projected.records[2].get("path"),
+            Some(r#"$.["aeon:extra"]"#)
+        );
+        assert_eq!(
+            projected.native_addresses,
+            [
+                r#"$.<"aeon">.extra"#,
+                r#"$.<"aeon">.["aeon:extra"]"#,
+                r#"$.["aeon:extra"]"#,
+            ]
+        );
+        let pins = Context {
+            input_mapping_revision: Some(mapping),
+            route_mapping_revision: Some(mapping),
+            require_document_projection: true,
+        };
+        let telex = header_cutover::write_telex(
+            &projected.records,
+            &pins,
+            Some(COMPLETE_AES_PROFILE),
+            Some(AEON_DOCUMENT_PROJECTION),
+            &[],
+            &TelexLimits::default(),
+        )
+        .expect("named-node Telex");
+        let decoded_telex = header_cutover::read_telex(&telex, &pins, &[], &TelexLimits::default())
+            .expect("named-node Telex read");
+        assert_eq!(decoded_telex.stream.records, projected.records);
+        let film = header_cutover::write_film(
+            &FilmStream {
+                profile: COMPLETE_AES_PROFILE.to_owned(),
+                profile_explicit: true,
+                projection: Some(AEON_DOCUMENT_PROJECTION.to_owned()),
+                projection_explicit: true,
+                records: projected.records.clone(),
+            },
+            &pins,
+            Some(TAGGED_FILM_LAYOUT_REVISION),
+            &[],
+            &FilmLimits::default(),
+            &TelexLimits::default(),
+        )
+        .expect("named-node tagged Film");
+        let decoded_film = header_cutover::read_film(
+            &film,
+            &pins,
+            Some(TAGGED_FILM_LAYOUT_REVISION),
+            &[],
+            &FilmLimits::default(),
+            &TelexLimits::default(),
+        )
+        .expect("named-node tagged Film read");
+        assert_eq!(decoded_film.stream.records, projected.records);
+    }
 }
 
 #[test]

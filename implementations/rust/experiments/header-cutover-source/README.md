@@ -6,6 +6,13 @@ or revised portable header mapping while preserving a quoted body key as body
 data. The ordinary AEON Rust exporters and publishable crates keep their released
 AES provider and mapping.
 
+In a structured header, `<extra>` and `<"aeon:extra">` are distinct decoded
+members. The revised mapping projects them to `header=$.extra` and
+`header=$.["aeon:extra"]` respectively; the latter retains its literal
+`aeon:` prefix and tag. A body key `"aeon:extra"` remains a separate `path`
+record. This distinction is covered locally; the shared candidate CTS has no
+named-header-source vector yet.
+
 The source call is `project_header_cutover_source(source, context, limits)`. Set
 `core_revision` to `197989f5f30a7181dd57f794f4ffdb96ea02a127` and
 `output_mapping_revision` to either that revision or the legacy AES revision
