@@ -286,9 +286,9 @@ export function admitHeaderCutoverMigrationEvidence(
         throw new HeaderCutoverError('AES_INTEGRITY_CLAIM_REQUIRED', 'integrity',
             'A protected stream or claim identity is required');
     }
-    const mappingBinding = evidence.mappingBinding;
     let authenticated: HeaderCutoverVerifiedMappingBinding | null;
     try {
+        const mappingBinding = evidence.mappingBinding;
         authenticated = verifyMappingBinding.call(context, mappingBinding);
     } catch {
         throw new HeaderCutoverError('AES_INTEGRITY_VERIFICATION_FAILED', 'integrity',

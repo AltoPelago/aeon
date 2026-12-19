@@ -74,6 +74,11 @@ test('migration gate checks external revisions and verifiers before reading evid
 });
 
 test('migration gate fails closed when an external verifier throws', () => {
+    const unreadableBinding = Object.defineProperty({ claimId }, 'mappingBinding', {
+        get() { throw new Error('binding unavailable'); },
+    }) as typeof evidence;
+    assert.throws(() => admitHeaderCutoverMigrationEvidence(unreadableBinding, context()),
+        rejection('AES_INTEGRITY_VERIFICATION_FAILED', 'integrity'));
     assert.throws(() => admitHeaderCutoverMigrationEvidence(evidence, context({
         verifyMappingBinding: () => { throw new Error('authenticator unavailable'); },
     })), rejection('AES_INTEGRITY_VERIFICATION_FAILED', 'integrity'));
