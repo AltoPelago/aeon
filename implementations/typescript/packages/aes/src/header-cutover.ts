@@ -3,13 +3,12 @@
 import { decodeFilmSyntaxForLayout, normalizeAesLimits, validateDecodedStream } from './film-internal.js';
 import { encodeFilmForLayout } from './film-writer-internal.js';
 import { FilmDecodeError, type FilmDecodeOptions, type FilmSyntaxStream, type FilmStream } from './film.js';
-import { nativeAddressFromValidatedRecord, parseCanonicalDataPath, validateTelexRecordsForMapping } from './telex-internal.js';
+import { encodeTelexForStaging, nativeAddressFromValidatedRecord, parseCanonicalDataPath, validateTelexRecordsForMapping } from './telex-internal.js';
 import { formatMemberSegment } from './path-format.js';
 import {
     AEON_DOCUMENT_PROJECTION,
     normalizeTelexLimits,
     parseTelex,
-    encodeTelex,
     type ParsedTelex,
     type TelexRecord,
     TelexSyntaxError,
@@ -252,7 +251,7 @@ export function encodeHeaderCutoverTelexStaged(
 ): HeaderCutoverStagedTelex {
     const mapping = selectMapping(context);
     const { projection, registeredFields: _registeredFields, ...encodeOptions } = options;
-    const wire = encodeTelex(records, projection == null ? encodeOptions : { ...encodeOptions, projection });
+    const wire = encodeTelexForStaging(records, projection == null ? encodeOptions : { ...encodeOptions, projection });
     const stagedBytes = new TextEncoder().encode(wire).byteLength;
     try {
         validateRecords(records, mapping, context, options);

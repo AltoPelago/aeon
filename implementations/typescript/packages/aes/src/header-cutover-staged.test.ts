@@ -85,6 +85,11 @@ test('impossible Telex bytes and Film event count reject before visiting record 
         ...telexOptions, maxInputBytes: 64,
     }), { code: 'TELEX_LIMIT_EXCEEDED' });
     assert.equal(reads, 0);
+    assert.throws(() => encodeHeaderCutoverTelexStaged(records, context, {
+        ...telexOptions, maxInputBytes: 200,
+    }), { code: 'TELEX_LIMIT_EXCEEDED' });
+    assert.ok(reads > 0 && reads < records.length, `incremental byte guard read ${reads} records`);
+    reads = 0;
     assert.throws(() => encodeHeaderCutoverFilmStaged(film(records), filmContext, {
         aesLimits: { maxEvents: 1 },
     }), { code: 'AES_LIMIT_EXCEEDED', stage: 'aes' });

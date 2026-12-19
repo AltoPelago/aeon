@@ -290,6 +290,15 @@ export function parseTelex(input, options = {}) {
 }
 
 export function encodeTelex(records, options = {}) {
+  return encodeTelexInternal(records, options, true);
+}
+
+/** The staged cutover API validates logical records and exact output before release. */
+export function encodeTelexForStaging(records, options = {}) {
+  return encodeTelexInternal(records, options, false);
+}
+
+function encodeTelexInternal(records, options, structuralPrepass) {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
@@ -305,7 +314,9 @@ export function encodeTelex(records, options = {}) {
   // Every nonempty record needs at least one one-character field, '=' and the
   // stanza separators. Reject an impossible byte budget before visiting records.
   assertTelexLimit('max_input_bytes', VERSION_LINE.length + 1 + (records.length === 0 ? 0 : 4 * records.length), limits.maxInputBytes);
-  assertEncodeStructuralLimits(records, profile ?? COMPLETE_AES_PROFILE, projection ?? null, limits);
+  if (structuralPrepass) {
+    assertEncodeStructuralLimits(records, profile ?? COMPLETE_AES_PROFILE, projection ?? null, limits);
+  }
   const headerLines = [VERSION_LINE];
   assertTelexLimit('max_line_bytes', VERSION_LINE.length, limits.maxLineBytes, 1);
   let decodedPayloadBytes = 0;
