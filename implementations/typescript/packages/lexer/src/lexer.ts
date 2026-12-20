@@ -1,7 +1,6 @@
 import {
     type CommentMetadata,
     type CommentForm,
-    type ReservedCommentSubtype,
     type Token,
     type Position,
     TokenType,
@@ -1232,10 +1231,9 @@ function classifyComment(value: string, form: CommentForm): CommentMetadata {
         return { channel: 'host', form };
     }
 
-    const subtype = reservedSubtypeFromMarker(marker);
-    if (subtype) {
-        return { channel: 'reserved', form, subtype };
-    }
+    if (marker === '{') return { channel: 'structure', form };
+    if (marker === '[') return { channel: 'profile', form };
+    if (marker === '(') return { channel: 'instructions', form };
 
     return { channel: 'plain', form };
 }
@@ -1259,19 +1257,6 @@ function getStructuredMarker(value: string, form: CommentForm): string | null {
         return null;
     }
     return value[1] ?? null;
-}
-
-function reservedSubtypeFromMarker(marker: string): ReservedCommentSubtype | null {
-    if (marker === '{') {
-        return 'structure';
-    }
-    if (marker === '[') {
-        return 'profile';
-    }
-    if (marker === '(') {
-        return 'instructions';
-    }
-    return null;
 }
 
 function isValidDateLiteral(value: string): boolean {

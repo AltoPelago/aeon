@@ -1,9 +1,8 @@
 import { formatPath, type AssignmentEvent } from '@altopelago/aeon-aes';
-import { tokenize, type CommentMetadata, type Span, type Token, TokenType } from '@altopelago/aeon-lexer';
+import { tokenize, type CommentChannel, type CommentMetadata, type Span, type Token, TokenType } from '@altopelago/aeon-lexer';
 
-export type AnnotationKind = 'doc' | 'annotation' | 'hint' | 'reserved';
+export type AnnotationKind = Exclude<CommentChannel, 'plain' | 'host'>;
 export type AnnotationForm = 'line' | 'block';
-export type AnnotationReservedSubtype = 'structure' | 'profile' | 'instructions';
 export type AnnotationPlacementPart =
     | 'key'
     | 'attributes'
@@ -54,7 +53,6 @@ export type AnnotationTarget = AnnotationTargetPath | AnnotationTargetSpan | Ann
 
 export interface AnnotationRecord {
     readonly kind: AnnotationKind;
-    readonly subtype?: AnnotationReservedSubtype;
     readonly form: AnnotationForm;
     readonly raw: string;
     readonly span: Span;
@@ -105,7 +103,6 @@ type StructuredCommentToken = Token & {
     readonly comment: CommentMetadata & {
         readonly channel: AnnotationKind;
         readonly form: AnnotationForm;
-        readonly subtype?: AnnotationReservedSubtype;
     };
 };
 
@@ -219,7 +216,6 @@ export function buildAnnotationStream(input: BuildAnnotationStreamInput): readon
         const target = resolver.resolveTarget(token.span);
         const record: AnnotationRecord = {
             kind: token.comment.channel,
-            ...(token.comment.subtype ? { subtype: token.comment.subtype } : {}),
             form: token.comment.form,
             raw: token.value,
             span: token.span,

@@ -652,10 +652,10 @@ function applyCoverageSnippets(doc, index, options = {}) {
     const referenceFeatures = ['ref-indexed-path', 'ref-attr-selector', 'ref-quoted-attr-selector'];
     const commentFeatures = [
         'comment-doc-line',
-        'comment-reserved-structure',
-        'comment-reserved-profile',
-        'comment-reserved-instructions',
-        'comment-reserved-instructions-line',
+        'comment-structure-block',
+        'comment-profile-block',
+        'comment-instructions-block',
+        'comment-instructions-line',
         'comment-trailing-same-line',
         'comment-infix-list',
     ];
@@ -726,25 +726,25 @@ function buildCoverageSnippet(featureId, index) {
                 featureId,
                 text: `//# documentation comment\ncov_doc_${suffix}:number = 3`,
             };
-        case 'comment-reserved-structure':
+        case 'comment-structure-block':
             return {
                 featureId,
-                text: `/{ structure reserved }/\ncov_struct_${suffix}:number = 8`,
+                text: `/{ structure example }/\ncov_struct_${suffix}:number = 8`,
             };
-        case 'comment-reserved-profile':
+        case 'comment-profile-block':
             return {
                 featureId,
-                text: `/[ profile reserved ]/\ncov_profile_${suffix}:number = 9`,
+                text: `/[ profile example ]/\ncov_profile_${suffix}:number = 9`,
             };
-        case 'comment-reserved-instructions':
+        case 'comment-instructions-block':
             return {
                 featureId,
-                text: `/( instructions reserved )/\ncov_instr_${suffix}:number = 10`,
+                text: `/( instructions example )/\ncov_instr_${suffix}:number = 10`,
             };
-        case 'comment-reserved-instructions-line':
+        case 'comment-instructions-line':
             return {
                 featureId,
-                text: `//( instructions reserved\ncov_instr_line_${suffix}:number = 10`,
+                text: `//( instructions example\ncov_instr_line_${suffix}:number = 10`,
             };
         case 'comment-trailing-same-line':
             return {
@@ -953,9 +953,9 @@ function applyCommentMutation(source, rng) {
         { featureId: 'comment-hint-line', text: '//? hint comment' },
         { featureId: 'comment-hint-block', text: '/? block hint ?/' },
         { featureId: 'comment-host-line', text: '//! host runtime note' },
-        { featureId: 'comment-reserved-structure-line', text: '//{ structure reserved' },
-        { featureId: 'comment-reserved-profile-line', text: '//[ profile reserved' },
-        { featureId: 'comment-reserved-instructions-line', text: '//( instructions reserved' },
+        { featureId: 'comment-structure-line', text: '//{ structure example' },
+        { featureId: 'comment-profile-line', text: '//[ profile example' },
+        { featureId: 'comment-instructions-line', text: '//( instructions example' },
     ];
 
     const lines = source.split('\n');

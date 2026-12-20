@@ -186,9 +186,8 @@ export interface AnnotationTarget {
 }
 
 export interface AnnotationRecord {
-  kind: string;
-  subtype: string | null;
-  form: string;
+  kind: 'doc' | 'annotation' | 'hint' | 'structure' | 'profile' | 'instructions';
+  form: 'line' | 'block';
   raw: string;
   span: Span;
   target: AnnotationTarget;
@@ -594,7 +593,6 @@ function normalizeDiagnostic(diagnostic: Diagnostic): Diagnostic {
 function normalizeAnnotation(annotation: AnnotationRecord): AnnotationRecord {
   return {
     kind: annotation.kind,
-    subtype: annotation.subtype ?? null,
     form: annotation.form,
     raw: annotation.raw,
     span: annotation.span,

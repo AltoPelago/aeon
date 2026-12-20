@@ -246,15 +246,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       sourceOk: (result.meta?.errors ?? []).every((diag) => diag.phase === 8),
       finalized: view === "finalized" && result.document !== undefined ? JSON.stringify(result.document, null, 2) : "",
       aes: view === "aes" ? renderAesTable(result.aes ?? [], result.document) : "",
-      annotations: view === "annotations" ? JSON.stringify(annotationsForDisplay(result.annotations ?? []), null, 2) : "",
+      annotations: view === "annotations" ? JSON.stringify(result.annotations ?? [], null, 2) : "",
       errors: []
     };
-  }
-
-  function annotationsForDisplay(annotations) {
-    return annotations.map(({ kind, subtype, form, ...rest }) => subtype == null
-      ? { kind, form, ...rest }
-      : { kind, subtype, form, ...rest });
   }
 
   function formatAesCell(value) {

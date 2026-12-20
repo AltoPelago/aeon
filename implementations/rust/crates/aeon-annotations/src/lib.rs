@@ -9,7 +9,6 @@ pub enum AnnotationTarget {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnnotationRecord {
     pub kind: String,
-    pub subtype: Option<String>,
     pub form: String,
     pub raw: String,
     pub span: Span,
@@ -165,7 +164,6 @@ struct AttributeScan {
 struct CommentRecord {
     kind: String,
     form: String,
-    subtype: Option<String>,
     raw: String,
     span: Span,
 }
@@ -186,7 +184,6 @@ pub fn extract_annotations(source: &str) -> Vec<AnnotationRecord> {
             let placement = resolve_placement(comment.span, &target, &bindables);
             AnnotationRecord {
                 kind: comment.kind,
-                subtype: comment.subtype,
                 form: comment.form,
                 raw: comment.raw,
                 span: comment.span,
@@ -502,11 +499,9 @@ fn scan_structured_comments(source: &str) -> Vec<CommentRecord> {
                         scanner.bump();
                     }
                     let end = scanner.position();
-                    let (kind, form, subtype) = line_kind(marker);
                     records.push(CommentRecord {
-                        kind: kind.to_owned(),
-                        form: form.to_owned(),
-                        subtype: subtype.map(str::to_owned),
+                        kind: annotation_kind(marker).to_owned(),
+                        form: "line".to_owned(),
                         raw: source[start.offset..end.offset].to_owned(),
                         span: Span { start, end },
                     });
@@ -530,11 +525,9 @@ fn scan_structured_comments(source: &str) -> Vec<CommentRecord> {
                     scanner.bump();
                 }
                 let end = scanner.position();
-                let (kind, form, subtype) = block_kind(marker);
                 records.push(CommentRecord {
-                    kind: kind.to_owned(),
-                    form: form.to_owned(),
-                    subtype: subtype.map(str::to_owned),
+                    kind: annotation_kind(marker).to_owned(),
+                    form: "block".to_owned(),
                     raw: source[start.offset..end.offset].to_owned(),
                     span: Span { start, end },
                 });
@@ -573,27 +566,15 @@ fn structured_block_closer(marker: char) -> char {
     }
 }
 
-fn line_kind(marker: char) -> (&'static str, &'static str, Option<&'static str>) {
+fn annotation_kind(marker: char) -> &'static str {
     match marker {
-        '#' => ("doc", "line", None),
-        '@' => ("annotation", "line", None),
-        '?' => ("hint", "line", None),
-        '{' => ("reserved", "line", Some("structure")),
-        '[' => ("reserved", "line", Some("profile")),
-        '(' => ("reserved", "line", Some("instructions")),
-        _ => ("reserved", "line", None),
-    }
-}
-
-fn block_kind(marker: char) -> (&'static str, &'static str, Option<&'static str>) {
-    match marker {
-        '#' => ("doc", "block", None),
-        '@' => ("annotation", "block", None),
-        '?' => ("hint", "block", None),
-        '{' => ("reserved", "block", Some("structure")),
-        '[' => ("reserved", "block", Some("profile")),
-        '(' => ("reserved", "block", Some("instructions")),
-        _ => ("reserved", "block", None),
+        '#' => "doc",
+        '@' => "annotation",
+        '?' => "hint",
+        '{' => "structure",
+        '[' => "profile",
+        '(' => "instructions",
+        _ => unreachable!("expected a structured comment marker"),
     }
 }
 
@@ -2299,7 +2280,6 @@ mod tests {
         let records = extract_annotations("//# docs\na = 1");
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].kind, "doc");
-        assert_eq!(records[0].subtype, None);
         assert!(matches!(records[0].target, AnnotationTarget::Path { ref path } if path == "$.a"));
     }
 
@@ -2576,14 +2556,13 @@ mod tests {
     }
 
     #[test]
-    fn captures_reserved_slash_channels_with_subtypes() {
+    fn captures_direct_annotation_kinds() {
         let records =
             extract_annotations("//{ structure\n/[ profile ]/\n/( instructions )/\na = 1");
         assert_eq!(records.len(), 3);
-        assert_eq!(records[0].kind, "reserved");
-        assert_eq!(records[0].subtype.as_deref(), Some("structure"));
-        assert_eq!(records[1].subtype.as_deref(), Some("profile"));
-        assert_eq!(records[2].subtype.as_deref(), Some("instructions"));
+        assert_eq!(records[0].kind, "structure");
+        assert_eq!(records[1].kind, "profile");
+        assert_eq!(records[2].kind, "instructions");
         assert!(records.iter().all(
             |record| matches!(record.target, AnnotationTarget::Path { ref path } if path == "$.a")
         ));

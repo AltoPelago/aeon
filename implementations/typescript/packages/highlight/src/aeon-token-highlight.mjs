@@ -27,8 +27,6 @@ export function createAeonHighlighter({tokenize, TokenType}) {
   const comments = new Map([
     ['plain', 'comment'], ['doc', 'comment-doc'], ['annotation', 'comment-annotation'],
     ['hint', 'comment-hint'], ['host', 'comment-host'],
-  ]);
-  const reservedComments = new Map([
     ['structure', 'comment-structure'], ['profile', 'comment-profile'], ['instructions', 'comment-future'],
   ]);
 
@@ -93,9 +91,7 @@ export function createAeonHighlighter({tokenize, TokenType}) {
   function renderToken(text, token, role) {
     let style = role ?? styles.get(token.type);
     if (token.type === TokenType.LineComment || token.type === TokenType.BlockComment) {
-      style = token.comment?.channel === 'reserved'
-        ? reservedComments.get(token.comment.subtype) ?? 'comment'
-        : comments.get(token.comment?.channel) ?? 'comment';
+      style = comments.get(token.comment?.channel) ?? 'comment';
       // Optional &ND decoration operates only inside lexer-classified doc comments.
       if (style === 'comment-doc') return renderDocComment(text);
     }

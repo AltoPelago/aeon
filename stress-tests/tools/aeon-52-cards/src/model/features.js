@@ -942,33 +942,33 @@ const commentFeatures = [
     },
   },
   {
-    id: 'comment-reserved-structure',
+    id: 'comment-structure-block',
     category: 'comments',
     priority: 'medium',
     contexts: ['top'],
     generate() {
       const k = uniqueKey('cm');
-      return { text: `/{ structure reserved }/\n${k}:number = 8`, expectPass: true, isBinding: true, metadata: { commentType: 'reserved-structure', channel: 'reserved' } };
+      return { text: `/{ structure example }/\n${k}:number = 8`, expectPass: true, isBinding: true, metadata: { commentType: 'structure-block', channel: 'structure' } };
     },
   },
   {
-    id: 'comment-reserved-profile',
+    id: 'comment-profile-block',
     category: 'comments',
     priority: 'medium',
     contexts: ['top'],
     generate() {
       const k = uniqueKey('cm');
-      return { text: `/[ profile reserved ]/\n${k}:number = 9`, expectPass: true, isBinding: true, metadata: { commentType: 'reserved-profile', channel: 'reserved' } };
+      return { text: `/[ profile example ]/\n${k}:number = 9`, expectPass: true, isBinding: true, metadata: { commentType: 'profile-block', channel: 'profile' } };
     },
   },
   {
-    id: 'comment-reserved-instructions',
+    id: 'comment-instructions-block',
     category: 'comments',
     priority: 'low',
     contexts: ['top'],
     generate() {
       const k = uniqueKey('cm');
-      return { text: `/( instructions reserved )/\n${k}:number = 10`, expectPass: true, isBinding: true, metadata: { commentType: 'reserved-instructions', channel: 'reserved' } };
+      return { text: `/( instructions example )/\n${k}:number = 10`, expectPass: true, isBinding: true, metadata: { commentType: 'instructions-block', channel: 'instructions' } };
     },
   },
   {
@@ -982,33 +982,33 @@ const commentFeatures = [
     },
   },
   {
-    id: 'comment-reserved-structure-line',
+    id: 'comment-structure-line',
     category: 'comments',
     priority: 'medium',
     contexts: ['top'],
     generate() {
       const k = uniqueKey('cm');
-      return { text: `//{ structure reserved\n${k}:number = 10`, expectPass: true, isBinding: true, metadata: { commentType: 'reserved-structure-line', channel: 'reserved' } };
+      return { text: `//{ structure example\n${k}:number = 10`, expectPass: true, isBinding: true, metadata: { commentType: 'structure-line', channel: 'structure' } };
     },
   },
   {
-    id: 'comment-reserved-profile-line',
+    id: 'comment-profile-line',
     category: 'comments',
     priority: 'medium',
     contexts: ['top'],
     generate() {
       const k = uniqueKey('cm');
-      return { text: `//[ profile reserved\n${k}:number = 10`, expectPass: true, isBinding: true, metadata: { commentType: 'reserved-profile-line', channel: 'reserved' } };
+      return { text: `//[ profile example\n${k}:number = 10`, expectPass: true, isBinding: true, metadata: { commentType: 'profile-line', channel: 'profile' } };
     },
   },
   {
-    id: 'comment-reserved-instructions-line',
+    id: 'comment-instructions-line',
     category: 'comments',
     priority: 'low',
     contexts: ['top'],
     generate() {
       const k = uniqueKey('cm');
-      return { text: `//( instructions reserved\n${k}:number = 10`, expectPass: true, isBinding: true, metadata: { commentType: 'reserved-instructions-line', channel: 'reserved' } };
+      return { text: `//( instructions example\n${k}:number = 10`, expectPass: true, isBinding: true, metadata: { commentType: 'instructions-line', channel: 'instructions' } };
     },
   },
   {

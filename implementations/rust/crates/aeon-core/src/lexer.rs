@@ -55,7 +55,9 @@ pub enum CommentChannel {
     Doc,
     Annotation,
     Hint,
-    Reserved,
+    Structure,
+    Profile,
+    Instructions,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,17 +67,9 @@ pub enum CommentForm {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReservedCommentSubtype {
-    Structure,
-    Profile,
-    Instructions,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CommentMetadata {
     pub channel: CommentChannel,
     pub form: CommentForm,
-    pub subtype: Option<ReservedCommentSubtype>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -711,7 +705,7 @@ impl<'a> LexerSession<'a> {
         match self.comment.expect("comment scanner requires active state") {
             CommentState::Line {
                 start,
-                metadata,
+                mut metadata,
                 mut structured,
                 mut payload_characters,
             } => {
@@ -719,6 +713,7 @@ impl<'a> LexerSession<'a> {
                     let ch = self.advance();
                     match structured {
                         None => {
+                            metadata.channel = comment_channel(ch);
                             structured =
                                 Some(matches!(ch, '#' | '@' | '?' | '!' | '{' | '[' | '('));
                         }
@@ -1551,7 +1546,6 @@ impl<'a> LexerSession<'a> {
                     metadata: CommentMetadata {
                         channel: CommentChannel::Plain,
                         form: CommentForm::Line,
-                        subtype: None,
                     },
                     structured: None,
                     payload_characters: 0,
@@ -1563,7 +1557,10 @@ impl<'a> LexerSession<'a> {
                 self.comment = Some(CommentState::Block {
                     start,
                     closing: slash_channel_closing_marker(marker),
-                    metadata: comment_metadata_for_marker(marker),
+                    metadata: CommentMetadata {
+                        channel: comment_channel(marker),
+                        form: CommentForm::Block,
+                    },
                     saw_closing: false,
                     structured: matches!(marker, '#' | '@' | '?' | '!' | '{' | '[' | '('),
                     payload_characters: 0,
@@ -1948,37 +1945,15 @@ fn slash_channel_closing_marker(marker: char) -> char {
     }
 }
 
-fn comment_metadata_for_marker(marker: char) -> CommentMetadata {
+fn comment_channel(marker: char) -> CommentChannel {
     match marker {
-        '#' => CommentMetadata {
-            channel: CommentChannel::Doc,
-            form: CommentForm::Block,
-            subtype: None,
-        },
-        '@' => CommentMetadata {
-            channel: CommentChannel::Annotation,
-            form: CommentForm::Block,
-            subtype: None,
-        },
-        '?' => CommentMetadata {
-            channel: CommentChannel::Hint,
-            form: CommentForm::Block,
-            subtype: None,
-        },
-        '{' | '[' | '(' => CommentMetadata {
-            channel: CommentChannel::Reserved,
-            form: CommentForm::Block,
-            subtype: Some(match marker {
-                '{' => ReservedCommentSubtype::Structure,
-                '[' => ReservedCommentSubtype::Profile,
-                _ => ReservedCommentSubtype::Instructions,
-            }),
-        },
-        _ => CommentMetadata {
-            channel: CommentChannel::Plain,
-            form: CommentForm::Block,
-            subtype: None,
-        },
+        '#' => CommentChannel::Doc,
+        '@' => CommentChannel::Annotation,
+        '?' => CommentChannel::Hint,
+        '{' => CommentChannel::Structure,
+        '[' => CommentChannel::Profile,
+        '(' => CommentChannel::Instructions,
+        _ => CommentChannel::Plain,
     }
 }
 
@@ -2059,7 +2034,7 @@ mod tests {
 
     use super::{
         CommentChannel, CommentForm, CommentMetadata, LexResult, LexerOptions, LexerSession,
-        ReservedCommentSubtype, TokenKind, tokenize,
+        TokenKind, tokenize,
     };
 
     fn tokenize_chunks<'a>(chunks: impl IntoIterator<Item = &'a str>) -> LexResult {
@@ -2474,7 +2449,7 @@ mod tests {
 
     #[test]
     fn every_comment_channel_matches_one_shot_at_every_scalar_split() {
-        let source = "// line 🌊\r\n/* plain */ /# doc #/ /@ annotation @/ /? hint ?/ /{ structure }/ /[ profile ]/ /( instructions )/ tail";
+        let source = "// line 🌊\r\n//{ s\n//[ p\n//( i\n/* plain */ /# doc #/ /@ annotation @/ /? hint ?/ /{ structure }/ /[ profile ]/ /( instructions )/ tail";
         let options = LexerOptions {
             include_comments: true,
             include_newlines: true,
@@ -2503,42 +2478,46 @@ mod tests {
                 CommentMetadata {
                     channel: CommentChannel::Plain,
                     form: CommentForm::Line,
-                    subtype: None,
+                },
+                CommentMetadata {
+                    channel: CommentChannel::Structure,
+                    form: CommentForm::Line,
+                },
+                CommentMetadata {
+                    channel: CommentChannel::Profile,
+                    form: CommentForm::Line,
+                },
+                CommentMetadata {
+                    channel: CommentChannel::Instructions,
+                    form: CommentForm::Line,
                 },
                 CommentMetadata {
                     channel: CommentChannel::Plain,
                     form: CommentForm::Block,
-                    subtype: None,
                 },
                 CommentMetadata {
                     channel: CommentChannel::Doc,
                     form: CommentForm::Block,
-                    subtype: None,
                 },
                 CommentMetadata {
                     channel: CommentChannel::Annotation,
                     form: CommentForm::Block,
-                    subtype: None,
                 },
                 CommentMetadata {
                     channel: CommentChannel::Hint,
                     form: CommentForm::Block,
-                    subtype: None,
                 },
                 CommentMetadata {
-                    channel: CommentChannel::Reserved,
+                    channel: CommentChannel::Structure,
                     form: CommentForm::Block,
-                    subtype: Some(ReservedCommentSubtype::Structure),
                 },
                 CommentMetadata {
-                    channel: CommentChannel::Reserved,
+                    channel: CommentChannel::Profile,
                     form: CommentForm::Block,
-                    subtype: Some(ReservedCommentSubtype::Profile),
                 },
                 CommentMetadata {
-                    channel: CommentChannel::Reserved,
+                    channel: CommentChannel::Instructions,
                     form: CommentForm::Block,
-                    subtype: Some(ReservedCommentSubtype::Instructions),
                 },
             ]
         );

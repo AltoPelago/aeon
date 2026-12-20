@@ -331,16 +331,15 @@ describe('annotation stream', () => {
         assert.deepStrictEqual(records[0]?.target, { kind: 'path', path: '$.a' });
     });
 
-    it('preserves reserved subtype', () => {
+    it('emits the structure channel directly', () => {
         const source = '//{ structure\na = 1';
         const events = [createEvent('$.a', 13, 18, 2)];
         const lexResult = tokenize(source, { includeComments: true });
         const records = buildAnnotationStream({ tokens: lexResult.tokens, events });
 
         assert.strictEqual(records.length, 1);
-        assert.strictEqual(records[0]?.kind, 'reserved');
-        assert.strictEqual(records[0]?.subtype, 'structure');
-        assert.deepStrictEqual(Object.keys(records[0] ?? {}).slice(0, 3), ['kind', 'subtype', 'form']);
+        assert.strictEqual(records[0]?.kind, 'structure');
+        assert.ok(!Object.hasOwn(records[0]!, 'subtype'));
     });
 
     it('ignores shebang and file-header host directive comments', () => {

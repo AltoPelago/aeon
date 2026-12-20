@@ -8,6 +8,13 @@ repositories.
 
 ## Unreleased
 
+- **Breaking change for annotation consumers.** Structure, profile and
+  instructions now appear directly in `kind` and lexer `channel` for both
+  comment forms. The grouped `reserved` variant, `ReservedCommentSubtype`
+  and the `subtype` field are removed. Update exhaustive matches and read
+  the channel directly. Existing documents, attachment rules, AES and
+  canonical output are unchanged. See the [migration notes](implementations/typescript/packages/annotation-stream/README.md#reading-annotation-kinds).
+
 - Add a Rust SDK loader for complete Telex document graphs. The graph exposes
   ordered decoded records, opaque fields, and supplied provenance with
   route-specific fidelity capabilities.

@@ -11,7 +11,6 @@ export interface MatterAnnotation {
     readonly form: AnnotationRecord['form'];
     readonly raw: string;
     readonly target: AnnotationRecord['target'];
-    readonly subtype?: AnnotationRecord['subtype'];
 }
 
 export interface MatterReferenceValue {
@@ -608,7 +607,6 @@ function buildAnnotationMap(annotations: readonly AnnotationRecord[] | undefined
             form: record.form,
             raw: record.raw,
             target: record.target,
-            ...(record.subtype ? { subtype: record.subtype } : {}),
         });
         map.set(record.target.path, bucket);
     }
