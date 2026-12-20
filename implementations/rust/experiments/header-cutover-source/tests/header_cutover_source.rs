@@ -36,13 +36,14 @@ fn pinned_source_vectors_match_records_native_addresses_and_both_carriers() {
     .expect("pinned source vectors");
     assert_eq!(
         vectors["authority_revision"],
-        "830e188a6b5bdfd418bdf149ecf1cd6c97be127f"
+        "bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1"
     );
     assert_eq!(
         vectors["suite_sha256"],
-        "193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9"
+        "72b6d45807a6a7332bc226455e86f53766bb79efe7fade8e9896743695340a7e"
     );
     let mut runs = 0;
+    let mut rejections = 0;
     for vector in vectors["cases"].as_array().expect("cases") {
         let source = vector["source"].as_str().expect("source");
         for mapping in vector["mappings"].as_array().expect("mappings") {
@@ -52,10 +53,32 @@ fn pinned_source_vectors_match_records_native_addresses_and_both_carriers() {
             } else {
                 REVISED_HEADER_MAPPING_REVISION
             };
+            let expected = &vector[mapping];
+            if vector.get("native_addresses").is_none() {
+                assert_eq!(
+                    expected["ok"], false,
+                    "{} {mapping} expected rejection",
+                    vector["id"]
+                );
+                let error =
+                    project_header_cutover_source(source, &context(pin), &TelexLimits::default())
+                        .expect_err("duplicate source must reject");
+                assert_eq!(
+                    error.code, expected["diagnostic_code"],
+                    "{} {mapping} code",
+                    vector["id"]
+                );
+                assert_eq!(
+                    error.stage, expected["stage"],
+                    "{} {mapping} stage",
+                    vector["id"]
+                );
+                rejections += 1;
+                continue;
+            }
             let projected =
                 project_header_cutover_source(source, &context(pin), &TelexLimits::default())
                     .unwrap_or_else(|error| panic!("{} {mapping}: {error}", vector["id"]));
-            let expected = &vector[mapping];
             assert_eq!(
                 projected
                     .records
@@ -90,16 +113,26 @@ fn pinned_source_vectors_match_records_native_addresses_and_both_carriers() {
             )
             .expect("Telex output");
             assert_eq!(telex, expected["telex"], "{} {mapping} Telex", vector["id"]);
+            let decoded_telex =
+                header_cutover::read_telex(&telex, &pins, &[], &TelexLimits::default())
+                    .expect("Telex input");
+            assert_eq!(decoded_telex.stream.records, projected.records);
+            assert_eq!(decoded_telex.native_addresses, projected.native_addresses);
+            let film_layout = match vector["film_layout"].as_str() {
+                Some("legacy") => LEGACY_FILM_LAYOUT_REVISION,
+                Some("tagged") => TAGGED_FILM_LAYOUT_REVISION,
+                other => panic!("unsupported Film layout: {other:?}"),
+            };
             let film = header_cutover::write_film(
                 &FilmStream {
                     profile: COMPLETE_AES_PROFILE.to_owned(),
                     profile_explicit: true,
                     projection: Some(AEON_DOCUMENT_PROJECTION.to_owned()),
                     projection_explicit: true,
-                    records: projected.records,
+                    records: projected.records.clone(),
                 },
                 &pins,
-                Some(LEGACY_FILM_LAYOUT_REVISION),
+                Some(film_layout),
                 &[],
                 &FilmLimits::default(),
                 &TelexLimits::default(),
@@ -114,10 +147,22 @@ fn pinned_source_vectors_match_records_native_addresses_and_both_carriers() {
                 "{} {mapping} Film",
                 vector["id"]
             );
+            let decoded_film = header_cutover::read_film(
+                &film,
+                &pins,
+                Some(film_layout),
+                &[],
+                &FilmLimits::default(),
+                &TelexLimits::default(),
+            )
+            .expect("Film input");
+            assert_eq!(decoded_film.stream.records, projected.records);
+            assert_eq!(decoded_film.native_addresses, projected.native_addresses);
             runs += 1;
         }
     }
-    assert_eq!(runs, 15);
+    assert_eq!(runs, 21);
+    assert_eq!(rejections, 2);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 {
-  "authority_revision": "830e188a6b5bdfd418bdf149ecf1cd6c97be127f",
-  "suite_sha256": "193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9",
+  "authority_revision": "bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1",
+  "suite_sha256": "72b6d45807a6a7332bc226455e86f53766bb79efe7fade8e9896743695340a7e",
   "cases": [
     {
       "id": "structured-literal-prefix",
@@ -280,6 +280,149 @@
         "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76310b010206242e5b22225d0131"
       },
       "film_layout": "legacy"
+    },
+    {
+      "id": "named-header-ordinary-node",
+      "source": "aeon:header = { <extra> }",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.<\"aeon\">.extra"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "header": "$.[\"aeon:extra\"]",
+            "kind": "NodeLiteral",
+            "tag": "aeon:extra"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:extra\"]\nkind=NodeLiteral\ntag=aeon:extra\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311e011910242e5b2261656f6e3a6578747261225d0a61656f6e3a6578747261"
+      },
+      "revised": {
+        "records": [
+          {
+            "header": "$.extra",
+            "kind": "NodeLiteral",
+            "tag": "extra"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.extra\nkind=NodeLiteral\ntag=extra\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763110011907242e6578747261056578747261"
+      },
+      "film_layout": "tagged"
+    },
+    {
+      "id": "named-header-literal-prefix-node",
+      "source": "aeon:header = { <\"aeon:extra\"> }",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.<\"aeon\">.[\"aeon:extra\"]"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "header": "$.[\"aeon:aeon:extra\"]",
+            "kind": "NodeLiteral",
+            "tag": "aeon:aeon:extra"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:aeon:extra\"]\nkind=NodeLiteral\ntag=aeon:aeon:extra\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763128011915242e5b2261656f6e3a61656f6e3a6578747261225d0f61656f6e3a61656f6e3a6578747261"
+      },
+      "revised": {
+        "records": [
+          {
+            "header": "$.[\"aeon:extra\"]",
+            "kind": "NodeLiteral",
+            "tag": "aeon:extra"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:extra\"]\nkind=NodeLiteral\ntag=aeon:extra\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311e011910242e5b2261656f6e3a6578747261225d0a61656f6e3a6578747261"
+      },
+      "film_layout": "tagged"
+    },
+    {
+      "id": "named-header-distinct-with-body",
+      "source": "aeon:header = { <extra>, <\"aeon:extra\"> }\n\"aeon:extra\" = 1",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "native_addresses": [
+        "$.<\"aeon\">.extra",
+        "$.<\"aeon\">.[\"aeon:extra\"]",
+        "$.[\"aeon:extra\"]"
+      ],
+      "legacy": {
+        "records": [
+          {
+            "header": "$.[\"aeon:extra\"]",
+            "kind": "NodeLiteral",
+            "tag": "aeon:extra"
+          },
+          {
+            "header": "$.[\"aeon:aeon:extra\"]",
+            "kind": "NodeLiteral",
+            "tag": "aeon:aeon:extra"
+          },
+          {
+            "path": "$.[\"aeon:extra\"]",
+            "kind": "NumberLiteral",
+            "value": "1"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.[\"aeon:extra\"]\nkind=NodeLiteral\ntag=aeon:extra\n\nheader=$.[\"aeon:aeon:extra\"]\nkind=NodeLiteral\ntag=aeon:aeon:extra\n\npath=$.[\"aeon:extra\"]\nkind=NumberLiteral\nvalue=1\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e76311e011910242e5b2261656f6e3a6578747261225d0a61656f6e3a657874726128011915242e5b2261656f6e3a61656f6e3a6578747261225d0f61656f6e3a61656f6e3a657874726115000210242e5b2261656f6e3a6578747261225d0131"
+      },
+      "revised": {
+        "records": [
+          {
+            "header": "$.extra",
+            "kind": "NodeLiteral",
+            "tag": "extra"
+          },
+          {
+            "header": "$.[\"aeon:extra\"]",
+            "kind": "NodeLiteral",
+            "tag": "aeon:extra"
+          },
+          {
+            "path": "$.[\"aeon:extra\"]",
+            "kind": "NumberLiteral",
+            "value": "1"
+          }
+        ],
+        "telex": "telex.aes=1\nprofile=aes.complete.v1\nprojection=aeon.document.v1\n\nheader=$.extra\nkind=NodeLiteral\ntag=extra\n\nheader=$.[\"aeon:extra\"]\nkind=NodeLiteral\ntag=aeon:extra\n\npath=$.[\"aeon:extra\"]\nkind=NumberLiteral\nvalue=1\n",
+        "film_hex": "4f5f5fff01030f6165732e636f6d706c6574652e76311061656f6e2e646f63756d656e742e763110011907242e65787472610565787472611e011910242e5b2261656f6e3a6578747261225d0a61656f6e3a657874726115000210242e5b2261656f6e3a6578747261225d0131"
+      },
+      "film_layout": "tagged"
+    },
+    {
+      "id": "named-header-duplicate-decoded-member",
+      "source": "aeon:header = { <\"aeon:extra\">, \"aeon:extra\" = 1 }",
+      "mappings": [
+        "legacy",
+        "revised"
+      ],
+      "legacy": {
+        "ok": false,
+        "stage": "aes",
+        "diagnostic_code": "DUPLICATE_KEY"
+      },
+      "revised": {
+        "ok": false,
+        "stage": "aes",
+        "diagnostic_code": "DUPLICATE_KEY"
+      },
+      "film_layout": "tagged"
     }
   ]
 }

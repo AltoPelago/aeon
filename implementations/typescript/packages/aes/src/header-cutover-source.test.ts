@@ -26,14 +26,26 @@ function project(source: string, mapping: 'legacy' | 'revised') {
     });
 }
 
-test('experimental CTS 0.1 source vectors project both planes through Telex and Film', () => {
-    assert.equal(vectors.authority_revision, '830e188a6b5bdfd418bdf149ecf1cd6c97be127f');
-    assert.equal(vectors.suite_sha256, '193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9');
-    assert.equal(vectors.cases.length, 8);
+test('experimental CTS 0.1 source vectors preserve named headers and reject duplicates', () => {
+    assert.equal(vectors.authority_revision, 'bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1');
+    assert.equal(vectors.suite_sha256, '72b6d45807a6a7332bc226455e86f53766bb79efe7fade8e9896743695340a7e');
+    assert.equal(vectors.cases.length, 12);
     let runs = 0;
+    let rejections = 0;
     for (const vector of vectors.cases) {
         for (const mappingName of vector.mappings) {
             const mapping = mappingName as 'legacy' | 'revised';
+            if (!('native_addresses' in vector)) {
+                const expected = vector[mapping];
+                assert.equal(expected.ok, false, `${vector.id}: ${mapping} expected rejection`);
+                assert.throws(() => project(vector.source, mapping),
+                    (error: unknown) => error instanceof HeaderCutoverError
+                        && error.code === expected.diagnostic_code
+                        && error.stage === expected.stage,
+                    `${vector.id}: ${mapping} rejection`);
+                rejections += 1;
+                continue;
+            }
             const expected = vector[mapping];
             assert.ok(expected, `${vector.id}: ${mapping}`);
             const result = project(vector.source, mapping);
@@ -43,11 +55,13 @@ test('experimental CTS 0.1 source vectors project both planes through Telex and 
                 profile: 'aes.complete.v1', projection: 'aeon.document.v1',
             });
             assert.equal(telex, expected.telex, `${vector.id}: ${mapping} Telex`);
-            assert.deepEqual(readHeaderCutoverTelex(telex, {
+            const decodedTelex = readHeaderCutoverTelex(telex, {
                 inputMappingRevision: revisions[mapping],
                 routeMappingRevision: revisions[mapping],
                 requireDocumentProjection: true,
-            }).nativeAddresses, vector.native_addresses);
+            });
+            assert.deepEqual(decodedTelex.nativeAddresses, vector.native_addresses);
+            assert.deepEqual(decodedTelex.stream.records, result.records);
             const filmContext = {
                 inputMappingRevision: revisions[mapping],
                 routeMappingRevision: revisions[mapping],
@@ -68,7 +82,8 @@ test('experimental CTS 0.1 source vectors project both planes through Telex and 
             runs += 1;
         }
     }
-    assert.equal(runs, 15);
+    assert.equal(runs, 21);
+    assert.equal(rejections, 2);
 });
 
 test('named header nodes keep their decoded names and tags across both mappings', () => {

@@ -10,8 +10,8 @@ In a structured header, `<extra>` and `<"aeon:extra">` are distinct decoded
 members. The revised mapping projects them to `header=$.extra` and
 `header=$.["aeon:extra"]` respectively; the latter retains its literal
 `aeon:` prefix and tag. A body key `"aeon:extra"` remains a separate `path`
-record. This distinction is covered locally; the shared candidate CTS has no
-named-header-source vector yet.
+record. The shared experimental CTS now covers this distinction under both
+mappings, including the same-text quoted body binding and duplicate rejection.
 
 The source call is `project_header_cutover_source(source, context, limits)`. Set
 `core_revision` to `197989f5f30a7181dd57f794f4ffdb96ea02a127` and
@@ -41,7 +41,7 @@ cargo build --locked --manifest-path implementations/rust/Cargo.toml \
   -p aeon-header-cutover-source-experiment --example header_cutover_source_cts
 ```
 
-From the pinned [experimental CTS checkout](https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f), set `AEON_CHECKOUT` to the AEON checkout and run:
+From the pinned [experimental CTS checkout](https://github.com/aeonite-org/aeonite-cts/tree/bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1), set `AEON_CHECKOUT` to the AEON checkout and run:
 
 ```sh
 python3 runners/run_aes_header_cutover.py \
@@ -50,13 +50,17 @@ python3 runners/run_aes_header_cutover.py \
   --case unquoted-shorthand --case structured-shorthand-equivalent \
   --case quoted-body-header --case literal-header-and-body \
   --case shorthand-and-body --case empty-header-member \
+  --case named-header-ordinary-node --case named-header-literal-prefix-node \
+  --case named-header-distinct-with-body --case named-header-duplicate-decoded-member \
   --case equivalent-header-spellings
 ```
 
-The `project-source` cases exercise 15 mapping
-runs, each through source projection, canonical Telex and Film encoding, and
-carrier decoding; `equivalent-header-spellings` compares output bytes. The local
+The twelve `project-source` cases exercise 21 successful mapping runs through
+source projection, canonical Telex and Film encoding, and carrier decoding.
+The duplicate case rejects under both mappings without carrier output;
+`equivalent-header-spellings` compares output bytes. The local
 source fixture is `test-fixtures/header-cutover-source-0.1.json` and pins the CTS
-suite SHA-256 `193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9`.
+suite SHA-256 `72b6d45807a6a7332bc226455e86f53766bb79efe7fade8e9896743695340a7e`.
+The selected runner invocation makes 107 adapter calls.
 This is an experimental subset result, not stable conformance or permission to
 switch production writers. POEM v1 and ADTP remain on hold.
