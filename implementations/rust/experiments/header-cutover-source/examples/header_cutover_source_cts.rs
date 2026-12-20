@@ -11,7 +11,8 @@ use aeon_header_cutover_source::{
 };
 use aes_cutover::film::{FilmLimits, FilmStream};
 use aes_cutover::header_cutover::{
-    self, Context, MigrationEvidence, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
+    self, Context, LEGACY_FILM_LAYOUT_REVISION, LEGACY_HEADER_MAPPING_REVISION, MigrationEvidence,
+    REVISED_HEADER_MAPPING_REVISION, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
     VerifiedMappingBinding,
 };
 use aes_cutover::{
@@ -33,6 +34,68 @@ fn optional_str<'a>(fixture: &'a Value, key: &str) -> Result<Option<&'a str>, Bo
 
 fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str, Box<dyn Error>> {
     optional_str(value, key)?.ok_or_else(|| format!("Missing {key}").into())
+}
+
+// The pinned provider validates these same commitments before inspecting a carrier.
+// Check them here too because the adapter must decode Film hex and construct a
+// migration claim before it can call the provider.
+fn preflight_mapping(context: &Context<'_>) -> Result<(), ReadError> {
+    let (Some(input), Some(route)) = (
+        context.input_mapping_revision,
+        context.route_mapping_revision,
+    ) else {
+        return Err(ReadError::Context {
+            code: "AES_COMPAT_CONTEXT_REQUIRED",
+            detail: "Both input and route mapping revisions are required",
+        });
+    };
+    let supported = |pin| {
+        matches!(
+            pin,
+            LEGACY_HEADER_MAPPING_REVISION | REVISED_HEADER_MAPPING_REVISION
+        )
+    };
+    if !supported(input) || !supported(route) {
+        return Err(ReadError::Context {
+            code: "AES_COMPAT_UNSUPPORTED_CONTRACT",
+            detail: "The input or route names an unsupported mapping revision",
+        });
+    }
+    if input != route {
+        return Err(ReadError::Context {
+            code: "AES_COMPAT_MAPPING_MISMATCH",
+            detail: "The input and route commit to different mapping revisions",
+        });
+    }
+    Ok(())
+}
+
+fn preflight_reprojection(context: &ReprojectionContext<'_>) -> Result<(), ReadError> {
+    for pin in [
+        context.source_mapping_revision,
+        context.target_mapping_revision,
+    ] {
+        preflight_mapping(&Context {
+            input_mapping_revision: pin,
+            route_mapping_revision: pin,
+            require_document_projection: false,
+        })?;
+    }
+    Ok(())
+}
+
+fn preflight_film_layout(pin: Option<&str>) -> Result<(), ReadError> {
+    match pin {
+        Some(LEGACY_FILM_LAYOUT_REVISION | TAGGED_FILM_LAYOUT_REVISION) => Ok(()),
+        None => Err(ReadError::Context {
+            code: "AES_COMPAT_CONTEXT_REQUIRED",
+            detail: "An explicit Film layout revision is required",
+        }),
+        Some(_) => Err(ReadError::Context {
+            code: "AES_COMPAT_UNSUPPORTED_CONTRACT",
+            detail: "The route names an unsupported Film layout revision",
+        }),
+    }
 }
 
 fn film_bytes(value: &str) -> Result<Vec<u8>, Box<dyn Error>> {
@@ -204,7 +267,6 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
     let aes_limits = TelexLimits::default();
     let film_limits = FilmLimits::default();
     let operation = text(fixture, "operation")?;
-    let layout = optional_str(fixture, "film_layout_revision")?;
     if operation == "project-source" {
         if text(fixture, "provenance")? != "omit" {
             return Err("Source provenance outside this candidate".into());
@@ -238,6 +300,9 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
             route_mapping_revision: pin,
             require_document_projection: false,
         };
+        if let Err(error) = preflight_mapping(&context) {
+            return Ok(report(Err(error)));
+        }
         return Ok(report_staged(header_cutover::write_telex_staged(
             &fixture_records(fixture)?,
             &context,
@@ -255,8 +320,22 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
                 route_mapping_revision: pin,
                 require_document_projection: false,
             };
+            if let Err(error) = preflight_mapping(&context) {
+                return Ok(report(Err(error)));
+            }
+            let carrier = text(fixture, "carrier")?;
+            let layout = if carrier == "film_hex" {
+                optional_str(fixture, "film_layout_revision")?
+            } else {
+                None
+            };
+            if carrier == "film_hex"
+                && let Err(error) = preflight_film_layout(layout)
+            {
+                return Ok(report(Err(error)));
+            }
             let stream = fixture_stream(fixture)?;
-            match text(fixture, "carrier")? {
+            match carrier {
                 "telex" => header_cutover::write_telex(
                     &stream.records,
                     &context,
@@ -294,8 +373,22 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
                 route_mapping_revision,
                 require_document_projection: false,
             };
+            if let Err(error) = preflight_mapping(&context) {
+                return Ok(report(Err(error)));
+            }
+            let carrier = text(fixture, "carrier")?;
+            let layout = if carrier == "film_hex" {
+                optional_str(fixture, "film_layout_revision")?
+            } else {
+                None
+            };
+            if carrier == "film_hex"
+                && let Err(error) = preflight_film_layout(layout)
+            {
+                return Ok(report(Err(error)));
+            }
             let wire = text(fixture, "wire")?;
-            match text(fixture, "carrier")? {
+            match carrier {
                 "telex" => header_cutover::read_telex(wire, &context, &[], &aes_limits).map(|read| {
                     json!({"native_addresses": read.native_addresses, "stream": stream_json(
                         &read.stream.records, &read.stream.profile, read.stream.profile_explicit,
@@ -314,6 +407,10 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
             }
         }
         "decode-film-layout" => {
+            let layout = optional_str(fixture, "film_layout_revision")?;
+            if let Err(error) = preflight_film_layout(layout) {
+                return Ok(report(Err(error)));
+            }
             let bytes = film_bytes(text(fixture, "wire")?)?;
             header_cutover::inspect_film_layout(&bytes, layout, &film_limits, &aes_limits).map(
                 |view| {
@@ -328,6 +425,15 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
             )
         }
         "validate-records" => {
+            let pin = optional_str(fixture, "mapping_revision")?;
+            let context = Context {
+                input_mapping_revision: pin,
+                route_mapping_revision: pin,
+                require_document_projection: false,
+            };
+            if let Err(error) = preflight_mapping(&context) {
+                return Ok(report(Err(error)));
+            }
             if optional_str(fixture, "node_layout_revision")?
                 .is_some_and(|pin| pin != TAGGED_FILM_LAYOUT_REVISION)
             {
@@ -336,12 +442,6 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
                     detail: "Unsupported logical node layout",
                 })));
             }
-            let pin = optional_str(fixture, "mapping_revision")?;
-            let context = Context {
-                input_mapping_revision: pin,
-                route_mapping_revision: pin,
-                require_document_projection: false,
-            };
             let records = fixture_records(fixture)?;
             header_cutover::validate_records(
                 &records,
@@ -354,16 +454,20 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
             .map(|()| json!({}))
         }
         "reproject-records" => {
+            let context = ReprojectionContext {
+                source_mapping_revision: optional_str(fixture, "source_mapping_revision")?,
+                target_mapping_revision: optional_str(fixture, "target_mapping_revision")?,
+            };
+            if let Err(error) = preflight_reprojection(&context) {
+                return Ok(report(Err(error)));
+            }
+            let layout = optional_str(fixture, "film_layout_revision")?;
             if layout.is_some_and(|pin| pin != TAGGED_FILM_LAYOUT_REVISION) {
                 return Ok(report(Err(ReadError::Context {
                     code: "AES_COMPAT_UNSUPPORTED_CONTRACT",
                     detail: "Unsupported logical node layout",
                 })));
             }
-            let context = ReprojectionContext {
-                source_mapping_revision: optional_str(fixture, "source_mapping_revision")?,
-                target_mapping_revision: optional_str(fixture, "target_mapping_revision")?,
-            };
             let records = fixture_records(fixture)?;
             header_cutover::reproject_records(
                 &records,
@@ -376,6 +480,14 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
             .map(|records| json!({"records": records.iter().map(record_json).collect::<Vec<_>>() }))
         }
         "verify-migration-evidence" => {
+            let source_pin = optional_str(fixture, "source_mapping_revision")?;
+            let context = ReprojectionContext {
+                source_mapping_revision: source_pin,
+                target_mapping_revision: optional_str(fixture, "target_mapping_revision")?,
+            };
+            if let Err(error) = preflight_reprojection(&context) {
+                return Ok(report(Err(error)));
+            }
             let carriers = fixture.get("carriers").ok_or("Missing carriers")?;
             let telex = text(carriers, "telex")?;
             let film = film_bytes(text(carriers, "film_hex")?)?;
@@ -389,11 +501,6 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
                     .map(|byte| format!("{byte:02x}"))
                     .collect::<String>()
             );
-            let source_pin = optional_str(fixture, "source_mapping_revision")?;
-            let context = ReprojectionContext {
-                source_mapping_revision: source_pin,
-                target_mapping_revision: optional_str(fixture, "target_mapping_revision")?,
-            };
             let evidence = MigrationEvidence {
                 claim_id: &claim_id,
                 mapping_binding: Some(carriers),
@@ -437,6 +544,67 @@ fn main() -> Result<(), Box<dyn Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn expect_context_rejection(fixture: Value, code: &str) {
+        let response = run(&json!({"lane": "aes-header-cutover", "fixture": fixture}))
+            .expect("invalid context must produce a CTS response");
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["errors"][0]["code"], code);
+        assert_eq!(response["result"]["stage"], "context");
+    }
+
+    #[test]
+    fn invalid_pins_precede_malformed_carrier_or_record_inputs() {
+        let revised = REVISED_HEADER_MAPPING_REVISION;
+        let legacy = LEGACY_HEADER_MAPPING_REVISION;
+        expect_context_rejection(
+            json!({"operation": "admit-carriers", "carrier": "film_hex", "wire": "zz",
+                "input_mapping_revision": null, "route_mapping_revision": revised,
+                "film_layout_revision": TAGGED_FILM_LAYOUT_REVISION}),
+            "AES_COMPAT_CONTEXT_REQUIRED",
+        );
+        expect_context_rejection(
+            json!({"operation": "admit-carriers", "carrier": "film_hex", "wire": "zz",
+                "input_mapping_revision": legacy, "route_mapping_revision": revised,
+                "film_layout_revision": TAGGED_FILM_LAYOUT_REVISION}),
+            "AES_COMPAT_MAPPING_MISMATCH",
+        );
+        expect_context_rejection(
+            json!({"operation": "admit-carriers", "carrier": "film_hex", "wire": "zz",
+                "input_mapping_revision": null, "route_mapping_revision": revised,
+                "film_layout_revision": 42}),
+            "AES_COMPAT_CONTEXT_REQUIRED",
+        );
+        expect_context_rejection(
+            json!({"operation": "verify-migration-evidence", "source_mapping_revision": null,
+                "target_mapping_revision": revised,
+                "carriers": {"telex": "x", "film_hex": "zz"},
+                "mapping_binding_authenticated": false, "digest_matches": true}),
+            "AES_COMPAT_CONTEXT_REQUIRED",
+        );
+        expect_context_rejection(
+            json!({"operation": "decode-film-layout", "film_layout_revision": null,
+                "wire": "zz"}),
+            "AES_COMPAT_CONTEXT_REQUIRED",
+        );
+        expect_context_rejection(
+            json!({"operation": "validate-records", "mapping_revision": null,
+                "records": [42], "profile": "aes.complete.v1", "projection": null}),
+            "AES_COMPAT_CONTEXT_REQUIRED",
+        );
+        expect_context_rejection(
+            json!({"operation": "reproject-records", "source_mapping_revision": null,
+                "target_mapping_revision": revised, "records": [42],
+                "profile": "aes.complete.v1", "projection": null}),
+            "AES_COMPAT_CONTEXT_REQUIRED",
+        );
+        expect_context_rejection(
+            json!({"operation": "release-staged-transcode", "mapping_revision": null,
+                "records": [42], "profile": "aes.complete.v1", "projection": null,
+                "terminal_validation": true, "provisional_output": true}),
+            "AES_COMPAT_CONTEXT_REQUIRED",
+        );
+    }
 
     #[test]
     fn encode_carrier_stream_flags_cannot_change_effective_metadata() {
