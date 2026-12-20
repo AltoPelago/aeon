@@ -84,8 +84,10 @@ source cases and spelling comparison through the same adapter. The
 record conversion cases. The [migration evidence gate](aes-header-cutover-migration.md)
 covers the cross-cutover integrity rejection. The [staged output subset](aes-header-cutover-staged.md)
 covers terminal validation before release. The TypeScript adapter passes the
-full 37-case experimental candidate suite; independent full Rust qualification and
-canonical carrier adoption remain separate work.
+full 37-case experimental candidate suite. The Rust experiment also passes all
+37 cases through its one-shot adapter; see its
+[qualification guide](../../implementations/rust/experiments/header-cutover-source/README.md).
+Canonical carrier adoption remains separate work.
 
 [spec]: https://github.com/aeonite-org/aeonite-specs/blob/f73c90fc57d4df726e149bee82d5fcc03317c966/sources/aes/v1/aes-header-projection-cutover-v1.aeon
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1

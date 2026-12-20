@@ -44,6 +44,7 @@ dependencies = [
  "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
  "altopelago-aes-telex 0.4.1 (git+https://github.com/AltoPelago/aes.git?rev=33c176eaaf63de7293760e0c41f1dd0daa81a349)",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

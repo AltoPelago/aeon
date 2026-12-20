@@ -62,5 +62,30 @@ The duplicate case rejects under both mappings without carrier output;
 source fixture is `test-fixtures/header-cutover-source-0.1.json` and pins the CTS
 suite SHA-256 `72b6d45807a6a7332bc226455e86f53766bb79efe7fade8e9896743695340a7e`.
 The selected runner invocation makes 107 adapter calls.
-This is an experimental subset result, not stable conformance or permission to
-switch production writers. POEM v1 and ADTP remain on hold.
+
+## Full experimental candidate
+
+The one-shot example also exercises the remaining candidate operations through
+the pinned AES Rust provider: carrier admission under explicit input and route
+mapping pins, record validation, record reprojection, Film layout inspection,
+migration evidence admission, and staged Telex release. It uses the same bounded
+CTS envelope and does not change the ordinary AEON exporter. The migration case
+uses the CTS fixture's supplied digest and authentication outcomes; it does not
+implement a signing scheme.
+
+Build the adapter as above, then run the complete candidate from the pinned CTS
+checkout:
+
+```sh
+python3 runners/run_aes_header_cutover.py \
+  --sut "$AEON_CHECKOUT/implementations/rust/target/debug/examples/header_cutover_source_cts"
+```
+
+At `aeonite-cts@bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1`, the Rust adapter
+passes all 37 candidate cases with 139 calls. The suite SHA-256 is
+`72b6d45807a6a7332bc226455e86f53766bb79efe7fade8e9896743695340a7e`;
+the runner SHA-256 is
+`fbdc25160dad31558535bad3f3c4b5c68a9258f99b63c8e37744693c5155eab4`.
+This is an experimental candidate result, not stable conformance or permission
+to switch production writers. Source provenance remains omitted. Canonical
+carrier adoption is a separate step. POEM v1 and ADTP remain on hold.
