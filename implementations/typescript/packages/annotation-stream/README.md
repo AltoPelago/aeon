@@ -5,7 +5,7 @@ Annotation and comment attachment stream generation for AEON.
 ## Installation
 
 ```bash
-pnpm add @altopelago/aeon-annotation-stream
+pnpm add @altopelago/aeon-annotation-stream @altopelago/aeon-core
 ```
 
 ## Usage
