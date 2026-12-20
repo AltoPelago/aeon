@@ -182,7 +182,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-specs
-          ref: 393dc00bf12b372a67ec30fa805b7e013564ca1e
+          ref: 8cb85cb857f72ad851371b054a06109cec607f6c
           path: annotation-specs
           persist-credentials: false
 
@@ -190,7 +190,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-cts
-          ref: 69ebcba68898aca1bdd031e8cc37a6cdc7ee5c48
+          ref: a5eb1123e98462ef72a6bf14ac602ebdc29ac185
           path: annotation-cts
           persist-credentials: false
 
