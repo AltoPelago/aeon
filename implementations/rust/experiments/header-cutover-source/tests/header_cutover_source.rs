@@ -113,6 +113,11 @@ fn pinned_source_vectors_match_records_native_addresses_and_both_carriers() {
             )
             .expect("Telex output");
             assert_eq!(telex, expected["telex"], "{} {mapping} Telex", vector["id"]);
+            let decoded_telex =
+                header_cutover::read_telex(&telex, &pins, &[], &TelexLimits::default())
+                    .expect("Telex input");
+            assert_eq!(decoded_telex.stream.records, projected.records);
+            assert_eq!(decoded_telex.native_addresses, projected.native_addresses);
             let film_layout = match vector["film_layout"].as_str() {
                 Some("legacy") => LEGACY_FILM_LAYOUT_REVISION,
                 Some("tagged") => TAGGED_FILM_LAYOUT_REVISION,
@@ -124,7 +129,7 @@ fn pinned_source_vectors_match_records_native_addresses_and_both_carriers() {
                     profile_explicit: true,
                     projection: Some(AEON_DOCUMENT_PROJECTION.to_owned()),
                     projection_explicit: true,
-                    records: projected.records,
+                    records: projected.records.clone(),
                 },
                 &pins,
                 Some(film_layout),
@@ -142,6 +147,17 @@ fn pinned_source_vectors_match_records_native_addresses_and_both_carriers() {
                 "{} {mapping} Film",
                 vector["id"]
             );
+            let decoded_film = header_cutover::read_film(
+                &film,
+                &pins,
+                Some(film_layout),
+                &[],
+                &FilmLimits::default(),
+                &TelexLimits::default(),
+            )
+            .expect("Film input");
+            assert_eq!(decoded_film.stream.records, projected.records);
+            assert_eq!(decoded_film.native_addresses, projected.native_addresses);
             runs += 1;
         }
     }

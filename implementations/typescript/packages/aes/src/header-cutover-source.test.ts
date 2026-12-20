@@ -55,11 +55,13 @@ test('experimental CTS 0.1 source vectors preserve named headers and reject dupl
                 profile: 'aes.complete.v1', projection: 'aeon.document.v1',
             });
             assert.equal(telex, expected.telex, `${vector.id}: ${mapping} Telex`);
-            assert.deepEqual(readHeaderCutoverTelex(telex, {
+            const decodedTelex = readHeaderCutoverTelex(telex, {
                 inputMappingRevision: revisions[mapping],
                 routeMappingRevision: revisions[mapping],
                 requireDocumentProjection: true,
-            }).nativeAddresses, vector.native_addresses);
+            });
+            assert.deepEqual(decodedTelex.nativeAddresses, vector.native_addresses);
+            assert.deepEqual(decodedTelex.stream.records, result.records);
             const filmContext = {
                 inputMappingRevision: revisions[mapping],
                 routeMappingRevision: revisions[mapping],

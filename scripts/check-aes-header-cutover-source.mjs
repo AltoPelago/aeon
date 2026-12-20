@@ -86,6 +86,7 @@ for (const test of cases) {
       requireDocumentProjection: true,
     });
     assert.deepEqual(decoded.nativeAddresses, test.expected.native_addresses, `${test.id} ${mapping} round trip`);
+    assert.deepEqual(decoded.stream.records, projected.records, `${test.id} ${mapping} Telex records`);
     const filmLayoutRevision = manifest.film_layouts[test.input.film_layout].specification_revision;
     const filmContext = {
       inputMappingRevision: revision, routeMappingRevision: revision,
