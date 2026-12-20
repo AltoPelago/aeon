@@ -3,6 +3,7 @@ import { Buffer } from 'node:buffer';
 import { describe, it } from 'node:test';
 import {
     AEON_DOCUMENT_PROJECTION as projection,
+    CANONICAL_HEADER_MAPPING_REVISION,
     PARTIAL_AES_PROFILE,
     decodeFilm,
     FilmDecodeError,
@@ -33,6 +34,17 @@ const filmOverlap = Buffer.from(
 );
 
 describe('experimental header cutover readers', () => {
+    it('accepts the canonical mapping pin and rejects a proposal/canonical mismatch', () => {
+        const canonical = { inputMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+            routeMappingRevision: CANONICAL_HEADER_MAPPING_REVISION };
+        const records = [{ header: '$.poem', kind: 'ObjectNode' }];
+        assert.doesNotThrow(() => validateHeaderCutoverRecords(records, canonical, {
+            profile: 'aes.complete.v1', projection,
+        }));
+        assert.throws(() => readHeaderCutoverTelex('invalid', {
+            ...canonical, routeMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+        }), { code: 'AES_COMPAT_MAPPING_MISMATCH' });
+    });
     it('checks external pins before attempting carrier syntax', () => {
         for (const [context, code] of [
             [{}, 'AES_COMPAT_CONTEXT_REQUIRED'],

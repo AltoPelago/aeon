@@ -18,6 +18,7 @@ import {
 
 export const LEGACY_HEADER_MAPPING_REVISION = '7a38fe417835c107e5a0539062120fdccb379bff';
 export const REVISED_HEADER_MAPPING_REVISION = '197989f5f30a7181dd57f794f4ffdb96ea02a127';
+export const CANONICAL_HEADER_MAPPING_REVISION = '08397dcbd5a77ab3357906befac4757b9c07496e';
 export const LEGACY_FILM_LAYOUT_REVISION = '242daa4214237cdc70d512b593c126615ab0556b';
 export const TAGGED_FILM_LAYOUT_REVISION = '7fd63f608aaa5925af21a49e5285ddc29f6910e6';
 
@@ -116,8 +117,8 @@ function selectMapping(context: HeaderCutoverContext | null | undefined): Mappin
         throw new HeaderCutoverError('AES_COMPAT_CONTEXT_REQUIRED', 'context',
             'Both input and route mapping revisions are required');
     }
-    if ((input !== LEGACY_HEADER_MAPPING_REVISION && input !== REVISED_HEADER_MAPPING_REVISION)
-        || (route !== LEGACY_HEADER_MAPPING_REVISION && route !== REVISED_HEADER_MAPPING_REVISION)) {
+    if ((input !== LEGACY_HEADER_MAPPING_REVISION && input !== REVISED_HEADER_MAPPING_REVISION && input !== CANONICAL_HEADER_MAPPING_REVISION)
+        || (route !== LEGACY_HEADER_MAPPING_REVISION && route !== REVISED_HEADER_MAPPING_REVISION && route !== CANONICAL_HEADER_MAPPING_REVISION)) {
         throw new HeaderCutoverError('AES_COMPAT_UNSUPPORTED_CONTRACT', 'context',
             'The input or route names an unsupported mapping revision');
     }

@@ -11,9 +11,9 @@ use aeon_header_cutover_source::{
 };
 use aes_cutover::film::{FilmLimits, FilmStream};
 use aes_cutover::header_cutover::{
-    self, Context, LEGACY_FILM_LAYOUT_REVISION, LEGACY_HEADER_MAPPING_REVISION, MigrationEvidence,
-    REVISED_HEADER_MAPPING_REVISION, ReadError, ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION,
-    VerifiedMappingBinding,
+    self, CANONICAL_HEADER_MAPPING_REVISION, Context, LEGACY_FILM_LAYOUT_REVISION,
+    LEGACY_HEADER_MAPPING_REVISION, MigrationEvidence, REVISED_HEADER_MAPPING_REVISION, ReadError,
+    ReprojectionContext, TAGGED_FILM_LAYOUT_REVISION, VerifiedMappingBinding,
 };
 use aes_cutover::{
     COMPLETE_AES_PROFILE, ClarifierKind, DatatypeDescriptor, GenericArgument, TelexLimits,
@@ -52,7 +52,9 @@ fn preflight_mapping(context: &Context<'_>) -> Result<(), ReadError> {
     let supported = |pin| {
         matches!(
             pin,
-            LEGACY_HEADER_MAPPING_REVISION | REVISED_HEADER_MAPPING_REVISION
+            LEGACY_HEADER_MAPPING_REVISION
+                | REVISED_HEADER_MAPPING_REVISION
+                | CANONICAL_HEADER_MAPPING_REVISION
         )
     };
     if !supported(input) || !supported(route) {

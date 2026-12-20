@@ -7,6 +7,7 @@ import {
     HeaderCutoverError,
     LEGACY_HEADER_MAPPING_REVISION,
     REVISED_HEADER_MAPPING_REVISION,
+    CANONICAL_HEADER_MAPPING_REVISION,
     validateHeaderCutoverRecords,
 } from './header-cutover.js';
 import { formatMemberSegment } from './path-format.js';
@@ -45,7 +46,8 @@ function selectSourceMapping(context: HeaderCutoverSourceContext | null | undefi
     }
     if (context.coreRevision !== REVISED_HEADER_MAPPING_REVISION
         || (context.outputMappingRevision !== LEGACY_HEADER_MAPPING_REVISION
-            && context.outputMappingRevision !== REVISED_HEADER_MAPPING_REVISION)) {
+            && context.outputMappingRevision !== REVISED_HEADER_MAPPING_REVISION
+            && context.outputMappingRevision !== CANONICAL_HEADER_MAPPING_REVISION)) {
         throw new HeaderCutoverError('AES_COMPAT_UNSUPPORTED_CONTRACT', 'context',
             'The Core or output mapping revision is unsupported');
     }
@@ -143,7 +145,7 @@ export function projectHeaderCutoverSource(
         throw error;
     }
     const records = projected.events.map(event => projectHeaderRecord(event as TelexRecord, mapping));
-    const revision = mapping === 'legacy' ? LEGACY_HEADER_MAPPING_REVISION : REVISED_HEADER_MAPPING_REVISION;
+    const revision = context.outputMappingRevision!;
     validateHeaderCutoverRecords(records, {
         inputMappingRevision: revision,
         routeMappingRevision: revision,
