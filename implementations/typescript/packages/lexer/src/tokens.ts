@@ -85,14 +85,11 @@ export enum TokenType {
     EOF = 'EOF',
 }
 
-export type CommentChannel = 'plain' | 'doc' | 'annotation' | 'hint' | 'reserved' | 'host';
+export type CommentChannel = 'plain' | 'doc' | 'annotation' | 'hint' | 'structure' | 'profile' | 'instructions' | 'host';
 export type CommentForm = 'line' | 'block';
-export type ReservedCommentSubtype = 'structure' | 'profile' | 'instructions';
-
 export interface CommentMetadata {
     readonly channel: CommentChannel;
     readonly form: CommentForm;
-    readonly subtype?: ReservedCommentSubtype;
 }
 
 /**

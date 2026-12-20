@@ -737,14 +737,12 @@ describe('Lexer', () => {
                 'doc',
                 'annotation',
                 'hint',
-                'reserved',
-                'reserved',
-                'reserved',
+                'structure',
+                'profile',
+                'instructions',
                 'plain',
             ]);
-            assert.strictEqual(comments[4]?.comment?.subtype, 'structure');
-            assert.strictEqual(comments[5]?.comment?.subtype, 'profile');
-            assert.strictEqual(comments[6]?.comment?.subtype, 'instructions');
+            assert.ok(comments.every(t => t.comment && !('subtype' in t.comment)));
         });
 
         it('should accept a leading shebang as a plain first-line comment', () => {
@@ -789,14 +787,12 @@ describe('Lexer', () => {
                 'doc',
                 'annotation',
                 'hint',
-                'reserved',
-                'reserved',
-                'reserved',
+                'structure',
+                'profile',
+                'instructions',
                 'plain',
             ]);
-            assert.strictEqual(comments[3]?.comment?.subtype, 'structure');
-            assert.strictEqual(comments[4]?.comment?.subtype, 'profile');
-            assert.strictEqual(comments[5]?.comment?.subtype, 'instructions');
+            assert.ok(comments.every(t => t.comment && !('subtype' in t.comment)));
         });
 
         it('should treat plain block comments as plain', () => {

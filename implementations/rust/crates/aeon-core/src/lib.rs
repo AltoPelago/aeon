@@ -70,8 +70,8 @@ use validation::{
 };
 
 pub use lexer::{
-    CommentChannel, CommentForm, CommentMetadata, LexError, LexResult, LexerOptions,
-    ReservedCommentSubtype, Token, TokenKind, tokenize,
+    CommentChannel, CommentForm, CommentMetadata, LexError, LexResult, LexerOptions, Token,
+    TokenKind, tokenize,
 };
 pub use limits::{
     AEONIC_LIMITS_ID, AEONIC_LIMITS_VERSION, AeonCompileLimits, AeonFormatLimits, AeonicLimitsV1,

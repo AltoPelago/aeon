@@ -9,8 +9,7 @@ export type AnnotationTarget =
     | { kind: 'unbound'; reason: 'eof' | 'no_bindable' };
 
 export interface AnnotationRecord {
-    kind: 'doc' | 'annotation' | 'hint' | 'reserved';
-    subtype?: 'structure' | 'profile' | 'instructions';
+    kind: 'doc' | 'annotation' | 'hint' | 'structure' | 'profile' | 'instructions';
     form: 'line' | 'block';
     raw: string;
     span: Span;

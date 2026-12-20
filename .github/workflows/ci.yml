@@ -178,6 +178,44 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Checkout annotation stream contracts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: aeonite-org/aeonite-specs
+          ref: 8cb85cb857f72ad851371b054a06109cec607f6c
+          path: annotation-specs
+          persist-credentials: false
+
+      - name: Checkout annotation stream development target
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: aeonite-org/aeonite-cts
+          ref: a5eb1123e98462ef72a6bf14ac602ebdc29ac185
+          path: annotation-cts
+          persist-credentials: false
+
+      - name: Check annotation contract pins and direct kinds across runtimes
+        working-directory: .
+        env:
+          AEONITE_CTS_ROOT: ${{ github.workspace }}/annotation-cts/cts
+          AEONITE_SPECS_ROOT: ${{ github.workspace }}/annotation-specs
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          manifest = pathlib.Path(os.environ["AEONITE_CTS_ROOT"]) / "annotations/v1/annotation-stream-cts.v1.next.json"
+          sources = json.loads(manifest.read_bytes())["meta"]["spec_sources"]
+          if not sources:
+              raise SystemExit("Missing annotation specification pins")
+          for source in sources:
+              path = pathlib.Path(os.environ["AEONITE_SPECS_ROOT"]) / source["path"]
+              if hashlib.sha256(path.read_bytes()).hexdigest() != source["sha256"]:
+                  raise SystemExit(f"Specification digest mismatch for {path}")
+          PY
+          pnpm --dir implementations/typescript test:cts:annotations
+          node implementations/typescript/tools/annotation-cts-runner/dist/index.js --sut scripts/annotation-wasm-sut.mjs
+          python3 implementations/python/tools/run_cts.py annotations
+          python3 implementations/rust/tools/run_cts.py annotations
+
       - name: Build Rust adapter for the 52-Cards pilot
         working-directory: legacy-node-baseline/implementations/rust
         run: cargo build --locked -p aeon-canonical --example reference_pairs

@@ -854,6 +854,14 @@ test('preserves structural identity in normalized wasm event summaries', async (
   assert.equal(result.events[0]?.structuralId, 'A1');
 });
 
+test('emits first-class comment kinds without a subtype field', async () => {
+  const runtime = await loadAeonWasm(readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm')));
+  const result = runtime.processAeon('//{ group\n/[ local ]/\n/( build )/\na:number = 1');
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.annotations.map(a => a.kind), ['structure', 'profile', 'instructions']);
+  assert.ok(result.annotations.every(a => !('subtype' in a)));
+});
+
 test('binds block comments between equals and value to the current field', async () => {
   const wasm = readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm'));
   const runtime = await loadAeonWasm(wasm);

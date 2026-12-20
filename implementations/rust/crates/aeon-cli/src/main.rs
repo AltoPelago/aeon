@@ -2945,11 +2945,6 @@ fn render_annotations(records: &[aeon_annotations::AnnotationRecord]) -> String 
     let items = records
         .iter()
         .map(|record| {
-            let subtype = record
-                .subtype
-                .as_ref()
-                .map(|subtype| format!(",\"subtype\":\"{}\"", escape_json(subtype)))
-                .unwrap_or_default();
             let placement = record
                 .placement
                 .as_ref()
@@ -2957,9 +2952,8 @@ fn render_annotations(records: &[aeon_annotations::AnnotationRecord]) -> String 
                 .map(|placement| format!(",\"placement\":{placement}"))
                 .unwrap_or_default();
             format!(
-                "{{\"kind\":\"{}\"{},\"form\":\"{}\"{},\"raw\":\"{}\",\"span\":{},\"target\":{}}}",
+                "{{\"kind\":\"{}\",\"form\":\"{}\"{},\"raw\":\"{}\",\"span\":{},\"target\":{}}}",
                 escape_json(&record.kind),
-                subtype,
                 escape_json(&record.form),
                 placement,
                 escape_json(&record.raw),
@@ -3926,15 +3920,9 @@ fn format_annotation_line(record: &aeon_annotations::AnnotationRecord) -> String
         aeon_annotations::AnnotationTarget::Path { path } => path.clone(),
         aeon_annotations::AnnotationTarget::Unbound { reason } => format!("unbound({reason})"),
     };
-    let subtype = record
-        .subtype
-        .as_ref()
-        .map(|subtype| format!(":{subtype}"))
-        .unwrap_or_default();
     format!(
-        "{}{} {} -> {} raw={}",
+        "{} {} -> {} raw={}",
         record.kind,
-        subtype,
         record.form,
         target,
         serde_json::to_string(&record.raw).unwrap_or_else(|_| String::from("\"\""))
@@ -5784,13 +5772,11 @@ mod tests {
     }
 
     #[test]
-    fn render_annotations_places_reserved_subtype_next_to_kind() {
+    fn render_annotations_uses_direct_profile_kind() {
         let annotations = extract_annotations("/[ profile ]/\na = 1\n");
         let rendered = render_annotations(&annotations);
-        assert!(
-            rendered
-                .starts_with("[{\"kind\":\"reserved\",\"subtype\":\"profile\",\"form\":\"block\"")
-        );
+        assert!(rendered.starts_with("[{\"kind\":\"profile\",\"form\":\"block\""));
+        assert!(!rendered.contains("subtype"));
     }
 
     #[test]

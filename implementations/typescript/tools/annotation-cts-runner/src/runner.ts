@@ -44,8 +44,8 @@ export class AnnotationCTSRunner {
         const noExtraAnnotations = test.assert?.no_extra_annotations ?? true;
 
         const firstRun = await invokeInspectAnnotations(this.opts.sutPath, test.input.source, { sortAnnotations });
-        if (!firstRun.annotations) {
-            console.error(`❌ ${test.id}: SUT did not return parseable annotations-only JSON.`);
+        if (firstRun.code !== 0 || !firstRun.annotations) {
+            console.error(`❌ ${test.id}: SUT failed or returned invalid annotations-only JSON.`);
             if (firstRun.stderr) console.error(firstRun.stderr);
             return 3;
         }
@@ -59,8 +59,8 @@ export class AnnotationCTSRunner {
 
         if (stableOrder) {
             const secondRun = await invokeInspectAnnotations(this.opts.sutPath, test.input.source, { sortAnnotations });
-            if (!secondRun.annotations) {
-                console.error(`❌ ${test.id}: second pass failed to parse annotations.`);
+            if (secondRun.code !== 0 || !secondRun.annotations) {
+                console.error(`❌ ${test.id}: second pass failed or returned invalid annotations-only JSON.`);
                 if (secondRun.stderr) console.error(secondRun.stderr);
                 return 3;
             }
@@ -144,6 +144,10 @@ export class AnnotationCTSRunner {
                 continue;
             }
 
+            if (Object.hasOwn(got, 'subtype') !== Object.hasOwn(exp, 'subtype') ||
+                ('subtype' in got && 'subtype' in exp && got.subtype !== exp.subtype)) {
+                failures.push(`Index ${i}: unexpected or mismatched subtype`);
+            }
             if (got.kind !== exp.kind) failures.push(`Index ${i}: kind mismatch expected=${exp.kind} got=${got.kind}`);
             if (got.form !== exp.form) failures.push(`Index ${i}: form mismatch expected=${exp.form} got=${got.form}`);
             if (got.raw !== exp.raw) failures.push(`Index ${i}: raw mismatch expected=${JSON.stringify(exp.raw)} got=${JSON.stringify(got.raw)}`);

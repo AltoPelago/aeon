@@ -95,6 +95,22 @@ CI runs this candidate in strict mode. The published AEOS v1 snapshot remains
 the authority for the earlier behavior. The AEOS candidate version tracks
 the validator contract independently of the AEON language and package versions.
 
+### Annotation stream development qualification
+
+The six direct annotation kinds change the public lexer and annotation
+record APIs. Release the affected packages together and document the
+removal of `subtype` in migration notes. Run `pnpm test:cts:annotations`
+from `implementations/typescript` after the workspace build, with
+`AEONITE_CTS_ROOT` set to the `cts` directory of the
+[reviewed development target](https://github.com/aeonite-org/aeonite-cts/blob/a5eb1123e98462ef72a6bf14ac602ebdc29ac185/cts/annotations/v1/annotation-stream-cts.v1.next.json).
+The annotation CI step also verifies the two source digests against the
+[matching specification](https://github.com/aeonite-org/aeonite-specs/tree/8cb85cb857f72ad851371b054a06109cec607f6c)
+and tests the committed WASM package, Rust CLI and Python reference CLI.
+
+Report this development target separately from released conformance claims.
+Keep the original 0.1 fixture for historical builds. The workspace script
+change leaves package selection, versioning and publication commands intact.
+
 ### AEON 0.19.0-rc.1 header qualification
 
 Use the [0.19 migration guide](docs/migration-0.19.0.md) for the breaking native

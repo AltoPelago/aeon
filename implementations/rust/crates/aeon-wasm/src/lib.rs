@@ -1312,7 +1312,6 @@ fn annotation_json(record: &AnnotationRecord) -> JsonValue {
     let mut payload = json!({
         "kind": record.kind,
         "form": record.form,
-        "subtype": record.subtype,
         "raw": record.raw,
         "span": span_json(&record.span),
         "target": match &record.target {

@@ -61,7 +61,7 @@ Not currently modeled:
 - invalid numeric underscore forms
 - malformed quoted-key escapes
 - host comments: `//!`
-- reserved line channels: `//{`, `//[`, `//(`
+- structure, profile and instructions line channels: `//{`, `//[`, `//(`
 - invalid separator chars: `,`, `;`, `[`, `]`
 - explicit datatype mismatch in transport mode, for example `state:toggle = true`
 
@@ -156,7 +156,7 @@ Add missing features for:
 - local WTC
 - numeric underscore negatives
 - quoted-key escape negatives
-- host/reserved line channels
+- host, structure, profile and instructions line channels
 - separator invalid-char negatives
 - transport explicit datatype mismatch negatives
 

@@ -5,8 +5,14 @@ Annotation stream conformance runner for AEON.
 ## Usage
 
 ```bash
-aeon-annotation-cts-runner --sut ./path/to/aeon-cli --cts ./path/to/annotation-stream-cts.v1.json
+aeon-annotation-cts-runner --sut ./path/to/aeon-cli --cts ./path/to/annotation-stream-cts.v1.next.json
 ```
+
+The default development manifest checks six direct kinds, both forms, native
+header paths and the absence of `subtype`, including explicit nulls. Set
+`AEONITE_CTS_ROOT` to the paired checkout’s `cts` directory. To reproduce
+a historical run, pass `--cts` with `annotation-stream-cts.v1.json` and
+use the corresponding older implementation. Report each target separately.
 
 ## Options
 
@@ -28,4 +34,4 @@ aeon-annotation-cts-runner --sut ./path/to/aeon-cli --cts ./path/to/annotation-s
 
 This runner enforces the annotation-stream binding semantics used by the TypeScript reference implementation: when a structured comment's span could attach to multiple targets within a container, the binder prefers the nearest indexed descendant element (for example, `$.a[0]` over `$.a`). CTS fixtures in `cts/annotations/v1/` reflect this deterministic nearest-indexed-descendant policy.
 
-If your SUT implements a different deterministic policy, update the CTS expectations accordingly or open an issue to discuss aligning the policy in the spec.
+The runner compares the emitted records as supplied. Keep consumer vocabulary checks outside this lane.

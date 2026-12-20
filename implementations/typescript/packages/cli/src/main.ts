@@ -3343,8 +3343,7 @@ function formatAnnotationLine(annotation: NonNullable<CompileResult['annotations
         }
         return `unbound(${annotation.target.reason})`;
     })();
-    const subtype = annotation.subtype ? `/${annotation.subtype}` : '';
-    return `${annotation.kind}${subtype} ${annotation.form} -> ${target} raw=${JSON.stringify(annotation.raw)}`;
+    return `${annotation.kind} ${annotation.form} -> ${target} raw=${JSON.stringify(annotation.raw)}`;
 }
 
 function formatSpan(span: unknown): string {

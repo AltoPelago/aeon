@@ -73,8 +73,8 @@ function resolveCTSPath(candidate: string | undefined): string {
     }
 
     return envRoot
-        ? path.resolve(envRoot, 'annotations/v1/annotation-stream-cts.v1.json')
-        : '../../cts/annotations/v1/annotation-stream-cts.v1.json';
+        ? path.resolve(envRoot, 'annotations/v1/annotation-stream-cts.v1.next.json')
+        : '../../cts/annotations/v1/annotation-stream-cts.v1.next.json';
 }
 
 async function main(): Promise<void> {

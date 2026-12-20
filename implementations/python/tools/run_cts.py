@@ -301,7 +301,7 @@ def main() -> int:
                 "--sut",
                 str(sut),
                 "--cts",
-                cts_manifest("annotations", "v1", "annotation-stream-cts.v1.json"),
+                cts_manifest("annotations", "v1", "annotation-stream-cts.v1.next.json"),
             ],
         ),
         LaneCommand(

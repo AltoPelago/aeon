@@ -15,7 +15,6 @@ class CommentRecord:
     form: str
     raw: str
     span: Span
-    subtype: str | None = None
 
 
 @dataclass(slots=True)
@@ -222,7 +221,6 @@ def build_annotation_stream(
         target = resolver.resolve_target(comment.span)
         record: dict[str, object] = {
             "kind": comment.kind,
-            **({"subtype": comment.subtype} if comment.subtype is not None else {}),
             "form": comment.form,
             "raw": comment.raw,
             "span": comment.span.to_json(),
@@ -478,6 +476,12 @@ def should_keep_comment_on_container_before_descendant(
     )
 
 
+COMMENT_KINDS = {
+    "#": "doc", "@": "annotation", "?": "hint",
+    "{": "structure", "[": "profile", "(": "instructions",
+}
+
+
 def scan_structured_comments(source: str, *, include_host: bool = False) -> list[CommentRecord]:
     records: list[CommentRecord] = []
     offset = 0
@@ -527,7 +531,7 @@ def scan_structured_comments(source: str, *, include_host: bool = False) -> list
             advance()
             advance()
             marker = peek()
-            if marker not in {"#", "@", "?", "!", "{", "[", "("}:
+            if marker != "!" and marker not in COMMENT_KINDS:
                 while offset < len(source) and peek() != "\n":
                     advance()
                 continue
@@ -535,11 +539,11 @@ def scan_structured_comments(source: str, *, include_host: bool = False) -> list
             while offset < len(source) and peek() != "\n":
                 advance()
             end = current_position()
-            kind, subtype = line_channel_info(marker)
+            kind = "host" if marker == "!" else COMMENT_KINDS[marker]
             if kind != "host" or include_host:
-                records.append(CommentRecord(kind=kind, form="line", raw=source[start.offset:end.offset], span=Span(start, end), subtype=subtype))
+                records.append(CommentRecord(kind=kind, form="line", raw=source[start.offset:end.offset], span=Span(start, end)))
             continue
-        if char == "/" and peek(1) in {"#", "@", "?", "{", "[", "("}:
+        if char == "/" and peek(1) in COMMENT_KINDS:
             start = current_position()
             advance()
             marker = advance()
@@ -551,8 +555,8 @@ def scan_structured_comments(source: str, *, include_host: bool = False) -> list
                     break
                 advance()
             end = current_position()
-            kind, subtype = block_channel_info(marker)
-            records.append(CommentRecord(kind=kind, form="block", raw=source[start.offset:end.offset], span=Span(start, end), subtype=subtype))
+            kind = COMMENT_KINDS[marker]
+            records.append(CommentRecord(kind=kind, form="block", raw=source[start.offset:end.offset], span=Span(start, end)))
             continue
         if char == "/" and peek(1) == "*":
             advance()
@@ -567,36 +571,6 @@ def scan_structured_comments(source: str, *, include_host: bool = False) -> list
         advance()
 
     return records
-
-
-def line_channel_info(marker: str) -> tuple[str, str | None]:
-    if marker == "#":
-        return "doc", None
-    if marker == "@":
-        return "annotation", None
-    if marker == "?":
-        return "hint", None
-    if marker == "!":
-        return "host", None
-    if marker == "{":
-        return "reserved", "structure"
-    if marker == "[":
-        return "reserved", "profile"
-    return "reserved", "future"
-
-
-def block_channel_info(marker: str) -> tuple[str, str | None]:
-    if marker == "#":
-        return "doc", None
-    if marker == "@":
-        return "annotation", None
-    if marker == "?":
-        return "hint", None
-    if marker == "{":
-        return "reserved", "structure"
-    if marker == "[":
-        return "reserved", "profile"
-    return "reserved", "future"
 
 
 def parse_span(raw: object) -> Span:

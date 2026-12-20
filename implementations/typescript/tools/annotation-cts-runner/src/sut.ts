@@ -79,7 +79,10 @@ export async function invokeInspectTargetsOnly(
     options: InvokeInspectOptions,
 ): Promise<ReadonlyArray<{ kind: string; path?: string; reason?: string }>> {
     const result = await invokeInspectAnnotations(sutPath, source, options);
-    const records = result.annotations ?? [];
+    if (result.code !== 0 || !result.annotations) {
+        throw new Error('Whitespace comparison failed to inspect annotation targets');
+    }
+    const records = result.annotations;
     return records.map((record) => {
         if (record.target.kind === 'path') {
             return { kind: 'path', path: record.target.path };

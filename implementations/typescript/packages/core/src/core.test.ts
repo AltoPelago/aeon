@@ -466,6 +466,28 @@ describe('Core - compile()', () => {
             }
         });
 
+        it('keeps consumer vocabulary out of Core validation and AES', () => {
+            const source = '/( mode = strict )/\n//[ profile = unknown\n//{ group = test\n//@ required = true\na = 1';
+            // Equal widths keep all source coordinates comparable.
+            const opaque = source.slice(0, source.indexOf('\na = 1')).replace(/[a-z]/g, 'x') + '\na = 1';
+            const familiar = compile(source);
+            const unfamiliar = compile(opaque);
+            const disabled = compile(source, { emitAnnotations: false });
+            for (const result of [familiar, unfamiliar, disabled]) {
+                assert.deepStrictEqual(result.errors, []);
+                assert.deepStrictEqual(result.events, familiar.events);
+            }
+            const expected = ['instructions', 'profile', 'structure', 'annotation'];
+            for (const result of [familiar, unfamiliar]) {
+                assert.deepStrictEqual(result.annotations?.map(record => record.kind), expected);
+                for (const record of result.annotations ?? []) {
+                    assert.deepStrictEqual(record.target, { kind: 'path', path: '$.a' });
+                    assert.ok(!Object.hasOwn(record, 'subtype'));
+                }
+            }
+            assert.strictEqual(disabled.annotations, undefined);
+        });
+
         it('should allow disabling annotation stream emission', () => {
             const result = compile('//# doc\na = 1', { emitAnnotations: false });
             assert.strictEqual(result.annotations, undefined);
