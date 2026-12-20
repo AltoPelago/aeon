@@ -78,14 +78,14 @@ python3 runners/run_aes_header_cutover.py \
 This runs 18 cases and 24 adapter calls for reading, logical validation and
 Film layout selection. The legacy overlap case in CTS additionally requires
 canonical Film re-encoding; the adapter now supports it. The separate
-[source-carrier qualification](aes-header-cutover-source.md) runs the eight
+[source-carrier qualification](aes-header-cutover-source.md) runs the twelve
 source cases and spelling comparison through the same adapter. The
 [reprojection subset](aes-header-cutover-reprojection.md) covers the three
 record conversion cases. The [migration evidence gate](aes-header-cutover-migration.md)
 covers the cross-cutover integrity rejection. The [staged output subset](aes-header-cutover-staged.md)
 covers terminal validation before release. The TypeScript adapter passes the
-full 33-case experimental candidate suite; independent Rust qualification and
+full 37-case experimental candidate suite; independent full Rust qualification and
 canonical carrier adoption remain separate work.
 
-[spec]: https://github.com/aeonite-org/aeonite-specs/blob/197989f5f30a7181dd57f794f4ffdb96ea02a127/sources/aes/v1/aes-header-projection-cutover-v1.aeon
-[cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f
+[spec]: https://github.com/aeonite-org/aeonite-specs/blob/f73c90fc57d4df726e149bee82d5fcc03317c966/sources/aes/v1/aes-header-projection-cutover-v1.aeon
+[cts]: https://github.com/aeonite-org/aeonite-cts/tree/bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1
