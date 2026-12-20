@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import vectors from '../../../../../test-fixtures/header-cutover-source-0.1.json' with { type: 'json' };
 import {
     encodeHeaderCutoverFilm,
+    CANONICAL_HEADER_MAPPING_REVISION,
     encodeTelex,
     HeaderCutoverError,
     LEGACY_HEADER_MAPPING_REVISION,
@@ -25,6 +26,14 @@ function project(source: string, mapping: 'legacy' | 'revised') {
         outputMappingRevision: revisions[mapping],
     });
 }
+
+test('canonical pin projects the revised header without changing the Core pin', () => {
+    const projected = projectHeaderCutoverSource('aeon:poem = "yes"', {
+        coreRevision: REVISED_HEADER_MAPPING_REVISION,
+        outputMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+    });
+    assert.equal(projected.records[0]?.header, '$.poem');
+});
 
 test('experimental CTS 0.1 source vectors preserve named headers and reject duplicates', () => {
     assert.equal(vectors.authority_revision, 'bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1');

@@ -15,7 +15,8 @@ mappings, including the same-text quoted body binding and duplicate rejection.
 
 The source call is `project_header_cutover_source(source, context, limits)`. Set
 `core_revision` to `197989f5f30a7181dd57f794f4ffdb96ea02a127` and
-`output_mapping_revision` to either that revision or the legacy AES revision
+`output_mapping_revision` to that proposal revision, the canonical AES revision
+`08397dcbd5a77ab3357906befac4757b9c07496e`, or the legacy AES revision
 `7a38fe417835c107e5a0539062120fdccb379bff`. Set `profile` to
 `aes.complete.v1` and `projection` to `aeon.document.v1`. Both pins are checked
 before source parsing. The result contains validated logical records and native

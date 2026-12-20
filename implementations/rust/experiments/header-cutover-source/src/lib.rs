@@ -7,7 +7,8 @@ use aes_cutover::{
     AEON_DOCUMENT_PROJECTION, AesCanonicalPath, COMPLETE_AES_PROFILE, ClarifierKind,
     DatatypeClarifier, DatatypeDescriptor, GenericArgument, TelexLimits, TelexRecord,
     header_cutover::{
-        self, Context, LEGACY_HEADER_MAPPING_REVISION, REVISED_HEADER_MAPPING_REVISION, ReadError,
+        self, CANONICAL_HEADER_MAPPING_REVISION, Context, LEGACY_HEADER_MAPPING_REVISION,
+        REVISED_HEADER_MAPPING_REVISION, ReadError,
     },
 };
 
@@ -272,7 +273,9 @@ fn select_mapping<'a>(
     if core != REVISED_HEADER_MAPPING_REVISION
         || !matches!(
             output,
-            LEGACY_HEADER_MAPPING_REVISION | REVISED_HEADER_MAPPING_REVISION
+            LEGACY_HEADER_MAPPING_REVISION
+                | REVISED_HEADER_MAPPING_REVISION
+                | CANONICAL_HEADER_MAPPING_REVISION
         )
     {
         return Err(HeaderCutoverSourceError::new(
@@ -437,7 +440,7 @@ pub fn project_header_cutover_source(
             }
             let revised = revised_header(&member, suffix)?;
             native_addresses.push(format!("$.<\"aeon\">{}", &revised[1..]));
-            if output_mapping == REVISED_HEADER_MAPPING_REVISION {
+            if output_mapping != LEGACY_HEADER_MAPPING_REVISION {
                 let root_node = suffix.is_empty() && record.get("kind") == Some("NodeLiteral");
                 let mut fields = record.fields().to_vec();
                 for (key, value) in &mut fields {
