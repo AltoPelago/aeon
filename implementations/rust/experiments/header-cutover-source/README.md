@@ -71,7 +71,9 @@ mapping pins, record validation, record reprojection, Film layout inspection,
 migration evidence admission, and staged Telex release. It uses the same bounded
 CTS envelope and does not change the ordinary AEON exporter. The migration case
 uses the CTS fixture's supplied digest and authentication outcomes; it does not
-implement a signing scheme.
+implement a signing scheme. Requests and responses are capped at 32,768 bytes;
+an otherwise valid result that cannot fit is returned as a compact
+`CTS_RESPONSE_LIMIT_EXCEEDED` adapter diagnostic.
 
 Build the adapter as above, then run the complete candidate from the pinned CTS
 checkout:

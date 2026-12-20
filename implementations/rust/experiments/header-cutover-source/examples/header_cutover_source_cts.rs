@@ -3,7 +3,7 @@
 
 use std::{
     error::Error,
-    io::{self, Read as _},
+    io::{self, Read as _, Write as _},
 };
 
 use aeon_header_cutover_source::{
@@ -242,6 +242,20 @@ fn report_source(result: Result<Value, HeaderCutoverSourceError>) -> Value {
     }
 }
 
+fn bounded_response(response: &Value) -> Result<Vec<u8>, serde_json::Error> {
+    let encoded = serde_json::to_vec(response)?;
+    if encoded.len() <= ENVELOPE_LIMIT as usize {
+        return Ok(encoded);
+    }
+    serde_json::to_vec(&json!({
+        "ok": false,
+        "errors": [{"code": "CTS_RESPONSE_LIMIT_EXCEEDED", "path": null,
+            "span": null, "phase": null}],
+        "warnings": [],
+        "result": {"stage": "adapter"},
+    }))
+}
+
 fn report_staged(
     result: Result<header_cutover::StagedTelex, header_cutover::StagedWriteError>,
 ) -> Value {
@@ -390,18 +404,26 @@ fn run(request: &Value) -> Result<Value, Box<dyn Error>> {
             let wire = text(fixture, "wire")?;
             match carrier {
                 "telex" => header_cutover::read_telex(wire, &context, &[], &aes_limits).map(|read| {
-                    json!({"native_addresses": read.native_addresses, "stream": stream_json(
+                    let mut result = json!({"stream": stream_json(
                         &read.stream.records, &read.stream.profile, read.stream.profile_explicit,
                         read.stream.projection.as_deref(), read.stream.projection_explicit,
-                    )})
+                    )});
+                    if operation == "admit-carriers" {
+                        result["native_addresses"] = json!(read.native_addresses);
+                    }
+                    result
                 }),
                 "film_hex" => header_cutover::read_film(
                     &film_bytes(wire)?, &context, layout, &[], &film_limits, &aes_limits,
                 ).map(|read| {
-                    json!({"native_addresses": read.native_addresses, "stream": stream_json(
+                    let mut result = json!({"stream": stream_json(
                         &read.stream.records, &read.stream.profile, read.stream.profile_explicit,
                         read.stream.projection.as_deref(), read.stream.projection_explicit,
-                    )})
+                    )});
+                    if operation == "admit-carriers" {
+                        result["native_addresses"] = json!(read.native_addresses);
+                    }
+                    result
                 }),
                 _ => return Err("Unsupported carrier selector".into()),
             }
@@ -537,7 +559,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err("CTS envelope exceeds its byte allowance".into());
     }
     let response = run(&serde_json::from_slice(&input)?)?;
-    serde_json::to_writer(io::stdout().lock(), &response)?;
+    io::stdout()
+        .lock()
+        .write_all(&bounded_response(&response)?)?;
     Ok(())
 }
 
@@ -604,6 +628,47 @@ mod tests {
                 "terminal_validation": true, "provisional_output": true}),
             "AES_COMPAT_CONTEXT_REQUIRED",
         );
+    }
+
+    #[test]
+    fn large_valid_admission_has_a_bounded_protocol_response() {
+        let records = (0..530)
+            .map(|index| {
+                TelexRecord::new(vec![
+                    ("path".to_owned(), format!("$.x{index}")),
+                    ("kind".to_owned(), "NumberLiteral".to_owned()),
+                    ("value".to_owned(), "1".to_owned()),
+                ])
+            })
+            .collect::<Vec<_>>();
+        let context = Context {
+            input_mapping_revision: Some(REVISED_HEADER_MAPPING_REVISION),
+            route_mapping_revision: Some(REVISED_HEADER_MAPPING_REVISION),
+            require_document_projection: false,
+        };
+        let wire = header_cutover::write_telex(
+            &records,
+            &context,
+            None,
+            None,
+            &[],
+            &TelexLimits::default(),
+        )
+        .expect("valid control stream");
+        let request = json!({"lane": "aes-header-cutover", "fixture": {
+            "operation": "admit-carriers", "carrier": "telex", "wire": wire,
+            "input_mapping_revision": REVISED_HEADER_MAPPING_REVISION,
+            "route_mapping_revision": REVISED_HEADER_MAPPING_REVISION,
+        }});
+        assert!(serde_json::to_vec(&request).unwrap().len() < ENVELOPE_LIMIT as usize);
+        let unbounded = run(&request).expect("valid carrier admission");
+        assert!(serde_json::to_vec(&unbounded).unwrap().len() > ENVELOPE_LIMIT as usize);
+        let encoded = bounded_response(&unbounded).expect("bounded CTS response");
+        assert!(encoded.len() <= ENVELOPE_LIMIT as usize);
+        let response: Value = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(response["ok"], false);
+        assert_eq!(response["errors"][0]["code"], "CTS_RESPONSE_LIMIT_EXCEEDED");
+        assert_eq!(response["result"]["stage"], "adapter");
     }
 
     #[test]
