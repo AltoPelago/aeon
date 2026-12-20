@@ -19,7 +19,7 @@
     "@altopelago/sansa": "0.17.0"
   },
   "devDependencies": {
-    "@types/node": "^26.6.11"
+    "@types/node": "^26.6.12"
   },
   "engines": {
     "node": ">=20"
