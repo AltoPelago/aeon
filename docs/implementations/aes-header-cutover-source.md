@@ -110,5 +110,9 @@ the same address text. Source provenance remains a later step. The separate
 [staged output subset](aes-header-cutover-staged.md) covers terminal release
 validation. POEM v1 retains its frozen mapping, and ADTP stays on hold.
 
+The [Rust experiment](../../implementations/rust/experiments/header-cutover-source/README.md)
+now runs the full 37-case candidate using the same pinned suite. Its source
+projector remains an experimental entry point with provenance omitted.
+
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1
 [runner]: https://github.com/aeonite-org/aeonite-cts/blob/bafd696b09c1b18b0b67e7ceca4fe2263be0e4b1/runners/run_aes_header_cutover.py
