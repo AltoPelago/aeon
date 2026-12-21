@@ -102,7 +102,7 @@ class NativePositionalTests(unittest.TestCase):
 
     def test_foreign_context_and_plane_are_guarded(self):
         header = native.Document(SOURCE, scope="header")
-        self.assertEqual([b.address for b in header.resolve("$.*&first")["bindings"]], ['$.["aeon:title"]'])
+        self.assertEqual([b.address for b in header.resolve("$.*&first")["bindings"]], ['$.title'])
         for root in (native.Document(SOURCE).root, header.root):
             self.error(
                 self.document.resolve("?&first", contextual_root=root),
