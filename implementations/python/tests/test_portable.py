@@ -112,6 +112,25 @@ class PortableProjectionTests(unittest.TestCase):
         )
         self.assertEqual("$.a", document["events"][4]["path"])
 
+        revised = adapt_python_assignment_events_to_portable_aes(
+            result.events, header=result.header, include_headers=True, header_mapping="revised",
+        )
+        self.assertEqual(
+            ['$.mode', '$.conventions', '$.conventions[0]', '$.conventions[1]'],
+            [event["header"] for event in revised["events"][:4]],
+        )
+
+    def test_revised_header_node_tag_matches_its_decoded_address(self) -> None:
+        result = compile_source('aeon:header = { <"aeon:custom"("header")>, <"aeon:"> }')
+        self.assertEqual([], result.errors)
+        revised = adapt_python_assignment_events_to_portable_aes(
+            result.events, header=result.header, include_headers=True, header_mapping="revised",
+        )
+        nodes = [(event["header"], event["tag"]) for event in revised["events"] if event["kind"] == "NodeLiteral"]
+        self.assertEqual([('$.custom', 'custom'), ('$.["aeon:"]', 'aeon:')], nodes)
+        with self.assertRaisesRegex(ValueError, "header_mapping must be legacy or revised"):
+            adapt_python_assignment_events_to_portable_aes(result.events, header_mapping="unknown")
+
     def test_same_name_quoted_aeon_prefix_key_remains_in_the_body_plane(self) -> None:
         result = compile_source('aeon:mode = "transport"\n"aeon:mode" = 1\n')
         self.assertEqual([], result.errors)

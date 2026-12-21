@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from aeon.core import CompileOptions, compile_source
 from aeon.sansa import parse_address, resolve_address
 from aeon.sansa_document import namespace_from_assignment_events, namespace_from_portable_records, SansaNamespaceError
-from aeon.portable import adapt_python_assignment_events_to_portable_aes
+from aeon.portable import adapt_python_assignment_events_to_portable_aes, export_telex
 from aeon.telex import AEON_DOCUMENT_PROJECTION, encode_telex, parse_telex
 import aeon.aeos as aeos
 
@@ -137,8 +137,30 @@ class SansaDocumentTests(unittest.TestCase):
         compiled = self.compile('aeon:header={child\\headChild\\=1}\n"aeon:child"\\bodyChild\\=2')
         for scope, present, absent in [('payload','bodyChild','headChild'),('header','headChild','bodyChild')]:
             ns = namespace_from_assignment_events(compiled.events, header=compiled.header, scope=scope)
-            self.assertEqual(['$.["aeon:child"]'], [b['path'] for b in self.selected(ns, '$.\\'+present+'\\')])
+            expected = '$.child' if scope == 'header' else '$.["aeon:child"]'
+            self.assertEqual([expected], [b['path'] for b in self.selected(ns, '$.\\'+present+'\\')])
             self.assertEqual([], self.selected(ns, '$.\\'+absent+'\\'))
+
+    def test_source_and_telex_header_namespaces_share_revised_addresses(self):
+        for header_source, address in [
+            ('aeon:mode="strict"', '$.mode'),
+            ('aeon:header={mode="strict"}', '$.mode'),
+            ('aeon:header={"aeon:mode"="strict"}', '$.["aeon:mode"]'),
+        ]:
+            with self.subTest(source=header_source):
+                compiled = self.compile(header_source + '\n"aeon:mode":string="body"')
+                wire = parse_telex(export_telex(
+                    compiled.events, header=compiled.header, include_headers=True,
+                ))
+                for namespace in (
+                    namespace_from_assignment_events(compiled.events, header=compiled.header, scope='header'),
+                    namespace_from_portable_records(wire.records, scope='header', projection=wire.projection),
+                ):
+                    self.assertEqual([address], [binding['path'] for binding in self.selected(namespace, '$.*')])
+                body = namespace_from_portable_records(wire.records, projection=wire.projection)
+                self.assertEqual(
+                    ['$.["aeon:mode"]'], [binding['path'] for binding in self.selected(body, '$.*')],
+                )
 
     def test_unicode_physical_paths_are_preserved(self):
         records = [{'path':'$.["😀"]','kind':'ObjectNode','identity':'parent'}, {'path':'$.["😀"].@.["é"]','kind':'NumberLiteral','identity':'child','value':'1'}]

@@ -160,8 +160,6 @@ def _materialize_root(header: bool, ctx: _Context) -> dict[str, object]:
         if segment_kind != "member":
             continue
         key = str(raw_key)
-        if header and key.startswith("aeon:"):
-            key = key[5:]
         if not _safe_member(key, child.address, ctx):
             continue
         result[key] = _materialize_record(child, ctx)

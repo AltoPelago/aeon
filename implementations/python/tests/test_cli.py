@@ -84,6 +84,12 @@ class CliTests(unittest.TestCase):
                 text=True,
                 cwd=str(ROOT),
             )
+            portable = subprocess.run(
+                [str(ROOT / "bin" / "aeon-python"), "inspect", str(fixture), "--json", "--portable-aes", "--include-headers"],
+                capture_output=True,
+                text=True,
+                cwd=str(ROOT),
+            )
             source_backed = subprocess.run(
                 [str(ROOT / "bin" / "aeon-python"), "inspect", str(fixture), "--telex", "--source-provenance"],
                 capture_output=True,
@@ -96,7 +102,9 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("projection=", body.stdout)
         self.assertEqual(0, full.returncode, full.stderr)
         self.assertIn("projection=aeon.document.v1", full.stdout)
-        self.assertIn('header=$.["aeon:mode"]', full.stdout)
+        self.assertIn('header=$.mode', full.stdout)
+        self.assertEqual(0, portable.returncode, portable.stderr)
+        self.assertEqual('$.mode', json.loads(portable.stdout)["events"][0]["header"])
         self.assertEqual(0, source_backed.returncode, source_backed.stderr)
         self.assertRegex(source_backed.stdout, r"origin=sha256:[0-9a-f]{64}")
         self.assertIn("span=21:39", source_backed.stdout)
