@@ -8,16 +8,28 @@ repositories.
 
 ## Unreleased
 
+- Add a Rust SDK loader for complete Telex document graphs. The graph exposes
+  ordered decoded records, opaque fields, and supplied provenance with
+  route-specific fidelity capabilities.
+
+## 0.20.0 - 2026-12-20
+
+- Publish the opt-in AES v1 canonical header reader, source projection,
+  reprojection, migration evidence gate and staged Telex/Film encoders. These
+  APIs require explicit mapping revisions and preserve the existing default
+  Telex and Film mappings. The source projector admits named nodes in
+  structured headers; the shared canonical header CTS qualifies the TypeScript
+  adapter. Downstream exporters can select the new mapping explicitly.
+- Bound pre-rejection work for staged Telex and Film output and reject
+  nonrepresentable Film tags and oversized fields before encoding.
 - **Breaking change for annotation consumers.** Structure, profile and
   instructions now appear directly in `kind` and lexer `channel` for both
   comment forms. The grouped `reserved` variant, `ReservedCommentSubtype`
   and the `subtype` field are removed. Update exhaustive matches and read
   the channel directly. Existing documents, attachment rules, AES and
   canonical output are unchanged. See the [migration notes](implementations/typescript/packages/annotation-stream/README.md#reading-annotation-kinds).
-
-- Add a Rust SDK loader for complete Telex document graphs. The graph exposes
-  ordered decoded records, opaque fields, and supplied provenance with
-  route-specific fidelity capabilities.
+- Check packed TypeScript runtime dependencies against a clean consumer and
+  retain the pinned Tooling compatibility lanes.
 
 ## 0.19.0 - 2026-12-14
 
