@@ -14,7 +14,7 @@ use aes_cutover::{
 
 use aeon_core::{
     AssignmentEvent, AttributeValue, CompileOptions, ExportTelexOptions, HeaderFields, SourcePlane,
-    Value, compile, project_telex_records,
+    Value, compile, project_telex_records_legacy,
 };
 use aes_telex as legacy_aes;
 
@@ -408,7 +408,7 @@ pub fn project_header_cutover_source(
             "Source exceeds max_events before projection",
         ));
     }
-    let legacy = project_telex_records(
+    let legacy = project_telex_records_legacy(
         &compiled.events,
         &ExportTelexOptions {
             include_headers: true,

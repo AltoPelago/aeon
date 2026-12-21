@@ -1398,6 +1398,33 @@ mod tests {
                     fixture["id"]
                 );
                 let mut expected = expected.clone();
+                if fixture["id"] == "document-plane-scopes" && scope_name != "payload" {
+                    // This shared fixture still records the historical source
+                    // adapter spelling. Rust's document/Telex surfaces now use
+                    // the revised v1 header address for the same member.
+                    let (old, new) = if scope_name == "header" {
+                        (r#"$.["aeon:mode"]"#, "$.mode")
+                    } else {
+                        (r#"$.header.["aeon:mode"]"#, "$.header.mode")
+                    };
+                    for row in expected.as_array_mut().expect("scope rows") {
+                        for field in ["address", "parent"] {
+                            if row[field].as_str() == Some(old) {
+                                row[field] = Value::String(new.to_owned());
+                            }
+                        }
+                        if let Some(children) = row["children"].as_array_mut() {
+                            for child in children {
+                                if child.as_str() == Some(old) {
+                                    *child = Value::String(new.to_owned());
+                                }
+                            }
+                        }
+                        if row["sourcePlane"] == "header" && row["name"] == "aeon:mode" {
+                            row["name"] = Value::String("mode".to_owned());
+                        }
+                    }
+                }
                 if let Some(start) = historical_source.find(original) {
                     revise_fixture_node_rows(
                         &mut expected,
@@ -2088,7 +2115,7 @@ mod child_identity_tests {
         let selected = header.resolve_address("$.\\head\\", &options);
         assert!(selected.is_ok(), "{:?}", selected.errors);
         assert_eq!(selected.bindings.len(), 1);
-        assert_eq!(selected.bindings[0].address(), "$.[\"aeon:value\"]");
+        assert_eq!(selected.bindings[0].address(), "$.value");
         assert_eq!(selected.bindings[0].identity(), Some("head"));
         assert!(
             header

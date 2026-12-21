@@ -1166,14 +1166,14 @@ mod tests {
             (
                 "aeon:header = { <extra(\"note\")> }\n<main>",
                 "extra",
-                r#"$.["aeon:extra"]"#,
-                "aeon:extra",
+                "$.extra",
+                "extra",
             ),
             (
                 "aeon:header = { <\"aeon:extra\"(\"note\")> }\n<main>",
                 "aeon:extra",
-                r#"$.["aeon:aeon:extra"]"#,
-                "aeon:aeon:extra",
+                r#"$.["aeon:extra"]"#,
+                "aeon:extra",
             ),
         ] {
             let mut options = CompileToTelexOptions::default();
@@ -1232,12 +1232,11 @@ mod tests {
         assert!(compiled.compile.errors.is_empty());
         assert!(compiled.telex.is_some());
         assert!(compiled.records.iter().any(|record| {
-            record.get("header") == Some(r#"$.["aeon:extra"]"#)
-                && record.get("tag") == Some("aeon:extra")
+            record.get("header") == Some("$.extra") && record.get("tag") == Some("extra")
         }));
         assert!(compiled.records.iter().any(|record| {
-            record.get("header") == Some(r#"$.["aeon:aeon:extra"]"#)
-                && record.get("tag") == Some("aeon:aeon:extra")
+            record.get("header") == Some(r#"$.["aeon:extra"]"#)
+                && record.get("tag") == Some("aeon:extra")
         }));
         assert!(
             compiled
@@ -1257,7 +1256,7 @@ mod tests {
         let mut load_options = TelexLoadOptions::default();
         load_options.finalize.scope = aeon_finalize::FinalizeScope::Full;
         let document = load_telex_str::<JsonValue>(&wire, load_options).expect("load header node");
-        assert_eq!(document.document["header"]["aeon:"]["$node"], "aeon:aeon:");
+        assert_eq!(document.document["header"]["aeon:"]["$node"], "aeon:");
         assert_eq!(document.document["header"]["aeon:"]["$children"][0], "note");
     }
 

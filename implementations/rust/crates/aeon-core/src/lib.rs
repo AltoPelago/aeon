@@ -42,7 +42,8 @@ pub use portable::{
     RUST_ASSIGNMENT_EVENTS_CONTRACT_V0, RUST_PORTABLE_AES_ADAPTER_V0,
     RUST_PORTABLE_AES_ADAPTER_VERSION_V1, adapt_rust_assignment_events_to_portable_aes,
     compile_to_telex, export_telex, export_telex_owned, project_aes_event_records,
-    project_aes_event_records_taken, project_portable_events, project_telex_records,
+    project_aes_event_records_taken, project_portable_events, project_revised_document_events,
+    project_telex_records, project_telex_records_legacy,
 };
 use profile_rules::DatatypeProfile;
 pub use profile_rules::{

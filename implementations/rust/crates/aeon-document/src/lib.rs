@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use aeon_core::{
     CompileOptions, Diagnostic, PortableAesCompatibilityEvent, PortableAesCompatibilityOptions,
-    SansaAddress, SansaSelector, adapt_rust_assignment_events_to_portable_aes, compile,
-    parse_sansa_address, render_member_segment,
+    SansaAddress, SansaSelector, compile, parse_sansa_address, project_revised_document_events,
+    render_member_segment,
 };
 use aes_telex::{
     AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, DatatypeClarifier, GenericArgument,
@@ -366,7 +366,7 @@ impl<'document> DocumentView<'document> {
 }
 
 impl AeonDocument {
-    /// Compile valid AEON and project it through the named portable AES adapter.
+    /// Compile valid AEON and project it under the revised document mapping.
     ///
     /// Header events are always retained so payload, header, and full views
     /// remain available from the same snapshot.
@@ -377,7 +377,7 @@ impl AeonDocument {
         if !result.errors.is_empty() {
             return Err(DocumentError::Compile(result.errors));
         }
-        let projected = adapt_rust_assignment_events_to_portable_aes(
+        let projected = project_revised_document_events(
             &result.events,
             &PortableAesCompatibilityOptions {
                 include_headers: true,
@@ -389,11 +389,7 @@ impl AeonDocument {
             code: error.code,
             detail: error.detail,
         })?;
-        Self::build_from_events(
-            source.as_bytes(),
-            projected.events,
-            DocumentInput::AeonSource,
-        )
+        Self::build_from_events(source.as_bytes(), projected, DocumentInput::AeonSource)
     }
 
     pub fn from_portable_events(
@@ -1091,6 +1087,7 @@ mod tests {
             let source = fixture
                 .source
                 .replace("nodeValue:node = <tag(\"hello\")>", "<tag:node(\"hello\")>");
+            let document_plane_scopes = source.starts_with("aeon:header = {\n  mode:string");
             let document =
                 AeonDocument::compile(&source, options).expect("compile fixture document");
             for (scope_name, expected_nodes) in fixture.scopes {
@@ -1102,6 +1099,14 @@ mod tests {
                 };
                 for mut expected in expected_nodes {
                     expected.address = match expected.address.as_str() {
+                        "$.[\"aeon:mode\"]" if document_plane_scopes && scope_name == "header" => {
+                            "$.mode".to_owned()
+                        }
+                        "$.header.[\"aeon:mode\"]"
+                            if document_plane_scopes && scope_name == "full" =>
+                        {
+                            "$.header.mode".to_owned()
+                        }
                         "$.containers.nodeValue" => "$.containers.tag".to_owned(),
                         "$.containers.nodeValue[0]" => continue,
                         "$.containers.nodeValue[0][0]" => "$.containers.tag[0]".to_owned(),
@@ -1131,7 +1136,7 @@ mod tests {
         let document = AeonDocument::compile(source, CompileOptions::default())
             .expect("compile scoped document");
         let header = document
-            .at(DocumentScope::Header, "$.[\"aeon:mode\"]")
+            .at(DocumentScope::Header, "$.mode")
             .expect("header binding");
         let payload = document
             .at(DocumentScope::Payload, "$.[\"aeon:mode\"]")
@@ -1139,7 +1144,7 @@ mod tests {
         assert_ne!(header, payload);
         assert_eq!(
             document.address(DocumentScope::Full, header).as_deref(),
-            Some("$.header.[\"aeon:mode\"]")
+            Some("$.header.mode")
         );
         assert_eq!(
             document.address(DocumentScope::Full, payload).as_deref(),

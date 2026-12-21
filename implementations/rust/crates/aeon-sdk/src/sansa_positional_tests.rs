@@ -130,7 +130,7 @@ fn full_and_header_roots_preserve_scope_and_context_rejects_other_authorities() 
     addresses(
         &header,
         resolve_positional_address("$.*&first", &header, &options),
-        &[r#"$.["aeon:title"]"#],
+        &["$.title"],
     );
     addresses(
         &full,

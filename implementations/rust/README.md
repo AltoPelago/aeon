@@ -23,11 +23,21 @@ The current Rust work also makes one boundary explicit:
 - `spec + CTS` are enough for the semantic core
 - TypeScript CLI contract tests are still important for full user-facing CLI parity
 
+## Telex v1 header mapping
+
+The Rust document Telex exporter and source document graph use the revised
+header mapping with `altopelago-aes-telex` 0.5.0. Both `aeon:poem = 1` and
+`aeon:header = { poem = 1 }` project to `header=$.poem`; the quoted body key
+`"aeon:poem"` remains `path=$.["aeon:poem"]`. The named legacy compatibility
+adapter and explicit migration projector retain their older mapping for callers
+that select them. Ordinary Film is still on its existing mapping.
+
 ## Experimental header cutover source proof
 
 The [Rust source projection experiment](experiments/header-cutover-source/README.md)
 checks the pinned AEON header address change against experimental AES CTS 0.1.
-It stays outside the publishable crates and default Rust exporters.
+It stays outside the publishable crates and exercises explicitly pinned
+legacy/revised migration paths.
 
 ## Toolchain
 
@@ -83,11 +93,11 @@ uses a pinned SANSA source revision and its own lockfile.
 
 The native address of `<extra>` in `aeon:header = { <extra> }` is
 `$.<"aeon">.extra`. The AES v1 document projection emits that node with
-`header=$.["aeon:extra"]` and `tag=aeon:extra`. Nested and body nodes keep
+`header=$.extra` and `tag=extra`. Nested and body nodes keep
 their decoded tag. A quoted node name `<"aeon:extra">` is a distinct literal
 header member: its native address is `$.<"aeon">.["aeon:extra"]`, and the
-current AES projection writes `header=$.["aeon:aeon:extra"]` with
-`tag=aeon:aeon:extra`.
+current AES projection writes `header=$.["aeon:extra"]` with
+`tag=aeon:extra`.
 
 Current verified status:
 
