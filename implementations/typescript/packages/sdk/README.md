@@ -58,6 +58,10 @@ The namespace exposes payload bindings by default; pass
 `{ namespace: { scope: 'header' | 'full' } }` to select another document plane.
 Full scope exposes explicit `$.header` and `$.body` roots so valid bindings with
 the same canonical path in both planes remain independently addressable.
+Header shortcuts and structured headers use the same decoded member address:
+`aeon:mode = "strict"` and `aeon:header = { mode = "strict" }` both expose
+`$.mode` in header scope. A quoted body key `"aeon:mode"` remains
+`$.["aeon:mode"]` in payload scope.
 Use `createAeonNamespace(events)` when the source has already been compiled.
 Pass its exact UTF-8 artifact as `sourceBytes` when provenance is required;
 without those bytes, event bindings deliberately omit `origin` and `span`.

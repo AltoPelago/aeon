@@ -71,7 +71,7 @@ test('contextual roots require original handles from the selected snapshot', () 
   assert.deepEqual(paths(full.resolve('$.*&first')), ['$.header']);
   assert.deepEqual(paths(full.resolve('$.*&last')), ['$.body']);
   assert.deepEqual(paths(full.resolve('$[1]&first', { maxPositionCandidates: 0 })), []);
-  assert.deepEqual(paths(header.resolve('$.*&first')), ['$.["aeon:title"]']);
+  assert.deepEqual(paths(header.resolve('$.*&first')), ['$.title']);
   const forged = { ...category };
   for (const contextualRoot of [second.root, full.root, header.root, native.root, forged]) {
     failure(payload.resolve('?&first', { contextualRoot }), 'SANSA_RESOLVE_UNSUPPORTED_CONTEXTUAL_ROOT');

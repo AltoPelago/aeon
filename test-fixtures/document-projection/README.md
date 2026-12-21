@@ -29,6 +29,9 @@ pretending that a synthetic node head has a source spelling.
 The binding snapshots use the `aes-event` domain and the complete portable node
 topology. The TypeScript adapter first projects native assignment events into
 that shape, retaining distinct binding, node-head, and content occurrences.
+Header snapshots use the revised v1 decoded member address: shortcut
+`aeon:mode` and structured `aeon:header = { mode = ... }` both bind `$.mode`
+in header scope. A quoted payload key `"aeon:mode"` remains a body binding.
 `portableTopologyCases` separately locks the underlying source-to-event path
 translation.
 

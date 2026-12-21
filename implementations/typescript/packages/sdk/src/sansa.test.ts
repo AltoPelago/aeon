@@ -164,9 +164,9 @@ test('supports explicit header and full document scopes', () => {
   const header = createAeonNamespace(compiled.compile.events, { scope: 'header' });
   const full = createAeonNamespace(compiled.compile.events, { scope: 'full' });
 
-  assert.deepEqual(header.root.children.map((binding) => binding.name), ['aeon:mode']);
+  assert.deepEqual(header.root.children.map((binding) => binding.name), ['mode']);
   assert.deepEqual(full.root.children.map((binding) => binding.name), ['header', 'body']);
-  assert.equal(bindingAt(full, '$.header.["aeon:mode"]').value, 'strict');
+  assert.equal(bindingAt(full, '$.header.mode').value, 'strict');
   assert.equal(bindingAt(full, '$.body.inventory').identity, 'INVENTORY');
 });
 
@@ -176,8 +176,18 @@ test('keeps colliding header and body paths distinct in full document scope', ()
   assert.equal(compile.errors.length, 0);
 
   const full = createAeonNamespace(compile.events, { scope: 'full' });
-  assert.equal(bindingAt(full, '$.header.["aeon:mode"]').value, 'strict');
+  assert.equal(bindingAt(full, '$.header.mode').value, 'strict');
   assert.equal(bindingAt(full, '$.body.["aeon:mode"]').value, 'payload');
+});
+
+test('header shortcut and structured forms share the decoded namespace address', () => {
+  for (const source of ['aeon:mode = "strict"', 'aeon:header = { mode = "strict" }']) {
+    const { namespace } = readAeonNamespace(`${source}\n"aeon:mode":string = "payload"`, {
+      namespace: { scope: 'full' },
+    });
+    assert.equal(bindingAt(namespace, '$.header.mode').value, 'strict');
+    assert.equal(bindingAt(namespace, '$.body.["aeon:mode"]').value, 'payload');
+  }
 });
 
 test('prefixes reference targets with their namespace plane in full scope', () => {
