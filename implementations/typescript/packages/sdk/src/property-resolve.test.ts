@@ -86,7 +86,7 @@ test('SDK owning planes retain scope and closed consumer boundaries', () => {
   for (const scope of ['header', 'payload', 'full'] as const) {
     const namespace = readAeonNamespace(fixture.source, {namespace: {scope}}).namespace;
     assert.deepEqual(resolveAddress('$&key("body")', namespace).bindings, []);
-    const result = resolveAddress(scope === 'full' ? '$.header.*&key("aeon:title")' : '$.*&key("aeon:title")', namespace);
+    const result = resolveAddress(scope === 'full' ? '$.header.*&key("title")' : '$.*&key("title")', namespace);
     assert.equal(result.ok, true);
     assert.equal(result.bindings.length, scope === 'payload' ? 0 : 1);
     const query = evaluateQuery('from $.*&key("tag")\nselect .', namespace);

@@ -109,6 +109,7 @@ export function createAeonNamespace(
 
   const portableEvents = adaptTypeScriptAssignmentEventsToPortableAes(events, {
     includeHeaders: true,
+    headerMapping: 'revised',
     ...(options.sourceBytes !== undefined ? { sourceBytes: options.sourceBytes } : {}),
   }).events;
   for (const event of portableEvents) {

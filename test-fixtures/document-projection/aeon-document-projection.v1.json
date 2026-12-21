@@ -916,13 +916,13 @@
             "address": "$",
             "representationKind": "ObjectNode",
             "children": [
-              "$.[\"aeon:mode\"]"
+              "$.mode"
             ]
           },
           {
-            "address": "$.[\"aeon:mode\"]",
+            "address": "$.mode",
             "parent": "$",
-            "name": "aeon:mode",
+            "name": "mode",
             "semanticType": "string",
             "datatype": "string",
             "generics": [],
@@ -951,13 +951,13 @@
             "representationKind": "ObjectNode",
             "sourcePlane": "header",
             "children": [
-              "$.header.[\"aeon:mode\"]"
+              "$.header.mode"
             ]
           },
           {
-            "address": "$.header.[\"aeon:mode\"]",
+            "address": "$.header.mode",
             "parent": "$.header",
-            "name": "aeon:mode",
+            "name": "mode",
             "semanticType": "string",
             "datatype": "string",
             "generics": [],
