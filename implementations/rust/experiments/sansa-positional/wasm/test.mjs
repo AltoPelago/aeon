@@ -124,7 +124,7 @@ test('prepared address and binding provenance never uses caller pointer fields',
 test('document scope and contextual roots select original header or payload bindings', () => {
   const document = new Document(source);
   const header = new Document(source, { scope: 'header' });
-  assert.deepEqual(paths(selected(header, '$.*&first')), ['$.["aeon:title"]']);
+  assert.deepEqual(paths(selected(header, '$.*&first')), ['$.title']);
   const foreign = new Document(source).root;
   for (const contextualRoot of [foreign, header.root]) {
     fails(document.resolve('?&first', { contextualRoot }), 'SANSA_RESOLVE_UNSUPPORTED_CONTEXTUAL_ROOT');

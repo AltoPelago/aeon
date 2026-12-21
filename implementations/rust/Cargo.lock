@@ -14,7 +14,7 @@ name = "aeon-canonical"
 version = "0.19.0"
 dependencies = [
  "altopelago-aeon-core",
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "altopelago-aes-telex 0.5.0",
  "serde_json",
 ]
 
@@ -27,7 +27,7 @@ dependencies = [
  "altopelago-aeon-aeos",
  "altopelago-aeon-core",
  "altopelago-aeon-finalize",
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "altopelago-aes-telex 0.5.0",
  "ed25519-dalek",
  "pkcs8",
  "serde",
@@ -41,8 +41,8 @@ name = "aeon-header-cutover-source-experiment"
 version = "0.1.0"
 dependencies = [
  "altopelago-aeon-core",
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
- "altopelago-aes-telex 0.4.1 (git+https://github.com/AltoPelago/aes.git?rev=f1785beed9ebced5f19dd54bd2f74dfe2d3cebf9)",
+ "altopelago-aes-telex 0.4.1",
+ "altopelago-aes-telex 0.5.0",
  "serde_json",
  "sha2",
 ]
@@ -57,7 +57,7 @@ dependencies = [
  "altopelago-aeon-core",
  "altopelago-aeon-document",
  "altopelago-aeon-finalize",
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "altopelago-aes-telex 0.5.0",
  "pyo3",
  "serde",
  "serde_json",
@@ -71,7 +71,7 @@ dependencies = [
  "aeon-canonical",
  "altopelago-aeon-core",
  "altopelago-aeon-finalize",
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "altopelago-aes-telex 0.5.0",
  "serde",
  "serde_json",
  "wasm-bindgen",
@@ -94,7 +94,7 @@ dependencies = [
  "altopelago-aeon-core",
  "altopelago-aeon-document",
  "altopelago-aeon-finalize",
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "altopelago-aes-telex 0.5.0",
  "altopelago-sansa-runtime",
  "serde",
  "serde_json",
@@ -106,7 +106,7 @@ name = "altopelago-aeon-aeos"
 version = "0.19.0"
 dependencies = [
  "altopelago-aeon-core",
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "altopelago-aes-telex 0.5.0",
  "altopelago-sansa-runtime",
  "regex",
  "serde",
@@ -117,7 +117,7 @@ dependencies = [
 name = "altopelago-aeon-core"
 version = "0.19.0"
 dependencies = [
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "altopelago-aes-telex 0.5.0",
  "altopelago-sansa-runtime",
  "serde_json",
  "sha2",
@@ -128,7 +128,7 @@ name = "altopelago-aeon-document"
 version = "0.19.0"
 dependencies = [
  "altopelago-aeon-core",
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "altopelago-aes-telex 0.5.0",
  "serde",
  "serde_json",
 ]
@@ -138,7 +138,7 @@ name = "altopelago-aeon-finalize"
 version = "0.19.0"
 dependencies = [
  "altopelago-aeon-core",
- "altopelago-aes-telex 0.4.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "altopelago-aes-telex 0.5.0",
  "serde",
  "serde_json",
 ]
@@ -146,16 +146,16 @@ dependencies = [
 [[package]]
 name = "altopelago-aes-telex"
 version = "0.4.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91ca8c4b4c0c3a1726e965952ec6ac51c369847158f7bded5435ee915a8ae99f"
+source = "git+https://github.com/AltoPelago/aes.git?rev=f1785beed9ebced5f19dd54bd2f74dfe2d3cebf9#f1785beed9ebced5f19dd54bd2f74dfe2d3cebf9"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "altopelago-aes-telex"
-version = "0.4.1"
-source = "git+https://github.com/AltoPelago/aes.git?rev=f1785beed9ebced5f19dd54bd2f74dfe2d3cebf9#f1785beed9ebced5f19dd54bd2f74dfe2d3cebf9"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1203a2d00489eae4f733823192bdb2f1e54381a6eae13627cbf60af2d7fda1b5"
 dependencies = [
  "sha2",
 ]

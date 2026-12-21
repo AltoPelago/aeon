@@ -138,6 +138,39 @@ pub fn adapt_rust_assignment_events_to_portable_aes(
     events: &[AssignmentEvent],
     options: &PortableAesCompatibilityOptions,
 ) -> Result<PortableAesCompatibilityResultV1, PortableAesSourceError> {
+    adapt_rust_assignment_events_to_portable_aes_with_mapping(
+        events,
+        options,
+        HeaderTelexMapping::Legacy,
+    )
+}
+
+/// Project the complete document under the revised v1 header mapping. The
+/// named compatibility adapter above keeps its historical mapping for callers
+/// that explicitly request it.
+pub fn project_revised_document_events(
+    events: &[AssignmentEvent],
+    options: &PortableAesCompatibilityOptions,
+) -> Result<Vec<PortableAesCompatibilityEvent>, PortableAesSourceError> {
+    adapt_rust_assignment_events_to_portable_aes_with_mapping(
+        events,
+        options,
+        HeaderTelexMapping::Revised,
+    )
+    .map(|result| result.events)
+}
+
+#[derive(Clone, Copy)]
+enum HeaderTelexMapping {
+    Legacy,
+    Revised,
+}
+
+fn adapt_rust_assignment_events_to_portable_aes_with_mapping(
+    events: &[AssignmentEvent],
+    options: &PortableAesCompatibilityOptions,
+    mapping: HeaderTelexMapping,
+) -> Result<PortableAesCompatibilityResultV1, PortableAesSourceError> {
     let source_context = options
         .source_bytes
         .as_deref()
@@ -160,7 +193,10 @@ pub fn adapt_rust_assignment_events_to_portable_aes(
     } else {
         Vec::new()
     };
-    let mut projected_headers = project_portable_events(&headers);
+    let mut projected_headers = match mapping {
+        HeaderTelexMapping::Legacy => project_portable_events(&headers),
+        HeaderTelexMapping::Revised => project_revised_header_events(&headers),
+    };
     if options.include_headers
         && let Some(header) = options.header.as_ref()
     {
@@ -169,7 +205,7 @@ pub fn adapt_rust_assignment_events_to_portable_aes(
         // complete ordered plane; matching legacy records overlay it to keep
         // their richer local metadata.
         projected_headers =
-            merge_header_projections(project_header_fields(header), projected_headers);
+            merge_header_projections(project_header_fields(header, mapping), projected_headers);
     }
     let mut projected = projected_headers
         .into_iter()
@@ -388,6 +424,20 @@ pub fn project_telex_records(
         return Ok(records);
     }
 
+    project_telex_records_via_compatibility_with_mapping(
+        events,
+        options,
+        HeaderTelexMapping::Revised,
+    )
+}
+
+/// Retain the historical synthetic `aeon:` header spelling for explicit
+/// migration code. Ordinary document Telex exports use the revised mapping.
+#[doc(hidden)]
+pub fn project_telex_records_legacy(
+    events: &[AssignmentEvent],
+    options: &ExportTelexOptions,
+) -> Result<Vec<TelexRecord>, TelexEncodeError> {
     project_telex_records_via_compatibility(events, options)
 }
 
@@ -464,13 +514,26 @@ fn project_telex_records_via_compatibility(
     events: &[AssignmentEvent],
     options: &ExportTelexOptions,
 ) -> Result<Vec<TelexRecord>, TelexEncodeError> {
-    let converted = adapt_rust_assignment_events_to_portable_aes(
+    project_telex_records_via_compatibility_with_mapping(
+        events,
+        options,
+        HeaderTelexMapping::Legacy,
+    )
+}
+
+fn project_telex_records_via_compatibility_with_mapping(
+    events: &[AssignmentEvent],
+    options: &ExportTelexOptions,
+    mapping: HeaderTelexMapping,
+) -> Result<Vec<TelexRecord>, TelexEncodeError> {
+    let converted = adapt_rust_assignment_events_to_portable_aes_with_mapping(
         events,
         &PortableAesCompatibilityOptions {
             include_headers: options.include_headers,
             header: options.header.clone(),
             source_bytes: options.source_bytes.clone(),
         },
+        mapping,
     )
     .map_err(source_error_to_telex)?;
     converted
@@ -508,7 +571,30 @@ fn portable_body_event_to_telex(event: PortableAesEvent) -> TelexRecord {
     }
 }
 
-fn project_header_fields(header: &crate::HeaderFields) -> Vec<PortableAesEvent> {
+fn project_revised_header_events(events: &[AssignmentEvent]) -> Vec<PortableAesEvent> {
+    let mut projected = Vec::with_capacity(events.len());
+    for event in events {
+        let start = projected.len();
+        emit_projected_assignment(event, aes_revised_header_path(&event.path), &mut projected);
+        if let [
+            PathSegment::Root,
+            PathSegment::Header,
+            PathSegment::Member(member),
+        ] = event.path.segments.as_slice()
+            && let Some(root) = projected.get_mut(start)
+            && root.kind == "NodeLiteral"
+        {
+            root.tag = Some(member.clone());
+        }
+    }
+    split_projected_datatypes(&mut projected);
+    projected
+}
+
+fn project_header_fields(
+    header: &crate::HeaderFields,
+    mapping: HeaderTelexMapping,
+) -> Vec<PortableAesEvent> {
     let mut projected = Vec::new();
     let mut emitted = HashSet::new();
     for key in header.order.iter().chain(header.fields.keys()) {
@@ -519,8 +605,13 @@ fn project_header_fields(header: &crate::HeaderFields) -> Vec<PortableAesEvent> 
             continue;
         };
         let mut path = AesCanonicalPath::root();
-        path.push_member(&format!("aeon:{key}"))
+        let member = match mapping {
+            HeaderTelexMapping::Legacy => format!("aeon:{key}"),
+            HeaderTelexMapping::Revised => key.clone(),
+        };
+        path.push_member(&member)
             .expect("header names produce nonempty canonical members");
+        let start = projected.len();
         project_value_tree(
             path,
             value,
@@ -532,6 +623,12 @@ fn project_header_fields(header: &crate::HeaderFields) -> Vec<PortableAesEvent> 
             },
             &mut projected,
         );
+        if matches!(mapping, HeaderTelexMapping::Revised)
+            && let Some(root) = projected.get_mut(start)
+            && root.kind == "NodeLiteral"
+        {
+            root.tag = Some(key.clone());
+        }
     }
     split_projected_datatypes(&mut projected);
     projected
@@ -1218,6 +1315,26 @@ fn aes_canonical_path(path: &CanonicalPath) -> AesCanonicalPath {
         segments => segments,
     };
     for segment in segments {
+        push_aes_path_segment(&mut rendered, segment);
+    }
+    rendered
+}
+
+fn aes_revised_header_path(path: &CanonicalPath) -> AesCanonicalPath {
+    let [
+        PathSegment::Root,
+        PathSegment::Header,
+        PathSegment::Member(field),
+        rest @ ..,
+    ] = path.segments.as_slice()
+    else {
+        return aes_canonical_path(path);
+    };
+    let mut rendered = AesCanonicalPath::root_with_capacity(estimated_aes_path_capacity(path));
+    rendered
+        .push_member(field)
+        .expect("AEON header names produce canonical paths");
+    for segment in rest {
         push_aes_path_segment(&mut rendered, segment);
     }
     rendered
@@ -2370,7 +2487,58 @@ mod tests {
         );
         let telex = result.telex.expect("encoded Telex");
         assert!(telex.contains("projection=aeon.document.v1"));
-        assert!(telex.contains("header=$.[\"aeon:mode\"]"), "{telex}");
+        assert!(telex.contains("header=$.mode"), "{telex}");
+    }
+
+    #[test]
+    fn revised_document_headers_preserve_shortcuts_literals_and_empty_members() {
+        let project = |source| {
+            let result = compile_to_telex(
+                source,
+                CompileToTelexOptions {
+                    telex: ExportTelexOptions {
+                        include_headers: true,
+                        ..ExportTelexOptions::default()
+                    },
+                    ..CompileToTelexOptions::default()
+                },
+            );
+            assert!(
+                result.compile.errors.is_empty(),
+                "{:?}",
+                result.compile.errors
+            );
+            assert!(result.telex.is_some(), "{:?}", result.encode_error);
+            result
+        };
+        let shortcut = project("aeon:poem = 1");
+        let structured = project("aeon:header = { poem = 1 }");
+        assert_eq!(shortcut.records, structured.records);
+        assert_eq!(shortcut.records[0].get("header"), Some("$.poem"));
+
+        let empty = project("aeon:header = { \"\" = 1 }");
+        assert_eq!(empty.records[0].get("header"), Some("$.[\"\"]"));
+
+        let distinct = project("aeon:header = { <extra>, <\"aeon:extra\"> }\n\"aeon:extra\" = 1");
+        assert_eq!(distinct.records[0].get("header"), Some("$.extra"));
+        assert_eq!(distinct.records[0].get("tag"), Some("extra"));
+        assert_eq!(
+            distinct.records[1].get("header"),
+            Some("$.[\"aeon:extra\"]")
+        );
+        assert_eq!(distinct.records[1].get("tag"), Some("aeon:extra"));
+        assert_eq!(distinct.records[2].get("path"), Some("$.[\"aeon:extra\"]"));
+
+        let legacy = project_telex_records_legacy(
+            &structured.compile.events,
+            &ExportTelexOptions {
+                include_headers: true,
+                header: structured.compile.header,
+                ..ExportTelexOptions::default()
+            },
+        )
+        .expect("explicit legacy projection");
+        assert_eq!(legacy[0].get("header"), Some("$.[\"aeon:poem\"]"));
     }
 
     #[test]
@@ -2397,7 +2565,7 @@ mod tests {
             crate::SourcePlane::Body
         );
         let telex = result.telex.expect("encoded Telex");
-        assert!(telex.contains("header=$.[\"aeon:mode\"]"), "{telex}");
+        assert!(telex.contains("header=$.mode"), "{telex}");
         assert!(telex.contains("path=$.[\"aeon:mode\"]"), "{telex}");
     }
 }

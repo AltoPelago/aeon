@@ -3,8 +3,8 @@
 This unpublished experiment joins the existing AEON Rust parser to the pinned AES
 v1 header cutover reader. It projects complete AEON source into either the legacy
 or revised portable header mapping while preserving a quoted body key as body
-data. The ordinary AEON Rust exporters and publishable crates keep their released
-AES provider and mapping.
+data. The ordinary AEON Rust exporter now uses the released AES 0.5.0 provider
+and revised header mapping. This experiment retains explicit migration paths.
 
 In a structured header, `<extra>` and `<"aeon:extra">` are distinct decoded
 members. The revised mapping projects them to `header=$.extra` and
@@ -27,7 +27,7 @@ retained header tree against the event allowance before materializing projected
 records. The published AEON projection
 layer may apply its own additional limits before final AES validation.
 
-The experiment uses the released AES 0.4.1 crate for AEON's existing adapter and
+The experiment uses the released AES 0.5.0 crate for AEON's existing adapter and
 pins the cutover AES provider to merge commit
 `33c176eaaf63de7293760e0c41f1dd0daa81a349` for cutover validation and
 Telex/Film carriers. The two crate identities are converted at a typed record

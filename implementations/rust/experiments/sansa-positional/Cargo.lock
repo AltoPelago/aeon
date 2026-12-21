@@ -92,9 +92,9 @@ dependencies = [
 
 [[package]]
 name = "altopelago-aes-telex"
-version = "0.4.1"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91ca8c4b4c0c3a1726e965952ec6ac51c369847158f7bded5435ee915a8ae99f"
+checksum = "1203a2d00489eae4f733823192bdb2f1e54381a6eae13627cbf60af2d7fda1b5"
 dependencies = [
  "sha2",
 ]

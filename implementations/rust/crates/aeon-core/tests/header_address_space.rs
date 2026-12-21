@@ -102,7 +102,7 @@ fn document_projection_preserves_wire_addresses_and_integrity_scopes() {
     let original = project(2, true);
     let edited = project(3, true);
     assert_ne!(original.telex, edited.telex);
-    assert_eq!(original.records[0].get("header"), Some("$.[\"aeon:poem\"]"));
+    assert_eq!(original.records[0].get("header"), Some("$.poem"));
     assert_eq!(original.records[1..], body.records);
     let digest = |records: &[aes_telex::TelexRecord], scope| {
         let mut options =

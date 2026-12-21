@@ -213,12 +213,9 @@ fn materialize_root(header: bool, ctx: &mut Context<'_>) -> JsonValue {
     let mut object = Map::new();
     let mut attributes = Map::new();
     for child in children {
-        let Segment::Member(mut key) = child.segment.clone() else {
+        let Segment::Member(key) = child.segment.clone() else {
             continue;
         };
-        if header {
-            key = key.strip_prefix("aeon:").unwrap_or(&key).to_owned();
-        }
         if !safe_member(&key, &child.address, ctx) {
             continue;
         }
