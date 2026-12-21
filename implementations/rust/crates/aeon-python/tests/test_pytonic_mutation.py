@@ -217,7 +217,7 @@ class MutationPlanningTests(unittest.TestCase):
             self.assertTrue(planned.plan.validate_target("aeon").ok)
         scoped = pytonic.loads('aeon:header = { mode:string = "strict" }\n"aeon:mode":string = "payload"\n')
         for scope in ("payload", "header"):
-            planned = scoped.plan_mutation({"op": "replace", "target": '$.["aeon:mode"]', "value": "updated"}, scope=scope)
+            planned = scoped.plan_mutation({"op": "replace", "target": "$.mode" if scope == "header" else '$.["aeon:mode"]', "value": "updated"}, scope=scope)
             self.assertTrue(planned.ok, planned.errors)
             self.assertEqual(planned.plan.operations[0].target.binding.source_plane, "body" if scope == "payload" else "header")
 

@@ -58,7 +58,7 @@ class PytonicTests(unittest.TestCase):
         )
 
         payload = document.at('$.["aeon:mode"]')
-        header = document.at('$.["aeon:mode"]', scope="header")
+        header = document.at('$.mode', scope="header")
         self.assertEqual(payload.source_plane, "body")
         self.assertEqual(header.source_plane, "header")
         self.assertNotEqual(payload.full_address, header.full_address)
@@ -76,7 +76,7 @@ class PytonicTests(unittest.TestCase):
         source = 'aeon:header={value\\head\\=1}\n"aeon:value"\\body\\=2'
         for text in (source, aeon.canonicalize(source)):
             document = pytonic.loads(text)
-            header = document.at('$.["aeon:value"]', scope="header")
+            header = document.at('$.value', scope="header")
             body = document.at('$.["aeon:value"]')
             self.assertEqual(header.identity, "head")
             self.assertEqual(body.identity, "body")
