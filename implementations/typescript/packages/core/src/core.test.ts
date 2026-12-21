@@ -147,6 +147,39 @@ describe('API Surface', () => {
         }), shorthand.telex);
     });
 
+    it('exports header members that have no legacy mapping and preserves named node tags', () => {
+        for (const [source, expected] of [
+            ['aeon:header = { "" = 1 }', [{ header: '$.[""]', kind: 'NumberLiteral', value: '1' }]],
+            ['aeon:header = { <extra>, <"aeon:extra"> }', [
+                { header: '$.extra', kind: 'NodeLiteral', tag: 'extra' },
+                { header: '$.["aeon:extra"]', kind: 'NodeLiteral', tag: 'aeon:extra' },
+            ]],
+        ] as const) {
+            const result = compileToTelex(source, { includeHeaders: true });
+            assert.deepStrictEqual(result.compile.errors, []);
+            assert.deepStrictEqual(result.records, expected);
+            assert.strictEqual(validateTelex(result.telex!).valid, true);
+            assert.strictEqual(exportTelex(result.compile.events, {
+                includeHeaders: true,
+                headerFieldNames: [...result.compile.header!.fields.keys()],
+            }), result.telex);
+        }
+    });
+
+    it('applies caller-selected Telex limits to document exports', () => {
+        const compiled = compile('aeon:mode = "x"\na = 1');
+        assert.deepStrictEqual(compiled.errors, []);
+        const body = compiled.events.find(event => event.sourcePlane === 'body')!;
+        const deepBody = { ...body, path: {
+            segments: [{ type: 'root' as const }, ...Array.from({ length: 1025 }, () => ({ type: 'member' as const, key: 'a' }))],
+        } };
+        assert.match(exportTelex([compiled.events[0]!, deepBody], {
+            includeHeaders: true,
+            headerFieldNames: ['mode'],
+            limits: { maxPathDepth: 1100 },
+        }), /header=\$\.mode/u);
+    });
+
     it('should accept maxInputBytes in CompileOptions', () => {
         const options: CompileOptions = { maxInputBytes: 16 };
         const result = compile('a = 1', options);

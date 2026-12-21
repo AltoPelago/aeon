@@ -59,7 +59,9 @@ that does not grant them the validated writer input type.
   named `aeon.typescript.assignment-events.v0-to-aes.events.v1` compatibility
   result and its conversion report; optional exact `sourceBytes` derive a
   SHA-256 origin and convert native UTF-16 ranges to UTF-8 byte spans;
-  `includeHeaders: true` selects `aeon.document.v1`
+  `includeHeaders: true` selects `aeon.document.v1`. The adapter defaults to
+  its historical header mapping; select `headerMapping: 'revised'` to project
+  the v1 header address directly from native events.
 - `parseTelex(input, options?)`
 - `encodeTelex(records, options?)`
 - `canonicalizeTelex(input, options?)`
