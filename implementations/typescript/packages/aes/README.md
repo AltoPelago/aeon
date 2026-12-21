@@ -59,12 +59,17 @@ that does not grant them the validated writer input type.
   named `aeon.typescript.assignment-events.v0-to-aes.events.v1` compatibility
   result and its conversion report; optional exact `sourceBytes` derive a
   SHA-256 origin and convert native UTF-16 ranges to UTF-8 byte spans;
-  `includeHeaders: true` selects `aeon.document.v1`
+  `includeHeaders: true` selects `aeon.document.v1`. The adapter defaults to
+  its historical header mapping; select `headerMapping: 'revised'` to project
+  the v1 header address directly from native events.
 - `parseTelex(input, options?)`
 - `encodeTelex(records, options?)`
 - `canonicalizeTelex(input, options?)`
 - `validateTelex(input, options?)`
 - `validateTelexRecords(records, options?)`
+- Default Telex validation uses the v1 header address mapping for
+  `aeon.document.v1`: the header member `poem` is `header=$.poem`, separate
+  from the body key `"aeon:poem"` at `path=$.["aeon:poem"]`.
 - `decodeFilmSyntax(input, options?)` for provisional inspection
 - `decodeFilm(input, options?)` for complete validated reads
 - `IncrementalFilmDecoder`
@@ -88,11 +93,13 @@ Use the explicit [AES header cutover reader](../../../../docs/implementations/ae
 to try the coordinated header mapping draft. It takes trusted input and route
 revision pins and a separate Film layout pin.
 
-The [opt-in source projector](../../../../docs/implementations/aes-header-cutover-source.md)
+The [pinned source projector](../../../../docs/implementations/aes-header-cutover-source.md)
 emits complete logical AES records from AEON source under trusted Core and
 output mapping revisions. `encodeHeaderCutoverFilm` writes the resulting logical
-records under explicit mapping and Film layout pins. The published projection
-helpers keep their current mapping.
+records under explicit mapping and Film layout pins. The named assignment-event
+compatibility adapter still emits its historical mapping; Core's
+`compileToTelex(..., { includeHeaders: true })` and `exportTelex` now emit the v1
+header mapping.
 
 The [opt-in reprojector](../../../../docs/implementations/aes-header-cutover-reprojection.md)
 converts logical records between pinned header mappings and validates both

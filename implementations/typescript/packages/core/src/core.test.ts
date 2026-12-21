@@ -4,9 +4,12 @@ import {
     adaptTypeScriptAssignmentEventsToPortableAes,
     compile,
     compileToTelex,
+    exportTelex,
     checkTelexCompleteness,
     formatPath,
     inspectFilePreamble,
+    parseTelex,
+    validateTelex,
     VERSION,
     type CompileResult,
     type CompileOptions,
@@ -82,10 +85,10 @@ describe('API Surface', () => {
         const result = compileToTelex('aeon:mode = "transport"\na = 1', { includeHeaders: true });
 
         assert.match(result.telex ?? '', /projection=aeon\.document\.v1/u);
-        assert.match(result.telex ?? '', /header=\$\.\["aeon:mode"\]/u);
+        assert.match(result.telex ?? '', /header=\$\.mode/u);
         const firstRecord = result.records[0];
         assert.ok(firstRecord && 'header' in firstRecord);
-        assert.strictEqual(firstRecord.header, '$.["aeon:mode"]');
+        assert.strictEqual(firstRecord.header, '$.mode');
     });
 
     it('should keep nested structured-header records in the header plane', () => {
@@ -93,7 +96,7 @@ describe('API Surface', () => {
         const result = compileToTelex(source, { includeHeaders: true });
 
         assert.strictEqual(result.compile.errors.length, 0);
-        assert.match(result.telex ?? '', /header=\$\.\["aeon:metadata"\]\.owner/u);
+        assert.match(result.telex ?? '', /header=\$\.metadata\.owner/u);
         assert.doesNotMatch(result.telex ?? '', /path=\$\.\["aeon:metadata"\]/u);
     });
 
@@ -108,9 +111,9 @@ describe('API Surface', () => {
             record.value,
         ]);
         assert.deepStrictEqual(records, [
-            [['header', '$.["aeon:yes"]'], 'StringLiteral', 'yes'],
-            [['header', '$.["aeon:true"]'], 'BooleanLiteral', 'false'],
-            [['header', '$.["aeon:on"]'], 'ToggleLiteral', 'off'],
+            [['header', '$.yes'], 'StringLiteral', 'yes'],
+            [['header', '$.true'], 'BooleanLiteral', 'false'],
+            [['header', '$.on'], 'ToggleLiteral', 'off'],
             [['body', '$.["aeon:yes"]'], 'StringLiteral', 'body'],
         ]);
     });
@@ -123,8 +126,58 @@ describe('API Surface', () => {
         assert.deepStrictEqual(document.compile.events.map((event) => event.sourcePlane), ['header', 'body']);
         assert.match(body.telex ?? '', /path=\$\.\["aeon:mode"\]/u);
         assert.doesNotMatch(body.telex ?? '', /header=/u);
-        assert.match(document.telex ?? '', /header=\$\.\["aeon:mode"\]/u);
+        assert.match(document.telex ?? '', /header=\$\.mode/u);
         assert.match(document.telex ?? '', /path=\$\.\["aeon:mode"\]/u);
+    });
+
+    it('uses one v1 address for both header spellings while quoted keys stay in the body', () => {
+        const shorthand = compileToTelex('aeon:poem = "header"\n"aeon:poem" = "body"', { includeHeaders: true });
+        const structured = compileToTelex('aeon:header = { poem = "header" }\n"aeon:poem" = "body"', { includeHeaders: true });
+        assert.deepStrictEqual(shorthand.compile.errors, []);
+        assert.deepStrictEqual(structured.compile.errors, []);
+        assert.deepStrictEqual(shorthand.records, structured.records);
+        assert.deepStrictEqual(shorthand.records.map(record => 'header' in record ? record.header : record.path),
+            ['$.poem', '$.["aeon:poem"]']);
+        assert.strictEqual(shorthand.telex, structured.telex);
+        assert.strictEqual(validateTelex(shorthand.telex!).valid, true);
+        assert.deepStrictEqual(parseTelex(shorthand.telex!).records, shorthand.records);
+        assert.strictEqual(exportTelex(shorthand.compile.events, {
+            includeHeaders: true,
+            headerFieldNames: [...shorthand.compile.header!.fields.keys()],
+        }), shorthand.telex);
+    });
+
+    it('exports header members that have no legacy mapping and preserves named node tags', () => {
+        for (const [source, expected] of [
+            ['aeon:header = { "" = 1 }', [{ header: '$.[""]', kind: 'NumberLiteral', value: '1' }]],
+            ['aeon:header = { <extra>, <"aeon:extra"> }', [
+                { header: '$.extra', kind: 'NodeLiteral', tag: 'extra' },
+                { header: '$.["aeon:extra"]', kind: 'NodeLiteral', tag: 'aeon:extra' },
+            ]],
+        ] as const) {
+            const result = compileToTelex(source, { includeHeaders: true });
+            assert.deepStrictEqual(result.compile.errors, []);
+            assert.deepStrictEqual(result.records, expected);
+            assert.strictEqual(validateTelex(result.telex!).valid, true);
+            assert.strictEqual(exportTelex(result.compile.events, {
+                includeHeaders: true,
+                headerFieldNames: [...result.compile.header!.fields.keys()],
+            }), result.telex);
+        }
+    });
+
+    it('applies caller-selected Telex limits to document exports', () => {
+        const compiled = compile('aeon:mode = "x"\na = 1');
+        assert.deepStrictEqual(compiled.errors, []);
+        const body = compiled.events.find(event => event.sourcePlane === 'body')!;
+        const deepBody = { ...body, path: {
+            segments: [{ type: 'root' as const }, ...Array.from({ length: 1025 }, () => ({ type: 'member' as const, key: 'a' }))],
+        } };
+        assert.match(exportTelex([compiled.events[0]!, deepBody], {
+            includeHeaders: true,
+            headerFieldNames: ['mode'],
+            limits: { maxPathDepth: 1100 },
+        }), /header=\$\.mode/u);
     });
 
     it('should accept maxInputBytes in CompileOptions', () => {

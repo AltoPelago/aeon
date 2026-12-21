@@ -465,6 +465,7 @@ function projectAssignmentEventsToTelex(
 ): readonly (TelexRecord | PortableAesEvent)[] {
     return adaptTypeScriptAssignmentEventsToPortableAes(events, {
         includeHeaders,
+        ...(includeHeaders ? { headerMapping: 'revised' as const } : {}),
         ...(headerFieldNames === undefined ? {} : { headerFieldNames }),
         ...(sourceBytes === undefined ? {} : { sourceBytes }),
     }).events.map((event): TelexRecord => ({ ...event }));

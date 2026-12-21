@@ -28,8 +28,10 @@ jobs:
         include:
           - lane: packed 0.19.0 control
             provider: control
+            header_mapping_revision: 7a38fe417835c107e5a0539062120fdccb379bff
           - lane: packed checkout
             provider: aeon
+            header_mapping_revision: 197989f5f30a7181dd57f794f4ffdb96ea02a127
     steps:
       - name: Check out AEON
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -43,11 +45,20 @@ jobs:
           ref: 0e27a4ccf1d3373a6626d2e707ab7208649b0597
           path: control
           persist-credentials: false
-      - name: Check out Tooling
+      - name: Check out Tooling control
+        if: matrix.provider == 'control'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AltoPelago/aeon-tooling
           ref: 34d898ff6a3408ef094de61ddbe6823d86598d50
+          path: inputs/aeon-tooling
+          persist-credentials: false
+      - name: Check out Tooling v1 header cutover
+        if: matrix.provider == 'aeon'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: AltoPelago/aeon-tooling
+          ref: 071c1c507eadbf8774c968ee815510fc74bac4da
           path: inputs/aeon-tooling
           persist-credentials: false
       - name: Check out SANSA
@@ -86,4 +97,5 @@ jobs:
       - name: Test Tooling against local tarballs
         env:
           AEON_PROVIDER: ${{ matrix.provider }}
+          AEON_CORE_TELEX_HEADER_MAPPING_REVISION: ${{ matrix.header_mapping_revision }}
         run: node aeon/scripts/test-tooling-tarballs.mjs "$AEON_PROVIDER" inputs

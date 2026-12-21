@@ -477,7 +477,7 @@ export function validateTelex(input, options = {}) {
 }
 
 export function validateTelexRecords(records, options = {}) {
-  return validateTelexRecordsForMapping(records, options, 'legacy');
+  return validateTelexRecordsForMapping(records, options, 'revised');
 }
 
 /** Internal entry point, used after cutover pin admission. */
@@ -491,7 +491,7 @@ export function validateTelexRecordsForMapping(records, options, headerMapping) 
 }
 
 /** Internal state shared by one-shot and incremental semantic validation. */
-export function createTelexValidationState(options = {}, headerMapping = 'legacy') {
+export function createTelexValidationState(options = {}, headerMapping = 'revised') {
   const limits = normalizeTelexLimits(options);
 
   const profile = options.profile ?? COMPLETE_AES_PROFILE;

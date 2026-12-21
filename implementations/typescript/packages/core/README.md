@@ -84,7 +84,10 @@ console.log(direct.telex);
 ```
 
 Headers are excluded by default. Set `includeHeaders: true` to use the explicit
-`aeon.document.v1` header plane.
+`aeon.document.v1` header plane. Its v1 addresses use the header member itself:
+`aeon:poem = "x"` and `aeon:header = { poem = "x" }` both produce
+`header=$.poem`. The quoted body key `"aeon:poem" = "x"` produces
+`path=$.["aeon:poem"]`.
 
 `origin` and `span` remain optional. Pass the exact, unnormalized UTF-8 artifact
 as `sourceBytes` to `compileToTelex()` or `exportTelex()` to derive a

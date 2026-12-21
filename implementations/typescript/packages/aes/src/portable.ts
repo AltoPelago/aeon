@@ -96,6 +96,8 @@ export interface PortableAesCompatibilityResultV1 {
 
 export interface PortableAesCompatibilityOptions {
     readonly includeHeaders?: boolean;
+    /** Select the v1 header address mapping. The named adapter keeps its legacy default. */
+    readonly headerMapping?: 'legacy' | 'revised';
     /** Optional cap checked as each projected AES event is produced. */
     readonly maxProjectedEvents?: number;
     /** Exact unprefixed fields from the retained AEON header model. */
@@ -132,6 +134,10 @@ export function adaptTypeScriptAssignmentEventsToPortableAes(
     options: PortableAesCompatibilityOptions = {},
 ): PortableAesCompatibilityResultV1 {
     const includeHeaders = options.includeHeaders === true;
+    const headerMapping = options.headerMapping ?? 'legacy';
+    if (headerMapping !== 'legacy' && headerMapping !== 'revised') {
+        throw new TypeError('headerMapping must be legacy or revised');
+    }
     const headerFieldNames = options.headerFieldNames === undefined
         ? undefined
         : new Set(options.headerFieldNames);
@@ -148,7 +154,7 @@ export function adaptTypeScriptAssignmentEventsToPortableAes(
     const bodyEvents = bodyLocal
         .map((event) => applyPortableProvenance(event, provenance));
     const remaining = maxProjectedEvents === undefined ? undefined : maxProjectedEvents - bodyLocal.length;
-    const headerEvents = projectPortableEventsWithLocalSpans(headers, true, remaining).map((local): PortableAesCompatibilityEvent => {
+    const headerEvents = projectPortableEventsWithLocalSpans(headers, true, remaining, headerMapping).map((local): PortableAesCompatibilityEvent => {
         const event = applyPortableProvenance(local, provenance);
         const { path, span: _span, ...rest } = event;
         if (path === undefined) {
@@ -167,6 +173,7 @@ export function adaptTypeScriptAssignmentEventsToPortableAes(
         includeHeaders,
         provenance !== null,
         headerFieldNames,
+        headerMapping,
     );
     const provenanceLossless = events.length === 0 || (
         provenance !== null
@@ -224,11 +231,14 @@ function projectPortableEventsWithLocalSpans(
     events: readonly AssignmentEvent[],
     header = false,
     maxProjectedEvents?: number,
+    headerMapping: 'legacy' | 'revised' = 'legacy',
 ): readonly PortableEventWithLocalSpan[] {
     const projected: ProjectedEventBuffer = [];
     if (maxProjectedEvents !== undefined) projected[PROJECTED_EVENT_LIMIT] = maxProjectedEvents;
     for (const event of events) {
-        const path = header ? formatLegacyAssignmentPath(event.path) : formatPath(event.path);
+        const path = header
+            ? (headerMapping === 'revised' ? formatRevisedHeaderPath(event.path) : formatLegacyAssignmentPath(event.path))
+            : formatPath(event.path);
         const value = unwrapTypedValue(event.value);
         pushProjected(projected, projectEvent(event, path, value), event.span);
         if (event.annotations !== undefined) {
@@ -238,6 +248,16 @@ function projectPortableEventsWithLocalSpans(
         }
     }
     return projected;
+}
+
+function formatRevisedHeaderPath(path: AssignmentEvent['path']): string {
+    const [root, first, ...descendants] = path.segments;
+    if (root?.type !== 'root') return formatPath(path);
+    if (first?.type === 'header') return formatPath({ segments: [root, ...descendants] });
+    if (first?.type === 'member' && first.key.startsWith('aeon:')) {
+        return formatPath({ segments: [root, { type: 'member', key: first.key.slice('aeon:'.length) }, ...descendants] });
+    }
+    return formatPath(path);
 }
 
 /** Map native AssignmentEvent paths to their portable AES occurrence paths. */
@@ -496,6 +516,7 @@ function compatibilityChanges(
     includeHeaders: boolean,
     sourceBacked: boolean,
     headerFieldNames?: ReadonlySet<string>,
+    headerMapping: 'legacy' | 'revised' = 'legacy',
 ): readonly PortableAesConversionChange[] {
     const changes: PortableAesConversionChange[] = [];
     const pathMap = createPortableEventPathMap(bodyEvents);
@@ -503,7 +524,9 @@ function compatibilityChanges(
     for (const event of sourceEvents) {
         const sourcePath = formatPath(event.path);
         const header = isLegacyHeaderEvent(event, headerFieldNames);
-        const targetPath = header ? (includeHeaders ? formatLegacyAssignmentPath(event.path) : undefined) : pathMap.get(sourcePath);
+        const targetPath = header
+            ? (includeHeaders ? (headerMapping === 'revised' ? formatRevisedHeaderPath(event.path) : formatLegacyAssignmentPath(event.path)) : undefined)
+            : pathMap.get(sourcePath);
         if (!sourceBacked) {
             changes.push({
                 kind: 'omitted',
