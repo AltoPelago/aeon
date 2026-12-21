@@ -94,7 +94,7 @@ describe('experimental header cutover readers', () => {
         assert.deepEqual(readHeaderCutoverTelex(input, revised).nativeAddresses,
             ['$.<"aeon">.poem', '$.<"aeon">.poem.["é:key"]', '$.<"aeon">.[""]', '$.poem']);
         assert.throws(() => readHeaderCutoverTelex(input, legacy), { code: 'AES_INVALID_HEADER_PATH' });
-        assert.equal(validateTelex(input).valid, false);
+        assert.equal(validateTelex(input).valid, true);
         assert.equal(validateTelex(overlap).valid, true);
     });
 

@@ -23,7 +23,7 @@ const POSITIVE_INPUTS = [
         'profile=aes.partial.v1',
         'projection=aeon.document.v1',
         '',
-        'header=$.["aeon:mode"]',
+        'header=$.mode',
         'kind=StringLiteral',
         'value=strict',
         '',

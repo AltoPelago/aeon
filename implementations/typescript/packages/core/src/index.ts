@@ -25,6 +25,9 @@ import {
     EventEmissionError,
     AEON_DOCUMENT_PROJECTION,
     adaptTypeScriptAssignmentEventsToPortableAes,
+    reprojectHeaderCutoverRecords,
+    LEGACY_HEADER_MAPPING_REVISION,
+    REVISED_HEADER_MAPPING_REVISION,
     encodeTelex,
     type AssignmentEvent,
     type PortableAesEvent,
@@ -463,11 +466,17 @@ function projectAssignmentEventsToTelex(
     sourceBytes?: Uint8Array,
     headerFieldNames?: readonly string[] | ReadonlySet<string>,
 ): readonly (TelexRecord | PortableAesEvent)[] {
-    return adaptTypeScriptAssignmentEventsToPortableAes(events, {
+    const records = adaptTypeScriptAssignmentEventsToPortableAes(events, {
         includeHeaders,
         ...(headerFieldNames === undefined ? {} : { headerFieldNames }),
         ...(sourceBytes === undefined ? {} : { sourceBytes }),
     }).events.map((event): TelexRecord => ({ ...event }));
+    return includeHeaders
+        ? reprojectHeaderCutoverRecords(records, {
+            sourceMappingRevision: LEGACY_HEADER_MAPPING_REVISION,
+            targetMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+        }, { projection: AEON_DOCUMENT_PROJECTION }).records
+        : records;
 }
 
 function compilePortabilityWarnings(options: {
