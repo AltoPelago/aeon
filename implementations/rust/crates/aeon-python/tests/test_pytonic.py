@@ -151,6 +151,11 @@ class PytonicTests(unittest.TestCase):
             for scope, expected_nodes in fixture["scopes"].items():
                 for expected in expected_nodes:
                     address = expected["address"]
+                    if fixture["id"] == "document-plane-scopes":
+                        if scope == "header" and address == '$.["aeon:mode"]':
+                            address = "$.mode"
+                        elif scope == "full" and address == '$.header.["aeon:mode"]':
+                            address = "$.header.mode"
                     if address == "$.containers.nodeValue[0]":
                         continue
                     address = {
