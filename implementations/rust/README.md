@@ -154,7 +154,12 @@ Current CLI status:
 - `bind --max-reference-depth <n>` for clone-resolution depth budgets
 - AEOS CTS adapter via `--cts-validate`
 - `inspect --telex [--include-headers]` for AEON-to-Telex export
-- `telex decode`, `telex canonicalize`, and `telex materialize`
+- `telex decode`, `telex canonicalize`, and `telex materialize` in this checkout require
+  `--header-mapping-revision 08397dcbd5a77ab3357906befac4757b9c07496e` for
+  any projection or header record, including payload-only materialization.
+  Supply this revision only for input known to use the canonical mapping.
+  Missing or incompatible pins exit 2 with empty stdout. Body-only Telex
+  without a projection needs no pin.
 
 The AEOS candidate supports per-parent selector presence with
 `required: true` on every eligible selected parent and inclusive selector match bounds from 0 through 2,147,483,647.

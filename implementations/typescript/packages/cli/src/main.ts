@@ -69,7 +69,11 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { canonicalize } from '@altopelago/aeon-canonical';
 import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
-import { canonicalizeTelex, decodeFilm, DEFAULT_FILM_LIMITS, parseTelex, validateTelex } from '@altopelago/aeon-aes';
+import {
+    CANONICAL_HEADER_MAPPING_REVISION, LEGACY_HEADER_MAPPING_REVISION, REVISED_HEADER_MAPPING_REVISION,
+    TAGGED_FILM_LAYOUT_REVISION, LEGACY_FILM_LAYOUT_REVISION, decodeFilm, DEFAULT_FILM_LIMITS,
+    encodeTelex, parseTelex, validateTelex,
+} from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
 import { finalizeJson, finalizeMap, finalizePortableJson, type Diagnostic, type FinalizeMeta, type FinalizedEntry, type FinalizeOptions } from '@altopelago/aeon-finalize';
 import {
@@ -198,6 +202,8 @@ Options:
   --portable-aes     Emit portable flat AES node projection (inspect JSON only)
   --source-provenance  Include exact-source origin/span (requires --portable-aes or --telex)
   --telex            Emit Telex instead of the inspect report
+  --header-mapping-revision <sha>  Required for document Telex and all Film input
+  --film-layout-revision <sha>     Required separately for all Film input
   --include-headers  Include AEON headers in the explicit document projection
     --annotations      Include annotation stream records in inspect/bind output
     --annotations-only Output only annotation stream records in inspect output
@@ -243,11 +249,11 @@ Examples:
   aeon inspect config.aeon
   aeon inspect config.aeon --json
   aeon inspect config.aeon --telex
-  aeon telex decode stream.telex.aes
-  aeon telex canonicalize stream.telex.aes
-  aeon telex materialize stream.telex.aes --scope full
-  aeon film decode stream.film.aes
-  aeon film materialize stream.film.aes --scope full
+  aeon telex decode body.telex.aes
+  aeon telex canonicalize document.telex.aes --header-mapping-revision <sha>
+  aeon telex materialize document.telex.aes --header-mapping-revision <sha> --scope full
+  aeon film decode stream.film.aes --header-mapping-revision <sha> --film-layout-revision <sha>
+  aeon film materialize stream.film.aes --scope full --header-mapping-revision <sha> --film-layout-revision <sha>
     aeon inspect config.aeon --json --annotations
     aeon inspect config.aeon --json --annotations-only
     aeon inspect config.aeon --json --annotations-only --sort-annotations
@@ -422,11 +428,34 @@ function fmt(args: string[]): void {
     process.stdout.write(formatted);
 }
 
+// The caller attests to the input revision. The CLI route is fixed to the
+// canonical mapping and tagged layout, independent of any in-band declarations.
+function requireInputRevision(args: string[], flag: string, expected: string, incompatible: string[]): void {
+    const position = args.indexOf(flag);
+    const value = args[position + 1];
+    if (args.some(arg => arg.startsWith(flag + '=')) || position !== args.lastIndexOf(flag)) {
+        console.error(`[AES_COMPAT_UNSUPPORTED_CONTRACT] Supply ${flag} exactly once as a separate option and value`);
+    } else if (position < 0 || !value || value.startsWith('--')) {
+        console.error(`[AES_COMPAT_CONTEXT_REQUIRED] Supply ${flag} ${expected} only for input known to use that revision`);
+    } else if (value !== expected) {
+        const code = incompatible.includes(value) ? 'AES_COMPAT_MAPPING_MISMATCH' : 'AES_COMPAT_UNSUPPORTED_CONTRACT';
+        console.error(`[${code}] This CLI only accepts ${flag} ${expected}`);
+    } else {
+        return;
+    }
+    process.exit(2);
+}
+
+function requireHeaderMapping(args: string[]): void {
+    requireInputRevision(args, '--header-mapping-revision', CANONICAL_HEADER_MAPPING_REVISION,
+        [LEGACY_HEADER_MAPPING_REVISION, REVISED_HEADER_MAPPING_REVISION]);
+}
+
 /** Decode/validate or canonicalize an existing Telex stream. */
 function telex(args: string[]): void {
     const action = args[0];
     const file = args[1];
-    const usage = 'Usage: aeon telex <decode|canonicalize|materialize> <file> [--limits-file <path>] [--scope <payload|header|full>] [--strict|--transport] [--max-materialized-weight <n>] [--max-reference-depth <n>]';
+    const usage = 'Usage: aeon telex <decode|canonicalize|materialize> <file> [--header-mapping-revision <sha>] [--limits-file <path>] [--scope <payload|header|full>] [--strict|--transport] [--max-materialized-weight <n>] [--max-reference-depth <n>]';
     if ((action !== 'decode' && action !== 'canonicalize' && action !== 'materialize') || !file || file.startsWith('--')) {
         console.error(usage);
         process.exit(2);
@@ -445,6 +474,9 @@ function telex(args: string[]): void {
         console.error('Error: --limits-file requires a path');
         process.exit(2);
     }
+
+    const hasMapping = args.some(arg => arg === '--header-mapping-revision' || arg.startsWith('--header-mapping-revision='));
+    if (hasMapping) requireHeaderMapping(args);
 
     let selectedTelexLimits: ReturnType<typeof telexLimits> | undefined;
     let selectedFinalizationLimits: ReturnType<typeof finalizationLimits> | undefined;
@@ -467,17 +499,28 @@ function telex(args: string[]): void {
         ? readFileWithLimit(file, selectedTelexLimits.maxInputBytes)
         : readFile(file);
     try {
-        if (action === 'canonicalize') {
-            process.stdout.write(canonicalizeTelex(input, selectedTelexLimits));
-            return;
-        }
-
         const parsed = parseTelex(input, selectedTelexLimits);
+        // Syntax can identify a document, but cannot identify its mapping.
+        const document = parsed.projection !== null || parsed.records.some(record => record.header !== undefined);
+        if (document && !hasMapping) requireHeaderMapping(args);
         const validation = validateTelex(parsed, {
             ...selectedTelexLimits,
             profile: parsed.profile,
             projection: parsed.projection,
         });
+        if (action === 'canonicalize') {
+            if (document && !validation.valid) {
+                const first = validation.diagnostics[0]!;
+                console.error(`[${first.code}] ${first.message}`);
+                process.exit(1);
+            }
+            process.stdout.write(encodeTelex(parsed.records, {
+                ...selectedTelexLimits,
+                ...(parsed.profileExplicit ? { profile: parsed.profile } : {}),
+                ...(parsed.projectionExplicit ? { projection: parsed.projection! } : {}),
+            }));
+            return;
+        }
         if (action === 'materialize') {
             const finalized = finalizePortableJson(parsed.records, {
                 profile: parsed.profile,
@@ -506,7 +549,7 @@ function telex(args: string[]): void {
 function film(args: string[]): void {
     const action = args[0];
     const file = args[1];
-    const usage = 'Usage: aeon film <decode|materialize> <file> [--limits-file <path>] [--scope <payload|header|full>] [--strict|--transport] [--max-materialized-weight <n>] [--max-reference-depth <n>]';
+    const usage = 'Usage: aeon film <decode|materialize> <file> --header-mapping-revision <sha> --film-layout-revision <sha> [--limits-file <path>] [--scope <payload|header|full>] [--strict|--transport] [--max-materialized-weight <n>] [--max-reference-depth <n>]';
     if ((action !== 'decode' && action !== 'materialize') || !file || file.startsWith('--')) {
         console.error(usage);
         process.exit(2);
@@ -525,6 +568,9 @@ function film(args: string[]): void {
         console.error('Error: --limits-file requires a path');
         process.exit(2);
     }
+
+    requireHeaderMapping(args);
+    requireInputRevision(args, '--film-layout-revision', TAGGED_FILM_LAYOUT_REVISION, [LEGACY_FILM_LAYOUT_REVISION]);
 
     let selectedAesLimits: ReturnType<typeof aesStreamLimits> | undefined;
     let selectedFinalizationLimits: ReturnType<typeof finalizationLimits> | undefined;

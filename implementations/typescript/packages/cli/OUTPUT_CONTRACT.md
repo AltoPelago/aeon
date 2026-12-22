@@ -20,13 +20,29 @@ The CLI MUST support these commands:
 - `aeon telex decode <file>`
 - `aeon telex canonicalize <file>`
 - `aeon telex materialize <file>`
-- `aeon film decode <file>`
-- `aeon film materialize <file>`
+- `aeon film decode <file> --header-mapping-revision <sha> --film-layout-revision <sha>`
+- `aeon film materialize <file> --header-mapping-revision <sha> --film-layout-revision <sha>`
 - `aeon finalize <file>`
 - `aeon finalize <file> --json`
 - `aeon finalize <file> --map`
 - `aeon bind <file> --schema <schema.json> --annotations`
 - `--recovery` flag (tooling-only)
+
+### Input mapping for Telex and Film
+
+Document Telex commands MUST require an external `--header-mapping-revision`
+of `08397dcbd5a77ab3357906befac4757b9c07496e` before semantic validation,
+canonicalization or materialization. This applies whenever a projection is
+declared or a header record is present, regardless of scope. Body-only
+Telex without either may omit the option. Film commands MUST require this
+option and `--film-layout-revision 7fd63f608aaa5925af21a49e5285ddc29f6910e6`
+before decoding any stream. Source inspection and export do not read wire input.
+
+Each option takes a separate value and may occur once. Missing required pins
+(`AES_COMPAT_CONTEXT_REQUIRED`), known conflicting revisions
+(`AES_COMPAT_MAPPING_MISMATCH`) and unsupported or repeated pins
+(`AES_COMPAT_UNSUPPORTED_CONTRACT`) are usage failures with empty stdout.
+A document that fails validation MUST NOT produce canonicalized bytes.
 
 ## 2) Exit Codes
 

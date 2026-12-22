@@ -8,6 +8,11 @@ repositories.
 
 ## Unreleased
 
+- **Breaking CLI change** — TypeScript, Rust and Python Telex commands require
+  `--header-mapping-revision` for projected or header-bearing input. TypeScript
+  Film commands require both that pin and `--film-layout-revision` for every
+  input. See the [CLI input revisions](implementations/typescript/packages/cli/README.md#input-revisions-in-this-checkout).
+
 - **Breaking change** — Telex and Film document records address header members
   relative to the header plane. For example, `aeon:version` maps to
   `header=$.version`. A literal `aeon:version` member keeps its prefix, including

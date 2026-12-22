@@ -8,7 +8,11 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import { createHash } from 'node:crypto';
 import { compile, formatPath, type CompileResult, type AEONError } from '@altopelago/aeon-core';
-import { encodeTelex, FILM_V1_PREAMBLE } from '@altopelago/aeon-aes';
+import {
+    CANONICAL_HEADER_MAPPING_REVISION, LEGACY_HEADER_MAPPING_REVISION, REVISED_HEADER_MAPPING_REVISION,
+    TAGGED_FILM_LAYOUT_REVISION, LEGACY_FILM_LAYOUT_REVISION, encodeHeaderCutoverFilm, encodeTelex,
+    FILM_V1_PREAMBLE, parseTelex,
+} from '@altopelago/aeon-aes';
 import { finalizeJson, finalizeMap, type Diagnostic, type FinalizeMeta, type FinalizeOptions } from '@altopelago/aeon-finalize';
 import { computeCanonicalHash, generateEd25519KeyPair, signStringPayload } from '@altopelago/aeon-integrity';
 import { runTypedRuntime } from './runtime-bind.js';
@@ -17,6 +21,9 @@ import type { SchemaV1 } from '@altopelago/aeos-core';
 const execFileAsync = promisify(execFile);
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
+const mappingArgs = ['--header-mapping-revision', CANONICAL_HEADER_MAPPING_REVISION];
+const layoutArgs = ['--film-layout-revision', TAGGED_FILM_LAYOUT_REVISION];
+const filmArgs = [...mappingArgs, ...layoutArgs];
 const cliPath = path.resolve(__dirname, 'main.js');
 const fixture = (name: string) => path.resolve(__dirname, '../tests/fixtures', name);
 const baselineContractsSampleText = () => [
@@ -908,6 +915,67 @@ describe('AEON CLI output contract', () => {
             assert.match(withSourceProvenance.stdout, /span=24:35/u);
         });
 
+        it('checks external pins before releasing document output, even for payload scope', async () => {
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-pins-'));
+            const telex = path.join(dir, 'document.telex');
+            const film = path.join(dir, 'document.film');
+            const wire = 'telex.aes=1\nprojection=aeon.document.v1\n\n' +
+                'header=$.version\nkind=StringLiteral\nvalue=1\n\n' +
+                'header=$.["aeon:version"]\nkind=StringLiteral\nvalue=2\n\n' +
+                'path=$.version\nkind=StringLiteral\nvalue=body\n';
+            const denied = async (args: string[], code = 'AES_COMPAT_CONTEXT_REQUIRED') => {
+                const result = await runCli(args);
+                assert.equal(result.code, 2);
+                assert.equal(result.stdout, '');
+                assert.ok(result.stderr.includes(code), result.stderr);
+            };
+            try {
+                fs.writeFileSync(telex, wire);
+                fs.writeFileSync(film, encodeHeaderCutoverFilm(parseTelex(wire), {
+                    inputMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+                    routeMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+                    filmLayoutRevision: TAGGED_FILM_LAYOUT_REVISION,
+                }));
+                for (const [protocol, file, pins] of [['telex', telex, mappingArgs], ['film', film, filmArgs]] as const) {
+                    for (const action of ['decode', 'materialize']) {
+                        await denied([protocol, action, file]);
+                        const ok = await runCli([protocol, action, file, ...pins, '--scope', 'full']);
+                        assert.equal(ok.code, 0, ok.stderr);
+                        const parsed = JSON.parse(ok.stdout);
+                        if (action === 'decode') assert.equal(parsed.records[0].header, '$.version');
+                        else assert.deepEqual(parsed.document, {
+                            header: { version: '1', 'aeon:version': '2' }, payload: { version: 'body' },
+                        });
+                    }
+                }
+                await denied(['telex', 'canonicalize', telex]);
+                const canonical = await runCli(['telex', 'canonicalize', telex, ...mappingArgs]);
+                assert.equal(canonical.code, 0, canonical.stderr);
+                assert.equal(canonical.stdout, wire);
+                await denied(['film', 'decode', film, ...mappingArgs]);
+                await denied(['film', 'decode', film, ...layoutArgs]);
+                await denied(['film', 'decode', film, ...mappingArgs, '--film-layout-revision', LEGACY_FILM_LAYOUT_REVISION],
+                    'AES_COMPAT_MAPPING_MISMATCH');
+                for (const revision of [LEGACY_HEADER_MAPPING_REVISION, REVISED_HEADER_MAPPING_REVISION]) {
+                    await denied(['telex', 'decode', telex, '--header-mapping-revision', revision], 'AES_COMPAT_MAPPING_MISMATCH');
+                }
+                for (const flags of [['--header-mapping-revision', 'unknown'], [...mappingArgs, ...mappingArgs],
+                    [...mappingArgs, '--header-mapping-revision=unknown']]) {
+                    await denied(['telex', 'decode', telex, ...flags], 'AES_COMPAT_UNSUPPORTED_CONTRACT');
+                }
+                fs.writeFileSync(telex, 'telex.aes=1\nprojection=aeon.document.v1\n');
+                await denied(['telex', 'decode', telex]);
+                fs.writeFileSync(telex, wire.replace('projection=aeon.document.v1\n', ''));
+                await denied(['telex', 'canonicalize', telex]);
+                const invalid = await runCli(['telex', 'canonicalize', telex, ...mappingArgs]);
+                assert.equal(invalid.code, 1);
+                assert.equal(invalid.stdout, '');
+                assert.match(invalid.stderr, /AES_HEADER_REQUIRES_PROJECTION/);
+            } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+            }
+        });
+
         it('decodes and canonicalizes Telex input', async () => {
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-telex-import-'));
             const file = path.join(dir, 'stream.telex.aes');
@@ -995,7 +1063,7 @@ describe('AEON CLI output contract', () => {
                 'utf8',
             );
 
-            const decoded = await runCli(['film', 'decode', file]);
+            const decoded = await runCli(['film', 'decode', file, ...filmArgs]);
             assert.strictEqual(decoded.code, 0);
             assert.strictEqual(decoded.stderr, '');
             const stream = JSON.parse(decoded.stdout) as {
@@ -1010,11 +1078,11 @@ describe('AEON CLI output contract', () => {
             }]);
 
             // The published v1 limits file's Telex byte limit is not Film byte policy.
-            const withLimits = await runCli(['film', 'decode', file, '--limits-file', limitsFile]);
+            const withLimits = await runCli(['film', 'decode', file, ...filmArgs, '--limits-file', limitsFile]);
             assert.strictEqual(withLimits.code, 0);
             assert.strictEqual(withLimits.stderr, '');
 
-            const materialized = await runCli(['film', 'materialize', file]);
+            const materialized = await runCli(['film', 'materialize', file, ...filmArgs]);
             assert.strictEqual(materialized.code, 0);
             assert.strictEqual(materialized.stderr, '');
             assert.deepStrictEqual(JSON.parse(materialized.stdout), {
@@ -1052,7 +1120,7 @@ describe('AEON CLI output contract', () => {
                 fs.writeFileSync(film, Buffer.concat([Buffer.from([...FILM_V1_PREAMBLE, 0]), ...frames]));
 
                 for (const [protocol, file] of [['telex', telex], ['film', film]] as const) {
-                    const result = await runCli([protocol, 'materialize', file, '--strict']);
+                    const result = await runCli([protocol, 'materialize', file, '--strict', ...(protocol === 'film' ? filmArgs : [])]);
                     assert.equal(result.code, 1);
                     assert.equal(result.stderr, '');
                     const parsed = JSON.parse(result.stdout);

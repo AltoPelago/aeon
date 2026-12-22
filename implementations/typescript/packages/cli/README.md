@@ -6,11 +6,33 @@ AEON documents.
 In this checkout, Telex and Film document reads use canonical header addresses.
 The Core address `$.<"aeon">.version` becomes `header=$.version`. A header at
 `$.["aeon:version"]` keeps its literal name, and `path=$.version` stays in
-the body. Migrate archived files using their [known mapping](../../../../docs/implementations/aes-header-cutover-reader.md)
-before using these defaults. Use the CLI with files known to use AES mapping
-`08397dcbd5a77ab3357906befac4757b9c07496e` and, for Film, tagged layout
-`7fd63f608aaa5925af21a49e5285ddc29f6910e6`. A successful decode cannot
-establish which mapping the producer used.
+the body.
+
+### Input revisions in this checkout
+
+Use a trusted producer contract or a versioned manifest to identify the input.
+Supply `--header-mapping-revision` for Telex with a projection or header
+record, even for payload-only materialization. Plain body-only Telex needs
+no pin. All Film input requires both the header mapping and the independent
+`--film-layout-revision`. The CLI accepts only the values shown below.
+The flags assert how the producer wrote the file. They cannot establish
+its origin. Never infer the mapping from an address or a successful decode.
+
+```bash
+mapping=08397dcbd5a77ab3357906befac4757b9c07496e
+layout=7fd63f608aaa5925af21a49e5285ddc29f6910e6
+aeon telex decode ./document.telex --header-mapping-revision "$mapping"
+aeon telex canonicalize ./document.telex --header-mapping-revision "$mapping"
+aeon telex materialize ./document.telex --header-mapping-revision "$mapping" --scope full
+aeon film decode ./document.film --header-mapping-revision "$mapping" --film-layout-revision "$layout"
+aeon film materialize ./document.film --header-mapping-revision "$mapping" --film-layout-revision "$layout" --scope full
+```
+
+Missing, historical, unknown or duplicate pins fail with exit code 2 and
+no standard output. Migrate historical files separately using their
+[known mapping](../../../../docs/implementations/aes-header-cutover-reader.md).
+These requirements apply to the source checkout. The 0.20.0 release
+predates the revision flags.
 
 ## Installation
 
@@ -30,10 +52,8 @@ npx @altopelago/aeon-cli@0.20.0 check ./document.aeon
 aeon check ./document.aeon
 aeon inspect ./document.aeon --json
 aeon inspect ./document.aeon --telex
-aeon telex decode ./stream.telex.aes
-aeon telex canonicalize ./stream.telex.aes
-aeon film decode ./stream.film.aes
-aeon film materialize ./stream.film.aes
+aeon inspect ./document.aeon --telex > ./body.telex
+aeon telex decode ./body.telex
 aeon finalize ./document.aeon --json
 aeon fmt ./document.aeon --write
 ```
@@ -46,7 +66,7 @@ aeon fmt ./document.aeon --write
 - `aeon fmt [file]` - format AEON source, writing to stdout unless `--write` is used
 - `aeon inspect <file>` - inspect Assignment Events, diagnostics, and optional annotations
 - `aeon inspect <file> --telex` - export body events as Telex (`--include-headers` is explicit)
-- `aeon telex decode|canonicalize <file>` - import or canonicalize Telex
+- `aeon telex decode|canonicalize|materialize <file>` - read Telex with the input revisions above
 - `aeon film decode|materialize <file>` - import or materialize Film v1
 - `aeon finalize <file>` - materialize AEON into JSON, map, header, or full views
 - `aeon bind <file>` - run the typed runtime binding pipeline with a schema
