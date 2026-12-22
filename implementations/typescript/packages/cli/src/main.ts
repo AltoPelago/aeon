@@ -463,9 +463,15 @@ function telex(args: string[]): void {
         }
     }
 
-    const input = selectedTelexLimits
-        ? readFileWithLimit(file, selectedTelexLimits.maxInputBytes)
-        : readFile(file);
+    const bytes = readBinaryFileWithLimit(file, selectedTelexLimits?.maxInputBytes);
+    let input: string;
+    try {
+        // Preserve the BOM so the Telex parser can reject it explicitly.
+        input = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+        console.error('[TELEX_INVALID_UTF8] Telex input must be valid UTF-8');
+        process.exit(1);
+    }
     try {
         const parsed = parseTelex(input, selectedTelexLimits);
         const validate = () => validateTelex(parsed, {

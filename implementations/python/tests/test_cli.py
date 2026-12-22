@@ -137,6 +137,26 @@ class CliTests(unittest.TestCase):
         self.assertEqual("", result.stdout)
         self.assertIn("AES_HEADER_REQUIRES_PROJECTION", result.stderr)
 
+    def test_telex_preserves_physical_input_for_validation(self) -> None:
+        wire = b"telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.label\nkind=StringLiteral\nvalue=ok\n"
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "document.telex"
+            command = [str(ROOT / "bin" / "aeon-python"), "telex"]
+            for invalid, code in [
+                (wire.replace(b"\nkind=", b"\rkind="), "TELEX_BARE_CR"),
+                (wire.replace(b"ok", b"\xff"), "TELEX_INVALID_UTF8"),
+            ]:
+                source.write_bytes(invalid)
+                for action in ("decode", "canonicalize", "materialize"):
+                    result = subprocess.run([*command, action, str(source)], capture_output=True, text=True)
+                    self.assertEqual(1, result.returncode)
+                    self.assertEqual("", result.stdout)
+                    self.assertIn(code, result.stderr)
+            source.write_bytes(wire.replace(b"\n", b"\r\n"))
+            ok = subprocess.run([*command, "canonicalize", str(source)], capture_output=True, text=True)
+            self.assertEqual(0, ok.returncode, ok.stderr)
+            self.assertEqual(wire.decode(), ok.stdout)
+
     def test_telex_decode_canonicalize_and_materialize(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = Path(tmpdir) / "stream.telex.aes"

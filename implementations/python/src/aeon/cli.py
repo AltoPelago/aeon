@@ -284,9 +284,14 @@ def telex(args: list[str]) -> int:
         finalize_kwargs["max_materialized_weight"] = max_materialized_weight
     if max_reference_depth is not None:
         finalize_kwargs["max_reference_depth"] = max_reference_depth
-    source = Path(file_arg).read_text(encoding="utf-8")
     try:
+        # Universal newline conversion would hide a forbidden bare CR.
+        with Path(file_arg).open("r", encoding="utf-8", newline="") as stream:
+            source = stream.read()
         parsed = parse_telex(source, codec_limits)
+    except UnicodeDecodeError:
+        print("[TELEX_INVALID_UTF8] Telex input must be valid UTF-8", file=sys.stderr)
+        return 1
     except TelexSyntaxError as error:
         print(f"[{error.code}] {error.detail}", file=sys.stderr)
         return 1
