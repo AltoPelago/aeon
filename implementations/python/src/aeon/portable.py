@@ -28,9 +28,12 @@ def adapt_python_assignment_events_to_portable_aes(
     header: dict[str, object] | None = None,
     include_headers: bool = False,
     source_bytes: bytes | bytearray | memoryview | None = None,
+    header_mapping: str = "legacy",
 ) -> dict[str, object]:
     """Run the named Python legacy adapter and return events plus its report."""
 
+    if header_mapping not in {"legacy", "revised"}:
+        raise ValueError("header_mapping must be legacy or revised")
     source_events = list(events)
     fields = header.get("fields") if header is not None else None
     header_field_names = set(fields) if isinstance(fields, dict) else None
@@ -40,14 +43,14 @@ def adapt_python_assignment_events_to_portable_aes(
         event for event in source_events if is_legacy_header_event(event, header_field_names)
     ] if include_headers else []
     projected_body = project_portable_events(body)
-    projected_headers = project_portable_events(headers)
+    projected_headers = project_portable_events(headers, header_mapping=header_mapping)
     if include_headers and header is not None:
         # Expanded legacy events may contain only inline descendants of a
         # structured header value. Use the retained header model to establish
         # the complete ordered plane, then overlay any matching legacy records
         # so their richer local metadata is preserved.
         projected_headers = merge_header_projections(
-            project_header_records(header),
+            project_header_records(header, header_mapping=header_mapping),
             projected_headers,
         )
     normalized_headers: list[PortableEvent] = []
@@ -68,6 +71,7 @@ def adapt_python_assignment_events_to_portable_aes(
         include_headers,
         source_backed=source_context is not None,
         header_field_names=header_field_names,
+        header_mapping=header_mapping,
     )
     if header is not None and not headers and not include_headers:
         changes.append(conversion_change(
@@ -103,22 +107,27 @@ def adapt_python_assignment_events_to_portable_aes(
     }
 
 
-def project_portable_events(events: Iterable[dict[str, object]]) -> list[PortableEvent]:
+def project_portable_events(
+    events: Iterable[dict[str, object]], *, header_mapping: str = "legacy",
+) -> list[PortableEvent]:
     """Project legacy Python AES events into the portable flat event shape."""
 
     projected: list[PortableEvent] = []
     for event in events:
-        path = portable_header_path(str(event.get("path", "$")))
+        path = portable_header_path(str(event.get("path", "$")), header_mapping)
         value = unwrap_typed_value(event.get("value"))
-        projected.append(
-            make_event(
-                path,
-                value,
-                identity=optional_string(event.get("structuralId")),
-                datatype=optional_string(event.get("datatype")),
-                span=event.get("span"),
-            )
+        record = make_event(
+            path,
+            value,
+            identity=optional_string(event.get("structuralId")),
+            datatype=optional_string(event.get("datatype")),
+            span=event.get("span"),
         )
+        if header_mapping == "revised" and record["kind"] == "NodeLiteral":
+            segments = parse_canonical_path(path)
+            if segments and isinstance(segments[-1], str) and segments[-1] != "@":
+                record["tag"] = segments[-1]
+        projected.append(record)
         project_mapped_attributes(event.get("annotations"), path, projected)
         if value_type(value) == "NodeLiteral" and isinstance(value, dict):
             project_parser_attributes(value.get("attributes"), path, projected)
@@ -523,12 +532,16 @@ def is_legacy_header_event(
     return header_field_names is None or segments[0][len("aeon:"):] in header_field_names
 
 
-def portable_header_path(path: str) -> str:
-    """Translate the first header member to the existing AES v1 spelling."""
+def portable_header_path(path: str, header_mapping: str = "legacy") -> str:
+    """Map a native header occurrence to its selected AES address."""
     prefix = HEADER_ROOT + "."
-    if not path.startswith(prefix):
+    structured = path.startswith(prefix)
+    if not structured and header_mapping != "revised":
         return path
-    tail = path[len(prefix):]
+    tail = path[len(HEADER_ROOT):] if structured else path[1:]
+    if not tail.startswith("."):
+        return path
+    tail = tail[1:]
     if tail.startswith('["'):
         try:
             key, end = json.JSONDecoder().raw_decode(tail[1:])
@@ -540,7 +553,11 @@ def portable_header_path(path: str) -> str:
     else:
         end = next((index for index, char in enumerate(tail) if char in ".["), len(tail))
         key, suffix = tail[:end], tail[end:]
-    return "$" + format_member("aeon:" + key) + suffix
+    if structured:
+        return "$" + format_member(key if header_mapping == "revised" else "aeon:" + key) + suffix
+    if key.startswith("aeon:"):
+        return "$" + format_member(key[len("aeon:"):]) + suffix
+    return path
 
 
 def create_source_context(source_bytes: bytes | bytearray | memoryview) -> tuple[str, list[int]]:
@@ -638,12 +655,13 @@ def compatibility_changes(
     *,
     source_backed: bool,
     header_field_names: set[str] | None = None,
+    header_mapping: str = "legacy",
 ) -> list[dict[str, object]]:
     changes: list[dict[str, object]] = []
     for event in source_events:
         source_path = str(event.get("path", "$"))
         header = is_legacy_header_event(event, header_field_names)
-        target_path = (portable_header_path(source_path) if include_headers else None) if header else source_path
+        target_path = (portable_header_path(source_path, header_mapping) if include_headers else None) if header else source_path
         if not source_backed:
             changes.append(conversion_change(
                 "omitted",
@@ -734,13 +752,14 @@ def project_telex_records(
         header=header,
         include_headers=include_headers,
         source_bytes=source_bytes,
+        header_mapping="revised",
     )
     projected = converted["events"]
     assert isinstance(projected, list)
     return projected
 
 
-def project_header_records(header: dict[str, object]) -> list[PortableEvent]:
+def project_header_records(header: dict[str, object], *, header_mapping: str = "legacy") -> list[PortableEvent]:
     """Project the separate Python header result while retaining local ranges."""
 
     projected_header: list[PortableEvent] = []
@@ -749,13 +768,14 @@ def project_header_records(header: dict[str, object]) -> list[PortableEvent]:
         for raw_binding in bindings:
             if not isinstance(raw_binding, dict) or not isinstance(raw_binding.get("key"), str):
                 continue
-            key = f'aeon:{raw_binding["key"]}'
+            key = str(raw_binding["key"])
+            address_key = key if header_mapping == "revised" else f"aeon:{key}"
             value = raw_binding.get("value")
             if isinstance(value, dict) and value_type(value) == "NodeLiteral":
-                value = {**value, "tag": key}
+                value = {**value, "tag": address_key}
             temporary: list[PortableEvent] = []
             project_value_tree(
-                f'$.[' + json.dumps(key, ensure_ascii=False) + "]",
+                "$" + format_member(address_key),
                 value,
                 identity=optional_string(raw_binding.get("structuralId")),
                 datatype=format_datatype(raw_binding.get("datatype")),

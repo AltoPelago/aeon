@@ -119,7 +119,7 @@ class TelexConformanceTests(unittest.TestCase):
         parsed = parse_telex(encoded)
         self.assertEqual("aeon.document.v1", parsed.projection)
         self.assertEqual(
-            ['$.["aeon:mode"]', '$.["aeon:encoding"]'],
+            ['$.mode', '$.encoding'],
             [record["header"] for record in parsed.records if "header" in record],
         )
         full = finalize_portable_json(
@@ -130,6 +130,37 @@ class TelexConformanceTests(unittest.TestCase):
             {"header": {"mode": "strict", "encoding": "utf-8"}, "payload": {"value": 1}},
             full["document"],
         )
+
+    def test_revised_header_addresses_distinguish_shortcut_literal_and_body(self) -> None:
+        cases = [
+            ('aeon:mode = "strict"\n"aeon:mode":string = "body"', '$.mode', 'mode'),
+            ('aeon:header = { mode = "strict" }\n"aeon:mode":string = "body"', '$.mode', 'mode'),
+            ('aeon:header = { "aeon:mode" = "strict" }\n"aeon:mode":string = "body"', '$.["aeon:mode"]', 'aeon:mode'),
+        ]
+        for source, header_address, header_key in cases:
+            with self.subTest(source=source):
+                compiled = compile_source(source)
+                self.assertEqual([], compiled.errors)
+                wire = export_telex(compiled.events, header=compiled.header, include_headers=True)
+                self.assertTrue(validate_telex(wire)["valid"])
+                parsed = parse_telex(wire)
+                self.assertEqual(
+                    [header_address, '$.["aeon:mode"]'],
+                    [record.get("header") or record.get("path") for record in parsed.records],
+                )
+                full = finalize_portable_json(
+                    parsed.records, PortableFinalizeOptions(scope="full", projection=parsed.projection),
+                )
+                self.assertEqual(
+                    {"header": {header_key: "strict"}, "payload": {"aeon:mode": "body"}},
+                    full["document"],
+                )
+
+        invalid = validate_telex_records(
+            [{"header": "$[0]", "kind": "StringLiteral", "value": "wrong root"}],
+            projection="aeon.document.v1",
+        )
+        self.assertIn("AES_INVALID_HEADER_PATH", [item["code"] for item in invalid["diagnostics"]])
 
     def test_nodes_and_nested_attributes_keep_portable_structure(self) -> None:
         source = '<a@{x=2}(@{z=3}=0, <kid>)>\nb@{a={x=1, y@{deep=yes}=2}}=0'

@@ -49,6 +49,12 @@ Implementation note:
   locations use Unicode code-point offsets; optional exact `source_bytes`
   derive the portable `sha256:` origin and convert retained ranges to UTF-8
   byte spans.
+- Source-to-Telex export and source-backed SANSA namespaces use revised v1
+  header addresses. `aeon:mode` and `aeon:header = { mode = ... }` both expose
+  `$.mode` in header scope. A quoted header member `"aeon:mode"` keeps its
+  literal address `$.["aeon:mode"]`, separate from the same quoted body key.
+  The named compatibility adapter retains its legacy default; pass
+  `header_mapping="revised"` when its records will enter current Telex.
 - Native assignment events carry `sourcePlane` as `header` or `body`, inherited
   by expanded inline descendants. Portable adapters, AEOS, and finalizers use
   it before the legacy key-prefix fallback, so a quoted body key may safely

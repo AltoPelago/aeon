@@ -670,8 +670,8 @@ def validate_telex_records(
                 diagnostics.append(_diagnostic("AES_HEADER_REQUIRES_PROJECTION", f"Header records require projection '{AEON_DOCUMENT_PROJECTION}'", **context, field="header"))
             if body_seen:
                 diagnostics.append(_diagnostic("AES_HEADER_ORDER", "Header records must precede body events", **context, field="header"))
-            if path_details is not None and not _is_aeon_header_path(address or "", path_details):
-                diagnostics.append(_diagnostic("AES_INVALID_HEADER_PATH", "Header paths must begin with a quoted 'aeon:' member", **context, field="header"))
+            if path_details is not None and not _is_aeon_header_path(path_details):
+                diagnostics.append(_diagnostic("AES_INVALID_HEADER_PATH", "Header paths must begin with a member", **context, field="header"))
                 path_details = None
         elif address_field == "path":
             body_seen = True
@@ -965,8 +965,8 @@ def _record_address_field(record: Mapping[str, object]) -> str | None:
     return "header" if has_header else "path"
 
 
-def _is_aeon_header_path(path: str, details: _PathDetails) -> bool:
-    return bool(details.segments and details.segments[0][0] == "member" and str(details.segments[0][1]).startswith("aeon:") and len(str(details.segments[0][1])) > 5 and path.startswith('$.['))
+def _is_aeon_header_path(details: _PathDetails) -> bool:
+    return bool(details.segments and details.segments[0][0] == "member")
 
 
 def _incompatible_parent(candidate: _Candidate, parent: str, actual: str, expected: str) -> dict[str, object]:

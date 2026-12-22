@@ -224,6 +224,7 @@ def inspect(args: list[str]) -> int:
                     result.events,
                     header=result.header,
                     include_headers=include_headers,
+                    header_mapping="revised",
                     source_bytes=source_bytes if source_provenance else None,
                 )["events"]
                 if portable_aes

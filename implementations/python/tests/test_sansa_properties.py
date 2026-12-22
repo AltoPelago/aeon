@@ -275,11 +275,11 @@ class ActualDocumentProperties(unittest.TestCase):
     def test_header_plane_and_closed_aeos_rules(self):
         import aeon.aeos as aeos
         from aeon.telex import AEON_DOCUMENT_PROJECTION
-        records = [{"header": '$.["aeon:title"]', "kind": "StringLiteral", "value": "header"},
+        records = [{"header": '$.title', "kind": "StringLiteral", "value": "header"},
                    {"path": '$.["aeon:title"]', "kind": "StringLiteral", "value": "body"}]
         header = namespace_from_portable_records(records, scope="header", projection=AEON_DOCUMENT_PROJECTION)
         body = namespace_from_portable_records(records, projection=AEON_DOCUMENT_PROJECTION)
-        selected = resolve_address('$.*&key("aeon:title")', header)
+        selected = resolve_address('$.*&key("title")', header)
         self.assertTrue(selected["ok"])
         foreign = resolve_address('$.*&key("aeon:title")', body)["bindings"][0]
         denied = resolve_address('?&key("x")', header, {"contextualRoot": foreign})

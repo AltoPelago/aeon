@@ -148,7 +148,7 @@ def namespace_from_assignment_events(
 ) -> dict[str, object]:
     """Project native Python assignment events using the existing portable adapter."""
     projected = adapt_python_assignment_events_to_portable_aes(
-        events, header=header, include_headers=True,
+        events, header=header, include_headers=True, header_mapping="revised",
     )
     return namespace_from_portable_records(
         projected["events"], scope=scope, projection=AEON_DOCUMENT_PROJECTION, limits=limits,
