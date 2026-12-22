@@ -1,6 +1,6 @@
 # AEON 0.21.0 document header migration
 
-Upgrade readers and writers together. The TypeScript workspace moves from
+The TypeScript workspace moves from
 0.20.0 and the Rust and Python implementations move from 0.19.0. AEON, Telex
 and Film keep their v1 identifiers. The identifiers alone cannot distinguish
 the two header mappings.
@@ -35,10 +35,17 @@ aeon telex materialize example.telex --scope full
 
 The resulting `document` contains both header members and a separate payload.
 Compare the stream with the [shared fixture](../test-fixtures/cli-header-planes.telex).
-The CLI assumes the current mapping without revision flags. Telex document
-canonicalization rejects invalid documents before emitting canonical bytes.
+The CLI assumes the current mapping without revision flags. The CLI rejects
+invalid Telex documents before emitting canonical bytes.
 
 ## Upgrade consumers
+
+On shared or durable routes, keep new writers disabled while you deploy
+readers. Verify that every required consumer can read the selected mapping,
+test replay and restore, and observe a healthy reader canary. Then fence
+older writers before enabling the new writers for that group. Keep compatible
+readers available after the first write, even during rollback. Follow the
+[AES deployment sequence](https://aeonite.org/specs/aes-compatibility-v1.html#6-reader-first-deployment-barrier).
 
 1. Regenerate document streams from the original AEON source. An older stream
    may still parse with a different meaning. Never strip a literal `aeon:`
