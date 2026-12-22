@@ -21,6 +21,16 @@ const LEAF_GENERIC = fromHex('4f5f5fff010018020203242e610f046c69737401000603696e
 const CLARIFIED_LEAF = fromHex('4f5f5fff01002d020203242e6124046c69737401001b06637573746f6d0001021039303037313939323534373430393933000130');
 const MISSING_NESTED_ARGUMENT = fromHex('4f5f5fff010018020203242e610f046c697374010006046c69737401000130');
 
+test('Film rejects a reopened header subtree before reporting completion', () => {
+    // Three ObjectNodes at $.a, $.b and $.a.child.
+    const bytes = fromHex('4f5f5fff01021061656f6e2e646f63756d656e742e763106011103242e6106011103242e620c011109242e612e6368696c64');
+    assert.equal(decodeFilmSyntax(bytes).records.length, 3);
+    assert.throws(() => decodeFilm(bytes), { code: 'FILM_AES_INVALID' });
+    const decoder = new IncrementalFilmDecoder();
+    decoder.push(bytes);
+    assert.throws(() => decoder.finish(), { code: 'FILM_AES_INVALID' });
+});
+
 test('one-shot and incremental Film select the header plane independently of path text', () => {
     const bytes = fromHex('4f5f5fff01021061656f6e2e646f63756d656e742e76310e010109242e76657273696f6e013111000109242e76657273696f6e04626f6479');
     const expected = decodeFilm(bytes);

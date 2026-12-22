@@ -693,6 +693,8 @@ def validate_telex_records(
         _validate_reference_targets(body + (header if projection == AEON_DOCUMENT_PROJECTION else []), body, diagnostics)
     if projection == AEON_DOCUMENT_PROJECTION:
         _validate_complete_stream(header, diagnostics)
+        if not diagnostics:
+            _validate_header_order(header, diagnostics)
     identity_events = body + (header if projection == AEON_DOCUMENT_PROJECTION else []) if profile == COMPLETE_AES_PROFILE else (header if projection == AEON_DOCUMENT_PROJECTION else [])
     _validate_identity_uniqueness(identity_events, diagnostics)
     return {"valid": not diagnostics, "profile": profile, "diagnostics": diagnostics}
@@ -889,6 +891,25 @@ def _validate_optional_fields(event: dict[str, object], index: int, diagnostics:
     match = re.fullmatch(r"(0|[1-9][0-9]*):(0|[1-9][0-9]*)", span)
     if match is None or int(match.group(1)) >= int(match.group(2)):
         diagnostics.append(_diagnostic("AES_INVALID_SPAN", "Span must be canonical 'start-byte:end-byte' with start-byte < end-byte", **context, field="span"))
+
+
+def _validate_header_order(events: list[_Candidate], diagnostics: list[dict[str, object]]) -> None:
+    previous: _PathDetails | None = None
+    for candidate in events:
+        details = candidate.path_details
+        assert details is not None  # Complete-stream validation has succeeded.
+        depth = len(details.segments)
+        if depth > 1:
+            parent = details.prefixes[-2]
+            sibling = previous.segments[depth - 1] if previous and len(previous.segments) >= depth else None
+            kind, value = details.segments[-1]
+            if (not previous or len(previous.prefixes) < depth - 1 or previous.prefixes[depth - 2] != parent
+                    or (kind == "attribute" and sibling and sibling[0] != "attribute")
+                    or (kind == "index" and sibling and sibling[0] == "index" and int(sibling[1]) > int(value))):
+                diagnostics.append(_diagnostic("AES_HEADER_ORDER", "Header records must follow depth-first preorder",
+                                               record=candidate.index, path=candidate.address, field="header"))
+                return
+        previous = details
 
 
 def _validate_complete_stream(events: list[_Candidate], diagnostics: list[dict[str, object]]) -> None:

@@ -673,6 +673,7 @@ export function finalizeTelexValidationState(state, recordCount) {
   }
   if (state.projection === AEON_DOCUMENT_PROJECTION) {
     validateCompleteStream(headerEvents, state.diagnostics);
+    if (state.diagnostics.length === 0) validateHeaderOrder(headerEvents, state.diagnostics);
   }
   validateIdentityUniqueness(
     state.profile === COMPLETE_AES_PROFILE
@@ -876,6 +877,30 @@ function validateReferenceTargets(referenceEvents, bodyEvents, diagnostics) {
         { record: index, path: address, field: 'value', requiredPath: event.value },
       ));
     }
+  }
+}
+
+// A parent must still be open on the preceding record's ancestry.
+// Compare canonical index spellings without rounding large values to Number.
+function validateHeaderOrder(events, diagnostics) {
+  let previous;
+  for (const { index, address, pathDetails } of events) {
+    const depth = pathDetails.segments.length;
+    if (depth > 1) {
+      const parent = pathDetails.prefixes[depth - 2];
+      const sibling = previous?.segments[depth - 1];
+      const kind = pathDetails.segments[depth - 1].type;
+      const prior = previous?.prefixes[depth - 1];
+      if (previous?.prefixes[depth - 2] !== parent
+          || (kind === 'attribute' && sibling && sibling.type !== 'attribute')
+          || (kind === 'index' && sibling?.type === 'index'
+              && (prior.length > address.length || (prior.length === address.length && prior > address)))) {
+        diagnostics.push(diagnostic('AES_HEADER_ORDER', 'Header records must follow depth-first preorder',
+          { record: index, path: address, field: 'header' }));
+        return;
+      }
+    }
+    previous = pathDetails;
   }
 }
 
