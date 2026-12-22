@@ -32,7 +32,7 @@ use aeon_finalize::{
 };
 use aes_telex::{
     ClarifierKind, DatatypeDescriptor, GenericArgument, TelexLimits, TelexRecord,
-    canonicalize_telex_with_limits, parse_telex_with_limits,
+    encode_telex_with_projection_and_limits, parse_telex_with_limits,
     validate_telex_records_with_projection_and_limits,
 };
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
@@ -174,21 +174,35 @@ fn telex(args: &[String]) -> Result<ExitCode, String> {
         };
     let source =
         fs::read_to_string(file).map_err(|error| format!("failed to read {file}: {error}"))?;
+    let parsed = parse_telex_with_limits(&source, &limits)
+        .map_err(|error| format!("[{}] {}", error.code, error.detail))?;
+    let validate = || {
+        validate_telex_records_with_projection_and_limits(
+            &parsed.records,
+            &parsed.profile,
+            parsed.projection.as_deref(),
+            &[],
+            &limits,
+        )
+    };
     if action == "canonicalize" {
-        let output = canonicalize_telex_with_limits(&source, &limits)
-            .map_err(|error| format!("[{}] {}", error.code, error.detail))?;
+        let document =
+            parsed.projection.is_some() || parsed.records.iter().any(|r| r.contains("header"));
+        if document && let Some(first) = validate().diagnostics.first() {
+            eprintln!("[{}] {}", first.code, first.message);
+            return Ok(ExitCode::from(1));
+        }
+        let output = encode_telex_with_projection_and_limits(
+            &parsed.records,
+            parsed.profile_explicit.then_some(parsed.profile.as_str()),
+            parsed.projection.as_deref(),
+            &limits,
+        )
+        .map_err(|error| format!("[{}] {}", error.code, error.detail))?;
         print!("{output}");
         return Ok(ExitCode::SUCCESS);
     }
-    let parsed = parse_telex_with_limits(&source, &limits)
-        .map_err(|error| format!("[{}] {}", error.code, error.detail))?;
-    let validation = validate_telex_records_with_projection_and_limits(
-        &parsed.records,
-        &parsed.profile,
-        parsed.projection.as_deref(),
-        &[],
-        &limits,
-    );
+    let validation = validate();
     if action == "decode" {
         println!(
             "{}",

@@ -109,6 +109,54 @@ class CliTests(unittest.TestCase):
         self.assertRegex(source_backed.stdout, r"origin=sha256:[0-9a-f]{64}")
         self.assertIn("span=21:39", source_backed.stdout)
 
+    def test_telex_header_planes_without_revision_flags(self) -> None:
+        wire = ROOT.parents[1] / "test-fixtures" / "cli-header-planes.telex"
+
+        def run(action: str, *args: str) -> str:
+            result = subprocess.run(
+                [str(ROOT / "bin" / "aeon-python"), "telex", action, str(wire), *args],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            return result.stdout
+
+        self.assertTrue(json.loads(run("decode"))["validation"]["valid"])
+        self.assertEqual(wire.read_text(encoding="utf-8"), run("canonicalize"))
+        self.assertEqual(
+            {"header": {"version": "1", "aeon:version": "2"}, "payload": {"version": "body"}},
+            json.loads(run("materialize", "--scope", "full"))["document"],
+        )
+
+    def test_telex_canonicalization_rejects_header_without_projection(self) -> None:
+        invalid = ROOT.parents[1] / "test-fixtures" / "cli-header-without-projection.telex"
+        result = subprocess.run(
+            [str(ROOT / "bin" / "aeon-python"), "telex", "canonicalize", str(invalid)],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual("", result.stdout)
+        self.assertIn("AES_HEADER_REQUIRES_PROJECTION", result.stderr)
+
+    def test_telex_preserves_physical_input_for_validation(self) -> None:
+        wire = b"telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.label\nkind=StringLiteral\nvalue=ok\n"
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "document.telex"
+            command = [str(ROOT / "bin" / "aeon-python"), "telex"]
+            for invalid, code in [
+                (wire.replace(b"\nkind=", b"\rkind="), "TELEX_BARE_CR"),
+                (wire.replace(b"ok", b"\xff"), "TELEX_INVALID_UTF8"),
+            ]:
+                source.write_bytes(invalid)
+                for action in ("decode", "canonicalize", "materialize"):
+                    result = subprocess.run([*command, action, str(source)], capture_output=True, text=True)
+                    self.assertEqual(1, result.returncode)
+                    self.assertEqual("", result.stdout)
+                    self.assertIn(code, result.stderr)
+            source.write_bytes(wire.replace(b"\n", b"\r\n"))
+            ok = subprocess.run([*command, "canonicalize", str(source)], capture_output=True, text=True)
+            self.assertEqual(0, ok.returncode, ok.stderr)
+            self.assertEqual(wire.decode(), ok.stdout)
+
     def test_telex_decode_canonicalize_and_materialize(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = Path(tmpdir) / "stream.telex.aes"

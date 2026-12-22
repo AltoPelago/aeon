@@ -14,7 +14,7 @@ from .finalize import FinalizeOptions, finalize_json, finalize_map
 from .limits import aeon_compile_limits, finalization_limits, load_aeonic_limits, telex_limits
 from .portable import adapt_python_assignment_events_to_portable_aes, export_telex
 from .portable_finalize import PortableFinalizeOptions, finalize_portable_json
-from .telex import TelexSyntaxError, canonicalize_telex, parse_telex, validate_telex_records
+from .telex import TelexSyntaxError, encode_telex, parse_telex, validate_telex_records
 
 
 def _contains_property_address(value: object) -> bool:
@@ -284,21 +284,44 @@ def telex(args: list[str]) -> int:
         finalize_kwargs["max_materialized_weight"] = max_materialized_weight
     if max_reference_depth is not None:
         finalize_kwargs["max_reference_depth"] = max_reference_depth
-    source = Path(file_arg).read_text(encoding="utf-8")
     try:
-        if action == "canonicalize":
-            sys.stdout.write(canonicalize_telex(source, codec_limits))
-            return 0
+        # Universal newline conversion would hide a forbidden bare CR.
+        with Path(file_arg).open("r", encoding="utf-8", newline="") as stream:
+            source = stream.read()
         parsed = parse_telex(source, codec_limits)
+    except UnicodeDecodeError:
+        print("[TELEX_INVALID_UTF8] Telex input must be valid UTF-8", file=sys.stderr)
+        return 1
     except TelexSyntaxError as error:
         print(f"[{error.code}] {error.detail}", file=sys.stderr)
         return 1
-    validation = validate_telex_records(
-        parsed.records,
-        profile=parsed.profile,
-        projection=parsed.projection,
-        limits=codec_limits,
-    )
+
+    def validate() -> dict[str, object]:
+        return validate_telex_records(
+            parsed.records,
+            profile=parsed.profile,
+            projection=parsed.projection,
+            limits=codec_limits,
+        )
+
+    if action == "canonicalize":
+        document = parsed.projection is not None or any("header" in record for record in parsed.records)
+        if document and (diagnostics := validate()["diagnostics"]):
+            first = diagnostics[0]
+            print(f"[{first['code']}] {first['message']}", file=sys.stderr)
+            return 1
+        try:
+            sys.stdout.write(encode_telex(
+                parsed.records,
+                profile=parsed.profile if parsed.profile_explicit else None,
+                projection=parsed.projection,
+                limits=codec_limits,
+            ))
+        except TelexSyntaxError as error:
+            print(f"[{error.code}] {error.detail}", file=sys.stderr)
+            return 1
+        return 0
+    validation = validate()
     if action == "decode":
         print(json.dumps({**parsed.to_dict(), "validation": validation}, indent=2))
         return 0 if validation["valid"] else 1

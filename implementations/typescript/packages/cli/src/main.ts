@@ -69,7 +69,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { canonicalize } from '@altopelago/aeon-canonical';
 import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
-import { canonicalizeTelex, decodeFilm, DEFAULT_FILM_LIMITS, parseTelex, validateTelex } from '@altopelago/aeon-aes';
+import { decodeFilm, DEFAULT_FILM_LIMITS, encodeTelex, parseTelex, validateTelex } from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
 import { finalizeJson, finalizeMap, finalizePortableJson, type Diagnostic, type FinalizeMeta, type FinalizedEntry, type FinalizeOptions } from '@altopelago/aeon-finalize';
 import {
@@ -463,21 +463,37 @@ function telex(args: string[]): void {
         }
     }
 
-    const input = selectedTelexLimits
-        ? readFileWithLimit(file, selectedTelexLimits.maxInputBytes)
-        : readFile(file);
+    const bytes = readBinaryFileWithLimit(file, selectedTelexLimits?.maxInputBytes);
+    let input: string;
     try {
-        if (action === 'canonicalize') {
-            process.stdout.write(canonicalizeTelex(input, selectedTelexLimits));
-            return;
-        }
-
+        // Preserve the BOM so the Telex parser can reject it explicitly.
+        input = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+    } catch {
+        console.error('[TELEX_INVALID_UTF8] Telex input must be valid UTF-8');
+        process.exit(1);
+    }
+    try {
         const parsed = parseTelex(input, selectedTelexLimits);
-        const validation = validateTelex(parsed, {
+        const validate = () => validateTelex(parsed, {
             ...selectedTelexLimits,
             profile: parsed.profile,
             projection: parsed.projection,
         });
+        if (action === 'canonicalize') {
+            const document = parsed.projection !== null || parsed.records.some(record => record.header !== undefined);
+            const first = document ? validate().diagnostics[0] : undefined;
+            if (first) {
+                console.error(`[${first.code}] ${first.message}`);
+                process.exit(1);
+            }
+            process.stdout.write(encodeTelex(parsed.records, {
+                ...selectedTelexLimits,
+                ...(parsed.profileExplicit ? { profile: parsed.profile } : {}),
+                ...(parsed.projectionExplicit ? { projection: parsed.projection! } : {}),
+            }));
+            return;
+        }
+        const validation = validate();
         if (action === 'materialize') {
             const finalized = finalizePortableJson(parsed.records, {
                 profile: parsed.profile,

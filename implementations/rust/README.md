@@ -154,7 +154,11 @@ Current CLI status:
 - `bind --max-reference-depth <n>` for clone-resolution depth budgets
 - AEOS CTS adapter via `--cts-validate`
 - `inspect --telex [--include-headers]` for AEON-to-Telex export
-- `telex decode`, `telex canonicalize`, and `telex materialize`
+- `telex decode`, `telex canonicalize`, and `telex materialize` use the current
+  document mapping without revision flags. The header field selects the
+  namespace, so `header=$.version` and `header=$.["aeon:version"]` remain
+  distinct. Invalid documents produce no canonical output. Regenerate
+  older inputs from source.
 
 The AEOS candidate supports per-parent selector presence with
 `required: true` on every eligible selected parent and inclusive selector match bounds from 0 through 2,147,483,647.

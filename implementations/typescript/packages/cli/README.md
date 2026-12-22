@@ -3,14 +3,24 @@
 Command-line tools for parsing, checking, formatting, finalizing, and inspecting
 AEON documents.
 
-In this checkout, Telex and Film document reads use canonical header addresses.
-The Core address `$.<"aeon">.version` becomes `header=$.version`. A header at
-`$.["aeon:version"]` keeps its literal name, and `path=$.version` stays in
-the body. Migrate archived files using their [known mapping](../../../../docs/implementations/aes-header-cutover-reader.md)
-before using these defaults. Use the CLI with files known to use AES mapping
-`08397dcbd5a77ab3357906befac4757b9c07496e` and, for Film, tagged layout
-`7fd63f608aaa5925af21a49e5285ddc29f6910e6`. A successful decode cannot
-establish which mapping the producer used.
+## Document input
+
+In this checkout, the CLI reads Telex and tagged Film v1 using the current
+header mapping. No revision flags are needed. Use files produced under the
+same contract. Regenerate older files from source before using them here.
+
+The header and body have separate namespaces. The CLI preserves all three
+of these records in a single document.
+
+| Wire field | Full JSON output |
+| --- | --- |
+| `header=$.version` | `header.version` |
+| `header=$.["aeon:version"]` | `header["aeon:version"]` |
+| `path=$.version` | `payload.version` |
+
+The CLI never strips a literal `aeon:` prefix or tries another mapping.
+An older file may parse with a different meaning. A successful decode
+cannot identify the producer's mapping.
 
 ## Installation
 
@@ -29,9 +39,10 @@ npx @altopelago/aeon-cli@0.20.0 check ./document.aeon
 ```bash
 aeon check ./document.aeon
 aeon inspect ./document.aeon --json
-aeon inspect ./document.aeon --telex
+aeon inspect ./document.aeon --telex --include-headers > ./stream.telex.aes
 aeon telex decode ./stream.telex.aes
 aeon telex canonicalize ./stream.telex.aes
+aeon telex materialize ./stream.telex.aes --scope full
 aeon film decode ./stream.film.aes
 aeon film materialize ./stream.film.aes
 aeon finalize ./document.aeon --json
@@ -46,7 +57,7 @@ aeon fmt ./document.aeon --write
 - `aeon fmt [file]` - format AEON source, writing to stdout unless `--write` is used
 - `aeon inspect <file>` - inspect Assignment Events, diagnostics, and optional annotations
 - `aeon inspect <file> --telex` - export body events as Telex (`--include-headers` is explicit)
-- `aeon telex decode|canonicalize <file>` - import or canonicalize Telex
+- `aeon telex decode|canonicalize|materialize <file>` - read Telex documents
 - `aeon film decode|materialize <file>` - import or materialize Film v1
 - `aeon finalize <file>` - materialize AEON into JSON, map, header, or full views
 - `aeon bind <file>` - run the typed runtime binding pipeline with a schema

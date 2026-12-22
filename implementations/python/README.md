@@ -182,7 +182,11 @@ Headers remain opt-in and use the `aeon.document.v1` projection:
 ./bin/aeon-python inspect document.aeon --telex --include-headers
 ```
 
-Telex can also be decoded, canonicalized, or materialized without invoking the AEON parser:
+The CLI reads current Telex documents without revision flags. The header
+field already selects its namespace. `header=$.version` and
+`header=$.["aeon:version"]` are distinct keys. The CLI preserves both,
+keeps body paths separate, and rejects invalid documents before writing
+canonical Telex. Regenerate older inputs from source.
 
 ```bash
 ./bin/aeon-python telex decode stream.telex.aes

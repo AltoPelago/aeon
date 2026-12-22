@@ -28,6 +28,20 @@ The CLI MUST support these commands:
 - `aeon bind <file> --schema <schema.json> --annotations`
 - `--recovery` flag (tooling-only)
 
+### Document input contract
+
+The CLI is for inputs produced under the same canonical contract. The
+producer and CLI agree on AES mapping `08397dcbd5a77ab3357906befac4757b9c07496e`
+and, independently, tagged Film layout `7fd63f608aaa5925af21a49e5285ddc29f6910e6`
+through the deployment. No per-command revision flags are required. The
+CLI cannot classify arbitrary files of unknown origin.
+
+For `aeon.document.v1`, the `header` field selects the header namespace.
+A leading `aeon:` in a decoded key MUST remain literal. A body path with
+the same address MUST remain independent. Telex document canonicalization
+MUST validate the stream before writing output. Invalid document input to
+that command yields empty stdout, a diagnostic on stderr and exit code 1.
+
 ## 2) Exit Codes
 
 Exit codes are stable and MUST be:

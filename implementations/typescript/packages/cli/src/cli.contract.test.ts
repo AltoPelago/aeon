@@ -908,6 +908,72 @@ describe('AEON CLI output contract', () => {
             assert.match(withSourceProvenance.stdout, /span=24:35/u);
         });
 
+        it('keeps header members and body paths distinct without revision flags', async () => {
+            const telex = path.resolve(__dirname, '../../../../../test-fixtures/cli-header-planes.telex');
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-header-planes-'));
+            try {
+                // Independent Film v1 bytes for the same records as the shared Telex fixture.
+                const film = path.join(dir, 'document.film');
+                fs.writeFileSync(film, Buffer.from(
+                    '4f5f5fff01021061656f6e2e646f63756d656e742e7631' +
+                    '0e010109242e76657273696f6e0131' +
+                    '17010112242e5b2261656f6e3a76657273696f6e225d0132' +
+                    '11000109242e76657273696f6e04626f6479', 'hex'));
+                for (const [protocol, file] of [['telex', telex], ['film', film]] as const) {
+                    const decoded = await runCli([protocol, 'decode', file]);
+                    assert.equal(decoded.code, 0, decoded.stderr);
+                    assert.deepEqual(JSON.parse(decoded.stdout).records, [
+                        { header: '$.version', kind: 'StringLiteral', value: '1' },
+                        { header: '$.["aeon:version"]', kind: 'StringLiteral', value: '2' },
+                        { path: '$.version', kind: 'StringLiteral', value: 'body' },
+                    ]);
+                    const full = await runCli([protocol, 'materialize', file, '--scope', 'full']);
+                    assert.equal(full.code, 0, full.stderr);
+                    assert.deepEqual(JSON.parse(full.stdout).document, {
+                        header: { version: '1', 'aeon:version': '2' }, payload: { version: 'body' },
+                    });
+                }
+                const canonical = await runCli(['telex', 'canonicalize', telex]);
+                assert.equal(canonical.code, 0, canonical.stderr);
+                const wire = fs.readFileSync(telex, 'utf8').replaceAll('\r\n', '\n');
+                assert.equal(canonical.stdout, wire);
+                const invalid = path.join(path.dirname(telex), 'cli-header-without-projection.telex');
+                const rejected = await runCli(['telex', 'canonicalize', invalid]);
+                assert.equal(rejected.code, 1);
+                assert.equal(rejected.stdout, '');
+                assert.match(rejected.stderr, /AES_HEADER_REQUIRES_PROJECTION/);
+            } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+            }
+        });
+
+        it('rejects invalid Telex bytes without replacing them or consuming a BOM', async () => {
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-telex-bytes-'));
+            const file = path.join(dir, 'document.telex');
+            const prefix = 'telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.label\nkind=StringLiteral\nvalue=';
+            try {
+                fs.writeFileSync(file, Buffer.concat([Buffer.from(prefix), Buffer.from([0xff, 0x0a])]));
+                for (const action of ['decode', 'canonicalize', 'materialize']) {
+                    const invalid = await runCli(['telex', action, file]);
+                    assert.equal(invalid.code, 1);
+                    assert.equal(invalid.stdout, '');
+                    assert.match(invalid.stderr, /TELEX_INVALID_UTF8/);
+                }
+                fs.writeFileSync(file, '\ufeff' + prefix + 'ok\n');
+                const bom = await runCli(['telex', 'canonicalize', file]);
+                assert.equal(bom.code, 1);
+                assert.equal(bom.stdout, '');
+                assert.match(bom.stderr, /TELEX_BOM/);
+
+                fs.writeFileSync(file, prefix + '\ufffd\n');
+                const valid = await runCli(['telex', 'canonicalize', file]);
+                assert.equal(valid.code, 0, valid.stderr);
+                assert.equal(valid.stdout, prefix + '\ufffd\n');
+            } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+            }
+        });
+
         it('decodes and canonicalizes Telex input', async () => {
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-telex-import-'));
             const file = path.join(dir, 'stream.telex.aes');

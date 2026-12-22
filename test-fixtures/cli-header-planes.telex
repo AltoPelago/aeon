@@ -1,0 +1,14 @@
+telex.aes=1
+projection=aeon.document.v1
+
+header=$.version
+kind=StringLiteral
+value=1
+
+header=$.["aeon:version"]
+kind=StringLiteral
+value=2
+
+path=$.version
+kind=StringLiteral
+value=body
