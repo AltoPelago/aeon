@@ -13,6 +13,12 @@ Specification website: [aeonite.org](https://aeonite.org).
 AltoPelago owns this implementation workspace. Aeonite publishes the
 specification and CTS surfaces this implementation follows.
 
+## Preparing 0.21.0
+
+TypeScript, Rust and Python now use the same portable header addresses in
+document streams. Read the [breaking change and upgrade steps](docs/migration-0.21.0.md)
+before exchanging Telex or Film with older peers.
+
 ## Published 0.17.0 status — 25 November 2026
 
 AEON 0.17.0 is published for [TypeScript](https://github.com/AltoPelago/aeon/releases/tag/typescript/v0.17.0),
