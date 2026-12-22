@@ -8,16 +8,12 @@ repositories.
 
 ## Unreleased
 
-- **Breaking CLI change** — TypeScript, Rust and Python Telex commands require
-  `--header-mapping-revision` for projected or header-bearing input. TypeScript
-  Film commands require both that pin and `--film-layout-revision` for every
-  input. See the [CLI input revisions](implementations/typescript/packages/cli/README.md#input-revisions-in-this-checkout).
-
 - **Breaking change** — Telex and Film document records address header members
   relative to the header plane. For example, `aeon:version` maps to
   `header=$.version`. A literal `aeon:version` member keeps its prefix, including
-  in JSON materialization. Migrate archives with the [pinned readers](docs/implementations/aes-header-cutover-reader.md)
-  before using the new defaults.
+  in JSON materialization. CLI reads assume the current mapping without revision
+  flags. Regenerate older files from source. Telex canonicalization rejects
+  invalid documents before emitting bytes.
 
 - Add a Rust SDK loader for complete Telex document graphs. The graph exposes
   ordered decoded records, opaque fields, and supplied provenance with

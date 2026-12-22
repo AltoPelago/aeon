@@ -246,38 +246,12 @@ def inspect(args: list[str]) -> int:
     return 1 if result.errors else 0
 
 
-_HEADER_MAPPING_FLAG = "--header-mapping-revision"
-_CANONICAL_HEADER_MAPPING = "08397dcbd5a77ab3357906befac4757b9c07496e"
-_INCOMPATIBLE_HEADER_MAPPINGS = {
-    "7a38fe417835c107e5a0539062120fdccb379bff",  # historical
-    "197989f5f30a7181dd57f794f4ffdb96ea02a127",  # proposal
-}
-
-
-def _missing_header_mapping() -> int:
-    print(f"[AES_COMPAT_CONTEXT_REQUIRED] Supply {_HEADER_MAPPING_FLAG} {_CANONICAL_HEADER_MAPPING} "
-          "only for input known to use that revision", file=sys.stderr)
-    return 2
-
-
 def telex(args: list[str]) -> int:
-    usage = "Usage: aeon-python telex <decode|canonicalize|materialize> <file> [--header-mapping-revision <sha>] [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
+    usage = "Usage: aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
     if len(args) < 2 or args[0] not in {"decode", "canonicalize", "materialize"} or args[1].startswith("--"):
         print(usage, file=sys.stderr)
         return 2
     action, file_arg = args[0], args[1]
-    flag = _HEADER_MAPPING_FLAG
-    if args.count(flag) > 1 or any(arg.startswith(flag + "=") for arg in args):
-        print(f"[AES_COMPAT_UNSUPPORTED_CONTRACT] Supply {flag} exactly once as a separate option and value", file=sys.stderr)
-        return 2
-    revision = flag_value(args, flag)
-    if flag in args:
-        if not revision or revision.startswith("--"):
-            return _missing_header_mapping()
-        if revision != _CANONICAL_HEADER_MAPPING:
-            code = "AES_COMPAT_MAPPING_MISMATCH" if revision in _INCOMPATIBLE_HEADER_MAPPINGS else "AES_COMPAT_UNSUPPORTED_CONTRACT"
-            print(f"[{code}] This CLI only accepts {flag} {_CANONICAL_HEADER_MAPPING}", file=sys.stderr)
-            return 2
     scope = flag_value(args, "--scope") or "payload"
     if scope not in {"payload", "header", "full"}:
         print("Error: Invalid value for --scope (expected payload, header, or full)", file=sys.stderr)
@@ -316,9 +290,6 @@ def telex(args: list[str]) -> int:
     except TelexSyntaxError as error:
         print(f"[{error.code}] {error.detail}", file=sys.stderr)
         return 1
-    document = parsed.projection is not None or any("header" in record for record in parsed.records)
-    if document and not revision:
-        return _missing_header_mapping()
 
     def validate() -> dict[str, object]:
         return validate_telex_records(
@@ -329,6 +300,7 @@ def telex(args: list[str]) -> int:
         )
 
     if action == "canonicalize":
+        document = parsed.projection is not None or any("header" in record for record in parsed.records)
         if document and (diagnostics := validate()["diagnostics"]):
             first = diagnostics[0]
             print(f"[{first['code']}] {first['message']}", file=sys.stderr)
@@ -573,7 +545,7 @@ def numeric_flag_value(args: list[str], flag: str) -> int | None:
 
 def print_help() -> None:
     print(
-        "Usage: aeon-python fmt [file] [--write] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--header-mapping-revision <sha>] [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
+        "Usage: aeon-python fmt [file] [--write] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
     )
 
 

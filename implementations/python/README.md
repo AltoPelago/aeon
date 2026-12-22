@@ -182,17 +182,16 @@ Headers remain opt-in and use the `aeon.document.v1` projection:
 ./bin/aeon-python inspect document.aeon --telex --include-headers
 ```
 
-In this checkout Telex with a projection or any header record requires the
-canonical input mapping, even for payload-only materialization. Supply it only
-when the producer contract or manifest establishes that exact revision.
-Missing or incompatible pins fail with exit 2 and empty stdout. Body-only
-streams without a projection need no pin.
+The CLI reads current Telex documents without revision flags. The header
+field already selects its namespace. `header=$.version` and
+`header=$.["aeon:version"]` are distinct keys. The CLI preserves both,
+keeps body paths separate, and rejects invalid documents before writing
+canonical Telex. Regenerate older inputs from source.
 
 ```bash
-mapping=08397dcbd5a77ab3357906befac4757b9c07496e
-./bin/aeon-python telex decode stream.telex.aes --header-mapping-revision "$mapping"
-./bin/aeon-python telex canonicalize stream.telex.aes --header-mapping-revision "$mapping"
-./bin/aeon-python telex materialize stream.telex.aes --header-mapping-revision "$mapping" --scope full
+./bin/aeon-python telex decode stream.telex.aes
+./bin/aeon-python telex canonicalize stream.telex.aes
+./bin/aeon-python telex materialize stream.telex.aes --scope full
 ```
 
 Load an AEOS schema document directly from `.aeos` and validate through the convenience API:
