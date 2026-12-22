@@ -1682,6 +1682,7 @@ function outputJSON(
         events: options.portableAes
             ? [...adaptTypeScriptAssignmentEventsToPortableAes(options.includeHeaders ? result.events : visibleEvents, {
                 includeHeaders: options.includeHeaders,
+                headerMapping: 'revised',
                 headerFieldNames: result.header ? [...result.header.fields.keys()] : [],
                 ...(options.sourceBytes === undefined ? {} : { sourceBytes: options.sourceBytes }),
             }).events]

@@ -91,4 +91,4 @@ the runner SHA-256 is
 `fbdc25160dad31558535bad3f3c4b5c68a9258f99b63c8e37744693c5155eab4`.
 This is an experimental candidate result, not stable conformance or permission
 to switch production writers. Source provenance remains omitted. Canonical
-carrier adoption is a separate step. POEM v1 and ADTP remain on hold.
+carrier adoption is a separate step. This test does not qualify a POEM or ADTP binding.

@@ -62,6 +62,6 @@ Use `aeonite-cts` revision
 `193fe9a5edbb4465daa23a154b30b8bf9c91a9c3b3a7ad9f6ec9447fcc7806a9`.
 This subset does not establish cryptographic interoperability or full CTS
 qualification. The [staged output subset](aes-header-cutover-staged.md)
-covers terminal release validation. POEM v1 and ADTP remain on hold.
+covers terminal release validation. This test does not qualify a POEM or ADTP binding.
 
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f

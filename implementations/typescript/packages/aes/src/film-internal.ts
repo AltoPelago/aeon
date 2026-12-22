@@ -412,7 +412,7 @@ export class IncrementalFilmDecoder {
 }
 
 /** Retain Film's outer diagnostic and all underlying logical AES diagnostics. */
-export function validateDecodedStream(stream, inputBytes, options, headerMapping = 'legacy') {
+export function validateDecodedStream(stream, inputBytes, options, headerMapping = 'revised') {
   const validation = validateTelexRecordsForMapping(stream.records, {
     profile: stream.profile,
     projection: stream.projection,

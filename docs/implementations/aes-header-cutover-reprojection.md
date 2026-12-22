@@ -62,6 +62,6 @@ Together with the documented reader, source-carrier and
 [migration evidence gate](aes-header-cutover-migration.md) subsets, the
 current adapter passes the full 33-case candidate suite in 107 calls. The
 [staged output subset](aes-header-cutover-staged.md) covers the final case.
-This remains experimental; POEM v1 and ADTP remain on hold.
+This remains experimental. This test does not qualify a POEM or ADTP binding.
 
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f

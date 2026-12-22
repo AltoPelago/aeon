@@ -9,6 +9,7 @@ value keeps `header` and `path` separate even when their address text matches.
 ```ts
 import {
     projectHeaderCutoverSource,
+    CANONICAL_HEADER_MAPPING_REVISION,
     REVISED_HEADER_MAPPING_REVISION,
 } from '@altopelago/aeon-aes';
 
@@ -16,7 +17,7 @@ const result = projectHeaderCutoverSource(
     'aeon:poem = {}\n"aeon:poem" = {}',
     {
         coreRevision: REVISED_HEADER_MAPPING_REVISION,
-        outputMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+        outputMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
     },
 );
 console.log(result.records);
@@ -24,8 +25,8 @@ console.log(result.records);
 //  { path: '$.["aeon:poem"]', kind: 'ObjectNode' }]
 ```
 
-The existing projection helpers continue using their published mapping. This
-entry point supports `aes.complete.v1` and `aeon.document.v1`. It rejects
+Core document export uses canonical headers. The pinned projector supports
+`aes.complete.v1` and `aeon.document.v1`. It rejects
 unsupported pins, invalid source and references, and over-limit source or AES
 records as projection proceeds. An empty first header member has no legacy
 representation and reports `AES_COMPAT_UNREPRESENTABLE` under the legacy pin.
@@ -45,8 +46,8 @@ that combination; use the tagged Film layout for tagged nodes.
 import { encodeHeaderCutoverFilm, TAGGED_FILM_LAYOUT_REVISION } from '@altopelago/aeon-aes';
 
 const pins = {
-    inputMappingRevision: REVISED_HEADER_MAPPING_REVISION,
-    routeMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+    inputMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+    routeMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
     filmLayoutRevision: TAGGED_FILM_LAYOUT_REVISION,
     requireDocumentProjection: true,
 };
@@ -108,7 +109,7 @@ project named root header nodes under both mappings and round-trip them through
 Telex and tagged Film, including a literal `aeon:` name and a body binding with
 the same address text. Source provenance remains a later step. The separate
 [staged output subset](aes-header-cutover-staged.md) covers terminal release
-validation. POEM v1 retains its frozen mapping, and ADTP stays on hold.
+validation. The active POEM v1 binding uses `header=$.poem`. CTS 0.1 retains the historical mapping.
 
 The [Rust experiment](../../implementations/rust/experiments/header-cutover-source/README.md)
 now runs the full 37-case candidate using the same pinned suite. Its source

@@ -45,4 +45,4 @@ The run used Darwin arm64, Node 24.22.2, pnpm 10.34.4, Rust/Cargo 1.93.1 and
 Python 3.9.6. The harness caps each adapter request and response at 32,768
 bytes and each call at five seconds. This qualifies one-shot experimental
 adapters, not a deployed reader, authenticated migration or durable writer.
-POEM v1 and ADTP remain on hold.
+This test does not qualify a POEM or ADTP binding.

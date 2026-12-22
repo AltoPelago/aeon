@@ -21,6 +21,22 @@ const LEAF_GENERIC = fromHex('4f5f5fff010018020203242e610f046c69737401000603696e
 const CLARIFIED_LEAF = fromHex('4f5f5fff01002d020203242e6124046c69737401001b06637573746f6d0001021039303037313939323534373430393933000130');
 const MISSING_NESTED_ARGUMENT = fromHex('4f5f5fff010018020203242e610f046c697374010006046c69737401000130');
 
+test('one-shot and incremental Film select the header plane independently of path text', () => {
+    const bytes = fromHex('4f5f5fff01021061656f6e2e646f63756d656e742e76310e010109242e76657273696f6e013111000109242e76657273696f6e04626f6479');
+    const expected = decodeFilm(bytes);
+    assert.deepEqual(expected.records, [
+        { header: '$.version', kind: 'StringLiteral', value: '1' },
+        { path: '$.version', kind: 'StringLiteral', value: 'body' },
+    ]);
+    for (let split = 0; split <= bytes.length; split += 1) {
+        const decoder = new IncrementalFilmDecoder();
+        decoder.push(bytes.subarray(0, split));
+        const result = decoder.push(bytes.subarray(split), { final: true });
+        assert.equal(result.status, 'complete');
+        assert.deepEqual(result.stream, expected);
+    }
+});
+
 test('Film logical depth zero accepts leaf arguments and preserves exact clarifiers', () => {
     for (const [bytes, generic] of [
         [LEAF_GENERIC, { datatype: 'int', generics: [], clarifiers: [] }],

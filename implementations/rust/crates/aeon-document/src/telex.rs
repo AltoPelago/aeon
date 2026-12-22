@@ -352,9 +352,9 @@ mod tests {
     #[test]
     fn document_projection_checks_header_subtree_order() {
         let prefix = "telex.aes=1\nprojection=aeon.document.v1\n";
-        let a = "\nheader=$.[\"aeon:a\"]\nkind=ObjectNode\n";
-        let child = "\nheader=$.[\"aeon:a\"].leaf\nkind=ObjectNode\n";
-        let b = "\nheader=$.[\"aeon:b\"]\nkind=ObjectNode\n";
+        let a = "\nheader=$.a\nkind=ObjectNode\n";
+        let child = "\nheader=$.a.leaf\nkind=ObjectNode\n";
+        let b = "\nheader=$.b\nkind=ObjectNode\n";
         let limits = TelexLimits::default();
         assert!(AeonDocument::from_telex_str(&format!("{prefix}{a}{child}{b}"), &limits).is_ok());
         assert!(matches!(

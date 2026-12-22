@@ -2,6 +2,12 @@
 
 Application-facing convenience layer for common AEON read/write flows.
 
+In this checkout, Telex and Film document reads use canonical header addresses.
+The Core address `$.<"aeon">.version` becomes `header=$.version`. A header at
+`$.["aeon:version"]` keeps its literal name, and `path=$.version` stays in
+the body. Migrate archived files using their [known mapping](../../../../docs/implementations/aes-header-cutover-reader.md)
+before using these defaults.
+
 ## Quick Start
 
 ```ts
