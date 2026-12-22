@@ -8,6 +8,11 @@ repositories.
 
 ## Unreleased
 
+## 0.21.0 - 2026-12-23
+
+Coordinated implementation release for TypeScript, Rust and Python.
+See the [document header migration guide](docs/migration-0.21.0.md).
+
 - **Breaking change** — Telex and Film document records address header members
   relative to the header plane. For example, `aeon:version` maps to
   `header=$.version`. A literal `aeon:version` member keeps its prefix, including
@@ -15,6 +20,11 @@ repositories.
   flags. Regenerate older files from source. Telex canonicalization rejects
   invalid documents before emitting bytes.
 
+- TypeScript Core switches header-inclusive Telex exports from the 0.20.0
+  default to the canonical mapping. Body-only exports still omit headers.
+- Rust and native Python use the Rust workspace pinned to
+  `altopelago-aes-telex` 0.5.0. The pure Python implementation and CLI use
+  the same portable header addresses.
 - Add a Rust SDK loader for complete Telex document graphs. The graph exposes
   ordered decoded records, opaque fields, and supplied provenance with
   route-specific fidelity capabilities.
