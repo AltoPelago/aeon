@@ -319,15 +319,18 @@ def telex(args: list[str]) -> int:
     document = parsed.projection is not None or any("header" in record for record in parsed.records)
     if document and not revision:
         return _missing_header_mapping()
-    validation = validate_telex_records(
-        parsed.records,
-        profile=parsed.profile,
-        projection=parsed.projection,
-        limits=codec_limits,
-    )
+
+    def validate() -> dict[str, object]:
+        return validate_telex_records(
+            parsed.records,
+            profile=parsed.profile,
+            projection=parsed.projection,
+            limits=codec_limits,
+        )
+
     if action == "canonicalize":
-        if document and not validation["valid"]:
-            first = validation["diagnostics"][0]
+        if document and (diagnostics := validate()["diagnostics"]):
+            first = diagnostics[0]
             print(f"[{first['code']}] {first['message']}", file=sys.stderr)
             return 1
         try:
@@ -341,6 +344,7 @@ def telex(args: list[str]) -> int:
             print(f"[{error.code}] {error.detail}", file=sys.stderr)
             return 1
         return 0
+    validation = validate()
     if action == "decode":
         print(json.dumps({**parsed.to_dict(), "validation": validation}, indent=2))
         return 0 if validation["valid"] else 1

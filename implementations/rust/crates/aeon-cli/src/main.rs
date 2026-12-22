@@ -219,16 +219,17 @@ fn telex(args: &[String]) -> Result<ExitCode, String> {
     if document && !has_mapping {
         return Err(missing_telex_mapping());
     }
-    let validation = validate_telex_records_with_projection_and_limits(
-        &parsed.records,
-        &parsed.profile,
-        parsed.projection.as_deref(),
-        &[],
-        &limits,
-    );
+    let validate = || {
+        validate_telex_records_with_projection_and_limits(
+            &parsed.records,
+            &parsed.profile,
+            parsed.projection.as_deref(),
+            &[],
+            &limits,
+        )
+    };
     if action == "canonicalize" {
-        if document && !validation.valid {
-            let first = &validation.diagnostics[0];
+        if document && let Some(first) = validate().diagnostics.first() {
             return Err(format!("[{}] {}", first.code, first.message));
         }
         let output = encode_telex_with_projection_and_limits(
@@ -241,6 +242,7 @@ fn telex(args: &[String]) -> Result<ExitCode, String> {
         print!("{output}");
         return Ok(ExitCode::SUCCESS);
     }
+    let validation = validate();
     if action == "decode" {
         println!(
             "{}",
@@ -5247,35 +5249,35 @@ mod tests {
     fn telex_document_requires_canonical_input_pin() {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .unwrap()
+            .expect("clock after epoch")
             .as_nanos();
         let file = std::env::temp_dir().join(format!("aeon-rust-pin-{unique}.telex"));
-        fs::write(&file, "telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.version\nkind=StringLiteral\nvalue=1\n").unwrap();
+        fs::write(&file, "telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.version\nkind=StringLiteral\nvalue=1\n").expect("write Telex fixture");
         for action in ["decode", "canonicalize", "materialize"] {
             let mut args = vec![action.to_owned(), file.to_string_lossy().into_owned()];
             assert!(
                 telex(&args)
-                    .unwrap_err()
+                    .expect_err("missing revision")
                     .contains("AES_COMPAT_CONTEXT_REQUIRED")
             );
             args.push("--header-mapping-revision".to_owned());
             args.push(LEGACY_HEADER_MAPPING_REVISION.to_owned());
             assert!(
                 telex(&args)
-                    .unwrap_err()
+                    .expect_err("historical revision")
                     .contains("AES_COMPAT_MAPPING_MISMATCH")
             );
             args.pop();
             args.push(CANONICAL_HEADER_MAPPING_REVISION.to_owned());
-            assert_eq!(telex(&args).unwrap(), ExitCode::SUCCESS);
+            assert_eq!(telex(&args).expect("canonical document"), ExitCode::SUCCESS);
             args.push("--header-mapping-revision".to_owned());
             assert!(
                 telex(&args)
-                    .unwrap_err()
+                    .expect_err("duplicate revision")
                     .contains("AES_COMPAT_UNSUPPORTED_CONTRACT")
             );
         }
-        fs::remove_file(file).unwrap();
+        fs::remove_file(file).expect("remove Telex fixture");
     }
 
     #[test]

@@ -503,14 +503,14 @@ function telex(args: string[]): void {
         // Syntax can identify a document, but cannot identify its mapping.
         const document = parsed.projection !== null || parsed.records.some(record => record.header !== undefined);
         if (document && !hasMapping) requireHeaderMapping(args);
-        const validation = validateTelex(parsed, {
+        const validate = () => validateTelex(parsed, {
             ...selectedTelexLimits,
             profile: parsed.profile,
             projection: parsed.projection,
         });
         if (action === 'canonicalize') {
-            if (document && !validation.valid) {
-                const first = validation.diagnostics[0]!;
+            const first = document ? validate().diagnostics[0] : undefined;
+            if (first) {
                 console.error(`[${first.code}] ${first.message}`);
                 process.exit(1);
             }
@@ -521,6 +521,7 @@ function telex(args: string[]): void {
             }));
             return;
         }
+        const validation = validate();
         if (action === 'materialize') {
             const finalized = finalizePortableJson(parsed.records, {
                 profile: parsed.profile,
