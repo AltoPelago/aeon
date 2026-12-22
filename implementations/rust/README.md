@@ -23,14 +23,16 @@ The current Rust work also makes one boundary explicit:
 - `spec + CTS` are enough for the semantic core
 - TypeScript CLI contract tests are still important for full user-facing CLI parity
 
-## Telex v1 header mapping
+## Telex and Film v1 header mapping
 
 The Rust document Telex exporter and source document graph use the revised
 header mapping with `altopelago-aes-telex` 0.5.0. Both `aeon:poem = 1` and
 `aeon:header = { poem = 1 }` project to `header=$.poem`; the quoted body key
 `"aeon:poem"` remains `path=$.["aeon:poem"]`. The named legacy compatibility
 adapter and explicit migration projector retain their older mapping for callers
-that select them. Ordinary Film is still on its existing mapping.
+that select them. Ordinary Film uses the same header addresses as Telex.
+The address plane is carried in the Film record control bit. Portable JSON
+inspection with `--include-headers` preserves the same literal member names.
 
 ## Experimental header cutover source proof
 

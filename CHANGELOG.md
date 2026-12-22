@@ -8,6 +8,12 @@ repositories.
 
 ## Unreleased
 
+- **Breaking change** — Telex and Film document records address header members
+  relative to the header plane. For example, `aeon:version` maps to
+  `header=$.version`. A literal `aeon:version` member keeps its prefix, including
+  in JSON materialization. Migrate archives with the [pinned readers](docs/implementations/aes-header-cutover-reader.md)
+  before using the new defaults.
+
 - Add a Rust SDK loader for complete Telex document graphs. The graph exposes
   ordered decoded records, opaque fields, and supplied provenance with
   route-specific fidelity capabilities.

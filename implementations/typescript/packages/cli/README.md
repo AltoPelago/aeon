@@ -3,6 +3,15 @@
 Command-line tools for parsing, checking, formatting, finalizing, and inspecting
 AEON documents.
 
+In this checkout, Telex and Film document reads use canonical header addresses.
+The Core address `$.<"aeon">.version` becomes `header=$.version`. A header at
+`$.["aeon:version"]` keeps its literal name, and `path=$.version` stays in
+the body. Migrate archived files using their [known mapping](../../../../docs/implementations/aes-header-cutover-reader.md)
+before using these defaults. Use the CLI with files known to use AES mapping
+`08397dcbd5a77ab3357906befac4757b9c07496e` and, for Film, tagged layout
+`7fd63f608aaa5925af21a49e5285ddc29f6910e6`. A successful decode cannot
+establish which mapping the producer used.
+
 ## Installation
 
 ```bash

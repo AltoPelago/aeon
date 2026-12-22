@@ -67,7 +67,7 @@ that does not grant them the validated writer input type.
 - `canonicalizeTelex(input, options?)`
 - `validateTelex(input, options?)`
 - `validateTelexRecords(records, options?)`
-- Default Telex validation uses the v1 header address mapping for
+- Telex validation and complete Film decoding use the v1 header address mapping for
   `aeon.document.v1`: the header member `poem` is `header=$.poem`, separate
   from the body key `"aeon:poem"` at `path=$.["aeon:poem"]`.
 - `decodeFilmSyntax(input, options?)` for provisional inspection
@@ -87,17 +87,17 @@ that does not grant them the validated writer input type.
   - `CandidateAttributeEntry`
   - `CandidateValue`
 
-## Experimental document header binding
+## Document header binding
 
 Use the explicit [AES header cutover reader](../../../../docs/implementations/aes-header-cutover-reader.md)
-to try the coordinated header mapping draft. It takes trusted input and route
+when processing archived or mixed-revision streams. It takes trusted input and route
 revision pins and a separate Film layout pin.
 
 The [pinned source projector](../../../../docs/implementations/aes-header-cutover-source.md)
 emits complete logical AES records from AEON source under trusted Core and
 output mapping revisions. `encodeHeaderCutoverFilm` writes the resulting logical
 records under explicit mapping and Film layout pins. The named assignment-event
-compatibility adapter still emits its historical mapping; Core's
+compatibility adapter still emits its historical mapping. Core's
 `compileToTelex(..., { includeHeaders: true })` and `exportTelex` now emit the v1
 header mapping.
 

@@ -225,6 +225,31 @@ test('checked Telex reads enforce completeness by default', () => {
   );
 });
 
+test('Telex and Film keep literal header names and body names distinct', () => {
+  const exported = aeonToTelex(
+    'aeon:header = { version = "1", "aeon:version" = "2" }\nversion = "body"',
+    { includeHeaders: true },
+  );
+  assert.ok(exported.telex);
+  // Film v1 document, StringLiteral records with control bits 1, 1, 0.
+  const film = Buffer.from(
+    '4f5f5fff01021061656f6e2e646f63756d656e742e7631'
+    + '0e010109242e76657273696f6e0131'
+    + '17010112242e5b2261656f6e3a76657273696f6e225d0132'
+    + '11000109242e76657273696f6e04626f6479', 'hex');
+  const header = { version: '1', 'aeon:version': '2' };
+  const payload = { version: 'body' };
+  for (const scope of ['header', 'full', 'payload'] as const) {
+    const options = { finalize: { scope } };
+    const text = readTelexDocumentChecked(exported.telex, options);
+    const binary = readFilmDocument(film, options);
+    assert.deepEqual(binary.records, text.records);
+    const expected = scope === 'full' ? { header, payload } : scope === 'header' ? header : payload;
+    assert.deepEqual(text.finalized.document, expected);
+    assert.deepEqual(binary.finalized.document, expected);
+  }
+});
+
 test('materializes an AEON document after a Telex round trip', () => {
   const source = String.raw`aeon:header = { mode = "transport", metadata = { owner = "team" } }
 config\CONFIG\@{scope\META\ = "test"} = {

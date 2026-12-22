@@ -106,6 +106,21 @@ class TelexConformanceTests(unittest.TestCase):
             finalize_portable_json(parsed.records)["document"],
         )
 
+    def test_header_preorder_is_independent_of_body_profile(self) -> None:
+        for profile in ("aes.complete.v1", "aes.partial.v1"):
+            for paths, valid in [
+                (["$.a", "$.b", "$.a.child"], False),
+                (["$.a.child", "$.a"], False),
+                (["$.a", "$.a.child", "$.a.@.meta"], False),
+                (["$.items", "$.items[1]", "$.items[0]"], False),
+                (["$.a", "$.a.@.meta", "$.a.child", "$.b"], True),
+            ]:
+                records = [{"header": path, "kind": "ListNode" if path == "$.items" else "ObjectNode"} for path in paths]
+                result = validate_telex_records(records, profile=profile, projection="aeon.document.v1")
+                self.assertEqual(result["valid"], valid, (profile, paths))
+                if not valid:
+                    self.assertIn("AES_HEADER_ORDER", [item["code"] for item in result["diagnostics"]])
+
     def test_header_projection_is_explicit_and_preserves_order(self) -> None:
         source = 'aeon:mode = "strict"\naeon:encoding = "utf-8"\nvalue:number = 1'
         compiled = compile_source(source)

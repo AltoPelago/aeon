@@ -104,10 +104,10 @@ export function finalizePortableJson(
         materializedWeight: 0,
     };
 
-    const payload = scope === 'header' ? {} : materializeRoot(body, ctx, false);
+    const payload = scope === 'header' ? {} : materializeRoot(body, ctx);
     const projectedHeader = scope === 'payload' || projection !== AEON_DOCUMENT_PROJECTION
         ? {}
-        : materializeRoot(header, ctx, true);
+        : materializeRoot(header, ctx);
     const document = scope === 'full'
         ? { header: projectedHeader, payload }
         : scope === 'header'
@@ -160,15 +160,14 @@ function indexPlane(records: readonly PortableRecord[], field: AddressField): Pl
     return { byAddress, byParent };
 }
 
-function materializeRoot(index: PlaneIndex, ctx: MaterializeContext, header: boolean): JsonObject {
+function materializeRoot(index: PlaneIndex, ctx: MaterializeContext): JsonObject {
     const object: JsonObject = {};
     const attributes: JsonObject = {};
 
     for (const child of structuralChildren(index, '$')) {
         if (child.segment.type !== 'member') continue;
-        const key = header && child.segment.key.startsWith('aeon:')
-            ? child.segment.key.slice('aeon:'.length)
-            : child.segment.key;
+        // The plane is already selected. A decoded "aeon:" prefix is literal data.
+        const key = child.segment.key;
         if (!safeMember(key, child.address, ctx)) continue;
         object[key] = materializeRecord(child, ctx);
         const metadata = recordMetadata(child, ctx);

@@ -1,9 +1,10 @@
 # Experimental TypeScript AES header cutover reader
 
 This reader implements the header interpretation in the [canonical AES header
-cutover candidate][spec]. The existing TypeScript Telex and Film entry points
-retain their published mapping. POEM v1 continues using its frozen binding, and
-ADTP remains on hold.
+cutover candidate][spec]. Ordinary Telex and Film reads now use the canonical
+mapping. The active POEM v1 binding requires `header=$.poem`. The frozen
+POEM CTS 0.1 mapping remains historical. When reading archives, select
+the appropriate pinned reader before interpreting addresses.
 
 Supply both AES revisions from trusted configuration or envelope context.
 Film also takes an independent layout revision. A revision internal to the
@@ -14,14 +15,14 @@ interprets any record.
 ```ts
 import {
     readHeaderCutoverTelex,
-    REVISED_HEADER_MAPPING_REVISION,
+    CANONICAL_HEADER_MAPPING_REVISION,
 } from '@altopelago/aeon-aes';
 
 const result = readHeaderCutoverTelex(
     'telex.aes=1\nprojection=aeon.document.v1\n\nheader=$.poem\nkind=ObjectNode\n',
     {
-        inputMappingRevision: REVISED_HEADER_MAPPING_REVISION,
-        routeMappingRevision: REVISED_HEADER_MAPPING_REVISION,
+        inputMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
+        routeMappingRevision: CANONICAL_HEADER_MAPPING_REVISION,
         requireDocumentProjection: true,
     },
 );

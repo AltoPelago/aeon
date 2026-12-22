@@ -62,7 +62,6 @@ Use `aeonite-cts` revision
 and candidate spec revision `197989f5f30a7181dd57f794f4ffdb96ea02a127`.
 The adapter passes 33/33 candidate cases in 107 calls. The runner reports
 `stable_conformance_claim=false`; this does not qualify a production cutover,
-cryptographic interoperability, or independent Rust implementation. POEM v1
-and ADTP remain on hold.
+cryptographic interoperability, or independent Rust implementation. This test does not qualify a POEM or ADTP binding.
 
 [cts]: https://github.com/aeonite-org/aeonite-cts/tree/830e188a6b5bdfd418bdf149ecf1cd6c97be127f

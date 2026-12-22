@@ -898,6 +898,9 @@ describe('AEON CLI output contract', () => {
             assert.strictEqual(withHeaders.code, 0);
             assert.match(withHeaders.stdout, /projection=aeon\.document\.v1/u);
             assert.match(withHeaders.stdout, /header=\$\.mode/u);
+            const portable = await runCli(['inspect', file, '--json', '--portable-aes', '--include-headers']);
+            assert.strictEqual(portable.code, 0);
+            assert.strictEqual(JSON.parse(portable.stdout).events[0].header, '$.mode');
 
             const withSourceProvenance = await runCli(['inspect', file, '--telex', '--source-provenance']);
             assert.strictEqual(withSourceProvenance.code, 0);

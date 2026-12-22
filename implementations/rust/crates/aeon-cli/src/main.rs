@@ -20,9 +20,9 @@ use aeon_canonical::{
 use aeon_core::{
     AssignmentEvent, AttributeValue, BehaviorMode, CompileOptions, DatatypePolicy, Diagnostic,
     ExportTelexOptions, NullLiteralMode, PathSegment, PortableAesCompatibilityEvent,
-    PortableAesCompatibilityOptions, ReferenceSegment, VERSION, Value,
-    adapt_rust_assignment_events_to_portable_aes, aeon_compile_limits, compile, export_telex,
-    finalization_limits, format_path, load_aeonic_limits, normalize_number_literal, telex_limits,
+    PortableAesCompatibilityOptions, ReferenceSegment, VERSION, Value, aeon_compile_limits,
+    compile, export_telex, finalization_limits, format_path, load_aeonic_limits,
+    normalize_number_literal, project_revised_document_events, telex_limits,
 };
 #[cfg(test)]
 use aeon_core::{PortableAesEvent, project_portable_events};
@@ -661,7 +661,7 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
                 } else if !recovery && !result.errors.is_empty() {
                     String::from("[]")
                 } else {
-                    let converted = adapt_rust_assignment_events_to_portable_aes(
+                    let converted = project_revised_document_events(
                         &result.events,
                         &PortableAesCompatibilityOptions {
                             include_headers,
@@ -670,7 +670,7 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
                         },
                     )
                     .map_err(|error| format!("[{}] {}", error.code, error.detail))?;
-                    render_portable_compatibility_events(&converted.events)
+                    render_portable_compatibility_events(&converted)
                 }
             );
             println!("  \"errors\": {},", render_errors(&result.errors));
