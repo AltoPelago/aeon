@@ -9,10 +9,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFrozenNodeModelSuite } from './cts-carrier-inputs.mjs';
 import { normalizeDatatype } from './cts-datatype.mjs';
-import { resolveCTSPath } from './repo-paths.mjs';
+import { getAeoniteCtsRoot, getAeoniteSpecsRoot, resolveCTSPath } from './repo-paths.mjs';
 
 function parseArgs(argv) {
   const out = { sut: '', cts: '', lane: '' };
@@ -586,23 +586,47 @@ function parseCliSpan(source, encodedSpan) {
 function loadManifest(ctsPath) {
   const full = path.resolve(process.cwd(), ctsPath);
   const manifest = JSON.parse(fs.readFileSync(full, 'utf8'));
-  if (manifest?.meta?.sut_protocol !== 'cts.protocol.v1') {
-    fail(`Manifest ${full} missing sut_protocol=cts.protocol.v1`);
+  if (manifest?.meta?.sut_protocol === 'cts.protocol.v2') return { full, manifest };
+  if (manifest?.meta?.sut_protocol !== 'cts.protocol.v1' || full.endsWith('-header-prose-cts.v1.next.json')) {
+    fail(`Manifest ${full} has a missing or incompatible sut_protocol`);
   }
   return { full, manifest };
+}
+
+// Use the same artifact validator and exact comparator as the CTS repository.
+// Resolve executable code from the configured checkout, never from case data.
+function runHeaderProse({ lane, sut }, manifestPath) {
+  const root = path.resolve(getAeoniteCtsRoot());
+  const target = path.join(root, lane, 'v1', lane + '-header-prose-cts.v1.next.json');
+  if (!['canonical', 'core', 'aes', 'annotations'].includes(lane)
+      || path.resolve(manifestPath) !== target) {
+    fail('Protocol v2 requires the matching opt-in header/prose target');
+  }
+  const python = process.env.AEON_CTS_PYTHON || 'python3';
+  const command = /\.[cm]?js$/u.test(sut) ? [process.execPath, sut]
+    : sut.endsWith('.py') ? [python, sut] : [sut];
+  const result = spawnSync(python, [
+    path.resolve(root, '../runners/run_header_prose.py'),
+    '--lane', lane, '--specs-root', getAeoniteSpecsRoot(), '--sut', ...command,
+  ], { stdio: 'inherit' });
+  if (result.error) throw result.error;
+  process.exitCode = result.status ?? 2;
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.sut || !args.cts || !args.lane) {
-    fail('Usage: node scripts/cts-source-lane-runner.mjs --sut <path> --cts <manifest> --lane <core|aes|aes-path-translation|canonical|finalize-json|finalize-map|inspect-json|sansa-address>');
+    fail('Usage: node scripts/cts-source-lane-runner.mjs --sut <path> --cts <manifest> --lane <core|aes|aes-path-translation|annotations|canonical|finalize-json|finalize-map|inspect-json|sansa-address>');
+  }
+  const ctsPath = resolveCTSPath(args.cts, process.cwd());
+  const { full: manifestPath, manifest } = loadManifest(ctsPath);
+  if (manifest.meta.sut_protocol === 'cts.protocol.v2') {
+    return runHeaderProse(args, manifestPath);
   }
   if (args.lane !== 'core' && args.lane !== 'aes' && args.lane !== 'aes-path-translation' && args.lane !== 'canonical' && args.lane !== 'finalize-json' && args.lane !== 'finalize-map' && args.lane !== 'inspect-json' && args.lane !== 'sansa-address') {
     fail(`Unsupported lane: ${args.lane}`);
   }
 
-  const ctsPath = resolveCTSPath(args.cts, process.cwd());
-  const { full: manifestPath, manifest } = loadManifest(ctsPath);
   const frozenCounts = { core: 12, aes: 6, canonical: 3 };
   const frozenArea = Object.keys(frozenCounts).find(area =>
     path.basename(manifestPath) === `${area}-node-model-revision-cts.v1.snapshot-0.2.json`
