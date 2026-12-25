@@ -67,7 +67,7 @@ four explicit header/prose manifests the shared runner delegates to
 `runners/run_header_prose.py` in the configured CTS checkout. Its
 `docs/protocol/v2/runner-contract.md` defines the exact adapter contract.
 Use CTS revision
-`b45fffaeab8a4c4116e8e3df873be6ed41031c0d` for this development target.
+`09380152ae9c009090da22dea356cc185ec235fd` for this development target.
 Set `AEONITE_CTS_ROOT` to that checkout's `cts` directory and
 `AEONITE_SPECS_ROOT` to the specs checkout at
 `6ff3df3916ccb33beb8ad2a57982e69283674c77`. Use `AEON_CTS_PYTHON` to
