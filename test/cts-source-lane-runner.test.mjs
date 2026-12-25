@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -143,4 +144,64 @@ test('frozen node-model source lane rejects changed and rehashed suites before r
   assert.match(run(), /suite digest differs/);
   manifest.suites[0].content_sha256 = createHash('sha256').update(suite).digest('hex');
   assert.match(run(), /manifest digest differs from the frozen authority/);
+});
+
+test('header/prose uses only the configured v2 runner and propagates its exit status', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aeon-source-v2-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'cts');
+  mkdirSync(join(root, 'canonical', 'v1'), { recursive: true });
+  mkdirSync(join(dir, 'runners'));
+  const target = join(root, 'canonical', 'v1', 'canonical-header-prose-cts.v1.next.json');
+  const stub = join(dir, 'runners', 'run_header_prose.py');
+  writeFileSync(stub, 'import sys,json\nprint(json.dumps(sys.argv[1:]))\nsys.exit(1)\n');
+  const run = (sut, lane = 'canonical') => spawnSync(process.execPath,
+    [runner, '--cts', target, '--lane', lane, '--sut', sut], {
+      encoding: 'utf8', timeout: 10_000,
+      env: { ...process.env, AEONITE_CTS_ROOT: root, AEONITE_SPECS_ROOT: dir, AEON_CTS_PYTHON: 'python3' },
+    });
+  writeFileSync(target, JSON.stringify({ meta: { sut_protocol: 'cts.protocol.v2' } }));
+  for (const command of [[process.execPath, 'probe.mjs'], ['python3', 'probe.py'], ['./probe']]) {
+    const result = run(command.at(-1));
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), ['--lane', 'canonical', '--specs-root', dir, '--sut', ...command]);
+  }
+  assert.equal(run('./probe', 'aes').status, 3);
+  writeFileSync(target, JSON.stringify({ meta: { sut_protocol: 'cts.protocol.v1' }, suites: [] }));
+  assert.equal(run('./probe').status, 3);
+});
+
+test('cancelling the v2 launcher stops the delegated runner before another case', {
+  skip: process.platform === 'win32', timeout: 10_000,
+}, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'aeon-source-cancel-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const root = join(dir, 'cts');
+  mkdirSync(join(root, 'canonical', 'v1'), { recursive: true });
+  mkdirSync(join(dir, 'runners'));
+  const target = join(root, 'canonical', 'v1', 'canonical-header-prose-cts.v1.next.json');
+  writeFileSync(target, JSON.stringify({ meta: { sut_protocol: 'cts.protocol.v2' } }));
+  writeFileSync(join(dir, 'runners', 'run_header_prose.py'), `
+import signal, sys, time
+def stop(signum, frame):
+    print("stopped", flush=True)
+    sys.exit(128 + signum)
+signal.signal(signal.SIGTERM, stop)
+print("started", flush=True)
+time.sleep(2)
+print("next case", flush=True)
+`);
+  const child = spawn(process.execPath,
+    [runner, '--cts', target, '--lane', 'canonical', '--sut', './probe'], {
+      env: { ...process.env, AEONITE_CTS_ROOT: root, AEON_CTS_PYTHON: 'python3' },
+    });
+  const closed = once(child, 'close');
+  let output = '';
+  child.stdout.setEncoding('utf8').on('data', chunk => {
+    output += chunk;
+    if (output.includes('started') && !child.killed) child.kill('SIGTERM');
+  });
+  const [status] = await closed;
+  assert.equal(output, 'started\nstopped\n');
+  assert.equal(status, 143);
 });
