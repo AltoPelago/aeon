@@ -9,7 +9,8 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn, spawnSync } from 'node:child_process';
+import { once } from 'node:events';
+import { spawn } from 'node:child_process';
 import { readFrozenNodeModelSuite } from './cts-carrier-inputs.mjs';
 import { normalizeDatatype } from './cts-datatype.mjs';
 import { getAeoniteCtsRoot, getAeoniteSpecsRoot, resolveCTSPath } from './repo-paths.mjs';
@@ -595,7 +596,7 @@ function loadManifest(ctsPath) {
 
 // Use the same artifact validator and exact comparator as the CTS repository.
 // Resolve executable code from the configured checkout, never from case data.
-function runHeaderProse({ lane, sut }, manifestPath) {
+async function runHeaderProse({ lane, sut }, manifestPath) {
   const root = path.resolve(getAeoniteCtsRoot());
   const target = path.join(root, lane, 'v1', lane + '-header-prose-cts.v1.next.json');
   if (!['canonical', 'core', 'aes', 'annotations'].includes(lane)
@@ -605,12 +606,28 @@ function runHeaderProse({ lane, sut }, manifestPath) {
   const python = process.env.AEON_CTS_PYTHON || 'python3';
   const command = /\.[cm]?js$/u.test(sut) ? [process.execPath, sut]
     : sut.endsWith('.py') ? [python, sut] : [sut];
-  const result = spawnSync(python, [
+  const posix = process.platform !== 'win32';
+  const child = spawn(python, [
     path.resolve(root, '../runners/run_header_prose.py'),
     '--lane', lane, '--specs-root', getAeoniteSpecsRoot(), '--sut', ...command,
-  ], { stdio: 'inherit' });
-  if (result.error) throw result.error;
-  process.exitCode = result.status ?? 2;
+  ], { stdio: 'inherit', detached: posix });
+  // Forward both PID-only and terminal cancellation exactly once. The Python
+  // runner owns cleanup of the active adapter group, so wait for it to exit.
+  const signals = posix ? ['SIGINT', 'SIGTERM', 'SIGHUP'] : [];
+  let cancelled;
+  const forward = signal => {
+    if (!cancelled) {
+      cancelled = signal;
+      child.kill(signal);
+    }
+  };
+  for (const signal of signals) process.on(signal, forward);
+  try {
+    const [status] = await once(child, 'close');
+    process.exitCode = cancelled ? 128 + os.constants.signals[cancelled] : status ?? 2;
+  } finally {
+    for (const signal of signals) process.off(signal, forward);
+  }
 }
 
 async function main() {
