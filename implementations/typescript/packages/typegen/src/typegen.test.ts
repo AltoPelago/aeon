@@ -214,3 +214,14 @@ test('falls back invalid binder identifiers with diagnostics', () => {
     assert.match(result.code, /export const ConfigDocSchema: SchemaV1 = \{/);
     assert.match(result.code, /export function bindConfigDoc\(/);
 });
+
+test('shared alternative trees are evaluated once and oversized unions fail before binder rendering', () => {
+    let constraints: SchemaV1['rules'][number]['constraints'] = { type: 'ProseLiteral' };
+    for (let level = 0; level < 12; level++) constraints = { any_of: [constraints, constraints] };
+    const schema = () => ({ rules: [{ path: '$.text', constraints }] });
+    assert.match(generateTypes(schema()).code, /text\?: string/);
+    for (let level = 0; level < 6; level++) constraints = { any_of: [constraints, constraints] };
+    const result = generateTypes(schema(), { emitRuntimeBinder: true });
+    assert.equal(result.code, '');
+    assert.equal(result.diagnostics[0]?.code, 'TYPEGEN_ALTERNATIVE_LIMIT');
+});

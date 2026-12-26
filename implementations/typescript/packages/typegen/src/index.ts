@@ -143,6 +143,28 @@ function resolveScalarType(
         return options.datatypeMap[constraints.datatype] as string;
     }
 
+    if (constraints?.any_of?.length) {
+        const types = new Set<string>();
+        const seen = new WeakMap<ConstraintsV1, Set<string>>();
+        function visit(node: ConstraintsV1, parentType?: string, parentDatatype?: string): void {
+            const type = parentType ?? node.type;
+            const datatype = parentDatatype ?? node.datatype;
+            const signature = JSON.stringify([type, datatype]);
+            const visited = seen.get(node) ?? new Set<string>();
+            if (visited.has(signature)) return;
+            visited.add(signature);
+            seen.set(node, visited);
+            if (node.any_of?.length) {
+                for (const branch of node.any_of) visit(branch, type, datatype);
+            } else {
+                types.add(resolveScalarType(path, {
+                    ...(type !== undefined && { type }), ...(datatype !== undefined && { datatype }),
+                }, diagnostics, options));
+            }
+        }
+        visit(constraints);
+        return [...types].join(' | ') || 'unknown';
+    }
     const type = constraints?.type;
     if (!type) return 'unknown';
 
@@ -282,8 +304,31 @@ function buildRuntimeBinderBlock(
 export function generateTypes(schema: SchemaV1, options: TypegenOptions = {}): TypegenResult {
     const diagnostics: TypegenDiagnostic[] = [];
     const root = createNode();
-
+    // Bound expansion before rendering a union or a JSON schema for the binder.
+    const sizes = new WeakMap<ConstraintsV1, { count: number; depth: number }>();
+    function measure(node: ConstraintsV1, level: number): { count: number; depth: number } {
+        if (level > 64) return { count: 0, depth: 65 };
+        const previous = sizes.get(node);
+        if (previous) return previous;
+        let count = 1, depth = 1;
+        for (const child of node.any_of ?? []) {
+            const size = measure(child, level + 1);
+            count += size.count;
+            depth = Math.max(depth, size.depth + 1);
+            if (depth > 64 || count > 65536) break;
+        }
+        const result = { count, depth };
+        sizes.set(node, result);
+        return result;
+    }
+    let occurrences = 0;
     for (const rule of schema.rules) {
+        const size = measure(rule.constraints, 1);
+        occurrences += size.count;
+        if (size.depth > 64 || occurrences > 65536) {
+            return { code: '', diagnostics: [{ level: 'error', code: 'TYPEGEN_ALTERNATIVE_LIMIT',
+                message: 'Type generation supports up to 64 levels and 65536 expanded rule and alternative occurrences.' }] };
+        }
         const rulePath = rule.path;
         if (typeof rulePath !== 'string' || rulePath.length === 0) {
             if (typeof rule.selector === 'string' && rule.selector.length > 0) {

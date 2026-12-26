@@ -84,6 +84,7 @@ export function compile(input: unknown, options: CompileOptions): CompileResult 
     const datatypePolicy = options.datatypePolicy ?? profile.coreDefaults?.datatypePolicy;
     const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? profile.coreDefaults?.maxClarifierValues ?? 1;
     const ctx: CompileCtx = {
+        ...(options.target && { target: options.target }),
         strict,
         ...(effectiveMode ? { effectiveMode } : {}),
         ...(datatypePolicy ? { datatypePolicy } : {}),

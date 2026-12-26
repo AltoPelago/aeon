@@ -1,7 +1,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { compile as compileCore, type AEONError } from '@altopelago/aeon-core';
+import { compile as compileCore, inspectAeon, checkDocumentConformance, type AEONError } from '@altopelago/aeon-core';
 import { finalizeJson } from '@altopelago/aeon-finalize';
 import { compile as compileProfile, createDefaultRegistry, type Diagnostic as ProfileDiagnostic } from '@altopelago/aeon-profiles';
 import { inspectHeader } from '@altopelago/aeon-transport';
@@ -9,6 +9,7 @@ import { validate, type Diag as SchemaDiagnostic, type SchemaRule, type SchemaV1
 import { DiagnosticSeverity, type Diagnostic } from 'vscode-languageserver/node';
 
 export interface ValidationConfig {
+    readonly target?: 'header-prose';
     readonly enabled?: boolean;
     readonly contractRegistry?: string | null;
     readonly profile?: string | null;
@@ -33,11 +34,14 @@ type ContractRegistryDoc = {
 export function getConfiguredDiagnostics(text: string, documentPath: string | null, config: ValidationConfig): Diagnostic[] {
     if (config.enabled === false) return [];
 
+    // Core reports the source diagnostic. Never resolve contracts from an invalid claim.
+    if (config.target && checkDocumentConformance(inspectAeon(text))) return [];
     const diagnostics: Diagnostic[] = [];
     const resolved = resolveValidationInputs(text, documentPath, config, diagnostics);
     if (!resolved) return diagnostics;
 
     const compileResult = compileProfile(text, {
+        ...(config.target && { target: config.target }),
         profile: resolved.profile ?? 'core',
         registry: createDefaultRegistry(),
         mode: 'strict',
@@ -74,7 +78,7 @@ function resolveValidationInputs(
     diagnostics: Diagnostic[],
 ): { profile: string | null; schema: SchemaV1 | null } | null {
     const baseDir = documentPath ? path.dirname(documentPath) : process.cwd();
-    const headerInfo = extractHeaderInfo(text);
+    const headerInfo = extractHeaderInfo(text, config.target);
     const registryPath = config.contractRegistry
         ? resolvePath(baseDir, config.contractRegistry)
         : null;
@@ -96,7 +100,10 @@ function resolveValidationInputs(
         ));
     }
 
-    const profileId = config.profile ?? headerInfo.profile;
+    // A revised declaration can select an id only within a host-selected
+    // registry. It cannot configure the editor or select a local file.
+    const useDeclared = !config.target || registry !== null;
+    const profileId = config.profile ?? (useDeclared ? headerInfo.profile : null);
     if (registry && profileId) {
         const entry = resolveContractEntry(registry, profileId, 'profile');
         if (!entry) {
@@ -107,14 +114,14 @@ function resolveValidationInputs(
         if (!verified) return null;
     }
 
-    const schemaSetting = config.schema ?? headerInfo.schema;
+    const schemaSetting = config.schema ?? (useDeclared ? headerInfo.schema : null);
     if (!schemaSetting) {
         return { profile: profileId, schema: null };
     }
 
-    if (looksLikeFilePath(schemaSetting)) {
+    if ((!config.target || config.schema) && looksLikeFilePath(schemaSetting)) {
         const schemaPath = resolvePath(baseDir, schemaSetting);
-        const schema = readSchemaAny(schemaPath, diagnostics);
+        const schema = readSchemaAny(schemaPath, diagnostics, undefined, config.target);
         if (!schema) return null;
         return { profile: profileId, schema };
     }
@@ -134,7 +141,7 @@ function resolveValidationInputs(
     }
     const verified = verifyContractArtifact(entry, registryPath!, diagnostics);
     if (!verified) return null;
-    const schema = readSchemaAny(verified, diagnostics, entry.id);
+    const schema = readSchemaAny(verified, diagnostics, entry.id, config.target);
     if (!schema) return null;
     return { profile: profileId, schema };
 }
@@ -276,10 +283,10 @@ function verifyContractArtifact(entry: ContractRegistryEntry, registryPath: stri
     return resolvedPath;
 }
 
-function readSchemaAny(file: string, diagnostics: Diagnostic[], expectedSchemaId?: string): SchemaV1 | null {
+function readSchemaAny(file: string, diagnostics: Diagnostic[], expectedSchemaId?: string, target?: 'header-prose'): SchemaV1 | null {
     const lower = file.toLowerCase();
     if (lower.endsWith('.aeon') || lower.endsWith('.aeos')) {
-        return readSchemaAeon(file, diagnostics, expectedSchemaId);
+        return readSchemaAeon(file, diagnostics, expectedSchemaId, target);
     }
     return readSchemaJson(file, diagnostics, expectedSchemaId);
 }
@@ -295,9 +302,17 @@ function readSchemaJson(file: string, diagnostics: Diagnostic[], expectedSchemaI
     return normalizeSchemaContractDoc(raw as Record<string, unknown>, file, diagnostics, expectedSchemaId);
 }
 
-function readSchemaAeon(file: string, diagnostics: Diagnostic[], expectedSchemaId?: string): SchemaV1 | null {
+function readSchemaAeon(file: string, diagnostics: Diagnostic[], expectedSchemaId?: string, target?: 'header-prose'): SchemaV1 | null {
     const source = fs.readFileSync(file, 'utf-8');
-    const compiled = compileCore(source, { datatypePolicy: 'allow_custom' });
+    const revised = target ? inspectAeon(source, { datatypePolicy: 'allow_custom' }) : null;
+    if (revised) {
+        const problem = checkDocumentConformance(revised);
+        if (problem) {
+            diagnostics.push(simpleDiagnostic(problem.code, problem.code));
+            return null;
+        }
+    }
+    const compiled = revised ?? compileCore(source, { datatypePolicy: 'allow_custom' });
     if (compiled.errors.length > 0) {
         for (const error of compiled.errors) {
             diagnostics.push(fromCoreError(error));
@@ -537,8 +552,16 @@ function fromCoreError(error: AEONError): Diagnostic {
 }
 
 
-function extractHeaderInfo(input: string | null): { profile: string | null; schema: string | null; schemas: Record<string, string> } {
+function extractHeaderInfo(input: string | null, target?: 'header-prose'): { profile: string | null; schema: string | null; schemas: Record<string, string> } {
     if (!input) return { profile: null, schema: null, schemas: {} };
+    if (target) {
+        const fields = inspectAeon(input).header?.fields;
+        const field = (key: string) => {
+            const value = fields?.get(key);
+            return value?.type === 'StringLiteral' ? value.value : null;
+        };
+        return { profile: field('profile'), schema: field('schema'), schemas: {} };
+    }
     const header = inspectHeader(input).header;
     return {
         profile: header.profile ?? null,

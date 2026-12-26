@@ -4,7 +4,7 @@
  * Parses and prints AEOS schema documents expressed as AEON source.
  */
 
-import { compile, type AssignmentEvent, type CompileOptions } from '@altopelago/aeon-core';
+import { checkDocumentConformance, inspectAeon, compile, type AssignmentEvent, type CompileOptions } from '@altopelago/aeon-core';
 import { finalizeJson, type FinalizeOptions } from '@altopelago/aeon-finalize';
 import { parseAddress, renderAddress } from '@altopelago/sansa';
 import type {
@@ -34,10 +34,16 @@ export class SchemaCodecError extends Error {
 }
 
 export function parseSchemaSource(source: string, options: SchemaCodecOptions = {}): SchemaV1 {
-    const compiled = compile(source, {
+    const selected: CompileOptions = {
         ...options.compileOptions,
         datatypePolicy: options.compileOptions?.datatypePolicy ?? 'allow_custom',
-    });
+    };
+    const revised = selected.target === 'header-prose' ? inspectAeon(source, selected) : null;
+    if (revised) {
+        const problem = checkDocumentConformance(revised);
+        if (problem) throw new SchemaCodecError(problem.code);
+    }
+    const compiled = revised ?? compile(source, selected);
     if (compiled.errors.length > 0) {
         throw new SchemaCodecError(formatErrors(compiled.errors));
     }

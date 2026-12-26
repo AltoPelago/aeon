@@ -250,3 +250,10 @@ test('trusted schema identity selectors retain source diagnostic targets and pat
     assert.ok(failed[0]!.range.start.character > 10);
     assert.ok(check('path', 'StringLiteral').some(diag => /Child identity/.test(String(diag.message))));
 });
+
+test('revised headers describe contracts and cannot open files or switch editor policy', () => {
+    const source = ':schema="./unconfigured.aeos"\n:profile="unconfigured"\nbody=>`  text`';
+    assert.deepEqual(getConfiguredDiagnostics(source, null, { target: 'header-prose' }), []);
+    const diagnostics = getConfiguredDiagnostics(source, null, { target: 'header-prose', profile: 'core' });
+    assert.deepEqual(diagnostics.map(d => d.code), ['DECLARED_PROFILE_OVERRIDDEN']);
+});

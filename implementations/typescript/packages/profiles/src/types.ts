@@ -30,6 +30,7 @@ export interface CompileOptions {
     /** Controls diagnostic recovery. */
     readonly mode?: 'strict' | 'loose';
     /** Trusted AEON behavior mode, ahead of profile defaults and document headers. */
+    readonly target?: 'header-prose';
     readonly effectiveMode?: Mode;
     readonly datatypePolicy?: 'reserved_only' | 'allow_custom';
     readonly maxInputBytes?: number;
@@ -45,6 +46,7 @@ export interface CompileOptions {
 
 export interface CompileCtx {
     readonly strict: boolean;
+    readonly target?: 'header-prose';
     readonly effectiveMode?: Mode;
     readonly datatypePolicy?: 'reserved_only' | 'allow_custom';
     readonly maxAttributeDepth: number;

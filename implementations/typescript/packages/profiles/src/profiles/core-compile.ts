@@ -1,4 +1,4 @@
-import { compile as compileAeon, type AEONError, type AEONWarning, type CompileOptions } from '@altopelago/aeon-core';
+import { compile as compileAeon, inspectAeon, checkDocumentConformance, type AEONError, type AEONWarning, type CompileOptions } from '@altopelago/aeon-core';
 import type { AssignmentEvent } from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
 import type { CompileCtx, Diagnostic } from '../types.js';
@@ -40,7 +40,7 @@ export function compileWithCore(input: unknown, ctx: CompileCtx, customDatatypeK
         return [];
     }
 
-    const result = compileAeon(input, {
+    const options: CompileOptions = {
         recovery: !ctx.strict,
         ...(ctx.effectiveMode ? { mode: ctx.effectiveMode } : {}),
         ...(customDatatypeKinds ? { customDatatypeKinds } : {}),
@@ -51,7 +51,17 @@ export function compileWithCore(input: unknown, ctx: CompileCtx, customDatatypeK
         maxGenericArguments: ctx.maxGenericArguments,
         maxDatatypeComponents: ctx.maxDatatypeComponents,
         ...(ctx.maxValueNestingDepth !== undefined ? { maxValueNestingDepth: ctx.maxValueNestingDepth } : {}),
-    });
+    };
+    const inspected = ctx.target === 'header-prose' ? inspectAeon(input, options) : undefined;
+    if (inspected) {
+        const error = checkDocumentConformance(inspected);
+        if (error) {
+            ctx.error({ code: error.code, message: inspected.errors[0]?.message ?? error.code,
+                ...(error.path !== null && { path: error.path }) });
+            return [];
+        }
+    }
+    const result = inspected ?? compileAeon(input, options);
     if (result.errors.length > 0) {
         for (const err of result.errors) {
             ctx.error(errorToDiagnostic(err));

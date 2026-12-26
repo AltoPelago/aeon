@@ -84,3 +84,5 @@ export type { AES, AssignmentEvent, PortableAesBodyEvent, TelexRecord } from './
 
 export { ErrorCodes } from './diag/codes.js';
 export type { ErrorCode } from './diag/codes.js';
+
+export { validateDocument, validateSchemaStream, validateCarrier, addAlternative, type DocumentValidation } from './header-prose.js';

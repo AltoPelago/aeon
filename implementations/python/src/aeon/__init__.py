@@ -15,6 +15,9 @@ from .api import (
     write_telex_file,
 )
 from .aeos import (
+    validate_document as validate_aeos_document,
+    validate_schema_stream as validate_aeos_stream,
+    add_alternative as add_aeos_alternative,
     portable_records_to_aeos,
     validate_telex as validate_aeos_telex,
     validate_telex_records as validate_aeos_telex_records,
@@ -129,6 +132,9 @@ __all__ = [
     "project_telex_records",
     "validate_telex",
     "validate_telex_records",
+    "validate_aeos_document",
+    "validate_aeos_stream",
+    "add_aeos_alternative",
     "validate_aeos_telex",
     "validate_aeos_telex_records",
     "write_telex_file",

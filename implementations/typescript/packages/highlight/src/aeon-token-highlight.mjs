@@ -100,11 +100,11 @@ export function createAeonHighlighter({tokenize, TokenType}) {
     return text.split('\n').map(line => `<span class="tok-${style}">${escapeHtml(line)}</span>`).join('\n');
   }
 
-  function renderSource(source) {
+  function renderSource(source, target) {
     if (source.length > MAX_HIGHLIGHT_SOURCE_CODE_UNITS) return escapeHtml(source);
     let tokens;
     try {
-      tokens = tokenize(source, {includeComments:true, includeNewlines:true}).tokens;
+      tokens = tokenize(source, {includeComments:true, includeNewlines:true, ...(target && {target})}).tokens;
     } catch {
       return escapeHtml(source);
     }
@@ -132,9 +132,9 @@ export function createAeonHighlighter({tokenize, TokenType}) {
     return output.join('');
   }
 
-  /** @param {string} source @param {number|null} diagnosticLine @param {number} diagnosticColumn */
-  function highlightAeon(source, diagnosticLine = null, diagnosticColumn = 1) {
-    const html = renderSource(source);
+  /** @param {string} source @param {number|null} diagnosticLine @param {number} diagnosticColumn @param {'header-prose'} [target] */
+  function highlightAeon(source, diagnosticLine = null, diagnosticColumn = 1, target) {
+    const html = renderSource(source, target);
     if (!Number.isInteger(diagnosticLine) || diagnosticLine < 1) return html;
     return html.split('\n').map((line, index) => index + 1 === diagnosticLine
       ? highlightFromColumn(line, diagnosticColumn) : line).join('\n');
