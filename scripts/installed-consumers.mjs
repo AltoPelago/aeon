@@ -66,7 +66,13 @@ assert.equal(ns.member(header, 'msg').value, 'Header');
 assert.equal(ns.member(ns.root, 'msg').semanticType, undefined);
 assert.equal(ns.member(ns.root, 'msg').representationKind, 'ProseLiteral');
 const html = highlightAeon(source, { target });
-assert.equal(html.replace(/<[^>]+>/g, '').replaceAll('&gt;', '>').replaceAll('&quot;', '"'), source);
+const token = (kind, text) => `<span class="tok-${kind}">${text}</span>`;
+const operator = token('operator', '=');
+assert.equal(html, [
+    token('punct', ':') + token('type', 'mode') + operator + token('symbol', '|transport|'),
+    token('punct', ':') + token('type', 'msg') + operator + token('string', '"Header"'),
+    token('key', 'msg') + operator + token('punct', '&gt;') + token('string', '`  Hello\\n   world`'),
+].join('\n'));
 const example = projectSchemaToAeon(schema).source;
 assert.equal(validateDocument(example, schema).validation.ok, true);
 const saved = canonicalizeHeaderProse(source);
