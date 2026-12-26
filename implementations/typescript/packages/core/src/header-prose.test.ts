@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-    AeonFrameReader, compile, compileToTelex, compileBytes, inspectAeon, checkDocumentConformance, formatPath, projectNativeEvents,
+    AeonFrameReader, compile, compileToTelex, exportTelex, compileBytes, inspectAeon, checkDocumentConformance, formatPath, projectNativeEvents,
     adaptTypeScriptAssignmentEventsToPortableAes,
 } from './index.js';
 
@@ -41,12 +41,28 @@ describe('header and prose development grammar', () => {
         assert.equal(written.datatypeSpan?.start.offset, 9);
     });
 
-    it('rejects unknown targets, partial output and premature carrier export', () => {
+    it('rejects unknown targets and partial output, selects Telex 2 explicitly', () => {
         assert.throws(() => compile('x=1', { target: 'unknown' as never }), /Unsupported AEON grammar target/);
-        assert.throws(() => compileToTelex('x=1', { compile: { target: 'header-prose' } }), /Telex export/);
+        const projected = compileToTelex('x=>`Hello`', { compile: { target: 'header-prose' } });
+        assert.equal(projected.telex, 'telex.aes=2\n\npath=$.x\nkind=ProseLiteral\nvalue=Hello\n');
         const result = compile('x=1\ny=~z', { target: 'header-prose', recovery: true });
         assert.deepEqual(result.events, []);
         assert.equal(result.errors[0]?.code, 'MISSING_REFERENCE_TARGET');
+    });
+
+    it('requires header retention for document projection on both Telex 2 exports', () => {
+        const source = ':profile="core"\nx=1';
+        const compile = { target: 'header-prose' } as const;
+        const telex = { projection: 'aeon.document.v1' };
+        const body = compileToTelex(source, { compile });
+        assert.doesNotMatch(body.telex!, /projection=|header=/);
+        for (const options of [{}, { includeHeaders: false }]) {
+            assert.throws(() => compileToTelex(source, { compile, telex, ...options }), /includeHeaders/);
+            assert.throws(() => exportTelex(body.compile.events, { ...compile, ...telex, ...options }), /includeHeaders/);
+        }
+        const full = compileToTelex(source, { compile, telex, includeHeaders: true });
+        assert.match(full.telex!, /projection=aeon\.document\.v1\n\nheader=\$\.profile/);
+        assert.equal(exportTelex(body.compile.events, { ...compile, ...telex, includeHeaders: true }), full.telex);
     });
 
     it('resolves late mode before presence and independently checks the original claim', () => {

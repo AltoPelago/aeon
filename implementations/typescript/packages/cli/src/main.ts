@@ -67,7 +67,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { canonicalize } from '@altopelago/aeon-canonical';
+import { canonicalize, gpCoveredBytes, canonicalizeHeaderProse } from '@altopelago/aeon-canonical';
 import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, compileBytes, type CompileOptions, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
 import { decodeFilm, DEFAULT_FILM_LIMITS, encodeTelex, parseTelex, validateTelex } from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
@@ -117,8 +117,12 @@ const repoRoot = path.resolve(__dirname, '../../../../../');
 const headerProse = args.includes('--target');
 if (headerProse && (getFlagValue(args, '--target') !== 'header-prose'
     || args.filter(arg => arg === '--target').length !== 1
-    || (command !== 'check' && command !== 'inspect') || args.includes('--telex'))) {
-    console.error('Error: --target header-prose is available for check and inspect without --telex');
+    || !['check', 'inspect', 'fmt'].includes(command ?? ''))) {
+    console.error('Error: --target header-prose is available for check, inspect and fmt');
+    process.exit(2);
+}
+if (args.includes('--gp-covered') && (!headerProse || command !== 'fmt' || args.includes('--write'))) {
+    console.error('Error: --gp-covered requires fmt --target header-prose and cannot overwrite the signed input');
     process.exit(2);
 }
 
@@ -214,7 +218,8 @@ Options:
   --scope            Finalization scope: payload|header|full (finalize/bind)
   --projected        Materialize only explicitly included canonical paths (finalize/bind)
   --include-path     Canonical path to include in projected materialization (repeatable; finalize/bind)
-  --target header-prose   Select the development grammar (check and inspect)
+  --target header-prose   Select the development grammar (check, inspect and fmt)
+  --gp-covered       Emit GP covered bytes to stdout (fmt --target header-prose)
   --custom           Override the effective mode with custom (--target header-prose)
   --recovery         Enable recovery mode (partial results)
   --max-input-bytes  Maximum UTF-8 input size in bytes
@@ -386,7 +391,7 @@ function getDefaultContractRegistryPath(): string {
  */
 function fmt(args: string[]): void {
     const writeOutput = args.includes('--write');
-    const file = findFileWithValueFlags(args, ['--max-input-bytes', '--max-value-nesting-depth']);
+    const file = findFileWithValueFlags(args, ['--target', '--max-input-bytes', '--max-value-nesting-depth']);
     const maxInputBytes = resolveMaxInputBytes(args);
     const maxValueNestingDepth = resolveDepthOption(args, '--max-value-nesting-depth');
 
@@ -404,7 +409,29 @@ function fmt(args: string[]): void {
         console.error('Error: Invalid value for --max-value-nesting-depth (expected a non-negative integer)');
         process.exit(2);
     }
-    const input = file ? readFileWithLimit(file, maxInputBytes) : readStdin(maxInputBytes);
+    if (headerProse) {
+        const mode = resolveCoreMode(args);
+        if (mode === null) {
+            console.error('Error: select only one mode');
+            process.exit(2);
+        }
+        const input = file ? readBinaryFileWithLimit(file, maxInputBytes) : readStdinBytes(maxInputBytes);
+        const emit = args.includes('--gp-covered') ? gpCoveredBytes : canonicalizeHeaderProse;
+        const out = emit(input, {
+            ...(mode ? { mode } : {}),
+            ...(maxValueNestingDepth == null ? {} : { maxValueNestingDepth }),
+        });
+        for (const warning of out.warnings) console.error(JSON.stringify(warning));
+        if (!out.ok) {
+            console.error(JSON.stringify(out.error));
+            process.exit(1);
+        }
+        if (writeOutput) {
+            if (!Buffer.from(input).equals(out.bytes)) writeFileWithBackup(file!, out.text);
+        } else process.stdout.write(out.bytes);
+        return;
+    }
+    const input = file ? readFileWithLimit(file, maxInputBytes) : readStdinBytes(maxInputBytes).toString('utf-8');
     const result = canonicalize(input, {
         warnNewlines: args.includes('--warn-newlines'),
         ...(maxValueNestingDepth == null ? {} : { maxValueNestingDepth }),
@@ -747,8 +774,13 @@ function inspect(args: string[]): void {
     const headerInfo = typeof input === 'string' ? extractHeaderInfo(input) : inspectedHeader(result);
     const mode = headerInfo.mode;
 
+    if (headerProse && telexOutput && result.errors.length) {
+        for (const error of result.errors) console.error(formatGenericErrorLine(error));
+        process.exit(1);
+    }
     if (telexOutput && result.errors.length === 0) {
         process.stdout.write(exportTelex(result.events, {
+            ...(headerProse ? { target: 'header-prose' as const } : {}),
             includeHeaders,
             headerFieldNames: result.header ? [...result.header.fields.keys()] : [],
             ...(sourceProvenance ? { sourceBytes: typeof input === 'string' ? Buffer.from(input, 'utf8') : input } : {}),
@@ -2224,10 +2256,10 @@ function readBinaryFileWithLimit(file: string, maxInputBytes: number | undefined
     }
 }
 
-function readStdin(maxInputBytes?: number): string {
+function readStdinBytes(maxInputBytes?: number): Buffer {
     try {
         if (maxInputBytes === undefined) {
-            return fs.readFileSync(0, 'utf-8');
+            return fs.readFileSync(0);
         }
 
         const chunks: Buffer[] = [];
@@ -2242,7 +2274,7 @@ function readStdin(maxInputBytes?: number): string {
             }
             chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
         }
-        return Buffer.concat(chunks).toString('utf-8');
+        return Buffer.concat(chunks);
     } catch {
         console.error('Error: Cannot read stdin');
         process.exit(2);

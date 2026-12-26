@@ -29,6 +29,7 @@ from .ast import (
     SansaAddressLiteral,
     SeparatorLiteral,
     SymbolicLiteral,
+    ProseLiteral,
     StringLiteral,
     ToggleLiteral,
     TimeLiteral,
@@ -564,6 +565,8 @@ def format_separator(raw: str) -> str:
 
 
 def is_simple_value(value: Value) -> bool:
+    if isinstance(value, ProseLiteral):
+        return "\n" not in value.value
     if isinstance(value, TypedValue):
         return value.value is not None and is_simple_value(value.value)
     if isinstance(value, StringLiteral) and value.trimticks is not None and "\n" in value.value:

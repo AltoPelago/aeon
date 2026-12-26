@@ -23,9 +23,9 @@ import {
 } from './telex-internal.js';
 import { normalizeTelexLimits } from './telex-limits-internal.js';
 
-const VERSION_LINE = 'telex.aes=1';
 const FIELD_NAME = /^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$/u;
-const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true });
+// Leave a leading BOM visible to the explicit preamble check below.
+const UTF8_DECODER = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const EMPTY_BYTES = new Uint8Array(0);
 
 export type IncrementalTelexProgress =
@@ -92,7 +92,10 @@ export class IncrementalTelexDecoder {
     #complete = false;
     #failure: TelexSyntaxError | undefined;
 
-    constructor(options: TelexLimitOptions = {}) {
+    readonly #versionLine: string;
+
+    constructor(options: TelexLimitOptions = {}, version: 1 | 2 = 1) {
+        this.#versionLine = `telex.aes=${version}`;
         this.#limits = normalizeTelexLimits(options);
     }
 
@@ -291,9 +294,9 @@ export class IncrementalTelexDecoder {
 
     #processHeaderLine(line: string, lineNumber: number): void {
         if (!this.#versionSeen) {
-            if (line !== VERSION_LINE) {
+            if (line !== this.#versionLine) {
                 throw new InternalTelexSyntaxError(
-                    `Expected ${VERSION_LINE}`,
+                    `Expected ${this.#versionLine}`,
                     1,
                     'TELEX_INVALID_PREAMBLE',
                 );
@@ -447,7 +450,7 @@ export class IncrementalTelexDecoder {
     #finish(records: TelexRecord[]): void {
         if (!this.#versionSeen) {
             throw new InternalTelexSyntaxError(
-                `Expected ${VERSION_LINE}`,
+                `Expected ${this.#versionLine}`,
                 1,
                 'TELEX_INVALID_PREAMBLE',
             );

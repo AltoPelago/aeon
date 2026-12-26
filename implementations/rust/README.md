@@ -23,7 +23,7 @@ The current Rust work also makes one boundary explicit:
 - `spec + CTS` are enough for the semantic core
 - TypeScript CLI contract tests are still important for full user-facing CLI parity
 
-## Opt-in header and prose reader
+## Opt-in header and prose reader and output
 
 The AEON 1.0 development grammar is available through `aeon_core::header_prose`
 and the SDK re-export `altopelago_aeon::header_prose`. Existing entry points
@@ -61,13 +61,33 @@ children. Look up each native path in `locations` for the original byte spans.
 ```sh
 cargo run -p aeon-cli --bin aeon-rust -- check --target header-prose file.aeon
 cargo run -p aeon-cli --bin aeon-rust -- inspect --target header-prose file.aeon --json --annotations --portable-aes --include-headers
+cargo run -p aeon-cli --bin aeon-rust -- fmt --target header-prose file.aeon
+cargo run -p aeon-cli --bin aeon-rust -- fmt --target header-prose --gp-covered file.aeon
 cargo build --locked -p aeon-cli --example cts_header_prose
 ```
 
+The workspace crate `aeon_canonical::header_prose` exposes `canonical_bytes(&doc)`
+and `gp_covered_bytes(&doc)`. Both require a successful inspection and a verified
+or absent mode claim. A successful empty document returns zero bytes.
+GP output excludes a validated final body envelope before ordering and layout.
+It provides the hash input only. The CLI rejects `--gp-covered` with `--write`.
+
+Use `reconstruct_document(&records)` for a complete, losslessly representable
+projection in input order, or `reconstruct_bytes(&records)` for canonical output.
+Reconstruction checks that the result projects back to exactly the same records.
+The compiled Rust WASM and CPython modules expose `canonical_header_prose`
+and `gp_covered_bytes` with a UTF-8 byte buffer and optional `mode` and
+`max_value_nesting_depth` arguments. Both return bytes or raise an error.
+
 Use `target/debug/examples/cts_header_prose` with the protocol v2 Core,
-annotations and AES development lanes. Canonical writing, carrier upgrades
-and downstream schema evaluation are separate work. The existing Telex
-vocabulary cannot export prose.
+annotations, AES and canonical development lanes. It also handles the GP
+operation of the downstream integrity lane. For tagged Telex 2 and Film 2, call
+`doc.tagged_stream(true)` for the supplied document or `false` for its body.
+Use the I2 AES provider's `v2::write_telex` or `v2::write_film` with
+`Nodes::Tagged`. After decoding, `header_prose::tagged_document(&stream)`
+checks the complete document context before reconstruction. Version 1 writers
+cannot export prose. See the [cross-runtime commands](../../conformance/README.md)
+for provider selection and exact coverage.
 
 ## Telex and Film v1 header mapping
 

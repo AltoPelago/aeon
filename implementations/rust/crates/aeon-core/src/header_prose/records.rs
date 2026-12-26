@@ -17,6 +17,12 @@ pub struct Record {
     pub value: Option<String>,
 }
 impl Record {
+    /// Parent address and final selector, with attribute-space traversal
+    /// included in the selector suffix of the original address.
+    #[must_use]
+    pub fn address_tail(&self) -> Option<(&str, SansaSelector)> {
+        ancestry(&self.address)
+    }
     pub fn from_projection(plane: SourcePlane, event: PortableAesEvent) -> Self {
         Self {
             plane,
@@ -122,7 +128,7 @@ pub fn validate_records(records: &[Record], partial_body: bool) -> Result<(), Di
     for record in records {
         let header = record.plane == SourcePlane::Header;
         let complete = header || !partial_body;
-        let Some((parent, step)) = ancestry(&record.address) else {
+        let Some((parent, step)) = record.address_tail() else {
             return Err(Diagnostic::new(
                 if header {
                     "AES_INVALID_HEADER_PATH"

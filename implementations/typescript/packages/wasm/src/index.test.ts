@@ -1030,3 +1030,14 @@ test('streaming rejects non-validating and unknown validation modes', async () =
   assert.throws(() => runtime.createAeonStream({ validationMode: 'none' as never }));
   assert.throws(() => runtime.createAeonStream({ validationMode: 'mystery' as never }));
 });
+
+test('WASM output uses original bytes and distinguishes empty success from invalid input', async () => {
+  const runtime = await loadAeonWasm(readFileSync(resolve(packageRoot, 'pkg/aeon_wasm_bg.wasm')));
+  const encode = (text: string) => new TextEncoder().encode(text);
+  assert.deepEqual(runtime.canonicalizeHeaderProse(encode(':profile="core"\nx=>`  hello`')),
+    encode(':aeon = {\n  profile:string = "core"\n}\n\nx = >`hello`\n'));
+  assert.deepEqual(runtime.gpCoveredBytes(encode('"aeon:envelope":securityEnvelope={}')), encode(''));
+  assert.throws(() => runtime.canonicalizeHeaderProse(Uint8Array.of(255)));
+  assert.throws(() => runtime.gpCoveredBytes(encode(':mode=|strict|,x=1'), { mode: 'transport' }));
+  assert.throws(() => runtime.canonicalizeHeaderProse(encode('x=1'), { maxValueNestingDepth: -1 }));
+});

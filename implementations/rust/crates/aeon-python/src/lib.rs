@@ -463,6 +463,53 @@ fn compile_json(py: Python<'_>, source: &str) -> PyResult<Py<PyBytes>> {
     Ok(PyBytes::new(py, encoded.as_bytes()).unbind())
 }
 
+fn header_prose_output(
+    py: Python<'_>,
+    source: &[u8],
+    mode: Option<&str>,
+    max_value_nesting_depth: Option<usize>,
+    output: aeon_canonical::header_prose::Output,
+) -> PyResult<Py<PyBytes>> {
+    let data = py
+        .detach(|| output.render(source, mode, max_value_nesting_depth))
+        .map_err(|error| PyValueError::new_err(format!("{}: {}", error.stage, error.diagnostic)))?;
+    Ok(PyBytes::new(py, &data).unbind())
+}
+
+#[pyfunction]
+#[pyo3(signature = (source, mode = None, max_value_nesting_depth = None))]
+fn canonical_header_prose(
+    py: Python<'_>,
+    source: &[u8],
+    mode: Option<&str>,
+    max_value_nesting_depth: Option<usize>,
+) -> PyResult<Py<PyBytes>> {
+    header_prose_output(
+        py,
+        source,
+        mode,
+        max_value_nesting_depth,
+        aeon_canonical::header_prose::Output::Canonical,
+    )
+}
+
+#[pyfunction]
+#[pyo3(signature = (source, mode = None, max_value_nesting_depth = None))]
+fn gp_covered_bytes(
+    py: Python<'_>,
+    source: &[u8],
+    mode: Option<&str>,
+    max_value_nesting_depth: Option<usize>,
+) -> PyResult<Py<PyBytes>> {
+    header_prose_output(
+        py,
+        source,
+        mode,
+        max_value_nesting_depth,
+        aeon_canonical::header_prose::Output::GpCovered,
+    )
+}
+
 #[pyfunction(signature = (source, ordering="reference-safe-v1", max_ordering_edges=1_000_000, max_attribute_depth=1))]
 fn canonicalize_native(
     py: Python<'_>,
@@ -772,6 +819,8 @@ fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(compile_native, module)?)?;
     module.add_function(wrap_pyfunction!(compile_telex, module)?)?;
     module.add_function(wrap_pyfunction!(compile_telex_profile, module)?)?;
+    module.add_function(wrap_pyfunction!(canonical_header_prose, module)?)?;
+    module.add_function(wrap_pyfunction!(gp_covered_bytes, module)?)?;
     module.add_function(wrap_pyfunction!(canonicalize_native, module)?)?;
     module.add_function(wrap_pyfunction!(
         canonicalize_with_newline_warnings_native,

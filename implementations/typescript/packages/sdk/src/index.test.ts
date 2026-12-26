@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import { loadAeonicLimits } from '@altopelago/aeon-core';
 import { canonicalize } from '@altopelago/aeon-canonical';
 import {
-  aeonToTelex,
+  aeonToTelex, canonicalizeHeaderProse, gpCoveredBytes, decodeTelex2, encodeFilm2, decodeFilm2,
   indexEventsByPath,
   readAeon,
   readAeonChecked,
@@ -469,4 +469,21 @@ test('header-prose reads preserve authored mode and literal kind before JSON mat
   assert.equal(result.eventsByPath.get('$.msg')?.value.type, 'ProseLiteral');
   assert.deepEqual(result.finalized.document, { msg: 'Hi' });
   assert.throws(() => readAeonChecked(source, { target: 'header-prose' }), /UNTYPED_VALUE_IN_STRICT_MODE/);
+});
+
+test('development SDK keeps explicit projection, wire version and fail-closed output', () => {
+  const source = ':profile="core"\n<x(>`  Hi`)>';
+  const result = aeonToTelex(source, { compile: { target: 'header-prose' }, includeHeaders: true });
+  assert.match(result.telex!, /^telex.aes=2\nprojection=aeon.document.v1\n/);
+  const options = { nodes: 'tagged' } as const;
+  const stream = decodeTelex2(new TextEncoder().encode(result.telex!), options);
+  assert.deepEqual(stream.events, result.records);
+  assert.deepEqual(decodeFilm2(encodeFilm2(stream, options), options), stream);
+  assert.throws(() => decodeTelex2(new TextEncoder().encode(result.telex!)));
+  assert.throws(() => decodeFilm2(Uint8Array.of(0xff)));
+  for (const emit of [canonicalizeHeaderProse, gpCoveredBytes]) {
+    const invalid = emit(Uint8Array.of(0xff));
+    assert.equal(invalid.ok, false);
+    assert.equal('bytes' in invalid, false);
+  }
 });

@@ -1,3 +1,6 @@
+import { AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, type AesStream, type PortableAesCompatibilityEvent } from '@altopelago/aeon-aes';
+import { reconstruct } from './reconstruct.js';
+import { failure, output, type DocumentOutput, type OutputOptions } from './output.js';
 import { tokenize, type LexerError, type Span } from '@altopelago/aeon-lexer';
 import { normalizeNumberLiteral, parse, ParserError, type ParserOptions, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue } from '@altopelago/aeon-parser';
 import { formatReferencePath } from './reference-path.js';
@@ -16,6 +19,7 @@ export type { TelexLimitOptions, TelexRecord } from '@altopelago/aeon-aes';
 interface ReferenceFormatter {
     readonly format: (path: Parameters<typeof formatReferencePath>[0]) => string;
     readonly referenceSafe: boolean;
+    readonly revised?: boolean;
 }
 
 // Immutable stateless formatting policy; no per-operation sessions or handles.
@@ -276,6 +280,11 @@ function referenceState(document: Document, maxAttributeDepth: number, eventOrde
     return { events, errors: validateReferences(events, { maxAttributeDepth }).errors };
 }
 
+// The number of lines in a single prose value can exceed the JS argument limit.
+function appendLines(lines: string[], rendered: readonly string[], start = 0): void {
+    for (let i = start; i < rendered.length; i++) lines.push(rendered[i]!);
+}
+
 export function emitFromObject(
     object: Readonly<Record<string, unknown>>,
     options: EmitObjectOptions = {}
@@ -292,10 +301,10 @@ export function emitFromObject(
             profile: 'aeon.gp.profile.v1',
             version: 1,
         };
-        lines.push(...renderHeaderFromObject(fields, sortKeys, errors));
+        appendLines(lines, renderHeaderFromObject(fields, sortKeys, errors));
     }
 
-    lines.push(...renderObjectBindingsFromObject(object, 0, '$', sortKeys, errors));
+    appendLines(lines, renderObjectBindingsFromObject(object, 0, '$', sortKeys, errors));
 
     if (errors.length > 0) {
         return { text: '', errors };
@@ -305,11 +314,21 @@ export function emitFromObject(
 
 function renderDocument(document: Document, referencePath: ReferenceFormatter = { format: formatReferencePath, referenceSafe: false }): string {
     const lines: string[] = [];
-    lines.push(...renderHeader(document, referencePath));
+    if (referencePath.revised) {
+        if (document.header) {
+            lines.push(':aeon = {');
+            for (const field of document.header.bindings) appendLines(lines, renderBinding(field, 2, referencePath));
+            lines.push('}');
+            if (document.bindings.length) lines.push('');
+        }
+        if (!document.header && !document.bindings.length) return '';
+    } else {
+        appendLines(lines, renderHeader(document, referencePath));
+    }
 
     const bindings = document.bindings;
     for (const binding of bindings) {
-        lines.push(...renderBinding(binding, 0, referencePath));
+        appendLines(lines, renderBinding(binding, 0, referencePath));
     }
     // Join the terminal newline once, avoiding a second retained string/rope.
     lines.push('');
@@ -333,7 +352,7 @@ function renderHeader(document: Document, referencePath: ReferenceFormatter): st
     const lines: string[] = [];
     lines.push('aeon:header = {');
     for (const binding of bindings) {
-        lines.push(...renderBinding(binding, 2, referencePath));
+        appendLines(lines, renderBinding(binding, 2, referencePath));
     }
     lines.push('}');
     return lines;
@@ -358,11 +377,8 @@ function renderBinding(binding: Binding, indent: number, referencePath: Referenc
         return renderTupleBinding(prefix, key, binding.value, indent, referencePath);
     }
     const valueLines = renderValue(binding.value, indent, { inlineOnly: true }, referencePath);
-    if (valueLines.length === 1) {
-        return [`${prefix}${key} = ${valueLines[0] ?? ''}`];
-    }
-    const [first, ...rest] = valueLines;
-    return [`${prefix}${key} = ${first ?? ''}`, ...rest];
+    valueLines[0] = `${prefix}${key} = ${valueLines[0] ?? ''}`;
+    return valueLines;
 }
 
 function renderTupleBinding(prefix: string, key: string, tuple: Value, indent: number, referencePath: ReferenceFormatter): string[] {
@@ -385,7 +401,7 @@ function renderTupleBinding(prefix: string, key: string, tuple: Value, indent: n
         if (index < elements.length - 1 && lastIndex >= 0) {
             itemLines[lastIndex] = `${itemLines[lastIndex]},`;
         }
-        lines.push(...itemLines);
+        appendLines(lines, itemLines);
     });
     lines.push(`${prefix})`);
     return lines;
@@ -397,7 +413,7 @@ function renderObjectBinding(prefix: string, key: string, obj: Value, indent: nu
     const objectNode = obj as Extract<Value, { type: 'ObjectNode' }>;
     const sorted = objectNode.bindings;
     for (const binding of sorted) {
-        lines.push(...renderBinding(binding, indent + 2, referencePath));
+        appendLines(lines, renderBinding(binding, indent + 2, referencePath));
     }
     lines.push(`${prefix}}`);
     return lines;
@@ -423,7 +439,7 @@ function renderListBinding(prefix: string, key: string, list: Value, indent: num
         if (index < elements.length - 1 && lastIndex >= 0) {
             itemLines[lastIndex] = `${itemLines[lastIndex]},`;
         }
-        lines.push(...itemLines);
+        appendLines(lines, itemLines);
     });
     lines.push(`${prefix}]`);
     return lines;
@@ -443,8 +459,11 @@ function renderValue(value: Value, indent: number, opts: { inlineOnly: boolean }
             // the enclosing sequence supplies the head's indentation. Keep
             // historical bytes unchanged outside the explicit new contract.
             const first = referencePath.referenceSafe ? (rendered[0] ?? '').trimStart() : (rendered[0] ?? '');
-            return [`${head} = ${first}`, ...rendered.slice(1)];
+            rendered[0] = `${head} = ${first}`;
+            return rendered;
         }
+        case 'ProseLiteral':
+            return formatTrimticks(value.value, indent);
         case 'StringLiteral':
             return value.trimticks
                 ? formatTrimticks(value.value, indent)
@@ -485,7 +504,7 @@ function renderValue(value: Value, indent: number, opts: { inlineOnly: boolean }
             lines.push(`${prefix}{`.trimEnd());
             const sorted = value.bindings;
             for (const binding of sorted) {
-                lines.push(...renderBinding(binding, indent + 2, referencePath));
+                appendLines(lines, renderBinding(binding, indent + 2, referencePath));
             }
             lines.push(`${prefix}}`.trimEnd());
             return lines;
@@ -506,7 +525,7 @@ function renderValue(value: Value, indent: number, opts: { inlineOnly: boolean }
                 if (index < value.elements.length - 1 && lastIndex >= 0) {
                     itemLines[lastIndex] = `${itemLines[lastIndex]},`;
                 }
-                lines.push(...itemLines);
+                appendLines(lines, itemLines);
             });
             lines.push(`${prefix}]`.trimEnd());
             return lines;
@@ -527,7 +546,7 @@ function renderValue(value: Value, indent: number, opts: { inlineOnly: boolean }
                 if (index < value.elements.length - 1 && lastIndex >= 0) {
                     itemLines[lastIndex] = `${itemLines[lastIndex]},`;
                 }
-                lines.push(...itemLines);
+                appendLines(lines, itemLines);
             });
             lines.push(`${prefix})`.trimEnd());
             return lines;
@@ -570,7 +589,7 @@ function renderNodeValue(
         if (index < children.length - 1 && lastIndex >= 0) {
             itemLines[lastIndex] = `${itemLines[lastIndex]},`;
         }
-        lines.push(...itemLines);
+        appendLines(lines, itemLines);
     });
     lines.push(`${prefix})>`.trimEnd());
     return lines;
@@ -618,6 +637,8 @@ function renderCompactInlineValue(value: Value, referencePath: ReferenceFormatte
             const rendered = renderCompactInlineValue(value.value, referencePath);
             return referencePath.referenceSafe && head === '' ? rendered : `${head} = ${rendered}`;
         }
+        case 'ProseLiteral':
+            return '>`' + formatTrimtickLine(value.value) + '`';
         case 'StringLiteral':
             return value.trimticks
                 ? formatCompactTrimtick(value.value)
@@ -736,7 +757,7 @@ function renderObjectBindingsFromObject(
             continue;
         }
         lines.push(`${prefix}${formatBindingKey(key)} = ${rendered[0] ?? ''}`);
-        lines.push(...rendered.slice(1));
+        appendLines(lines, rendered, 1);
     }
     return lines;
 }
@@ -820,7 +841,7 @@ function renderObjectValue(
                 continue;
             }
             lines.push(`${entryPrefix}${childLines[0] ?? ''}`);
-            lines.push(...childLines.slice(1));
+            appendLines(lines, childLines, 1);
         }
         lines.push(`${prefix}}`);
         return lines;
@@ -866,7 +887,7 @@ function formatHeadKey(key: string, head: Pick<Binding, 'structuralId' | 'attrib
     // `aeon:` is lexed as a namespace token, not a key followed by a type.
     // Only emitted head components can separate it; empty attributes vanish.
     const hasAttributes = head.attributes.some(attribute => attribute.entries.size > 0);
-    return (contract.referenceSafe || isNodeTag) && key === 'aeon' && head.datatype !== null && !head.structuralId && !hasAttributes
+    return !contract.revised && (contract.referenceSafe || isNodeTag) && key === 'aeon' && head.datatype !== null && !head.structuralId && !hasAttributes
         ? formatString(key) : formatBindingKey(key);
 }
 
@@ -1003,6 +1024,7 @@ function formatSymbolic(value: string): string {
 }
 
 function isSimpleValue(value: Value): boolean {
+    if (value.type === 'ProseLiteral') return !value.value.includes('\n');
     if (value.type === 'StringLiteral' && value.trimticks && value.value.includes('\n')) {
         return false;
     }
@@ -1032,4 +1054,43 @@ function isSimpleValue(value: Value): boolean {
         default:
             return false;
     }
+}
+
+export type { DocumentOutput, OutputDiagnostic, OutputOptions } from './output.js';
+
+function renderRevised(document: Document): string {
+    return renderDocument(document, { ...referenceSafeFormatter, revised: true });
+}
+
+/** Header and prose revision. Empty success and failure have disjoint result shapes. */
+export function canonicalizeHeaderProse(input: string | Uint8Array, options: OutputOptions = {}): DocumentOutput {
+    return output(input, options, false, renderRevised);
+}
+
+/** GP input after validating the original document, including any declared mode. */
+export function gpCoveredBytes(input: string | Uint8Array, options: OutputOptions = {}): DocumentOutput {
+    return output(input, options, true, renderRevised);
+}
+
+const spellings = {
+    quote: formatString,
+    symbol: formatSymbolic,
+    prose: (value: string) => '>`' + formatTrimtickLine(value) + '`',
+};
+
+/** Reconstruct complete, unambiguous document events. No source spans are invented. */
+export function reconstructHeaderProse(events: readonly PortableAesCompatibilityEvent[], options: OutputOptions = {}): DocumentOutput {
+    return reconstruct(events, options, spellings, canonicalizeHeaderProse);
+}
+
+/** Check the GP envelope in authored order, before canonical ordering can change its placement. */
+export function gpCoveredStream(stream: AesStream, options: OutputOptions = {}): DocumentOutput {
+    if (!stream || !Array.isArray(stream.events) || !stream.context
+        || Object.keys(stream).some(key => key !== 'events' && key !== 'context')
+        || Object.keys(stream.context).some(key => key !== 'profile' && key !== 'projection')
+        || stream.context.projection !== AEON_DOCUMENT_PROJECTION
+        || (stream.context.profile !== undefined && stream.context.profile !== COMPLETE_AES_PROFILE)) {
+        return failure('aes', 'INCOMPLETE_DOCUMENT');
+    }
+    return reconstruct(stream.events, options, spellings, gpCoveredBytes);
 }

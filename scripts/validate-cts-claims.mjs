@@ -97,6 +97,14 @@ function validateClaim(entry, knownSnapshotIds, output) {
   } else if (!knownSnapshotIds.has(claim.snapshot_id)) {
     output.push(`${path}.snapshot_id is not present in CTS manifests: ${claim.snapshot_id}`);
   }
+  const target = knownSnapshotIds.get(claim.snapshot_id);
+  if (target?.sut_protocol === 'cts.protocol.v2' || claim.cts_protocol === 'cts.protocol.v2') {
+    if (claim.cts_protocol !== 'cts.protocol.v2' || target?.sut_protocol !== claim.cts_protocol
+        || claim.specification_revision !== target?.specification_revision || claim.surface !== target?.lane
+        || claim.status !== 'experimental' || !claim.command) {
+      output.push(path + ' must match the opt-in target protocol, revision and lane with an experimental command');
+    }
+  }
   if (!['claimed', 'experimental', 'advisory'].includes(claim.status)) {
     output.push(`${path}.status must be one of claimed, experimental, advisory`);
   }
@@ -106,11 +114,16 @@ function validateClaim(entry, knownSnapshotIds, output) {
 }
 
 function readCtsSnapshotIds(rootDir) {
-  const ids = new Set();
+  const ids = new Map();
   for (const file of walkJsonFiles(rootDir)) {
     const manifest = readJson(file, 'CTS manifest');
     if (Array.isArray(manifest.suites) && typeof manifest.meta?.snapshot_id === 'string') {
-      ids.add(manifest.meta.snapshot_id);
+      ids.set(manifest.meta.snapshot_id, manifest.meta);
+    }
+    if (manifest.protocol === 'cts.protocol.v2' && Array.isArray(manifest.targets)) {
+      for (const target of manifest.targets) {
+        ids.set(target.snapshot_id, { ...target, sut_protocol: manifest.protocol });
+      }
     }
   }
   return ids;

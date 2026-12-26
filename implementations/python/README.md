@@ -116,10 +116,39 @@ aeon.validate_aes(aeon.project_aes(result))
   `load_file` and `load_text`. A schema request checks `result.conformance_errors()`
   before loading the schema. Explicit inspection under a permissive mode can
   succeed while an authored strict claim fails.
-- The target covers Core, annotations and AES records. Formatting, Telex and
-  other carrier writers retain their existing targets. Use
-  `python3 tools/cts_header_prose.py` as the single-exchange adapter for the
-  Core, annotations and AES `cts.protocol.v2` development lanes.
+- `canonical_bytes(source_or_result)` checks claims before emitting UTF-8.
+  `gp_covered_bytes(source_or_result)` also checks the designated envelope and
+  excludes it from the output. When passed a compile result, both functions
+  recompile the retained source under the original options and reject changes
+  to the result before rendering. Both raise `OutputError` on failure.
+  `reconstruct_bytes(events)` requires complete, losslessly representable
+  portable AES. It checks the reconstructed records before returning bytes.
+  Pass `gp=True` to check envelope placement in the original record order
+  and exclude the envelope before sorting.
+- `validate_events`, `import_aes` and `export_aes` accept the portable stream
+  context as keyword arguments. Omitted context means a complete body.
+  Use `projection="aeon.document.v1"` to carry the header as well.
+  `aes_integrity_bytes` validates both planes before applying the selected
+  scope, provenance and ordering policies.
+- `aeon_to_telex(source, options)` selects Telex 2 for this target. Pass
+  `include_headers=True` for document scope. Use `version=2` with
+  `encode_telex`, `parse_telex`, `canonicalize_telex`, `write_telex_file`
+  or `TelexLoadOptions` to select the same format explicitly. The default
+  remains format 1. The codecs default to tagged nodes. Select
+  `nodes="indexed"` for indexed node heads in portable streams.
+  `TelexReader(version=2)` accepts arbitrary UTF-8 byte chunks in `feed`
+  and validates the buffered frame at `finish` before returning records.
+
+```sh
+./bin/aeon-python fmt --target header-prose document.aeon
+./bin/aeon-python fmt --target header-prose --gp-covered document.aeon
+./bin/aeon-python inspect --target header-prose --telex --include-headers document.aeon
+./bin/aeon-python telex decode --target header-prose stream.telex.aes
+```
+
+The single-exchange adapter `python3 tools/cts_header_prose.py` supports the
+Core, annotations, AES, canonical, Events, Telex and integrity development lanes
+of `cts.protocol.v2`.
 
 ## Usage
 

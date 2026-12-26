@@ -107,6 +107,9 @@ class CompileResult:
     warnings: list[dict[str, object]] = field(default_factory=list)
     inspection: Inspection | None = None
 
+    document: Document | None = field(default=None, repr=False, compare=False)
+    _output_input: tuple[str, CompileOptions] | None = field(default=None, init=False, repr=False, compare=False)
+
     def conformance_errors(self) -> list[AeonError]:
         """Default pre-schema gate. An override cannot waive an authored claim."""
         if self.errors:
@@ -216,8 +219,11 @@ def compile_source(source: str, options: CompileOptions | None = None) -> Compil
         return input_error("INVALID_UNICODE_SCALAR", exc.start, exc.start + 1)
     info = Inspection(source=source)
     # The revised target is fail-closed. No recovered partial stream is publishable.
-    result = _compile(source, replace(opts, recovery=False), info, byte_length)
+    effective = replace(opts, recovery=False)
+    result = _compile(source, effective, info, byte_length)
     result.inspection = info
+    if not result.conformance_errors():
+        result._output_input = source, effective
     return result
 
 
@@ -346,6 +352,7 @@ def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_le
         errors=all_errors,
         internal_events=internal_events,
         header=header_to_result(parse_result.document),
+        document=parse_result.document if revised else None,
         warnings=warnings,
     )
 

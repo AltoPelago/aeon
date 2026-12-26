@@ -308,7 +308,11 @@ export function encodeTelexForStaging(records, options = {}) {
   return encodeTelexInternal(records, options, false);
 }
 
-function encodeTelexInternal(records, options, structuralPrepass) {
+export function encodeTelexV2Records(records, options) {
+  return encodeTelexInternal(records, options, false, 2);
+}
+
+function encodeTelexInternal(records, options, structuralPrepass, version = 1) {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
@@ -327,7 +331,7 @@ function encodeTelexInternal(records, options, structuralPrepass) {
   if (structuralPrepass) {
     assertEncodeStructuralLimits(records, profile ?? COMPLETE_AES_PROFILE, projection ?? null, limits);
   }
-  const headerLines = [VERSION_LINE];
+  const headerLines = [`telex.aes=${version}`];
   assertTelexLimit('max_line_bytes', VERSION_LINE.length, limits.maxLineBytes, 1);
   let decodedPayloadBytes = 0;
   if (profile !== undefined) {
@@ -363,7 +367,7 @@ function encodeTelexInternal(records, options, structuralPrepass) {
   assertTelexLimit('max_input_bytes', outputBytes, limits.maxInputBytes);
   let lineNumber = headerLines.length + 2;
   for (let recordIndex = 0; recordIndex < records.length; recordIndex += 1) {
-    if (records[recordIndex]?.kind === 'ProseLiteral') {
+    if (version === 1 && records[recordIndex]?.kind === 'ProseLiteral') {
       throw new TypeError('Telex v1 does not carry ProseLiteral');
     }
     const entries = encodeWireRecord(records[recordIndex], recordIndex, datatypeLimits);
@@ -485,12 +489,13 @@ export function validateTelexRecords(records, options = {}) {
 }
 
 /** Internal entry point, used after cutover pin admission. */
-export function validateTelexRecordsForMapping(records, options, headerMapping, vocabulary?: 'header-prose') {
+export function validateTelexRecordsForMapping(records, options, headerMapping, vocabulary?: 'header-prose', indexed = false) {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
   const state = createTelexValidationState(options, headerMapping);
   state.vocabulary = vocabulary;
+  state.indexed = indexed;
   // Do not expand sparse arrays into a diagnostic per slot after the budget is exceeded.
   if (vocabulary !== 'header-prose' || records.length <= state.limits.maxEvents) {
     prepareTelexValidationRecords(state, records, 0);
@@ -574,6 +579,13 @@ export function prepareTelexValidationRecords(state, records, firstRecord) {
           { ...context, field },
         ));
       }
+      // Paths, descriptors, tags and other constrained fields have their own grammar.
+      if (state.vocabulary === 'header-prose' && (field === 'identity' || state.registeredFields.has(field))
+          && typeof payload === 'string' && hasLoneSurrogate(payload)) {
+        state.diagnostics.push(diagnostic(
+          'AES_INVALID_PAYLOAD', `Field '${field}' requires Unicode scalars`, { ...context, field },
+        ));
+      }
       if (!CORE_FIELDS.has(field) && !state.registeredFields.has(field)) {
         state.diagnostics.push(diagnostic(
           'AES_UNKNOWN_FIELD',
@@ -597,11 +609,14 @@ export function prepareTelexValidationRecords(state, records, firstRecord) {
     let pathDetails;
     if (typeof address === 'string') {
       try {
-        pathDetails = parseCanonicalDataPath(address);
+        pathDetails = parseCanonicalDataPath(address, state.limits.maxPathDepth);
         if (address === '$') {
           throw new TypeError('The root is not an event path');
         }
-        validatePathLimits(address, pathDetails, state.limits, state.diagnostics, context, addressField ?? 'path');
+        if (!validatePathLimits(address, pathDetails, state.limits, state.diagnostics, context, addressField ?? 'path')) {
+          // An over-budget address must not enter the ancestry and parent lookups.
+          pathDetails = undefined;
+        }
       } catch (error) {
         state.diagnostics.push(diagnostic(
           addressField === 'header' ? 'AES_INVALID_HEADER_PATH' : 'AES_INVALID_PATH',
@@ -640,6 +655,7 @@ export function prepareTelexValidationRecords(state, records, firstRecord) {
     }
 
     const knownKind = typeof event.kind === 'string' && (VALUE_KINDS.has(event.kind)
+      || (state.indexed && event.kind === 'NodeHead')
       || (state.vocabulary === 'header-prose' && event.kind === 'ProseLiteral'));
     if (typeof event.kind === 'string' && !knownKind) {
       state.diagnostics.push(diagnostic(
@@ -651,7 +667,10 @@ export function prepareTelexValidationRecords(state, records, firstRecord) {
 
     if (knownKind) {
       validateEventValue(event, recordIndex, state.diagnostics, state.limits, state.vocabulary);
-      validateNodeTag(event, pathDetails?.segments.at(-1), state.limits, state.diagnostics, context);
+      if (state.indexed && event.kind === 'NodeHead' && pathDetails && pathDetails.segments.at(-1)?.type !== 'index') {
+        state.diagnostics.push(diagnostic('AES_INVALID_NODE_HEAD', 'NodeHead requires an indexed address', context));
+      }
+      validateNodeTag(event, pathDetails?.segments.at(-1), state.limits, state.diagnostics, context, state.indexed);
     }
     validateOptionalCoreFields(event, recordIndex, state.diagnostics, state.limits);
 
@@ -673,7 +692,7 @@ export function finalizeTelexValidationState(state, recordCount) {
   validateRepresentedStructuralLimits(bodyEvents, state.limits, state.diagnostics);
   validateRepresentedStructuralLimits(headerEvents, state.limits, state.diagnostics);
   if (state.profile === COMPLETE_AES_PROFILE) {
-    validateCompleteStream(bodyEvents, state.diagnostics);
+    validateCompleteStream(bodyEvents, state.diagnostics, state.indexed);
     validateReferenceTargets(
       [...bodyEvents, ...(state.projection === AEON_DOCUMENT_PROJECTION ? headerEvents : [])],
       bodyEvents,
@@ -681,7 +700,7 @@ export function finalizeTelexValidationState(state, recordCount) {
     );
   }
   if (state.projection === AEON_DOCUMENT_PROJECTION) {
-    validateCompleteStream(headerEvents, state.diagnostics);
+    validateCompleteStream(headerEvents, state.diagnostics, state.indexed);
     if (state.diagnostics.length === 0) validateHeaderOrder(headerEvents, state.diagnostics);
   }
   validateIdentityUniqueness(
@@ -724,11 +743,18 @@ function validateEventValue(event, index, diagnostics, limits, vocabulary) {
   if (typeof event.value !== 'string') return;
 
   if (vocabulary === 'header-prose') {
+    if (hasLoneSurrogate(event.value)) {
+      diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Values require Unicode scalars', { ...context, field: 'value' }));
+      return;
+    }
+    if (event.kind === 'NodeHead') {
+      validateCodepointLimit('max_key_segment_codepoints', event.value, limits.maxKeySegmentCodepoints, diagnostics, context, 'value');
+    }
     if (event.kind === 'NumberLiteral' && (!/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e-?[0-9]+)?$/u.test(event.value)
         || normalizeNumberLiteral(event.value) !== event.value)) {
       diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Expected canonical finite numeric text', { ...context, field: 'value' }));
     }
-    if (event.kind === 'SymbolicLiteral' && (!event.value || /[\uD800-\uDFFF]/u.test(event.value))) {
+    if (event.kind === 'SymbolicLiteral' && !event.value) {
       diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Expected a nonempty Unicode symbol', { ...context, field: 'value' }));
     }
   }
@@ -767,7 +793,7 @@ function validateEventValue(event, index, diagnostics, limits, vocabulary) {
   }
   if (event.kind === 'CloneReference' || event.kind === 'PointerReference') {
     try {
-      const pathDetails = parseCanonicalDataPath(event.value);
+      const pathDetails = parseCanonicalDataPath(event.value, 0);
       if (event.value === '$') throw new TypeError('The root is not an event path');
       validatePathLimits(event.value, pathDetails, limits, diagnostics, context, 'value');
     } catch (error) {
@@ -780,9 +806,9 @@ function validateEventValue(event, index, diagnostics, limits, vocabulary) {
   }
 }
 
-function validateNodeTag(event, segment, limits, diagnostics, context) {
+function validateNodeTag(event, segment, limits, diagnostics, context, indexed) {
   const details = { ...context, field: 'tag' };
-  if (event.kind !== 'NodeLiteral') {
+  if (indexed || event.kind !== 'NodeLiteral') {
     if (Object.hasOwn(event, 'tag')) {
       diagnostics.push(diagnostic('AES_UNEXPECTED_TAG', `Kind '${event.kind}' must not carry 'tag'`, details));
     }
@@ -887,7 +913,7 @@ function validateReferenceTargets(referenceEvents, bodyEvents, diagnostics) {
     if (event.kind !== 'CloneReference' && event.kind !== 'PointerReference') continue;
     if (typeof event.value !== 'string' || event.value === '$') continue;
     try {
-      parseCanonicalDataPath(event.value);
+      parseCanonicalDataPath(event.value, 0);
     } catch {
       continue;
     }
@@ -925,7 +951,7 @@ function validateHeaderOrder(events, diagnostics) {
   }
 }
 
-function validateCompleteStream(events, diagnostics) {
+function validateCompleteStream(events, diagnostics, indexed) {
   const byPath = new Map();
 
   for (const candidate of events) {
@@ -970,9 +996,18 @@ function validateCompleteStream(events, diagnostics) {
       continue;
     }
 
-    if (segment.type === 'member' && parent.event.kind !== 'ObjectNode') {
+    if (indexed && event.kind === 'NodeHead') {
+      // The terminal index was checked locally, even for partial streams.
+      if (segment.type === 'index' && parent.event.kind !== 'NodeLiteral') {
+        diagnostics.push(diagnostic('AES_INVALID_NODE_HEAD', 'NodeHead requires a NodeLiteral parent',
+          { record: index, path: address, requiredPath: parentPath }));
+      }
+    } else if (segment.type === 'member' && parent.event.kind !== 'ObjectNode') {
       diagnostics.push(incompatibleParent(event, index, parentPath, parent.event.kind, 'ObjectNode'));
-    } else if (segment.type === 'index' && !INDEX_CONTAINER_KINDS.has(parent.event.kind)) {
+    } else if (indexed && segment.type === 'index' && parent.event.kind === 'NodeLiteral') {
+      diagnostics.push(incompatibleParent(event, index, parentPath, parent.event.kind, 'ListNode, TupleLiteral, or NodeHead'));
+    } else if (segment.type === 'index' && !INDEX_CONTAINER_KINDS.has(parent.event.kind)
+        && !(indexed && parent.event.kind === 'NodeHead')) {
       diagnostics.push(incompatibleParent(event, index, parentPath, parent.event.kind, 'ListNode, TupleLiteral, or NodeLiteral'));
     }
   }
@@ -1030,6 +1065,7 @@ function diagnostic(code, message, context = {}) {
 }
 
 function validatePathLimits(path, details, limits, diagnostics, context, field) {
+  const before = diagnostics.length;
   if (details.segments.length > limits.maxPathDepth) {
     diagnostics.push(limitDiagnostic(
       'max_path_depth',
@@ -1038,15 +1074,7 @@ function validatePathLimits(path, details, limits, diagnostics, context, field) 
       { ...context, field },
     ));
   }
-  const characters = [...path].length;
-  if (characters > limits.maxPathCharacters) {
-    diagnostics.push(limitDiagnostic(
-      'max_path_characters',
-      characters,
-      limits.maxPathCharacters,
-      { ...context, field },
-    ));
-  }
+  validateCodepointLimit('max_path_characters', path, limits.maxPathCharacters, diagnostics, context, field);
   let attributeDepth = 0;
   let currentAttributeDepth = 0;
   for (const segment of details.segments) {
@@ -1061,6 +1089,7 @@ function validatePathLimits(path, details, limits, diagnostics, context, field) 
       validateCodepointLimit('max_key_segment_codepoints', segment.value, limits.maxKeySegmentCodepoints, diagnostics, context, field);
     }
   }
+  return diagnostics.length === before;
 }
 
 function validateCodepointLimit(counter, value, limit, diagnostics, context, field) {
@@ -1123,7 +1152,7 @@ function validateRepresentedStructuralLimits(events, limits, diagnostics) {
   }
 }
 
-function limitDiagnostic(counter, observed, limit, context = {}) {
+export function limitDiagnostic(counter, observed, limit, context = {}) {
   return diagnostic(
     'AES_LIMIT_EXCEEDED',
     limitMessage(counter, observed, limit),
@@ -1269,7 +1298,8 @@ function canonicalPathPrefixes(path) {
   return parseCanonicalDataPath(path).prefixes;
 }
 
-export function parseCanonicalDataPath(path) {
+// Keep counting segments for exact limit diagnostics without retaining excess prefixes.
+export function parseCanonicalDataPath(path, maxPrefixes = Infinity) {
   if (!path.startsWith('$')) {
     throw new TypeError(`Expected an absolute canonical path: ${path}`);
   }
@@ -1279,7 +1309,6 @@ export function parseCanonicalDataPath(path) {
   const segments = [];
   let cursor = 1;
   while (cursor < path.length) {
-    const start = cursor;
     if (path.startsWith('.@.', cursor)) {
       cursor += 3;
       const member = readMember(path, cursor);
@@ -1298,7 +1327,7 @@ export function parseCanonicalDataPath(path) {
     } else {
       throw new TypeError(`Invalid canonical path segment in: ${path}`);
     }
-    prefixes.push(`${prefixes.at(-1) ?? '$'}${path.slice(start, cursor)}`);
+    if (segments.length <= maxPrefixes) prefixes.push(path.slice(0, cursor));
   }
   return { prefixes, segments };
 }

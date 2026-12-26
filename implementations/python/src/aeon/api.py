@@ -10,6 +10,7 @@ from .aeos import (
     SELECTOR_COUNT_KEYS, SELECTOR_COUNT_MAX, invalid_json_selector_counts, is_selector_count_literal, selector_count,
     validate_events, validate_telex_records as validate_aeos_telex_records,
 )
+from .aes import project_aes
 from .core import CompileOptions, CompileResult, compile_source
 from .finalize import FinalizeOptions, finalize_json
 from .inspection import compile_bytes
@@ -22,6 +23,7 @@ from .limits import (
 from .portable import export_telex
 from .portable_finalize import PortableFinalizeOptions, finalize_portable_json
 from .telex import (
+    AEON_DOCUMENT_PROJECTION,
     ParsedTelex,
     TelexSyntaxError,
     encode_telex,
@@ -54,6 +56,7 @@ class TelexLoadOptions:
     limits: object = None
     registered_fields: tuple[str, ...] = ()
     aeonic_limits: AeonicLimitsV1 | None = None
+    version: int = 1
 
 
 @dataclass(slots=True)
@@ -276,7 +279,7 @@ def load_telex_text(source: str, options: TelexLoadOptions | None = None) -> Loa
             ),
         )
     try:
-        parsed = parse_telex(source, codec_limits)
+        parsed = parse_telex(source, codec_limits, version=opts.version, registered_fields=opts.registered_fields)
     except TelexSyntaxError as error:
         return LoadedTelexDocument(
             source=source,
@@ -296,7 +299,7 @@ def load_telex_text(source: str, options: TelexLoadOptions | None = None) -> Loa
         profile=parsed.profile,
         projection=parsed.projection,
         limits=codec_limits,
-        registered_fields=opts.registered_fields,
+        registered_fields=opts.registered_fields, version=opts.version,
     )
     finalized: dict[str, object] | None = None
     validation: dict[str, object] | None = None
@@ -305,7 +308,7 @@ def load_telex_text(source: str, options: TelexLoadOptions | None = None) -> Loa
             parsed.records,
             replace(
                 finalize_options,
-                profile=parsed.profile,
+                profile=parsed.profile, version=opts.version,
                 projection=parsed.projection,
                 registered_fields=list(opts.registered_fields),
                 limits=codec_limits if codec_limits is not None else finalize_options.limits,
@@ -327,8 +330,8 @@ def load_telex_text(source: str, options: TelexLoadOptions | None = None) -> Loa
 
 
 def load_telex_file(file_path: str | Path, options: TelexLoadOptions | None = None) -> LoadedTelexDocument:
-    source = Path(file_path).read_text(encoding="utf-8")
-    return load_telex_text(source, options)
+    with Path(file_path).open("r", encoding="utf-8", newline="") as stream:
+        return load_telex_text(stream.read(), options)
 
 
 def aeon_to_telex(
@@ -341,17 +344,23 @@ def aeon_to_telex(
     limits: object = None,
     source_bytes: bytes | bytearray | memoryview | None = None,
 ) -> str:
-    if compile_options and compile_options.target == "header-prose":
-        raise AeonLoadError("The header-prose target has no selected Telex writer")
     if aeonic_limits is not None:
         if compile_options is None:
             compile_options = CompileOptions(**aeon_compile_limits(aeonic_limits))
         if limits is None:
             limits = effective_telex_configuration(aeonic_limits).telex
     compiled = compile_source(source, compile_options)
-    if compiled.errors:
-        messages = [f"{error.code}: {error.message}" for error in compiled.errors]
+    if errors := compiled.conformance_errors():
+        messages = [f"{error.code}: {error.message}" for error in errors]
         raise AeonLoadError("\n".join(messages))
+    if compiled.inspection is not None:
+        if source_bytes is not None and bytes(source_bytes) != source.encode("utf-8"):
+            raise AeonLoadError("Source provenance requires the original UTF-8 bytes")
+        records = project_aes(compiled, include_headers=include_headers, source_provenance=source_bytes is not None)
+        return encode_telex(
+            records, version=2, profile=profile, limits=limits,
+            projection=AEON_DOCUMENT_PROJECTION if include_headers else None,
+        )
     return export_telex(
         compiled.events,
         header=compiled.header,
@@ -369,9 +378,11 @@ def write_telex_file(
     profile: str | None = None,
     projection: str | None = None,
     limits: object = None,
+    version: int = 1,
+    nodes: str = "tagged",
 ) -> None:
     Path(file_path).write_text(
-        encode_telex(records, profile=profile, projection=projection, limits=limits),
+        encode_telex(records, profile=profile, projection=projection, limits=limits, version=version, nodes=nodes),
         encoding="utf-8",
     )
 

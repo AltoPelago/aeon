@@ -318,6 +318,29 @@ pub fn process_aeon_json(source: &str, options_json: &str) -> Result<String, Str
     serde_json::to_string(&result).map_err(|error| format!("failed to serialize response: {error}"))
 }
 
+/// Return UTF-8 bytes directly, including a zero-length array for empty success.
+#[wasm_bindgen]
+pub fn canonical_header_prose(
+    source: &[u8],
+    mode: Option<String>,
+    max_value_nesting_depth: Option<usize>,
+) -> Result<Vec<u8>, JsValue> {
+    aeon_canonical::header_prose::Output::Canonical
+        .render(source, mode.as_deref(), max_value_nesting_depth)
+        .map_err(|error| JsValue::from_str(&format!("{}: {}", error.stage, error.diagnostic)))
+}
+
+#[wasm_bindgen]
+pub fn gp_covered_bytes(
+    source: &[u8],
+    mode: Option<String>,
+    max_value_nesting_depth: Option<usize>,
+) -> Result<Vec<u8>, JsValue> {
+    aeon_canonical::header_prose::Output::GpCovered
+        .render(source, mode.as_deref(), max_value_nesting_depth)
+        .map_err(|error| JsValue::from_str(&format!("{}: {}", error.stage, error.diagnostic)))
+}
+
 /// Standalone canonicalization: no process/profile/materialization pipeline.
 #[wasm_bindgen(js_name = canonicalize_aeon)]
 pub fn canonicalize_aeon_wasm(source: &str, options_json: &str) -> Result<String, JsValue> {

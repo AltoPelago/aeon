@@ -30,6 +30,11 @@ export class AeonStream {
 export function benchmark_process_aeon(source: string, options_json: string): number;
 
 /**
+ * Return UTF-8 bytes directly, including a zero-length array for empty success.
+ */
+export function canonical_header_prose(source: Uint8Array | number[], mode?: string | null, max_value_nesting_depth?: number | null): Uint8Array;
+
+/**
  * Standalone canonicalization: no process/profile/materialization pipeline.
  */
 export function canonicalize_aeon(source: string, options_json: string): string;
@@ -37,6 +42,8 @@ export function canonicalize_aeon(source: string, options_json: string): string;
 export function canonicalize_telex(source: string, options_json: string): string;
 
 export function check_telex_completeness(source: string, options_json: string): string;
+
+export function gp_covered_bytes(source: Uint8Array | number[], mode?: string | null, max_value_nesting_depth?: number | null): Uint8Array;
 
 export function materialize_telex(source: string, options_json: string): string;
 
@@ -59,9 +66,11 @@ export interface InitOutput {
     readonly aeonstream_state: (a: number) => [number, number];
     readonly aeonstream_takeTerminal: (a: number) => [number, number, number, number];
     readonly benchmark_process_aeon: (a: number, b: number, c: number, d: number) => [number, number, number];
+    readonly canonical_header_prose: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly canonicalize_aeon: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly canonicalize_telex: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly check_telex_completeness: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly gp_covered_bytes: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly materialize_telex: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly process_aeon: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly validate_telex: (a: number, b: number, c: number, d: number) => [number, number, number, number];

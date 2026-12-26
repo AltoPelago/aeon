@@ -394,3 +394,13 @@ export type {
   FilmDecodeOptions,
   FilmStream,
 };
+
+export {
+  canonicalizeHeaderProse, gpCoveredBytes, gpCoveredStream, reconstructHeaderProse,
+  type DocumentOutput, type OutputOptions, type OutputDiagnostic,
+} from '@altopelago/aeon-canonical';
+export {
+  Telex2Reader, createFilm2Reader, decodeTelex2, encodeTelex2, decodeFilm2, encodeFilm2,
+  readAesEvents, writeAesEvents, importAesEvents, exportAesEvents, aesIntegrityBytes, aesIntegrityDigest, AesStreamError,
+  type AesIntegrityPolicy, type AesStream, type NativeEventStream, type EventOptions, type Film2Options, type NodeModel,
+} from '@altopelago/aeon-core';

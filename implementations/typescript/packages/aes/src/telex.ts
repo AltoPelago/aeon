@@ -228,3 +228,12 @@ export function validateTelexRecords(
 ): TelexValidationResult {
     return implementation.validateTelexRecords(records, options) as TelexValidationResult;
 }
+
+export type AesSegment =
+    | { readonly type: 'attribute' | 'member'; readonly value: string }
+    | { readonly type: 'index'; readonly value: number };
+
+/** Decode an absolute AES address, preserving attribute and index boundaries. */
+export function parseAesPath(path: string): { prefixes: string[]; segments: AesSegment[] } {
+    return implementation.parseCanonicalDataPath(path) as { prefixes: string[]; segments: AesSegment[] };
+}
