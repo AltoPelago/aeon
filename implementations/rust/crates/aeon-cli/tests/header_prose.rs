@@ -56,7 +56,13 @@ fn source_spans_include_containers_without_changing_scalar_inspection() {
     assert_eq!(spans["bindings"][1]["literal_span"], json!([9, 12]));
     assert_eq!(spans["bindings"][2]["path"], "$.x[0]");
     let inspected = aeon_cli::inspect(&doc);
-    assert_eq!(inspected["bindings"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        inspected["bindings"]
+            .as_array()
+            .expect("bindings array")
+            .len(),
+        1
+    );
     assert_eq!(inspected["bindings"][0]["path"], "$.x[0]");
 }
 
@@ -65,10 +71,12 @@ fn record_admission_preserves_shape_and_decoded_tags() {
     use aeon_core::header_prose::validate_records;
     let mut row = json!({"header":"$.p","kind":"ProseLiteral","value":"ok","x.test.other":"extra"});
     assert_eq!(
-        aeon_cli::read_record(&row).unwrap_err().code,
+        aeon_cli::read_record(&row).expect_err("extra field").code,
         "AES_INVALID_PAYLOAD"
     );
-    row.as_object_mut().unwrap().remove("x.test.other");
+    row.as_object_mut()
+        .expect("event object")
+        .remove("x.test.other");
     row["tag"] = json!("p");
     for partial in [false, true] {
         for (input, code) in [
@@ -82,17 +90,28 @@ fn record_admission_preserves_shape_and_decoded_tags() {
                 "AES_INVALID_TAG",
             ),
         ] {
-            let record = aeon_cli::read_record(&input).unwrap();
-            assert_eq!(validate_records(&[record], partial).unwrap_err().code, code);
+            let record = aeon_cli::read_record(&input).expect("record shape");
+            assert_eq!(
+                validate_records(&[record], partial)
+                    .expect_err("invalid tag")
+                    .code,
+                code
+            );
         }
         let valid = json!({"header":"$.[\"a:b\"]","kind":"NodeLiteral","tag":"a:b"});
-        validate_records(&[aeon_cli::read_record(&valid).unwrap()], partial).unwrap();
+        validate_records(
+            &[aeon_cli::read_record(&valid).expect("node record")],
+            partial,
+        )
+        .expect("matching decoded tag");
     }
     let mut nested = json!({"path":"$.p","kind":"ProseLiteral","value":"ok","datatype":"x","generics":[{"datatype":"y","generics":[],"clarifiers":[]}],"clarifiers":[]});
     assert!(aeon_cli::read_record(&nested).is_ok());
     nested["generics"][0]["extra"] = json!(true);
     assert_eq!(
-        aeon_cli::read_record(&nested).unwrap_err().code,
+        aeon_cli::read_record(&nested)
+            .expect_err("extra descriptor field")
+            .code,
         "AES_INVALID_DATATYPE"
     );
 }
