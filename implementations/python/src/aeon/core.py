@@ -288,14 +288,19 @@ def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_le
         reference_errors = validate_references(
             resolved_bindings, opts.max_attribute_depth, parse_result.document.header, header_prose=True,
         )
-        if reference_errors:
-            return CompileResult([], reference_errors, warnings=warnings)
     gp_active = uses_gp_profile(opts, parse_result.document)
     mode_errors = enforce_mode(
         parse_result.document, resolved_bindings, opts.datatype_policy, info.effective_mode if revised else opts.mode,
         header_prose=revised,
+        invalid_references=frozenset(error.span.start.offset for error in reference_errors),
         custom_datatype_kinds=gp_custom_datatype_kinds if gp_active else None,
     )
+    if revised and reference_errors:
+        # Presence at the owner and earlier authored claims precede an
+        # invalid reference. Do not let a later error mask that occurrence.
+        first = min(error.span.start.offset for error in reference_errors)
+        earlier = [error for error in mode_errors if error.span.start.offset < first]
+        return CompileResult([], [*earlier, *reference_errors], warnings=warnings)
     if mode_errors and not opts.recovery:
         return CompileResult(events=[], errors=[*lex_result.errors, *parse_errors, *path_errors, *mode_errors], warnings=warnings)
 
@@ -1173,6 +1178,7 @@ def enforce_mode(
     effective_mode: str | None = None,
     *,
     header_prose: bool = False,
+    invalid_references: frozenset[int] = frozenset(),
     custom_datatype_kinds: Callable[[str], tuple[str, ...] | None] | None = None,
 ) -> list[AeonError]:
     mode = normalize_mode(effective_mode) if effective_mode is not None else extract_mode(document)
@@ -1193,22 +1199,28 @@ def enforce_mode(
             # An untyped owner precedes its metadata in native occurrence order.
             errors.append(missing_datatype_error(binding, mode))
             continue
-        if (header_prose and binding.source_plane == "header"
+        invalid_reference = (
+            isinstance(binding.value, (CloneReference, PointerReference))
+            and binding.value.span.start.offset in invalid_references
+        )
+        if (header_prose and not invalid_reference and binding.source_plane == "header"
                 and len(binding.path.segments) == 3 and binding.key in STANDARD_FIELDS):
             problem = standard_field_error(binding)
             if problem:
                 errors.append(problem)
                 continue
         errors.extend(validate_annotation_entries(
-            binding.annotations, path, binding.span, lookup, mode, effective_policy, terminal_values, header_prose,
+            binding.annotations, path, binding.span, lookup, mode, effective_policy, terminal_values, header_prose, invalid_references,
         ))
         if is_node:
             errors.extend(validate_annotation_entries(
-                build_annotations(binding.value.attributes), path, binding.span, lookup, mode, effective_policy, terminal_values, header_prose,
+                build_annotations(binding.value.attributes), path, binding.span, lookup, mode, effective_policy, terminal_values, header_prose, invalid_references,
             ))
             if mode == "strict" and binding.datatype is not None and datatype_base(binding.datatype) != "node":
                 errors.append(InvalidNodeDatatypeError(path, binding.datatype, binding.span))
                 continue
+        if invalid_reference:
+            continue
         if binding.datatype is None:
             if needs_type or (header_prose and mode == "strict" and value_kind(binding.value) == "ToggleLiteral"):
                 errors.append(missing_datatype_error(binding, mode))
@@ -1443,6 +1455,7 @@ def validate_annotation_entries(
     effective_policy: str,
     terminal_values: dict[int, Value],
     header_prose: bool = False,
+    invalid_references: frozenset[int] = frozenset(),
 ) -> list[AeonError]:
     errors: list[AeonError] = []
 
@@ -1457,6 +1470,8 @@ def validate_annotation_entries(
                 errors.append(UntypedToggleLiteralError(path, location))
             elif named and not isinstance(value, NodeLiteral) and mode in {"strict", "custom"}:
                 errors.append(UntypedValueInStrictModeError(path, location))
+            return
+        if isinstance(value, (CloneReference, PointerReference)) and value.span.start.offset in invalid_references:
             return
         expected = expected_kinds_for_reserved_datatype(datatype, header_prose)
         if mode in {"strict", "custom"} and expected is None and effective_policy == "reserved_only":

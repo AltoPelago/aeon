@@ -288,6 +288,14 @@ class HeaderProseTests(unittest.TestCase):
                     self.assertEqual(source[error.span.start.offset:error.span.end.offset], ref)
         self.assertFalse(self.compile('n=>`a`\nx@{p:prose=~n}=1').errors)
 
+    def test_reference_order_retains_earlier_presence_and_family_errors(self):
+        for source, code in [
+            (":version=^1.0\np=~>version", "UNTYPED_VALUE_IN_STRICT_MODE"),
+            ('x:prose="bad"\np:prose=~n', "DATATYPE_LITERAL_MISMATCH"),
+            ("p:prose=~n\nx=1", "MISSING_REFERENCE_TARGET"),
+        ]:
+            self.assertEqual(self.compile(source, mode="strict").errors[0].code, code)
+
     def test_body_reference_legality_precedes_datatype_following(self):
         for operator in ("~", "~>"):
             for head, tail, path in [("x:prose=", "", "$.x"), ("x@{p:prose=", "}=1", "$.x.@.p")]:
