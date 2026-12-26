@@ -72,6 +72,13 @@ fn record_admission_preserves_shape_and_decoded_tags() {
     let mut row = json!({"header":"$.p","kind":"ProseLiteral","value":"ok","x.test.other":"extra"});
     assert_eq!(
         aeon_cli::read_record(&row).expect_err("extra field").code,
+        "AES_UNKNOWN_FIELD"
+    );
+    row["x.test.other"] = json!(42);
+    assert_eq!(
+        aeon_cli::read_record(&row)
+            .expect_err("non-string field")
+            .code,
         "AES_INVALID_PAYLOAD"
     );
     row.as_object_mut()

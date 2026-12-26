@@ -724,7 +724,7 @@ function validateEventValue(event, index, diagnostics, limits, vocabulary) {
   if (typeof event.value !== 'string') return;
 
   if (vocabulary === 'header-prose') {
-    if (event.kind === 'NumberLiteral' && (!/^-?[0-9]+(?:\.[0-9]+)?(?:e-?[0-9]+)?$/u.test(event.value)
+    if (event.kind === 'NumberLiteral' && (!/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e-?[0-9]+)?$/u.test(event.value)
         || normalizeNumberLiteral(event.value) !== event.value)) {
       diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Expected canonical finite numeric text', { ...context, field: 'value' }));
     }

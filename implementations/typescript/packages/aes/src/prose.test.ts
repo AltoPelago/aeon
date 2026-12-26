@@ -32,7 +32,7 @@ it('requires canonical numbers and nonempty symbols on both planes without rewri
     for (const address of [{ path: '$.x' }, { header: '$.x' }]) {
         for (const options of [{}, { profile: PARTIAL_AES_PROFILE }]) {
             const check = (kind: string, value: string) => validateAesEvents([Object.freeze({ ...address, kind, value })], options);
-            for (const value of ['abc', '', '1.0E+03', '1e01', '1e', '1.00', '1_0', '+2', '.5', '0e1']) {
+            for (const value of ['abc', '', '1.0E+03', '1e01', '1e', '1.00', '00', '-00.0', '001', '00e1', '1_0', '+2', '.5', '0e1']) {
                 assert.equal(check('NumberLiteral', value).diagnostics[0]?.code, 'AES_INVALID_VALUE', value);
             }
             for (const value of ['3', '-0', '1.0', '-1.2e-3', '9007199254740993']) {

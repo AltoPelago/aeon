@@ -594,22 +594,36 @@ fn portable_body_event_to_telex(event: PortableAesEvent) -> TelexRecord {
 }
 
 pub(crate) fn project_revised_header_events(events: &[AssignmentEvent]) -> Vec<PortableAesEvent> {
+    project_inspected_events(events, true, &TelexLimits::default())
+}
+
+pub(crate) fn project_inspected_events(
+    events: &[AssignmentEvent],
+    header: bool,
+    limits: &TelexLimits,
+) -> Vec<PortableAesEvent> {
     let mut projected = Vec::with_capacity(events.len());
-    for event in events {
-        let start = projected.len();
-        emit_projected_assignment(event, aes_revised_header_path(&event.path), &mut projected);
-        if let [
-            PathSegment::Root,
-            PathSegment::Header,
-            PathSegment::Member(member),
-        ] = event.path.segments.as_slice()
-            && let Some(root) = projected.get_mut(start)
-            && root.kind == "NodeLiteral"
-        {
-            root.tag = Some(member.clone());
+    if !header {
+        project_portable_events_into(events, &mut projected);
+    } else {
+        for event in events {
+            let start = projected.len();
+            emit_projected_assignment(event, aes_revised_header_path(&event.path), &mut projected);
+            if let [
+                PathSegment::Root,
+                PathSegment::Header,
+                PathSegment::Member(member),
+            ] = event.path.segments.as_slice()
+                && let Some(root) = projected.get_mut(start)
+                && root.kind == "NodeLiteral"
+            {
+                root.tag = Some(member.clone());
+            }
         }
     }
-    split_projected_datatypes(&mut projected);
+    for event in &mut projected {
+        split_datatype_with_limits(event, limits);
+    }
     projected
 }
 
@@ -933,10 +947,14 @@ fn split_projected_datatypes(events: &mut [PortableAesEvent]) {
 }
 
 fn split_projected_datatype(event: &mut PortableAesEvent) {
+    split_datatype_with_limits(event, &TelexLimits::default());
+}
+
+fn split_datatype_with_limits(event: &mut PortableAesEvent, limits: &TelexLimits) {
     let Some(raw) = event.datatype.clone() else {
         return;
     };
-    if let Ok(descriptor) = parse_datatype_descriptor(&raw, &TelexLimits::default()) {
+    if let Ok(descriptor) = parse_datatype_descriptor(&raw, limits) {
         event.datatype = Some(descriptor.datatype);
         event.generics = descriptor.generics;
         event.clarifiers = descriptor.clarifiers;

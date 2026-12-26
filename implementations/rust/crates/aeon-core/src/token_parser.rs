@@ -989,24 +989,26 @@ impl<'a> TokenParser<'a> {
             }
         }
 
-        let datatype =
-            self.tokens[start..self.current]
-                .iter()
-                .fold(String::new(), |mut datatype, token| {
-                    if token.kind == TokenKind::Number {
-                        datatype.push_str(&crate::normalize_number_literal(&token.text));
-                    } else if token.kind == TokenKind::String {
-                        datatype.push_str(&token.text);
-                    } else {
-                        datatype.extend(
-                            token
-                                .text
-                                .chars()
-                                .filter(|ch| !matches!(ch, ' ' | '\t' | '\n' | '\r')),
-                        );
-                    }
-                    datatype
-                });
+        let mut datatype = String::new();
+        for token in &self.tokens[start..self.current] {
+            match token.kind {
+                TokenKind::Number => {
+                    datatype.push_str(&crate::normalize_number_literal(&token.text))
+                }
+                TokenKind::String if self.trace.is_some() => {
+                    // Descriptor interchange uses double quotes regardless of
+                    // the source delimiter. Decode using the ordinary string rules.
+                    datatype.push_str(&render_quoted_string(&decode_quoted_token(token)?));
+                }
+                TokenKind::String => datatype.push_str(&token.text),
+                _ => datatype.extend(
+                    token
+                        .text
+                        .chars()
+                        .filter(|ch| !matches!(ch, ' ' | '\t' | '\n' | '\r')),
+                ),
+            }
+        }
         Ok(datatype)
     }
 

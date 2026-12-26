@@ -191,6 +191,12 @@ fn read_descriptor(row: &Value) -> Option<DatatypeDescriptor> {
 /// strongly typed portable record boundary.
 #[allow(clippy::result_large_err)]
 pub fn read_record(row: &Value) -> Result<Record, Diagnostic> {
+    if !row.is_object() {
+        return Err(Diagnostic::new(
+            "AES_INVALID_EVENT",
+            "Expected an event object",
+        ));
+    }
     let (plane, address) = match (row.get("header"), row.get("path")) {
         (Some(_), Some(_)) => {
             return Err(Diagnostic::new(
@@ -229,23 +235,13 @@ pub fn read_record(row: &Value) -> Result<Record, Diagnostic> {
     };
     // This development adapter only receives provenance-free records. Never
     // claim a successful validation after silently discarding input fields.
-    if row.as_object().is_some_and(|fields| {
-        fields.keys().any(|key| {
-            !matches!(
-                key.as_str(),
-                "path"
-                    | "header"
-                    | "kind"
-                    | "value"
-                    | "tag"
-                    | "identity"
-                    | "datatype"
-                    | "generics"
-                    | "clarifiers"
-            )
-        })
-    }) {
-        return Err(invalid("AES_INVALID_PAYLOAD"));
+    for (key, payload) in row.as_object().into_iter().flatten() {
+        match key.as_str() {
+            "generics" | "clarifiers" => {}
+            _ if !payload.is_string() => return Err(invalid("AES_INVALID_PAYLOAD")),
+            "path" | "header" | "kind" | "value" | "tag" | "identity" | "datatype" => {}
+            _ => return Err(invalid("AES_UNKNOWN_FIELD")),
+        }
     }
     let components = ["datatype", "generics", "clarifiers"]
         .iter()
@@ -263,13 +259,7 @@ pub fn read_record(row: &Value) -> Result<Record, Diagnostic> {
             .as_str()
             .ok_or_else(|| invalid("AES_MISSING_FIELD"))?
             .into(),
-        tag: optional_text("tag").map_err(|_| {
-            invalid(if row["kind"] == "NodeLiteral" {
-                "AES_INVALID_TAG"
-            } else {
-                "AES_UNEXPECTED_TAG"
-            })
-        })?,
+        tag: optional_text("tag")?,
         identity: optional_text("identity")?,
         value: optional_text("value")?,
         descriptor,

@@ -107,6 +107,7 @@ impl Default for SourceLocation {
 
 #[derive(Debug, Clone)]
 pub struct Inspection {
+    descriptor_limits: aes_telex::TelexLimits,
     pub source: String,
     pub format_id: Option<String>,
     pub header_present: Option<bool>,
@@ -128,6 +129,7 @@ impl Inspection {
     fn empty(source: String) -> Self {
         Self {
             source,
+            descriptor_limits: aes_telex::TelexLimits::default(),
             format_id: None,
             header_present: None,
             wrapper_span: None,
@@ -160,7 +162,11 @@ impl Inspection {
         let index = self
             .events
             .partition_point(|e| e.source_plane == SourcePlane::Header);
-        Ok(crate::project_portable_events(&self.events[index..]))
+        Ok(crate::portable::project_inspected_events(
+            &self.events[index..],
+            false,
+            &self.descriptor_limits,
+        ))
     }
 
     pub fn project_document(&self) -> Result<Vec<Record>, &Failure> {
@@ -168,7 +174,11 @@ impl Inspection {
         let index = self
             .events
             .partition_point(|e| e.source_plane == SourcePlane::Header);
-        let header = crate::portable::project_revised_header_events(&self.events[..index]);
+        let header = crate::portable::project_inspected_events(
+            &self.events[..index],
+            true,
+            &self.descriptor_limits,
+        );
         Ok(header
             .into_iter()
             .map(|e| Record::from_projection(SourcePlane::Header, e))
@@ -320,6 +330,14 @@ pub fn inspect(source: &str, options: CompileOptions) -> Inspection {
 }
 fn inspect_owned(source: String, options: &CompileOptions) -> Inspection {
     let mut result = Inspection::empty(source);
+    // Project the descriptor admitted by Core under the selected source limits.
+    result.descriptor_limits = aes_telex::TelexLimits {
+        max_generic_depth: options.max_generic_depth,
+        max_generic_arguments: options.max_generic_arguments,
+        max_clarifier_values: options.effective_max_clarifier_values(),
+        max_datatype_components: options.max_datatype_components,
+        ..Default::default()
+    };
     result.error = process(&mut result, options).err();
     result
 }
@@ -685,11 +703,19 @@ impl Inspection {
         let index = self
             .events
             .partition_point(|event| event.source_plane == SourcePlane::Header);
-        let mut events = crate::portable::project_revised_header_events(&self.events[..index]);
+        let mut events = crate::portable::project_inspected_events(
+            &self.events[..index],
+            true,
+            &self.descriptor_limits,
+        );
         for field in &mut events {
             field.path.insert_str(1, crate::pathing::HEADER_ROOT_SUFFIX);
         }
-        events.extend(crate::project_portable_events(&self.events[index..]));
+        events.extend(crate::portable::project_inspected_events(
+            &self.events[index..],
+            false,
+            &self.descriptor_limits,
+        ));
         for event in &mut events {
             event.span = self.locations.get(&event.path).map(|loc| loc.binding);
         }

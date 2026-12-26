@@ -4,7 +4,7 @@ from dataclasses import field, fields, is_dataclass, replace
 import json
 import re
 
-from typing import Callable
+from typing import Callable, Iterator
 
 from ._compat import dataclass
 from ._numbers import format_clarifier
@@ -1266,6 +1266,20 @@ def should_skip_header_binding_for_mode(document: Document, binding: ResolvedBin
     return binding.key[len(prefix) :] in document.header.fields
 
 
+def _visit_metadata(root: Iterator) -> None:
+    """Resume each metadata visitor after all its children in source order.
+
+    One value level can cross several attribute heads. Keep those continuations
+    on an explicit stack so they cannot exhaust the interpreter call stack.
+    """
+    pending = [root]
+    while pending:
+        try:
+            pending.append(next(pending[-1]))
+        except StopIteration:
+            pending.pop()
+
+
 def validate_references(
     bindings: list[ResolvedBinding], max_attribute_depth: int, header: Header | None = None, *, header_prose: bool = False,
 ) -> list[AeonError]:
@@ -1284,25 +1298,25 @@ def validate_references(
         if binding.source_plane == "body":
             payloads.setdefault(format_path(binding.path), index)
 
-    def raw_attributes(attributes: list[Attribute], path: list[object], targetable=True, owner=None) -> None:
+    def raw_attributes(attributes: list[Attribute], path: list[object], targetable=True, owner=None) -> Iterator:
         for attribute in attributes:
             for key, entry in attribute.entries.items():
                 child = [*path, AttributePathSegment(key=key)]
-                raw_attributes(entry.attributes, child, targetable, child if targetable else owner)
-                headed(entry.value, child, targetable=targetable, owner=child if targetable else owner)
+                yield raw_attributes(entry.attributes, child, targetable, child if targetable else owner)
+                yield headed(entry.value, child, targetable=targetable, owner=child if targetable else owner)
 
-    def headed(value: Value | None, path: list[object], annotations=None, targetable=True, owner=None, descend=True) -> None:
+    def headed(value: Value | None, path: list[object], annotations=None, targetable=True, owner=None, descend=True) -> Iterator:
         nonlocal ordinal
         owner = path if owner is None else owner
         for key, entry in (annotations or {}).items():
-            headed(entry["value"], [*path, AttributePathSegment(key=key)], entry.get("annotations"))
+            yield headed(entry["value"], [*path, AttributePathSegment(key=key)], entry.get("annotations"))
         while isinstance(value, TypedValue):
-            raw_attributes(value.attributes, path, targetable, owner)
+            yield raw_attributes(value.attributes, path, targetable, owner)
             value = value.value
         if isinstance(value, (ObjectNode, ListNode, TupleLiteral)):
-            raw_attributes(value.attributes, path, targetable, owner)
+            yield raw_attributes(value.attributes, path, targetable, owner)
         elif isinstance(value, NodeLiteral):
-            raw_attributes(value.attributes, path, targetable, owner)
+            yield raw_attributes(value.attributes, path, targetable, owner)
         if isinstance(value, (CloneReference, PointerReference)):
             claims.append((value, path if targetable else owner, ordinal, plane))
             ordinal += 1
@@ -1324,18 +1338,18 @@ def validate_references(
                         errors.append(DuplicateCanonicalPathError(child_path, binding.key_span or binding.span))
                     continue
                 seen[binding.key] = binding
-                raw_attributes(binding.attributes, child, targetable, child if targetable else owner)
-                headed(binding.value, child, targetable=targetable, owner=child if targetable else owner)
+                yield raw_attributes(binding.attributes, child, targetable, child if targetable else owner)
+                yield headed(binding.value, child, targetable=targetable, owner=child if targetable else owner)
         elif isinstance(value, (ListNode, TupleLiteral, NodeLiteral)):
             children = value.children if isinstance(value, NodeLiteral) else value.elements
             for index, child in enumerate(children):
                 child_path = [*path, index]
-                headed(child, child_path, targetable=targetable, owner=child_path if targetable else owner)
+                yield headed(child, child_path, targetable=targetable, owner=child_path if targetable else owner)
 
     # Resolved bindings already encode retained payload subtrees and paths.
-    # Recurse only through metadata, which has no independent event stream.
+    # Visit only metadata, which has no independent event stream.
     if header is not None:
-        raw_attributes(header.wrapper_attributes, [])
+        _visit_metadata(raw_attributes(header.wrapper_attributes, []))
     seen_events: set[tuple[str, str]] = set()
     for index, binding in enumerate(bindings):
         plane = binding.source_plane
@@ -1349,16 +1363,14 @@ def validate_references(
             segment.key if segment.type == "member" else segment.index
             for segment in segments if segment.type in {"member", "index"}
         ]
-        headed(binding.value, path, binding.annotations, descend=False)
+        _visit_metadata(headed(binding.value, path, binding.annotations, descend=False))
 
     for key, (target_ordinal, path, index) in candidates.items():
-        for length in range(len(path), 0, -1):
-            payload = payloads.get(format_reference_target_path(path[:length]))
-            if payload is None:
-                continue
-            if payload == index:
-                targets[key] = target_ordinal
-            break
+        # Payload bindings never contain an attribute selector. Look up the
+        # owner once instead of rendering every prefix of deep metadata.
+        length = next((i for i, segment in enumerate(path) if isinstance(segment, AttributePathSegment)), len(path))
+        if payloads.get(format_reference_target_path(path[:length])) == index:
+            targets[key] = target_ordinal
 
     for reference, path, source_index, source_plane in claims:
         before = len(errors)
@@ -1456,43 +1468,43 @@ def validate_annotation_entries(
             elif expected is not None and actual not in expected:
                 errors.append(DatatypeLiteralMismatchError(path, datatype, actual, expected, value.span if header_prose else location))
 
-    def entries(items: dict[str, dict[str, object]] | None, owner: str, location: Span) -> None:
+    def entries(items: dict[str, dict[str, object]] | None, owner: str, location: Span) -> Iterator:
         for key, entry in (items or {}).items():
             path = owner + ".@" + format_reference_target_path([key])[1:]
             value = entry["value"]
             entry_span = entry.get("span") or location
             claim(value, entry.get("datatype"), path, entry_span, named=True)
-            walk(value, path, entry_span, node_payload=header_prose)
-            entries(entry.get("annotations"), path, entry_span)
+            yield walk(value, path, entry_span, node_payload=header_prose)
+            yield entries(entry.get("annotations"), path, entry_span)
 
-    def walk(value: Value, path: str, location: Span, *, node_payload: bool) -> None:
+    def walk(value: Value, path: str, location: Span, *, node_payload: bool) -> Iterator:
         if isinstance(value, TypedValue):
             if node_payload:
                 claim(value.value, format_datatype(value.datatype), path, value.span or location, named=False)
-            entries(build_annotations(value.attributes), path, location)
-            walk(value.value, path, location, node_payload=node_payload)
+            yield entries(build_annotations(value.attributes), path, location)
+            yield walk(value.value, path, location, node_payload=node_payload)
         elif isinstance(value, NodeLiteral):
-            entries(build_annotations(value.attributes), path, location)
+            yield entries(build_annotations(value.attributes), path, location)
             for index, child in enumerate(value.children):
                 child_path = f"{path}[{index}]"
                 if isinstance(child, NodeLiteral) or (header_prose and not isinstance(child, TypedValue)):
                     claim(child, None, child_path, child.span or location, named=False)
-                walk(child, child_path, child.span or location, node_payload=True)
+                yield walk(child, child_path, child.span or location, node_payload=True)
         elif isinstance(value, ObjectNode):
             for binding in value.bindings:
                 member = path + format_reference_target_path([binding.key])[1:]
                 if node_payload or isinstance(binding.value, NodeLiteral):
                     claim(binding.value, format_datatype(binding.datatype), member, binding.span, named=node_payload)
-                entries(build_annotations(binding.attributes), member, binding.span)
-                walk(binding.value, member, binding.span, node_payload=node_payload)
+                yield entries(build_annotations(binding.attributes), member, binding.span)
+                yield walk(binding.value, member, binding.span, node_payload=node_payload)
         elif isinstance(value, (ListNode, TupleLiteral)):
             for index, child in enumerate(value.elements):
                 child_path = f"{path}[{index}]"
                 if isinstance(child, NodeLiteral) or (header_prose and not isinstance(child, TypedValue)):
                     claim(child, None, child_path, child.span or location, named=False)
-                walk(child, child_path, child.span or location, node_payload=node_payload)
+                yield walk(child, child_path, child.span or location, node_payload=node_payload)
 
-    entries(annotations, owner_path, span)
+    _visit_metadata(entries(annotations, owner_path, span))
     return errors
 
 

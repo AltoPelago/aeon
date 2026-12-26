@@ -242,6 +242,29 @@ class HeaderProseTests(unittest.TestCase):
         result = self.compile(source, max_attribute_depth=2)
         self.assertEqual(len(aeon.project_aes(result)), 769)
 
+    def test_two_attribute_levels_per_list_item(self):
+        options = aeon.CompileOptions(target="header-prose", max_attribute_depth=2, mode="transport")
+        for depth in (128, 256, 257):
+            tree = "[@{k@{k=" * depth + ">`x`" + "}=1}=1]" * depth
+            for prefix in (":x=", "x="):
+                loaded = aeon.load_text(prefix + tree, aeon.LoadOptions(
+                    compile=options, finalize=aeon.FinalizeOptions(scope="full"),
+                ))
+                if depth == 257:
+                    self.assertEqual(loaded.compile.errors[0].code, "NESTING_DEPTH_EXCEEDED")
+                    continue
+                self.assertTrue(loaded.ok)
+                plane = "header" if prefix.startswith(":") else "payload"
+                self.assertEqual(loaded.document[plane], {"x": [1]})
+                events = aeon.project_aes(loaded.compile)
+                self.assertEqual(len(events), 3 * depth + 1)
+                self.assertEqual(events[-1]["value"], "x")
+        source = ":mode=|strict|,:x:list=" + "[@{k@{k=" * 256 + ">`x`" + "}=1}=1]" * 256
+        result = aeon.compile_source(source, options)
+        self.assertFalse(result.errors)
+        self.assertEqual(result.inspection.claim, "failed")
+        self.assertEqual(result.conformance_errors()[0].code, "UNTYPED_VALUE_IN_STRICT_MODE")
+
     def test_depth_diagnostics_include_all_selectors(self):
         for source, depth, path in [
             (':x=[{y=[1]}]', 2, '$.<"aeon">.x[0].y'),
@@ -311,11 +334,19 @@ class HeaderProseTests(unittest.TestCase):
             record, = aeon.inspect_annotations(result)
             self.assertEqual((record["raw"], record["span"]), ("//@ a\r", [4, 10]))
 
+    def test_duplicate_attribute_name_location(self):
+        for source, start in ((":x@{a=1,a=2}=1", 8), (":x@{a=1,<a:node>}=1", 9)):
+            result = self.compile(source)
+            error = result.inspection.diagnostic(result.errors[0])
+            self.assertEqual(error["code"], "DUPLICATE_KEY")
+            self.assertEqual(error["path"], '$.<"aeon">.x.@.a')
+            self.assertEqual(error["span"], [start, start + 1])
+
     def test_intrinsic_scalar_payloads(self):
         for partial in (False, True):
             for field in ("header", "path"):
                 for kind, values in [
-                    ("NumberLiteral", ("abc", "1E+2", "1.00", ".1", "1_000", "0e3", "1e", "1e+2", "١")),
+                    ("NumberLiteral", ("abc", "00", "-00.0", "001", "00e1", "1E+2", "1.00", ".1", "1_000", "0e3", "1e", "1e+2", "١")),
                     ("SymbolicLiteral", ("", "\ud800")),
                 ]:
                     for value in values:

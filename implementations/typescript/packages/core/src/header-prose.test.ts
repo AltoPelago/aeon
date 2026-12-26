@@ -8,6 +8,15 @@ import {
 const encode = (source: string) => new TextEncoder().encode(source);
 
 describe('header and prose development grammar', () => {
+    it('points to just the duplicate attribute name including a typed node', () => {
+        for (const [source, start] of [[':x@{a=1,a=2}=1', 8], [':x@{a=1,<a:node>}=1', 9]] as const) {
+            const diagnostic = inspectAeon(source).inspection.diagnostics[0];
+            assert.equal(diagnostic?.code, 'DUPLICATE_KEY');
+            assert.equal(diagnostic?.path, '$.<"aeon">.x.@.a');
+            assert.deepEqual(diagnostic?.span, [start, start + 1]);
+        }
+    });
+
     it('selects one grammar and retains literal prefixes and omitted declarations', () => {
         assert.equal(compile('aeon:mode="strict"\nx=1').errors[0]?.code, 'UNTYPED_VALUE_IN_STRICT_MODE');
         const payload = compile('aeon:mode="strict"\nx=1', { target: 'header-prose' });

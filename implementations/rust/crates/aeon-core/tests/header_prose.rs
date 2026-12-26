@@ -541,3 +541,53 @@ fn structured_comment_budget_counts_bare_cr_but_excludes_crlf() {
         }
     }
 }
+
+#[test]
+fn clarifier_contents_and_source_limits_survive_projection() {
+    for source in [
+        r#"x@{y:list=[:copy["<<<"]=1]}=0"#,
+        r#"x:copy["[,]"]=1"#,
+        "x:prose['ok']=>`x`",
+        "x:prose[`ok`]=>`x`",
+    ] {
+        let doc = inspect(source, Default::default());
+        let rows = doc.project_document().expect("opaque string clarifier");
+        let descriptor = rows
+            .last()
+            .and_then(|row| row.descriptor.as_ref())
+            .expect("item type");
+        assert_eq!(descriptor.clarifiers.len(), 1);
+        assert!(descriptor.generics.is_empty());
+        assert!(!descriptor.datatype.contains('['));
+    }
+    for source in [r#"x:copy["\q"]=1"#, r#"x:copy["\uD800"]=1"#] {
+        let error = inspect(source, Default::default())
+            .error
+            .expect("invalid escape");
+        assert_eq!(error.diagnostic.code, "INVALID_ESCAPE");
+    }
+    let doc = inspect(
+        ":x:copy<a<b<c>>>=1\ny:prose['a',`b`]=>`x`",
+        CompileOptions {
+            max_clarifier_values: Some(2),
+            max_generic_depth: 2,
+            ..Default::default()
+        },
+    );
+    let rows = doc
+        .project_document()
+        .expect("source limits admit both descriptors");
+    let header = rows[0].descriptor.as_ref().expect("header descriptor");
+    assert_eq!(header.datatype, "copy");
+    assert_eq!(header.generics.len(), 1);
+    assert_eq!(
+        rows[1]
+            .descriptor
+            .as_ref()
+            .expect("body descriptor")
+            .clarifiers
+            .len(),
+        2
+    );
+    assert_eq!(doc.native_events()[1].clarifiers.len(), 2);
+}

@@ -76,6 +76,9 @@ fn canonical_number(value: &str) -> bool {
     } else {
         unsigned
     };
+    if mantissa.starts_with('0') && mantissa.as_bytes().get(1).is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
     let valid = mantissa.split_once('.').map_or_else(
         || digits(mantissa),
         |(integer, fraction)| digits(integer) && digits(fraction),
@@ -282,6 +285,10 @@ mod tests {
                 for (kind, invalid, good) in [
                     ("NumberLiteral", "abc", "9007199254740993"),
                     ("NumberLiteral", "1.00", "1.0"),
+                    ("NumberLiteral", "00", "-0"),
+                    ("NumberLiteral", "-00.0", "-0.0"),
+                    ("NumberLiteral", "001", "1"),
+                    ("NumberLiteral", "00e1", "0e0"),
                     ("NumberLiteral", "1e+1", "-1e-1"),
                     ("SymbolicLiteral", "", "x"),
                     ("BooleanLiteral", "0", "false"),

@@ -857,7 +857,8 @@ def _validate_event_value(
     if not isinstance(value, str):
         return
     if header_prose and kind == "NumberLiteral" and (
-        not NUMBER.fullmatch(value) or normalize_number_literal(value) != value
+        not re.fullmatch(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e-?[0-9]+)?", value)
+        or normalize_number_literal(value) != value
     ):
         diagnostics.append(_diagnostic("AES_INVALID_VALUE", "Expected canonical finite numeric text", **context, field="value"))
     if header_prose and kind == "SymbolicLiteral" and (

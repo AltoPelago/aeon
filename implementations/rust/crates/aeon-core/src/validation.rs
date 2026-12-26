@@ -668,14 +668,9 @@ pub(crate) fn validate_header_prose_datatypes(
                 return;
             }
             if let Some(error) = invalid_inline_node_datatype(value, datatype, path, span, mode)
-                .or_else(|| {
-                    validate_datatype_shape_light(
-                        datatype,
-                        value,
-                        options.effective_max_clarifier_values(),
-                        options.max_generic_depth,
-                    )
-                })
+                // The token parser checks descriptor shape and limits. A second
+                // scan of the flat spelling would count quoted punctuation.
+                .or_else(|| invalid_number_value(value))
             {
                 errors.push(error.at_path(path).with_span(span));
                 return;
@@ -1567,6 +1562,10 @@ fn validate_datatype_shape_light(
             ),
         ));
     }
+    invalid_number_value(value)
+}
+
+fn invalid_number_value(value: &Value) -> Option<Diagnostic> {
     if let Value::NumberLiteral { raw } = value
         && !is_valid_number_literal(raw)
     {

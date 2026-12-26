@@ -517,7 +517,7 @@ class Parser {
                     );
                 }
                 if (entries.has(value.tag)) {
-                    this.errors.push(new DuplicateKeyError(value.tag, value.headSpan ?? value.span,
+                    this.errors.push(new DuplicateKeyError(value.tag, this.headerProse && tag ? tag.span : value.headSpan ?? value.span,
                         this.headerProse ? this.bindingPath : undefined));
                 }
                 this.bindingPath = parent;

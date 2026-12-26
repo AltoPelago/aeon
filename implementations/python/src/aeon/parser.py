@@ -345,8 +345,11 @@ class Parser:
                     stack.append(child)
                     result = None
             return result
-        except (NestingDepthExceededError, DuplicateStructuralIdentityError) as error:
-            if self.header_prose:
+        except AeonError as error:
+            if self.header_prose and (
+                isinstance(error, (NestingDepthExceededError, DuplicateStructuralIdentityError))
+                or (error.code == "DUPLICATE_KEY" and error.path is None)
+            ):
                 from .core import HEADER_ROOT, format_reference_target_path
                 root_path = HEADER_ROOT if self.in_header else "$"
                 error.path = root_path + format_reference_target_path(self.selectors)[1:]
@@ -420,12 +423,12 @@ class Parser:
                 name = self.tokens[self.skip_layout_index(self.current + 1)]
                 self.selectors.append(AttributePathSegment(key=name.value))
                 node = cast(NodeLiteral, (yield self.parse_value(node_attribute_depth=depth + 1)))
-                self.selectors.pop()
                 span = cast(Span, node.head_span)
                 if node.tag in RESERVED_ATTRIBUTE_KEYS:
                     raise SyntaxError(f"Reserved attribute key: {node.tag}", span)
                 if node.tag in entries:
-                    raise AeonError(message=f"Duplicate key: '{node.tag}'", span=span, code="DUPLICATE_KEY")
+                    raise AeonError(message=f"Duplicate key: '{node.tag}'", span=name.span if self.header_prose else span, code="DUPLICATE_KEY")
+                self.selectors.pop()
                 entries[node.tag] = AttributeEntry(value=node, datatype=None, span=node.span)
                 self.consume_member_delimiter("RBRACE", "Expected attribute delimiter")
                 continue
