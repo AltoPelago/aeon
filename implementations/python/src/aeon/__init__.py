@@ -5,6 +5,7 @@ from .api import (
     LoadedTelexDocument,
     TelexLoadOptions,
     aeon_to_telex,
+    load_bytes,
     load_file,
     load_schema_file,
     load_schema_text,
@@ -19,6 +20,9 @@ from .aeos import (
     validate_telex_records as validate_aeos_telex_records,
 )
 from .core import CompileOptions, CompileResult, compile_source
+from .inspection import ByteReader, Inspection, compile_bytes, compile_utf16
+from .aes import AesError, construct_prose, convert_prose, inspect_annotations, native_aes, project_aes, validate_aes
+from .prose import normalize_prose, is_valid_prose
 from .limits import (
     AeonicLimitsV1,
     EffectiveTelexConfiguration,
@@ -61,6 +65,9 @@ from .telex import (
 )
 
 __all__ = [
+    "ByteReader", "Inspection", "compile_bytes", "compile_utf16",
+    "AesError", "construct_prose", "convert_prose", "inspect_annotations", "native_aes",
+    "project_aes", "validate_aes", "normalize_prose", "is_valid_prose",
     "AeonLoadError",
     "CompileOptions",
     "AeonicLimitsV1",
@@ -102,6 +109,7 @@ __all__ = [
     "finalize_portable_json",
     "format_datatype_descriptor",
     "inspect_file_preamble",
+    "load_bytes",
     "load_file",
     "load_schema_file",
     "load_schema_text",

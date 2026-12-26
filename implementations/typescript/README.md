@@ -199,3 +199,34 @@ console.log(result.document);
 
 - This workspace is implementation-specific.
 - Language-neutral conformance sources live in the sibling `aeonite-org/aeonite-cts` repo.
+
+## Opt-in header and prose development target
+
+The released grammar remains the default. Select the development grammar with
+`compile(source, { target: 'header-prose' })` in Core or
+`readAeon(source, { target: 'header-prose' })` in the SDK. The dedicated Core
+and SDK entry points below select the same grammar directly.
+
+- `inspectAeon(source, options)` validates host text. `compileBytes(bytes, options)`
+  validates UTF-8. For incremental byte input, call `new AeonFrameReader(options)`,
+  `write(chunk)` for each chunk, then `endFrame()` for one complete result. The
+  reader decodes incrementally and parses the document at frame end.
+- `result.inspection` reports discovery, declared and effective mode, version
+  support, diagnostics and independent claim verification. Use
+  `checkDocumentConformance(result)` to require effective and declared-mode
+  conformance before schema evaluation. It returns the first failure or null.
+- `result.events` retains native paths, declarations and literal kinds. Use
+  `result.inspection.byteSpan(event.span)` for original UTF-8 byte offsets.
+  An invalid host scalar is reported in UTF-16 units. Use
+  `projectNativeEvents(result.events)` for a flat stream including value-carrying
+  attributes and indexed children with their original binding and literal spans.
+- In AES, use `projectPortableEvents(events)` for the body or
+  `adaptTypeScriptAssignmentEventsToPortableAes(events, { includeHeaders: true, headerMapping: 'revised' }).events`
+  for the complete document. `constructProse(text)` and `convertProse(event)`
+  normalise decoded input. `validateAesEvents(events)` checks established
+  records without repairing them.
+
+After `pnpm build`, use `node packages/cli/dist/main.js check --target header-prose file.aeon`
+or `node packages/cli/dist/main.js inspect --target header-prose file.aeon --json --portable-aes --include-headers`.
+The v2 Core, annotations and AES adapter is `node tools/header-prose-cts.mjs`.
+Canonical output and carrier changes are separate work.

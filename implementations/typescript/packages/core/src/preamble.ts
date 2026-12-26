@@ -24,9 +24,10 @@ interface LineInfo {
     readonly nextOffset: number;
 }
 
-export function inspectFilePreamble(source: string): FilePreambleInfo {
-    source = stripLeadingBom(source);
-    const firstLine = readLine(source, 0, 1);
+export function inspectFilePreamble(source: string, target?: 'header-prose'): FilePreambleInfo {
+    const revised = target === 'header-prose';
+    if (!revised) source = stripLeadingBom(source);
+    const firstLine = readLine(source, revised && source.startsWith('\uFEFF') ? 1 : 0, 1, revised);
     if (!firstLine) {
         return { shebang: null, hostDirective: null, format: null, span: {} };
     }
@@ -38,13 +39,13 @@ export function inspectFilePreamble(source: string): FilePreambleInfo {
     if (firstLine.raw.startsWith('#!')) {
         shebang = firstLine.raw;
         shebangSpan = firstLine.span;
-        hostDirectiveLine = readLine(source, firstLine.nextOffset, 2);
+        hostDirectiveLine = readLine(source, firstLine.nextOffset, 2, revised);
     } else if (firstLine.raw.startsWith('//!')) {
         hostDirectiveLine = firstLine;
     }
 
     if (!hostDirectiveLine && shebangSpan) {
-        const secondLine = readLine(source, firstLine.nextOffset, 2);
+        const secondLine = readLine(source, firstLine.nextOffset, 2, revised);
         if (secondLine && secondLine.raw.startsWith('//!')) {
             hostDirectiveLine = secondLine;
         }
@@ -55,7 +56,7 @@ export function inspectFilePreamble(source: string): FilePreambleInfo {
     let hostDirectiveSpan: Span | undefined;
 
     if (hostDirectiveLine && hostDirectiveLine.raw.startsWith('//!')) {
-        hostDirective = parseHostDirective(hostDirectiveLine.raw);
+        hostDirective = parseHostDirective(hostDirectiveLine.raw, revised);
         hostDirectiveSpan = hostDirectiveLine.span;
         if (hostDirective.kind === 'format') {
             format = hostDirective.value;
@@ -77,7 +78,11 @@ function stripLeadingBom(source: string): string {
     return source.startsWith('\uFEFF') ? source.slice(1) : source;
 }
 
-function parseHostDirective(raw: string): HostDirective {
+function parseHostDirective(raw: string, revised: boolean): HostDirective {
+    if (revised) {
+        const format = /^\/\/! format:([A-Za-z0-9][A-Za-z0-9._-]*)[ \t]*$/.exec(raw);
+        return { raw, kind: format ? 'format' : 'unknown', value: format?.[1] ?? null };
+    }
     const formatPrefix = '//! format:';
     if (raw.startsWith(formatPrefix)) {
         const value = raw.slice(formatPrefix.length).trim();
@@ -94,13 +99,13 @@ function parseHostDirective(raw: string): HostDirective {
     };
 }
 
-function readLine(source: string, offset: number, line: number): LineInfo | null {
+function readLine(source: string, offset: number, line: number, revised: boolean): LineInfo | null {
     let startOffset = offset;
     if (startOffset >= source.length) {
         return null;
     }
 
-    if (line > 1 && source[startOffset] === '\n') {
+    if (!revised && line > 1 && source[startOffset] === '\n') {
         startOffset += 1;
     }
     if (startOffset >= source.length) {
@@ -113,7 +118,7 @@ function readLine(source: string, offset: number, line: number): LineInfo | null
     }
 
     let rawEndOffset = endOffset;
-    if (rawEndOffset > startOffset && source[rawEndOffset - 1] === '\r') {
+    if ((!revised || endOffset < source.length) && rawEndOffset > startOffset && source[rawEndOffset - 1] === '\r') {
         rawEndOffset -= 1;
     }
 

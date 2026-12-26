@@ -9,3 +9,4 @@ export * from './parser.js';
 export * from './errors.js';
 export * from './trimticks.js';
 export * from './number.js';
+export * from './prose.js';

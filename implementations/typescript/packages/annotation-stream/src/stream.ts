@@ -61,6 +61,8 @@ export interface AnnotationRecord {
 }
 
 export interface BuildAnnotationStreamInput {
+    /** Expanded header namespace, present only when authored. Never an AES event. */
+    readonly wrapperSpan?: Span;
     readonly tokens: readonly Token[];
     readonly events: readonly AssignmentEvent[];
     readonly spans?: readonly Span[];
@@ -206,7 +208,13 @@ export function buildAnnotationStream(input: BuildAnnotationStreamInput): readon
         return [];
     }
 
-    const bindables = buildPathBindables(input.events, input.tokens);
+    const bindables = [...buildPathBindables(input.events, input.tokens)];
+    if (input.wrapperSpan) {
+        bindables.unshift({
+            span: input.wrapperSpan, valueSpan: input.wrapperSpan, valueType: 'ObjectNode',
+            path: '$.<"aeon">', order: -1, kind: 'binding', landmarks: [],
+        });
+    }
     const bindableByPath = new Map(bindables.map((bindable) => [bindable.path, bindable]));
     const spanBindables = (input.spans ?? []).map((span, order) => ({ span, order }));
     const resolver = new AnnotationResolver(bindables, spanBindables);

@@ -7,6 +7,8 @@ from pathlib import Path
 import sys
 
 from .aeos import validate_cts_payload
+from .aes import inspect_annotations, native_aes, project_aes
+from .inspection import compile_bytes
 from .annotations import build_annotation_stream, sort_annotation_records
 from .canonical import CanonicalizeOptions, canonicalize
 from .core import CompileOptions, compile_source
@@ -50,6 +52,9 @@ def main(argv: list[str] | None = None) -> int:
         print_help()
         return 0
     command = args[0]
+    if "--target" in args and command != "inspect":
+        print("Error: --target is supported only by inspect", file=sys.stderr)
+        return 2
     if command in {"version", "--version", "-v"}:
         print("aeon-python 0.21.0")
         return 0
@@ -92,7 +97,11 @@ def inspect(args: list[str]) -> int:
     include_annotations = "--annotations" in args or annotations_only
     sort_annotations = "--sort-annotations" in args
     datatype_policy = resolve_datatype_policy(args)
-    mode = "strict" if "--strict" in args else "transport" if "--transport" in args else None
+    modes = [name for name in ("strict", "transport", "custom") if "--" + name in args]
+    if len(modes) > 1:
+        print("Error: select at most one external mode", file=sys.stderr)
+        return 2
+    mode = modes[0] if modes else None
     if datatype_policy is None and "--datatype-policy" in args:
         print(
             "Error: Invalid value for --datatype-policy (expected reserved_only or allow_custom)",
@@ -159,9 +168,15 @@ def inspect(args: list[str]) -> int:
     if file_arg is None:
         print("Error: No file specified", file=sys.stderr)
         return 2
+    target = flag_value(args, "--target") if "--target" in args else "legacy"
+    if target not in {"legacy", "header-prose"} or args.count("--target") > 1:
+        print("Error: select one --target legacy or header-prose", file=sys.stderr)
+        return 2
+    if target == "header-prose" and (telex_output or recovery):
+        print("Error: header-prose inspection does not support --telex or --recovery", file=sys.stderr)
+        return 2
     source_bytes = Path(file_arg).read_bytes()
-    source = source_bytes.decode("utf-8")
-    compile_kwargs: dict[str, object] = {}
+    compile_kwargs: dict[str, object] = {"target": target}
     if limits_file is not None:
         loaded = load_aeonic_limits(Path(limits_file).read_text(encoding="utf-8"))
         if loaded.limits is None:
@@ -194,10 +209,40 @@ def inspect(args: list[str]) -> int:
         compile_kwargs["max_input_bytes"] = max_input_bytes
     if max_events is not None:
         compile_kwargs["max_events"] = max_events
-    result = compile_source(
-        source,
-        CompileOptions(**compile_kwargs),
-    )
+    if target == "header-prose":
+        result = compile_bytes(source_bytes, CompileOptions(**compile_kwargs))
+        info = result.inspection
+        if json_output:
+            annotations = inspect_annotations(result) if include_annotations and not result.errors else []
+            if annotations_only and not result.errors:
+                print(json.dumps({"annotations": annotations}, indent=2))
+                return 0
+            payload = {
+                "inspection": info.metadata(),
+                "errors": [info.diagnostic(error) for error in result.errors],
+                "warnings": result.warnings,
+                "events": [],
+            }
+            if not result.errors:
+                if portable_aes:
+                    payload["events"] = project_aes(
+                        result, include_headers=include_headers, source_provenance=source_provenance,
+                    )
+                    if include_headers:
+                        payload["projection"] = "aeon.document.v1"
+                else:
+                    payload["events"] = native_aes(result, with_spans=True)
+                if include_annotations:
+                    payload["annotations"] = annotations
+            print(json.dumps(payload, indent=2))
+        else:
+            for error in result.errors:
+                print(f"[{error.code}] {error.message}", file=sys.stderr)
+            for warning in result.warnings:
+                print(f"[{warning['code']}] {warning.get('path')}", file=sys.stderr)
+        return 1 if result.errors else 0
+    source = source_bytes.decode("utf-8")
+    result = compile_source(source, CompileOptions(**compile_kwargs))
     annotation_events = result.internal_events if result.internal_events is not None else result.events
     annotations = build_annotation_stream(source, annotation_events) if include_annotations else []
     if result.errors and not annotation_events:
@@ -527,12 +572,12 @@ def first_non_flag(args: list[str]) -> str | None:
         if skip_next:
             skip_next = False
             continue
-        if item in {"--datatype-policy", "--limits-file", "--max-attribute-depth", "--max-clarifier-values", "--max-separator-depth", "--max-generic-depth", "--max-generic-arguments", "--max-datatype-components", "--max-value-nesting-depth", "--max-nesting-depth", "--max-input-bytes", "--max-events", "--max-materialized-weight", "--max-reference-depth", "--scope", "--include-path"}:
+        if item in {"--target", "--datatype-policy", "--limits-file", "--max-attribute-depth", "--max-clarifier-values", "--max-separator-depth", "--max-generic-depth", "--max-generic-arguments", "--max-datatype-components", "--max-value-nesting-depth", "--max-nesting-depth", "--max-input-bytes", "--max-events", "--max-materialized-weight", "--max-reference-depth", "--scope", "--include-path"}:
             skip_next = True
             continue
         if item.startswith("--"):
             continue
-        if index > 0 and args[index - 1] in {"--datatype-policy", "--limits-file", "--max-attribute-depth", "--max-clarifier-values", "--max-separator-depth", "--max-generic-depth", "--max-generic-arguments", "--max-datatype-components", "--max-value-nesting-depth", "--max-nesting-depth", "--max-input-bytes", "--max-events", "--max-materialized-weight", "--max-reference-depth", "--scope", "--include-path"}:
+        if index > 0 and args[index - 1] in {"--target", "--datatype-policy", "--limits-file", "--max-attribute-depth", "--max-clarifier-values", "--max-separator-depth", "--max-generic-depth", "--max-generic-arguments", "--max-datatype-components", "--max-value-nesting-depth", "--max-nesting-depth", "--max-input-bytes", "--max-events", "--max-materialized-weight", "--max-reference-depth", "--scope", "--include-path"}:
             continue
         return item
     return None
@@ -550,7 +595,7 @@ def numeric_flag_value(args: list[str], flag: str) -> int | None:
 
 def print_help() -> None:
     print(
-        "Usage: aeon-python fmt [file] [--write] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
+        "Usage: aeon-python fmt [file] [--write] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--target legacy|header-prose] [--strict|--transport|--custom] [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
     )
 
 

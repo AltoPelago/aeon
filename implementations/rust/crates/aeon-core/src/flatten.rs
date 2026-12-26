@@ -679,7 +679,26 @@ pub(crate) fn flatten_document(
     emit_binding_projections: bool,
     include_event_annotations: bool,
 ) -> FlattenedDocument {
+    flatten_projection(
+        bindings,
+        root,
+        shallow_event_values,
+        emit_binding_projections,
+        include_event_annotations,
+        false,
+    )
+}
+
+pub(crate) fn flatten_projection(
+    bindings: &[Binding],
+    root: &CanonicalPath,
+    shallow_event_values: bool,
+    emit_binding_projections: bool,
+    include_event_annotations: bool,
+    complete_header: bool,
+) -> FlattenedDocument {
     let mut references = CompactReferences::new(bindings);
+    references.complete_header = complete_header;
     let mut events = Vec::new();
     let mut rendered_event_paths = Vec::new();
     let mut projections = Vec::new();
@@ -831,6 +850,7 @@ fn track_reference_sequence_item<'a>(
 }
 
 struct CompactReferences {
+    complete_header: bool,
     enabled: bool,
     targets: HashSet<String>,
     steps: Vec<CompactReferenceStep>,
@@ -839,6 +859,7 @@ struct CompactReferences {
 impl CompactReferences {
     fn new(bindings: &[Binding]) -> Self {
         Self {
+            complete_header: false,
             enabled: bindings_contain_references(bindings),
             targets: HashSet::new(),
             steps: Vec::new(),
@@ -1280,7 +1301,7 @@ fn flatten_bindings(
         if references.enabled {
             references.binding(&path_text, source_plane, binding, shallow_event_values);
         }
-        let visible = !binding.is_header;
+        let visible = !binding.is_header || references.complete_header;
         if visible {
             events.push(AssignmentEvent {
                 path: path.clone(),

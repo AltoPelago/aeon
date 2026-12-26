@@ -33,6 +33,8 @@ export interface AssignmentEvent {
     readonly span: Span;
     /** Datatype hint if present (e.g., "int32") */
     readonly datatype?: string;
+    readonly datatypeSpan?: Span;
+    readonly intrinsicDatatype?: true;
     /** Attributes if present */
     readonly annotations?: ReadonlyMap<string, AttributeEntry>;
 }
@@ -143,6 +145,8 @@ function createEvent(cb: CanonicalBinding): AssignmentEvent {
         sourcePlane: cb.sourcePlane,
         ...(metadata.structuralId !== null ? { structuralId: metadata.structuralId } : {}),
         value: binding.value,
+        ...(metadata.datatype?.intrinsic ? { intrinsicDatatype: true as const }
+            : binding.keySpan && metadata.datatype ? { datatypeSpan: metadata.datatype.span } : {}),
         span: cb.span,
     };
 

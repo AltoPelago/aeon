@@ -1,0 +1,593 @@
+use aeon_core::{
+    BehaviorMode, CompileOptions, DatatypePolicy, SourcePlane, Value, export_telex,
+    header_prose::{
+        Reader, Record, inspect, inspect_bytes, inspect_utf16, normalize_prose, validate_prose,
+        validate_records,
+    },
+};
+
+#[test]
+fn incremental_input_uses_original_bytes_and_resets_between_frames() {
+    let source = "\u{feff}#!/bin/aeon\r\n//! format:aeon.test.v1\r\n:mode=|strict|\r\np:prose=>`  🌊\r\n    é`";
+    let expected = inspect(source, Default::default());
+    assert!(expected.error.is_none(), "{:?}", expected.error);
+    assert_eq!(expected.format_id.as_deref(), Some("aeon.test.v1"));
+    let location = expected.locations["$.p"];
+    assert_eq!(
+        &source[location.literal.start.offset..location.literal.end.offset],
+        ">`  🌊\r\n    é`"
+    );
+    assert!(matches!(&expected.events[1].value,Value::ProseLiteral{value} if value=="🌊\n  é"));
+    let mut reader = Reader::default();
+    for split in 0..=source.len() {
+        reader.push(&source.as_bytes()[..split]);
+        reader.push(&source.as_bytes()[split..]);
+        let result = reader.finish_frame();
+        assert_eq!(result.events, expected.events);
+        assert_eq!(result.locations, expected.locations);
+    }
+    for b in [0xed, 0xa0, 0x80] {
+        reader.push(&[b]);
+    }
+    let error = reader.finish_frame().error.expect("surrogate");
+    assert_eq!(error.diagnostic.span.expect("bytes").end.offset, 3);
+    reader.push(b"x=1");
+    let clean = reader.finish_frame();
+    assert_eq!(clean.effective_mode, Some(BehaviorMode::Transport));
+    assert_eq!(clean.header_present, Some(false));
+    assert!(clean.format_id.is_none());
+    assert_eq!(clean.locations["$.x"].binding.start.offset, 0);
+    assert_eq!(
+        inspect_utf16(&[0xD800, 0xDC00, 0xDC00], Default::default())
+            .error
+            .expect("isolated low surrogate")
+            .diagnostic
+            .span
+            .expect("units")
+            .start
+            .offset,
+        2
+    );
+}
+
+#[test]
+fn input_limits_apply_equally_to_host_and_chunked_input() {
+    let options = CompileOptions {
+        max_input_bytes: Some(4),
+        ..Default::default()
+    };
+    let mut reader = Reader::new(options.clone());
+    reader.push(b"p=");
+    reader.push("\"é\"".as_bytes());
+    for doc in [
+        reader.finish_frame(),
+        inspect("p=\"é\"", options.clone()),
+        inspect_bytes("p=\"é\"".as_bytes(), options),
+    ] {
+        assert_eq!(
+            doc.error.expect("limit").diagnostic.code,
+            "INPUT_SIZE_EXCEEDED"
+        );
+        assert!(doc.events.is_empty());
+    }
+}
+
+#[test]
+fn wrapper_depth_and_header_mode_do_not_depend_on_spelling() {
+    let options = CompileOptions {
+        max_value_nesting_depth: Some(12),
+        ..Default::default()
+    };
+    for expanded in [true, false] {
+        for depth in [11, 12, 13] {
+            let value = format!("{}>`  x`{}", "[".repeat(depth), "]".repeat(depth));
+            let source = if expanded {
+                format!(":aeon={{x={value}}}")
+            } else {
+                format!(":x={value}")
+            };
+            let doc = inspect(&source, options.clone());
+            if depth == 13 {
+                assert_eq!(
+                    doc.error.expect("depth").diagnostic.code,
+                    "NESTING_DEPTH_EXCEEDED"
+                );
+            } else {
+                assert!(doc.error.is_none());
+                assert_eq!(doc.project_document().expect("events").len(), 1 + depth);
+            }
+        }
+    }
+    let doc = inspect(
+        ":aeon={version=^1.0,mode:symbol=|strict|}",
+        Default::default(),
+    );
+    assert_eq!(doc.version_support, "undiscovered");
+    assert_eq!(doc.claim, "unchecked");
+    assert_eq!(doc.error.expect("missing type").stage, "presence");
+}
+
+#[test]
+fn effective_mode_and_claim_are_independent() {
+    let source = ":mode=|strict|\nx@{text=>`  yes`}=3";
+    let doc = inspect(
+        source,
+        CompileOptions {
+            mode: Some(BehaviorMode::Transport),
+            ..Default::default()
+        },
+    );
+    assert_eq!(doc.source, source);
+    assert!(doc.error.is_none());
+    assert_eq!(doc.claim, "failed");
+    assert_eq!(doc.aeos_gate().expect_err("strict claim").stage, "claim");
+    let native = doc.native_events();
+    assert_eq!(native[2].path, "$.x.@.text");
+    assert_eq!(native[2].kind, "ProseLiteral");
+    assert_eq!(native[2].datatype, None);
+    let expanded = inspect(":aeon={profile=\"public\"}", Default::default());
+    assert!(
+        expanded.project_document().expect("header")[0]
+            .descriptor
+            .is_none()
+    );
+    assert!(expanded.project_body().expect("body").is_empty());
+    let custom = inspect(
+        ":profile=\"aeon.gp.profile.v1\"\nr:rational<number>=|1/3|",
+        Default::default(),
+    );
+    assert!(custom.error.is_none());
+    assert_eq!(custom.project_body().expect("body")[0].generics.len(), 1);
+}
+
+#[test]
+fn prose_construction_and_established_validation_are_distinct() {
+    for (input, text) in [
+        (" \r\n\t  a  \r \n\t b\n", " a  \n\nb"),
+        ("\tfoo\n bar", "\tfoo\n bar"),
+        (" \t\r\n", ""),
+        ("  \u{a0} ", "\u{a0} "),
+    ] {
+        assert_eq!(normalize_prose(input), text);
+        assert!(validate_prose(text).is_ok());
+        assert_eq!(validate_prose(input).is_ok(), input == text);
+    }
+    let mut invalid = Record::prose("$.text", "hello");
+    invalid.value = Some(" hello".into());
+    let original = invalid.clone();
+    for partial in [true, false] {
+        assert_eq!(
+            validate_records(std::slice::from_ref(&invalid), partial)
+                .expect_err("indented")
+                .code,
+            "AES_INVALID_VALUE"
+        );
+    }
+    assert_eq!(invalid, original);
+    let parsed = inspect("s=`  text`\np=>`  text`", Default::default());
+    assert_eq!(
+        export_telex(&parsed.events, &Default::default())
+            .expect_err("historical vocabulary")
+            .code,
+        "AES_UNKNOWN_KIND"
+    );
+}
+
+#[test]
+fn aes_complete_checks_existence_and_partial_body_is_local() {
+    let target = Record::prose("$.target", "ok");
+    let mut reference = Record::prose("$.ref", "$.target");
+    reference.kind = "PointerReference".into();
+    assert!(validate_records(&[reference.clone(), target.clone()], false).is_ok());
+    assert!(validate_records(&[reference], false).is_err());
+    let mut records = [target, Record::prose("$.target.child", "ok")];
+    assert!(validate_records(&records, true).is_ok());
+    assert_eq!(
+        validate_records(&records, false)
+            .expect_err("scalar parent")
+            .code,
+        "AES_INCOMPATIBLE_PARENT"
+    );
+    for row in &mut records {
+        row.plane = SourcePlane::Header;
+    }
+    assert!(validate_records(&records, true).is_err());
+}
+
+#[test]
+fn only_lf_and_comma_separate_roots() {
+    for sep in [" ", "\r", "/**/", "/*\r*/", "\r\n", "\n", ",", "/*\n*/"] {
+        let doc = inspect(&format!(":n=3{sep}x=4"), Default::default());
+        assert_eq!(
+            doc.error.is_none(),
+            sep.contains('\n') || sep == ",",
+            "{sep:?}"
+        );
+    }
+}
+
+#[test]
+fn prose_and_trimtick_rules_are_selected_by_target() {
+    let source = "x:prose=\"a\"";
+    let legacy = aeon_core::compile(source, Default::default());
+    assert!(
+        legacy.errors[0]
+            .message
+            .contains("expects TrimtickStringLiteral")
+    );
+    let revised = inspect(source, Default::default());
+    assert!(
+        revised
+            .error
+            .expect("ordinary text")
+            .diagnostic
+            .message
+            .contains("expects ProseLiteral")
+    );
+
+    let source = "x:trimtick=1";
+    assert_eq!(
+        aeon_core::compile(source, Default::default()).errors[0].code,
+        "DATATYPE_LITERAL_MISMATCH"
+    );
+    assert!(inspect(source, Default::default()).error.is_none());
+}
+
+#[test]
+fn standard_fields_disallow_named_nodes_even_when_presence_is_intrinsic() {
+    for field in ["version", "profile"] {
+        for mode in [
+            BehaviorMode::Transport,
+            BehaviorMode::Strict,
+            BehaviorMode::Custom,
+        ] {
+            let options = CompileOptions {
+                mode: Some(mode),
+                ..Default::default()
+            };
+            for source in [
+                format!(":<{field}>"),
+                format!(":aeon={{<\"{field}\">,mode:symbol=|strict|}}"),
+            ] {
+                let doc = inspect(&source, options.clone());
+                let failure = doc.aeos_gate().expect_err(&source);
+                assert_eq!(failure.stage, "family");
+                assert_eq!(failure.diagnostic.code, "DATATYPE_LITERAL_MISMATCH");
+                let span = failure.diagnostic.span.expect("node");
+                assert_eq!(source.as_bytes()[span.start.offset], b'<');
+                assert!(doc.project_document().is_err());
+            }
+            assert!(inspect(":aeon={<extra>}", options).error.is_none());
+        }
+    }
+}
+
+#[test]
+fn metadata_collection_descriptors_apply_in_both_planes_and_claim_checks() {
+    for prefix in ["", ":"] {
+        for (payload, suffix) in [
+            ("[:prose=\"x\"]", "[0]"),
+            ("(:string=>`x`,)", "[0]"),
+            ("[{p:prose=\"x\"}]", "[0].p"),
+            ("[@{a:prose=\"x\"}:number=1]", "[0].@.a"),
+        ] {
+            let source = format!("{prefix}x@{{a={payload}}}=0");
+            let doc = inspect(&source, Default::default());
+            let error = &doc.project_document().expect_err(&source).diagnostic;
+            assert_eq!(error.code, "DATATYPE_LITERAL_MISMATCH", "{source}");
+            assert!(
+                error
+                    .path
+                    .as_deref()
+                    .is_some_and(|path| path.ends_with(&format!(".x.@.a{suffix}")))
+            );
+            if payload.contains(":prose") {
+                assert!(
+                    error
+                        .message
+                        .contains("expects ProseLiteral, got StringLiteral")
+                );
+            }
+        }
+        let source = format!(":mode=|strict|,{prefix}x@{{a:list=[:copy=>`x`]}}:number=0");
+        let doc = inspect(
+            &source,
+            CompileOptions {
+                mode: Some(BehaviorMode::Transport),
+                ..Default::default()
+            },
+        );
+        assert!(doc.error.is_none());
+        assert_eq!(doc.claim, "failed");
+        assert_eq!(
+            doc.aeos_gate().expect_err("policy").diagnostic.code,
+            "CUSTOM_DATATYPE_NOT_ALLOWED"
+        );
+        let valid = inspect(&source.replace(":copy", ":prose"), Default::default());
+        assert!(valid.aeos_gate().is_ok());
+    }
+}
+
+#[test]
+fn strict_toggle_exceptions_survive_policy_overrides_and_nested_containers() {
+    let strict = CompileOptions {
+        mode: Some(BehaviorMode::Strict),
+        datatype_policy: Some(DatatypePolicy::AllowCustom),
+        ..Default::default()
+    };
+    for source in [
+        "x:trimtick=yes",
+        "x@{t:copy=yes}:number=3",
+        "x:list=[:trimtick=on]",
+        "x:toggle=yes,y:trimtick=~x",
+    ] {
+        assert_eq!(
+            inspect(source, strict.clone())
+                .error
+                .expect(source)
+                .diagnostic
+                .code,
+            "CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED"
+        );
+        assert!(
+            inspect(
+                source,
+                CompileOptions {
+                    mode: Some(BehaviorMode::Custom),
+                    ..Default::default()
+                }
+            )
+            .error
+            .is_none()
+        );
+    }
+    for source in ["x:list=[yes]", "x@{a:list=[no]}:number=0", "<x(on)>"] {
+        assert_eq!(
+            inspect(source, strict.clone())
+                .error
+                .expect(source)
+                .diagnostic
+                .code,
+            "UNTYPED_TOGGLE_LITERAL"
+        );
+    }
+    for source in ["x:trimtick=1", "x:list=[:toggle=yes]", "x:list=[1]"] {
+        assert!(inspect(source, strict.clone()).error.is_none());
+    }
+    let claim = inspect(
+        ":mode=|strict|,x:list=[yes]",
+        CompileOptions {
+            mode: Some(BehaviorMode::Transport),
+            ..Default::default()
+        },
+    );
+    assert!(claim.error.is_none());
+    assert_eq!(
+        claim.aeos_gate().expect_err("toggle claim").diagnostic.code,
+        "UNTYPED_TOGGLE_LITERAL"
+    );
+}
+
+#[test]
+fn datatype_following_is_limited_to_legal_body_references() {
+    for header in [
+        ":x:prose=~n",
+        ":x@{a:prose=~>n}=1",
+        ":x:list=[:prose=~n]",
+        ":x@{a:list=[:prose=~n]}=1",
+    ] {
+        for body in ["", "\nn=1", "\nn=>`x`"] {
+            let source = format!("{header}{body}");
+            let failure = inspect(&source, Default::default()).error.expect(&source);
+            assert_eq!(failure.stage, "reference", "{source}");
+            assert_eq!(failure.diagnostic.code, "MISSING_REFERENCE_TARGET");
+            assert_eq!(
+                failure.diagnostic.span.expect("reference").start.offset,
+                source.find('~').expect("tilde")
+            );
+        }
+    }
+    for (source, expected) in [
+        ("x:prose=~n", "MISSING_REFERENCE_TARGET"),
+        ("x:prose=~n,n=1", "FORWARD_REFERENCE"),
+        ("x@{p:prose=~>n}=0,n=1", "FORWARD_REFERENCE"),
+        ("x:prose=~x", "SELF_REFERENCE"),
+    ] {
+        let failure = inspect(source, Default::default()).error.expect(source);
+        assert_eq!(failure.stage, "reference");
+        assert_eq!(failure.diagnostic.code, expected);
+    }
+    assert!(
+        inspect("n=>`x`,x:prose=~>n", Default::default())
+            .error
+            .is_none()
+    );
+    let body = inspect("n=1,x:prose=~n", Default::default());
+    assert_eq!(
+        body.error.expect("number").diagnostic.message,
+        "Datatype/literal mismatch at '$.x': datatype ':prose' expects ProseLiteral, got NumberLiteral"
+    );
+}
+
+#[test]
+fn trace_limits_include_metadata_and_stop_before_expanding_descendants() {
+    let source = ":x@{a={b=[1]}}=1";
+    let path = "$.<\"aeon\">.x.@.a.b[0]";
+    let exact = CompileOptions {
+        max_path_depth: 5,
+        max_path_characters: path.len(),
+        max_events: Some(4),
+        ..Default::default()
+    };
+    let doc = inspect(source, exact.clone());
+    assert_eq!(doc.native_events().len(), 4);
+    assert!(doc.locations.contains_key(path));
+    for (input, options, code) in [
+        (
+            source,
+            CompileOptions {
+                max_events: Some(3),
+                ..exact.clone()
+            },
+            "EVENT_COUNT_EXCEEDED",
+        ),
+        (
+            source,
+            CompileOptions {
+                max_path_depth: 4,
+                ..exact.clone()
+            },
+            "MAX_PATH_DEPTH_EXCEEDED",
+        ),
+        (
+            source,
+            CompileOptions {
+                max_path_characters: path.len() - 1,
+                ..exact
+            },
+            "MAX_PATH_CHARACTERS_EXCEEDED",
+        ),
+        (
+            ":x@{y=>`a`}=1",
+            CompileOptions {
+                max_path_characters: 12,
+                ..Default::default()
+            },
+            "MAX_PATH_CHARACTERS_EXCEEDED",
+        ),
+        (
+            "long=[1,2,3]",
+            CompileOptions {
+                max_key_segment_codepoints: 3,
+                ..Default::default()
+            },
+            "MAX_KEY_SEGMENT_CODEPOINTS_EXCEEDED",
+        ),
+        (
+            "x=[1,2,3]",
+            CompileOptions {
+                max_list_items: 1,
+                ..Default::default()
+            },
+            "MAX_LIST_ITEMS_EXCEEDED",
+        ),
+        (
+            "x=(1,2,3)",
+            CompileOptions {
+                max_tuple_items: 1,
+                ..Default::default()
+            },
+            "MAX_TUPLE_ITEMS_EXCEEDED",
+        ),
+    ] {
+        let doc = inspect(input, options);
+        let failure = doc.error.expect(input);
+        assert_eq!(failure.stage, "structure");
+        assert_eq!(failure.diagnostic.code, code);
+        assert!(doc.locations.is_empty());
+        assert!(doc.events.is_empty());
+    }
+}
+
+#[test]
+fn bare_attribute_objects_count_towards_value_nesting() {
+    let options = CompileOptions {
+        max_value_nesting_depth: Some(1),
+        ..Default::default()
+    };
+    assert!(
+        inspect(":aeon={x@{y={a=1}}=1}", options.clone())
+            .error
+            .is_none()
+    );
+    for source in [
+        ":x@{y={a={b=1}}}=1",
+        ":x@{y={a=[1]}}=1",
+        "x={a@{y={b=1}}=1}",
+    ] {
+        assert_eq!(
+            inspect(source, options.clone())
+                .error
+                .expect(source)
+                .diagnostic
+                .code,
+            "NESTING_DEPTH_EXCEEDED"
+        );
+    }
+}
+
+#[test]
+fn structured_comment_budget_counts_bare_cr_but_excludes_crlf() {
+    for (source, accepted) in [
+        ("//#ab\r\n", true),
+        ("//#a\rb\n", false),
+        ("//#ab\r", false),
+        ("//#ab\n", true),
+    ] {
+        let mut reader = Reader::new(CompileOptions {
+            max_structured_comment_characters: 2,
+            ..Default::default()
+        });
+        for byte in source.as_bytes() {
+            reader.push(std::slice::from_ref(byte));
+        }
+        let doc = reader.finish_frame();
+        assert_eq!(doc.error.is_none(), accepted, "{source:?}");
+        if let Some(error) = doc.error {
+            assert_eq!(
+                error.diagnostic.code,
+                "MAX_STRUCTURED_COMMENT_CHARACTERS_EXCEEDED"
+            );
+        }
+    }
+}
+
+#[test]
+fn clarifier_contents_and_source_limits_survive_projection() {
+    for source in [
+        r#"x@{y:list=[:copy["<<<"]=1]}=0"#,
+        r#"x:copy["[,]"]=1"#,
+        "x:prose['ok']=>`x`",
+        "x:prose[`ok`]=>`x`",
+    ] {
+        let doc = inspect(source, Default::default());
+        let rows = doc.project_document().expect("opaque string clarifier");
+        let descriptor = rows
+            .last()
+            .and_then(|row| row.descriptor.as_ref())
+            .expect("item type");
+        assert_eq!(descriptor.clarifiers.len(), 1);
+        assert!(descriptor.generics.is_empty());
+        assert!(!descriptor.datatype.contains('['));
+    }
+    for source in [r#"x:copy["\q"]=1"#, r#"x:copy["\uD800"]=1"#] {
+        let error = inspect(source, Default::default())
+            .error
+            .expect("invalid escape");
+        assert_eq!(error.diagnostic.code, "INVALID_ESCAPE");
+    }
+    let doc = inspect(
+        ":x:copy<a<b<c>>>=1\ny:prose['a',`b`]=>`x`",
+        CompileOptions {
+            max_clarifier_values: Some(2),
+            max_generic_depth: 2,
+            ..Default::default()
+        },
+    );
+    let rows = doc
+        .project_document()
+        .expect("source limits admit both descriptors");
+    let header = rows[0].descriptor.as_ref().expect("header descriptor");
+    assert_eq!(header.datatype, "copy");
+    assert_eq!(header.generics.len(), 1);
+    assert_eq!(
+        rows[1]
+            .descriptor
+            .as_ref()
+            .expect("body descriptor")
+            .clarifiers
+            .len(),
+        2
+    );
+    assert_eq!(doc.native_events()[1].clarifiers.len(), 2);
+}

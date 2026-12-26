@@ -263,6 +263,7 @@ function valueToJson(
                 projection,
                 value.datatype ? formatDatatypeAnnotation(value.datatype) : datatype
             );
+        case 'ProseLiteral':
         case 'StringLiteral':
             return value.value;
         case 'NumberLiteral': {
@@ -608,6 +609,7 @@ function measureMaterializedWeight(
     switch (value.type) {
         case 'TypedValue':
             return measureMaterializedWeight(value.value, ctx, currentPath, stack, projectedPath);
+        case 'ProseLiteral':
         case 'StringLiteral':
         case 'NumberLiteral':
         case 'InfinityLiteral':

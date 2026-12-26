@@ -5,6 +5,7 @@ mod engine;
 mod flatten;
 mod gp_attributes;
 mod header;
+pub mod header_prose;
 mod lexer;
 mod limits;
 mod pathing;
@@ -378,6 +379,9 @@ pub enum Value {
         value: String,
         raw: String,
     },
+    ProseLiteral {
+        value: String,
+    },
     StringLiteral {
         value: String,
         raw: String,
@@ -531,6 +535,7 @@ impl Value {
             Self::InfinityLiteral { .. } => "InfinityLiteral",
             Self::NaNLiteral { .. } => "NaNLiteral",
             Self::NullLiteral { .. } => "NullLiteral",
+            Self::ProseLiteral { .. } => "ProseLiteral",
             Self::StringLiteral { trimticks, .. } => {
                 if trimticks.is_some() {
                     "TrimtickStringLiteral"

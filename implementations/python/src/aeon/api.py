@@ -12,6 +12,7 @@ from .aeos import (
 )
 from .core import CompileOptions, CompileResult, compile_source
 from .finalize import FinalizeOptions, finalize_json
+from .inspection import compile_bytes
 from .limits import (
     AeonicLimitsV1,
     EffectiveTelexConfiguration,
@@ -188,13 +189,30 @@ class LoadedDocument:
 def load_text(source: str, options: LoadOptions | None = None) -> LoadedDocument:
     opts = options or LoadOptions()
     compile_options = materialize_compile_options(opts)
-    compile_result = compile_source(source, compile_options)
+    return _load_compiled(source, compile_source(source, compile_options), opts)
 
+
+def load_bytes(data: bytes, options: LoadOptions | None = None) -> LoadedDocument:
+    opts = options or LoadOptions()
+    compiled = compile_bytes(data, materialize_compile_options(opts))
+    source = compiled.inspection.source if compiled.inspection else data.decode("utf-8")
+    return _load_compiled(source, compiled, opts)
+
+
+def _load_compiled(source: str, compile_result: CompileResult, opts: LoadOptions) -> LoadedDocument:
     finalized: dict[str, object] | None = None
     validation: dict[str, object] | None = None
 
     if not compile_result.errors:
-        finalized = finalize_json(compile_result.events, opts.finalize)
+        if (opts.schema is not None or opts.schema_file is not None) and compile_result.conformance_errors():
+            errors = compile_result.conformance_errors()
+            return LoadedDocument(source, compile_result, None, {
+                "valid": False, "errors": [dict(error.to_json(), stage=error.stage) for error in errors],
+            })
+        final_opts = opts.finalize
+        if compile_result.inspection:
+            final_opts = replace(final_opts or FinalizeOptions(), header=compile_result.header)
+        finalized = finalize_json(compile_result.events, final_opts)
         schema = opts.schema
         if schema is None and opts.schema_file is not None:
             schema = load_schema_file(opts.schema_file)
@@ -210,6 +228,8 @@ def load_text(source: str, options: LoadOptions | None = None) -> LoadedDocument
 
 
 def load_file(file_path: str | Path, options: LoadOptions | None = None) -> LoadedDocument:
+    if options and options.compile and options.compile.target == "header-prose":
+        return load_bytes(Path(file_path).read_bytes(), options)
     source = Path(file_path).read_text(encoding="utf-8")
     return load_text(source, options)
 
@@ -321,6 +341,8 @@ def aeon_to_telex(
     limits: object = None,
     source_bytes: bytes | bytearray | memoryview | None = None,
 ) -> str:
+    if compile_options and compile_options.target == "header-prose":
+        raise AeonLoadError("The header-prose target has no selected Telex writer")
     if aeonic_limits is not None:
         if compile_options is None:
             compile_options = CompileOptions(**aeon_compile_limits(aeonic_limits))

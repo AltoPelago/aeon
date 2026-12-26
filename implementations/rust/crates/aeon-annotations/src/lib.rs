@@ -180,7 +180,7 @@ pub fn extract_annotations(source: &str) -> Vec<AnnotationRecord> {
     comments
         .into_iter()
         .map(|comment| {
-            let target = resolve_target(comment.span, &bindables);
+            let target = resolve_target(comment.span, &bindables, true);
             let placement = resolve_placement(comment.span, &target, &bindables);
             AnnotationRecord {
                 kind: comment.kind,
@@ -233,7 +233,11 @@ fn strip_preamble_and_bom(source: &str) -> String {
     kept.join("\n")
 }
 
-fn resolve_target(comment_span: Span, bindables: &[Bindable]) -> AnnotationTarget {
+fn resolve_target(
+    comment_span: Span,
+    bindables: &[Bindable],
+    legacy_header: bool,
+) -> AnnotationTarget {
     if bindables.is_empty() {
         return AnnotationTarget::Unbound {
             reason: "no_bindable",
@@ -312,7 +316,7 @@ fn resolve_target(comment_span: Span, bindables: &[Bindable]) -> AnnotationTarge
         .collect::<Vec<_>>();
     forward.sort_by_key(|bindable| bindable.span.start.offset);
     if let Some(hit) = forward.first() {
-        if hit.path == AEON_HEADER_ROOT {
+        if legacy_header && hit.path == AEON_HEADER_ROOT {
             let descendants = bindables
                 .iter()
                 .filter(|candidate| bindable_descends_from(hit, candidate))
@@ -2265,6 +2269,120 @@ fn escape_key(value: &str) -> String {
     escaped
 }
 
+/// Attach comments to the parser's native locations. Keep the original BOM,
+/// preamble and line endings in the source coordinate system.
+#[must_use]
+pub fn extract_header_prose(
+    document: &aeon_core::header_prose::Inspection,
+) -> Vec<AnnotationRecord> {
+    if document.error.is_some() {
+        return Vec::new();
+    }
+    let source = &document.source;
+    let mut bindables: Vec<_> = document
+        .locations
+        .iter()
+        .map(|(path, loc)| Bindable {
+            path: path.clone(),
+            span: loc.binding,
+            value_start: loc.literal.start,
+            value_kind: if source.as_bytes().get(loc.literal.start.offset) == Some(&b'<') {
+                BindableValueKind::Node
+            } else {
+                BindableValueKind::Other
+            },
+            kind: if path.contains(".@.") {
+                BindableKind::Attribute
+            } else {
+                BindableKind::Binding
+            },
+            landmarks: vec![PlacementLandmark {
+                part: AnnotationPlacementPart::Value,
+                span: loc.literal,
+            }],
+        })
+        .collect();
+    if let Some(span) = document.wrapper_span {
+        bindables.push(Bindable {
+            path: AEON_HEADER_ROOT.into(),
+            span,
+            value_start: span.start,
+            value_kind: BindableValueKind::Other,
+            kind: BindableKind::Binding,
+            landmarks: Vec::new(),
+        });
+    }
+    bindables.sort_by_key(|b| b.span.start.offset);
+    // Parser spans form a tree. As comments arrive in source order, only
+    // enclosing spans, the nearest completed occurrence and the next start
+    // can affect attachment. Advance each start once, including in a run of
+    // comments before a large group of header fields.
+    let mut pending = bindables.iter().peekable();
+    let mut enclosing: Vec<&Bindable> = Vec::new();
+    let mut previous: Option<&Bindable> = None;
+    let mut candidates = Vec::new();
+    let lexed = aeon_core::header_prose::tokenize(
+        source,
+        aeon_core::LexerOptions {
+            include_comments: true,
+            include_newlines: false,
+        },
+    );
+    lexed
+        .tokens
+        .into_iter()
+        .filter_map(|token| {
+            let comment = token.comment?;
+            let span = token.span;
+            let line = comment.form == aeon_core::CommentForm::Line;
+            let raw = &source[span.start.offset..span.end.offset];
+            let marker = raw.chars().nth(if line { 2 } else { 1 })?;
+            if !is_structured_marker(marker) {
+                return None;
+            }
+            // The revised lexer already excludes the LF or CRLF terminator.
+            // A preceding bare CR belongs to the comment.
+            let mut closed = None;
+            while enclosing
+                .last()
+                .is_some_and(|b| b.span.end.offset <= span.start.offset)
+            {
+                closed = enclosing.pop();
+            }
+            if let Some(binding) = closed {
+                previous = Some(binding);
+            }
+            while pending
+                .peek()
+                .is_some_and(|b| b.span.start.offset < span.end.offset)
+            {
+                let binding = pending.next()?;
+                if binding.span.end.offset <= span.start.offset {
+                    if previous.is_none_or(|p| p.span.end.offset < binding.span.end.offset) {
+                        previous = Some(binding);
+                    }
+                } else {
+                    enclosing.push(binding);
+                }
+            }
+            candidates.clear();
+            candidates.extend(enclosing.iter().copied().cloned());
+            candidates.extend(previous.cloned());
+            candidates.extend(pending.peek().copied().cloned());
+            let target = resolve_target(span, &candidates, false);
+            let placement = resolve_placement(span, &target, &candidates);
+            Some(AnnotationRecord {
+                kind: annotation_kind(marker).into(),
+                raw: raw.into(),
+                form: if line { "line" } else { "block" }.into(),
+                span,
+                target,
+                placement,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2633,5 +2751,40 @@ mod tests {
                 path: String::from(path)
             })
         );
+    }
+}
+
+#[cfg(test)]
+mod revised_annotation_tests {
+    use super::*;
+
+    #[test]
+    fn raw_line_terminators_and_attachment_survive_indexing() {
+        for (ending, expected) in [("\r\n", "//@ a"), ("\r\r\n", "//@ a\r"), ("\r", "//@ a\r")] {
+            let source = format!("x=3 //@ a{ending}");
+            let doc = aeon_core::header_prose::inspect(&source, Default::default());
+            let entries = extract_header_prose(&doc);
+            assert_eq!(entries[0].raw, expected);
+            assert_eq!(entries[0].span.end.offset, 4 + expected.len());
+        }
+        for n in [8, 32] {
+            let source = "//# lead\n".repeat(n)
+                + &(0..n).map(|i| format!(":k{i}=1\n")).collect::<String>()
+                + "x={a=1 //@ prev\n//# next\nb=2} //@ outside";
+            let doc = aeon_core::header_prose::inspect(&source, Default::default());
+            let entries = extract_header_prose(&doc);
+            assert_eq!(entries.len(), n + 3);
+            for row in &entries[..n] {
+                assert_eq!(
+                    row.target,
+                    AnnotationTarget::Path {
+                        path: r#"$.<"aeon">.k0"#.into()
+                    }
+                );
+            }
+            for (row, path) in entries[n..].iter().zip(["$.x.a", "$.x.b", "$.x"]) {
+                assert_eq!(row.target, AnnotationTarget::Path { path: path.into() });
+            }
+        }
     }
 }

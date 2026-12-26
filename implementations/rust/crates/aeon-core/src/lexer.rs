@@ -105,6 +105,23 @@ pub fn tokenize(input: &str, options: LexerOptions) -> LexResult {
     tokenize_with_session(input, &mut lexer)
 }
 
+/// AEON header/prose target, where only LF supplies layout separation.
+pub fn tokenize_header_prose(input: &str, options: LexerOptions) -> LexResult {
+    tokenize_header_prose_with_limit(input, options, None).0
+}
+
+pub(crate) fn tokenize_header_prose_with_limit(
+    input: &str,
+    options: LexerOptions,
+    comment_limit: Option<usize>,
+) -> (LexResult, Option<StructuredCommentLimitViolation>) {
+    let mut lexer = LexerSession::one_shot(options);
+    lexer.lf_separators = true;
+    lexer.max_structured_comment_characters = comment_limit;
+    let result = tokenize_with_session(input, &mut lexer);
+    (result, lexer.structured_comment_limit_violation())
+}
+
 pub(crate) fn tokenize_sofia(input: &str, options: LexerOptions) -> LexResult {
     let mut lexer = LexerSession::one_shot(options);
     lexer.large_token_growth_chunk = Some(24 * 1024);
@@ -237,6 +254,7 @@ pub(crate) struct LexerSession<'a> {
     max_retained_token_bytes: Option<usize>,
     max_structured_comment_characters: Option<usize>,
     large_token_growth_chunk: Option<usize>,
+    lf_separators: bool,
     options: LexerOptions,
     offset: usize,
     line: usize,
@@ -314,6 +332,7 @@ impl<'a> LexerSession<'a> {
             max_retained_token_bytes,
             max_structured_comment_characters: None,
             large_token_growth_chunk: None,
+            lf_separators: false,
             options,
             offset: 0,
             line: 1,
@@ -709,7 +728,7 @@ impl<'a> LexerSession<'a> {
                 mut structured,
                 mut payload_characters,
             } => {
-                while !self.is_at_end() && !matches!(self.peek(), '\n' | '\r') {
+                while !self.is_at_end() && !self.ends_line() {
                     let ch = self.advance();
                     match structured {
                         None => {
@@ -1343,8 +1362,13 @@ impl<'a> LexerSession<'a> {
         self.scan_shebang(false)
     }
 
+    fn ends_line(&self) -> bool {
+        self.peek() == '\n'
+            || (self.peek() == '\r' && (!self.lf_separators || self.peek_next() == '\n'))
+    }
+
     fn scan_shebang(&mut self, final_input: bool) -> bool {
-        while !self.is_at_end() && !matches!(self.peek(), '\n' | '\r') {
+        while !self.is_at_end() && !self.ends_line() {
             self.advance();
         }
         if self.is_at_end() && !final_input {
@@ -1369,7 +1393,7 @@ impl<'a> LexerSession<'a> {
 
         let text = if self.match_char('\n') { "\r\n" } else { "\r" };
         self.carriage_return = None;
-        if self.options.include_newlines {
+        if self.options.include_newlines && (!self.lf_separators || text != "\r") {
             self.push_token(TokenKind::Newline, text, state.start, None, None);
         }
         true

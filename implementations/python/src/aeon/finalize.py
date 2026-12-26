@@ -241,7 +241,7 @@ def value_to_json(value: object, ctx: JsonContext, path: str, datatype: object =
         value_type = value.get("type")
         if value_type == "TypedValue":
             return value_to_json(value.get("value"), ctx, path, value.get("datatype"))
-        if value_type == "StringLiteral":
+        if value_type in {"StringLiteral", "ProseLiteral"}:
             return value.get("value")
         if value_type == "SymbolicLiteral":
             return symbolic_to_json(value, ctx, path)
@@ -615,6 +615,7 @@ def measure_materialized_weight(
     value_type = value.get("type")
     if value_type in {
         "StringLiteral",
+        "ProseLiteral",
         "NumberLiteral",
         "InfinityLiteral",
         "NaNLiteral",
@@ -807,16 +808,41 @@ def is_identifier_safe(value: str) -> bool:
 
 
 def normalize_value(value: object) -> object:
-    if isinstance(value, dict):
-        return {key: normalize_value(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [normalize_value(item) for item in value]
-    if is_dataclass(value):
-        return {
-            field.name: normalize_value(getattr(value, field.name))
-            for field in fields(value)
-        }
-    return value
+    # The serialized AST can contain several Python containers per value
+    # level. Copy it without making the call stack depend on that layout.
+    pending = []
+    active = set()
+
+    def begin(item: object):
+        if isinstance(item, dict):
+            result, children = {}, iter(item.items())
+        elif isinstance(item, list):
+            result, children = [], enumerate(item)
+        elif is_dataclass(item):
+            result = {}
+            children = ((field.name, getattr(item, field.name)) for field in fields(item))
+        else:
+            return item
+        if id(item) in active:
+            raise ValueError("Circular value during JSON finalization")
+        active.add(id(item))
+        pending.append((id(item), result, children))
+        return result
+
+    root = begin(value)
+    while pending:
+        identity, output, children = pending[-1]
+        try:
+            key, child = next(children)
+        except StopIteration:
+            active.remove(identity)
+            pending.pop()
+            continue
+        if isinstance(output, list):
+            output.append(begin(child))
+        else:
+            output[key] = begin(child)
+    return root
 
 
 def normalize_aes_input(aes: object) -> list[dict[str, object]]:

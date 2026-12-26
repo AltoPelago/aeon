@@ -265,6 +265,10 @@ fn convert_value(value: &aeon_core::Value) -> Value {
             attributes: convert_attributes(attributes, attribute_order),
             value: Box::new(convert_value(value)),
         },
+        Native::ProseLiteral { value } => Value::String {
+            value: value.clone(),
+            trimticks: true,
+        },
         Native::StringLiteral {
             value, trimticks, ..
         } => Value::String {

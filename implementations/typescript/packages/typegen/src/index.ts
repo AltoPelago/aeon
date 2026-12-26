@@ -147,6 +147,7 @@ function resolveScalarType(
     if (!type) return 'unknown';
 
     switch (type) {
+        case 'ProseLiteral':
         case 'StringLiteral':
         case 'DateLiteral':
         case 'DateTimeLiteral':

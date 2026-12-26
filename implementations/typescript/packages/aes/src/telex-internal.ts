@@ -16,6 +16,7 @@ function utf8ByteLength(value: string): number {
   return bytes;
 }
 
+import { isValidProse, normalizeNumberLiteral } from '@altopelago/aeon-parser';
 import {
   assertDatatypeDescriptor,
   formatDatatypeDescriptor,
@@ -362,6 +363,9 @@ function encodeTelexInternal(records, options, structuralPrepass) {
   assertTelexLimit('max_input_bytes', outputBytes, limits.maxInputBytes);
   let lineNumber = headerLines.length + 2;
   for (let recordIndex = 0; recordIndex < records.length; recordIndex += 1) {
+    if (records[recordIndex]?.kind === 'ProseLiteral') {
+      throw new TypeError('Telex v1 does not carry ProseLiteral');
+    }
     const entries = encodeWireRecord(records[recordIndex], recordIndex, datatypeLimits);
     if (entries.length === 0) {
       throw new TypeError(`Telex record ${recordIndex + 1} must not be empty`);
@@ -481,12 +485,16 @@ export function validateTelexRecords(records, options = {}) {
 }
 
 /** Internal entry point, used after cutover pin admission. */
-export function validateTelexRecordsForMapping(records, options, headerMapping) {
+export function validateTelexRecordsForMapping(records, options, headerMapping, vocabulary?: 'header-prose') {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
   const state = createTelexValidationState(options, headerMapping);
-  prepareTelexValidationRecords(state, records, 0);
+  state.vocabulary = vocabulary;
+  // Do not expand sparse arrays into a diagnostic per slot after the budget is exceeded.
+  if (vocabulary !== 'header-prose' || records.length <= state.limits.maxEvents) {
+    prepareTelexValidationRecords(state, records, 0);
+  }
   return finalizeTelexValidationState(state, records.length);
 }
 
@@ -631,7 +639,8 @@ export function prepareTelexValidationRecords(state, records, firstRecord) {
       state.bodySeen = true;
     }
 
-    const knownKind = typeof event.kind === 'string' && VALUE_KINDS.has(event.kind);
+    const knownKind = typeof event.kind === 'string' && (VALUE_KINDS.has(event.kind)
+      || (state.vocabulary === 'header-prose' && event.kind === 'ProseLiteral'));
     if (typeof event.kind === 'string' && !knownKind) {
       state.diagnostics.push(diagnostic(
         'AES_UNKNOWN_KIND',
@@ -641,7 +650,7 @@ export function prepareTelexValidationRecords(state, records, firstRecord) {
     }
 
     if (knownKind) {
-      validateEventValue(event, recordIndex, state.diagnostics, state.limits);
+      validateEventValue(event, recordIndex, state.diagnostics, state.limits, state.vocabulary);
       validateNodeTag(event, pathDetails?.segments.at(-1), state.limits, state.diagnostics, context);
     }
     validateOptionalCoreFields(event, recordIndex, state.diagnostics, state.limits);
@@ -689,7 +698,7 @@ export function finalizeTelexValidationState(state, recordCount) {
   };
 }
 
-function validateEventValue(event, index, diagnostics, limits) {
+function validateEventValue(event, index, diagnostics, limits, vocabulary) {
   const addressField = recordAddressField(event);
   const address = addressField === null ? undefined : event[addressField];
   const context = { record: index, ...(typeof address === 'string' ? { path: address } : {}) };
@@ -714,7 +723,19 @@ function validateEventValue(event, index, diagnostics, limits) {
   }
   if (typeof event.value !== 'string') return;
 
-  if (event.kind === 'StringLiteral') {
+  if (vocabulary === 'header-prose') {
+    if (event.kind === 'NumberLiteral' && (!/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:e-?[0-9]+)?$/u.test(event.value)
+        || normalizeNumberLiteral(event.value) !== event.value)) {
+      diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Expected canonical finite numeric text', { ...context, field: 'value' }));
+    }
+    if (event.kind === 'SymbolicLiteral' && (!event.value || /[\uD800-\uDFFF]/u.test(event.value))) {
+      diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Expected a nonempty Unicode symbol', { ...context, field: 'value' }));
+    }
+  }
+  if (event.kind === 'ProseLiteral' && !isValidProse(event.value)) {
+    diagnostics.push(diagnostic('AES_INVALID_VALUE', 'Prose must already be normalised', { ...context, field: 'value' }));
+  }
+  if (event.kind === 'StringLiteral' || event.kind === 'ProseLiteral') {
     validateCodepointLimit('max_string_codepoints', event.value, limits.maxStringCodepoints, diagnostics, context, 'value');
   }
 

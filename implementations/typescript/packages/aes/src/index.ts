@@ -19,3 +19,4 @@ export * from './radix.js';
 
 export { formatReferenceTargetPath, resolveEventSubpath } from './reference-target.js';
 export { indexReferenceOrder } from './reference-order.js';
+export * from './prose.js';

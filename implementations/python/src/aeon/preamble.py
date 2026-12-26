@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import re
+
 from ._compat import dataclass
 from .spans import Position, Span
 
@@ -26,9 +28,13 @@ class _LineInfo:
     next_offset: int
 
 
-def inspect_file_preamble(source: str) -> FilePreambleInfo:
-    source = _strip_leading_bom(source)
-    first_line = _read_line(source, 0, 1)
+def inspect_file_preamble(source: str, *, target: str = "legacy") -> FilePreambleInfo:
+    if target not in {"legacy", "header-prose"}:
+        raise ValueError(f"Unsupported target: {target}")
+    revised = target == "header-prose"
+    if not revised:
+        source = _strip_leading_bom(source)
+    first_line = _read_line(source, int(revised and source.startswith("\ufeff")), 1, revised)
     if first_line is None:
         return FilePreambleInfo(shebang=None, host_directive=None, format=None, span={})
 
@@ -39,7 +45,7 @@ def inspect_file_preamble(source: str) -> FilePreambleInfo:
     if first_line.raw.startswith("#!"):
         shebang = first_line.raw
         shebang_span = first_line.span
-        host_line = _read_line(source, first_line.next_offset, 2)
+        host_line = _read_line(source, first_line.next_offset, 2, revised)
     elif first_line.raw.startswith("//!"):
         host_line = first_line
 
@@ -50,7 +56,11 @@ def inspect_file_preamble(source: str) -> FilePreambleInfo:
     host_span: Span | None = None
     format_value: str | None = None
     if host_line is not None:
-        host_directive = _parse_host_directive(host_line.raw)
+        if revised:
+            match = re.fullmatch(r"//! format:([A-Za-z0-9][A-Za-z0-9._-]*)[ \t]*", host_line.raw)
+            host_directive = HostDirective(host_line.raw, "format" if match else "unknown", match[1] if match else None)
+        else:
+            host_directive = _parse_host_directive(host_line.raw)
         host_span = host_line.span
         if host_directive.kind == "format":
             format_value = host_directive.value
@@ -81,11 +91,11 @@ def _strip_leading_bom(source: str) -> str:
     return source[1:] if source.startswith("\ufeff") else source
 
 
-def _read_line(source: str, offset: int, line: int) -> _LineInfo | None:
+def _read_line(source: str, offset: int, line: int, revised: bool) -> _LineInfo | None:
     start_offset = offset
     if start_offset >= len(source):
         return None
-    if line > 1 and source[start_offset] == "\n":
+    if not revised and line > 1 and source[start_offset] == "\n":
         start_offset += 1
     if start_offset >= len(source):
         return None
@@ -95,7 +105,7 @@ def _read_line(source: str, offset: int, line: int) -> _LineInfo | None:
         end_offset += 1
 
     raw_end_offset = end_offset
-    if raw_end_offset > start_offset and source[raw_end_offset - 1] == "\r":
+    if (not revised or end_offset < len(source)) and raw_end_offset > start_offset and source[raw_end_offset - 1] == "\r":
         raw_end_offset -= 1
 
     return _LineInfo(

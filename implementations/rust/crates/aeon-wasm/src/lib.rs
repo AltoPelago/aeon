@@ -1446,6 +1446,7 @@ fn value_json(value: &Value) -> JsonValue {
             "value": value,
             "raw": raw,
         }),
+        Value::ProseLiteral { value } => json!({"type":"ProseLiteral","value":value}),
         Value::StringLiteral { value, raw, .. } => {
             json!({ "type": "StringLiteral", "value": value, "raw": raw })
         }

@@ -202,8 +202,9 @@ def build_annotation_stream(
     source: str,
     events: list[dict[str, object]],
     spans: list[dict[str, object]] | None = None,
+    *, header_prose: bool = False,
 ) -> list[dict[str, object]]:
-    comments = scan_structured_comments(source)
+    comments = scan_structured_comments(source, header_prose=header_prose)
     if not comments:
         return []
 
@@ -482,7 +483,7 @@ COMMENT_KINDS = {
 }
 
 
-def scan_structured_comments(source: str, *, include_host: bool = False) -> list[CommentRecord]:
+def scan_structured_comments(source: str, *, include_host: bool = False, header_prose: bool = False) -> list[CommentRecord]:
     records: list[CommentRecord] = []
     offset = 0
     line = 1
@@ -513,7 +514,7 @@ def scan_structured_comments(source: str, *, include_host: bool = False) -> list
         raw_mode = delimiter == "`"
         while offset < len(source):
             char = advance()
-            if not raw_mode and char == "\\" and offset < len(source):
+            if (header_prose or not raw_mode) and char == "\\" and offset < len(source):
                 advance()
                 continue
             if char == delimiter:
@@ -521,9 +522,16 @@ def scan_structured_comments(source: str, *, include_host: bool = False) -> list
             if char == "\n" and not raw_mode:
                 return
 
+    if header_prose:
+        if peek() == "\ufeff":
+            advance()
+        if source.startswith("#!", offset):
+            while offset < len(source) and peek() != "\n":
+                advance()
+
     while offset < len(source):
         char = peek()
-        if char in {'"', "'", "`"}:
+        if char in {'"', "'", "`"} or (header_prose and char == "|"):
             read_string(char)
             continue
         if char == "/" and peek(1) == "/":
@@ -539,6 +547,8 @@ def scan_structured_comments(source: str, *, include_host: bool = False) -> list
             while offset < len(source) and peek() != "\n":
                 advance()
             end = current_position()
+            if header_prose and peek() == "\n" and source[offset - 1] == "\r":
+                end = Position(line, column - 1, offset - 1)
             kind = "host" if marker == "!" else COMMENT_KINDS[marker]
             if kind != "host" or include_host:
                 records.append(CommentRecord(kind=kind, form="line", raw=source[start.offset:end.offset], span=Span(start, end)))

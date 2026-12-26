@@ -716,7 +716,7 @@ fn compile_telex_profile(
         let options = ExportTelexOptions::default();
         let started = Instant::now();
         let mut events = result.events;
-        let records = project_aes_event_records_taken(&mut events);
+        let records = project_aes_event_records_taken(&mut events).map_err(|e| e.to_string())?;
         let project_ns = started.elapsed().as_nanos();
 
         let started = Instant::now();

@@ -642,6 +642,57 @@ fn is_attribute_to_own_payload_reference(current_path: &str, target: &str) -> bo
     false
 }
 
+/// The revised target checks the original declarations in both planes, including
+/// typed items and bindings inside attribute values that have no assignment event.
+pub(crate) fn validate_header_prose_datatypes(
+    bindings: &[Binding],
+    invalid_references: &HashSet<usize>,
+    mode: BehaviorMode,
+    policy: DatatypePolicy,
+    options: &crate::CompileOptions,
+    errors: &mut Vec<Diagnostic>,
+) {
+    let mut references = DatatypeReferenceCache::default();
+    let mut targets = AuthoredDatatypeTargets::new(bindings, false);
+    let profile = options.loaded_datatype_profile();
+    crate::gp_attributes::visit_authored_datatypes(
+        bindings,
+        true,
+        |datatype, value, path, span, _| {
+            // Only legal body references can be followed for datatype checks.
+            // A later target must not change an illegal occurrence's diagnostic.
+            if let Value::CloneReference { span, .. } | Value::PointerReference { span, .. } = value
+                && (path.starts_with(crate::pathing::HEADER_ROOT)
+                    || invalid_references.contains(&span.start.offset))
+            {
+                return;
+            }
+            if let Some(error) = invalid_inline_node_datatype(value, datatype, path, span, mode)
+                // The token parser checks descriptor shape and limits. A second
+                // scan of the flat spelling would count quoted punctuation.
+                .or_else(|| invalid_number_value(value))
+            {
+                errors.push(error.at_path(path).with_span(span));
+                return;
+            }
+            let resolved = references.resolve(value, |segments| targets.lookup(segments));
+            if let Some(error) = datatype_value_error_for(
+                DatatypeTarget::HeaderProse,
+                datatype,
+                &resolved,
+                path,
+                span,
+                mode,
+                policy,
+            )
+            .or_else(|| profile?.custom_value_error(datatype, resolved.value_kind(), path))
+            {
+                errors.push(error.with_span(span));
+            }
+        },
+    );
+}
+
 pub(crate) fn validate_datatypes<P: AsRef<str>>(
     events: &[AssignmentEvent],
     rendered_event_paths: &[P],
@@ -765,6 +816,7 @@ pub(crate) enum CompactDatatypeValue {
     Null,
     String,
     TrimtickString,
+    Prose,
     Toggle,
     Boolean,
     Hex(bool),
@@ -796,6 +848,7 @@ impl CompactDatatypeValue {
             Value::InfinityLiteral { .. } => Self::Infinity,
             Value::NaNLiteral { .. } => Self::NaN,
             Value::NullLiteral { .. } => Self::Null,
+            Value::ProseLiteral { .. } => Self::Prose,
             Value::StringLiteral { trimticks, .. } => {
                 if trimticks.is_some() {
                     Self::TrimtickString
@@ -854,6 +907,7 @@ impl CompactDatatypeValue {
             Self::NaN => "NaNLiteral",
             Self::Null => "NullLiteral",
             Self::String => "StringLiteral",
+            Self::Prose => "ProseLiteral",
             Self::TrimtickString => "TrimtickStringLiteral",
             Self::Toggle => "ToggleLiteral",
             Self::Boolean => "BooleanLiteral",
@@ -1508,6 +1562,10 @@ fn validate_datatype_shape_light(
             ),
         ));
     }
+    invalid_number_value(value)
+}
+
+fn invalid_number_value(value: &Value) -> Option<Diagnostic> {
     if let Value::NumberLiteral { raw } = value
         && !is_valid_number_literal(raw)
     {
@@ -1635,8 +1693,28 @@ fn expected_kinds_for_reserved_datatype(datatype: &str) -> Option<Vec<&'static s
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum DatatypeTarget {
+    Legacy,
+    HeaderProse,
+}
+
 fn datatype_mismatch_message(path: &str, datatype: &str, actual_kind: &str) -> String {
-    if let Some(expected) = expected_kinds_for_reserved_datatype(datatype) {
+    datatype_mismatch_message_for(DatatypeTarget::Legacy, path, datatype, actual_kind)
+}
+
+fn datatype_mismatch_message_for(
+    target: DatatypeTarget,
+    path: &str,
+    datatype: &str,
+    actual_kind: &str,
+) -> String {
+    let expected = if target == DatatypeTarget::HeaderProse && datatype_base(datatype) == "prose" {
+        Some(vec!["ProseLiteral"])
+    } else {
+        expected_kinds_for_reserved_datatype(datatype)
+    };
+    if let Some(expected) = expected {
         return format!(
             "Datatype/literal mismatch at '{}': datatype ':{datatype}' expects {}, got {actual_kind}",
             path,
@@ -1657,7 +1735,33 @@ fn datatype_value_error(
     mode: BehaviorMode,
     datatype_policy: DatatypePolicy,
 ) -> Option<Diagnostic> {
-    if !is_reserved_datatype(datatype) && datatype_policy == DatatypePolicy::ReservedOnly {
+    datatype_value_error_for(
+        DatatypeTarget::Legacy,
+        datatype,
+        value,
+        path,
+        span,
+        mode,
+        datatype_policy,
+    )
+}
+
+fn datatype_value_error_for(
+    target: DatatypeTarget,
+    datatype: &str,
+    value: &CompactDatatypeValue,
+    path: &str,
+    span: Span,
+    mode: BehaviorMode,
+    datatype_policy: DatatypePolicy,
+) -> Option<Diagnostic> {
+    let reserved = match target {
+        DatatypeTarget::Legacy => is_reserved_datatype(datatype),
+        DatatypeTarget::HeaderProse => {
+            crate::header_prose::is_reserved_datatype_name(datatype_base(datatype))
+        }
+    };
+    if !reserved && datatype_policy == DatatypePolicy::ReservedOnly {
         return Some(
             Diagnostic::new(
                 "CUSTOM_DATATYPE_NOT_ALLOWED",
@@ -1669,20 +1773,9 @@ fn datatype_value_error(
             .with_span(span),
         );
     }
-    if datatype_base(datatype) == "switch" && matches!(value, CompactDatatypeValue::Toggle) {
-        return Some(
-            Diagnostic::new(
-                "CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED",
-                format!(
-                    "Custom toggle alias not allowed at '{path}': use ':toggle' instead of ':{datatype}'"
-                ),
-            )
-            .at_path(path.to_owned())
-            .with_span(span),
-        );
-    }
-    if !is_reserved_datatype(datatype)
-        && mode == BehaviorMode::Strict
+    if !reserved
+        && (mode == BehaviorMode::Strict
+            || (target == DatatypeTarget::Legacy && datatype_base(datatype) == "switch"))
         && matches!(value, CompactDatatypeValue::Toggle)
     {
         return Some(
@@ -1696,11 +1789,11 @@ fn datatype_value_error(
             .with_span(span),
         );
     }
-    if !datatype_matches_compact_value(datatype, value) {
+    if reserved && !datatype_matches_compact_value(datatype, value) {
         return Some(
             Diagnostic::new(
                 "DATATYPE_LITERAL_MISMATCH",
-                datatype_mismatch_message(path, datatype, value.value_kind()),
+                datatype_mismatch_message_for(target, path, datatype, value.value_kind()),
             )
             .at_path(path.to_owned())
             .with_span(span),
@@ -1722,7 +1815,11 @@ fn datatype_matches_compact_value(datatype: &str, value: &CompactDatatypeValue) 
         "infinity" => matches!(value, CompactDatatypeValue::Infinity),
         "nan" => matches!(value, CompactDatatypeValue::NaN),
         "string" => matches!(value, CompactDatatypeValue::String),
-        "trimtick" | "prose" => matches!(value, CompactDatatypeValue::TrimtickString),
+        "trimtick" => matches!(value, CompactDatatypeValue::TrimtickString),
+        "prose" => matches!(
+            value,
+            CompactDatatypeValue::TrimtickString | CompactDatatypeValue::Prose
+        ),
         "boolean" | "bool" => matches!(value, CompactDatatypeValue::Boolean),
         "toggle" => matches!(value, CompactDatatypeValue::Toggle),
         "hex" => matches!(value, CompactDatatypeValue::Hex(true)),
@@ -2615,7 +2712,14 @@ fn validate_attribute_datatypes_in_scope(
     checks: &mut Vec<AttributeDatatypeCheck>,
 ) {
     for binding in bindings {
-        let path = render_child_member_path(parent, &binding.key);
+        let path = if binding.is_header {
+            render_child_member_path(
+                crate::pathing::HEADER_ROOT,
+                binding.key.strip_prefix("aeon:").unwrap_or(&binding.key),
+            )
+        } else {
+            render_child_member_path(parent, &binding.key)
+        };
         if matches!(scope, AttributeValueScope::NodePayload(_))
             && !matches!(binding.value, Value::NodeLiteral { .. })
         {

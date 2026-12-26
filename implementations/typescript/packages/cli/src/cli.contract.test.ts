@@ -2929,3 +2929,34 @@ describe('AEON CLI output contract', () => {
         });
     });
 });
+
+it('selects the development grammar explicitly and reports claims on original file bytes', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-header-prose-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'input.aeon');
+    fs.writeFileSync(file, '\uFEFF:mode=|strict|\r\nmsg=>`  Hi`');
+    const inspect = await runCli(['inspect', '--target', 'header-prose', file, '--transport', '--json',
+        '--portable-aes', '--include-headers']);
+    assert.equal(inspect.code, 0);
+    const { inspection, events } = JSON.parse(inspect.stdout);
+    assert.equal(inspection.effectiveMode, 'transport');
+    assert.equal(inspection.declaredMode, 'strict');
+    assert.equal(inspection.claim, 'failed');
+    assert.deepEqual(events, [
+        { header: '$.mode', kind: 'SymbolicLiteral', datatype: 'symbol', generics: [], clarifiers: [], value: 'strict' },
+        { path: '$.msg', kind: 'ProseLiteral', value: 'Hi' },
+    ]);
+    assert.equal((await runCli(['check', file, '--target', 'header-prose'])).code, 1);
+    fs.writeFileSync(file, Buffer.from([0x78, 0x3d, 0x22, 0xff, 0x22]));
+    const check = await runCli(['check', '--target', 'header-prose', file]);
+    assert.equal(check.code, 1);
+    assert.match(check.stdout, /INVALID_UTF8/);
+    const rejected = await runCli(['inspect', '--target', 'header-prose', file, '--json',
+        '--portable-aes', '--include-headers', '--source-provenance']);
+    assert.equal(rejected.code, 1);
+    const output = JSON.parse(rejected.stdout);
+    assert.deepEqual(output.events, []);
+    assert.deepEqual(output.inspection.diagnostics, [
+        { stage: 'input', code: 'INVALID_UTF8', path: null, span: [3, 4] },
+    ]);
+});

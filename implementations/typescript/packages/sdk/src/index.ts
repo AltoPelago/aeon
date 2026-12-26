@@ -36,7 +36,11 @@ import {
 } from '@altopelago/aeon-finalize';
 import { emitFromObject, type EmitObjectOptions, type EmitResult } from '@altopelago/aeon-canonical';
 
+export { inspectAeon, compileBytes, AeonFrameReader, checkDocumentConformance,
+  type InspectedResult, type CoreInspection } from '@altopelago/aeon-core';
+
 export interface ReadAeonOptions {
+  readonly target?: 'header-prose';
   readonly compile?: CompileOptions;
   readonly finalize?: FinalizeOptions;
 }
@@ -107,6 +111,7 @@ export interface AeonToTelexResult extends CompileToTelexResult {
 export function readAeon(input: string, options: ReadAeonOptions = {}): ReadAeonResult {
   const compileResult = compile(input, {
     ...(options.compile ?? {}),
+    ...(options.target ? { target: options.target } : {}),
   });
 
   const finalized = finalizeJson(compileResult.events, {

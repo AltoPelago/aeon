@@ -366,7 +366,7 @@ pub fn export_telex(
     options: &ExportTelexOptions,
 ) -> Result<String, TelexEncodeError> {
     if supports_typed_body_projection(events, options) {
-        let records = project_aes_event_records(events);
+        let records = project_aes_event_records(events)?;
         return encode_aes_event_records_with_projection_and_limits(
             &records,
             options.profile.as_deref(),
@@ -400,7 +400,7 @@ pub fn export_telex_owned(
         return export_telex(&events, options);
     }
     if supports_typed_body_projection(&events, options) {
-        let records = project_aes_event_records_taken(&mut events);
+        let records = project_aes_event_records_taken(&mut events)?;
         return encode_aes_event_records_with_projection_and_limits(
             &records,
             options.profile.as_deref(),
@@ -421,6 +421,12 @@ pub fn project_telex_records(
     if supports_typed_body_projection(events, options) {
         let mut records = Vec::with_capacity(events.len());
         project_portable_events_into(events, &mut TelexRecordSink(&mut records));
+        if records
+            .iter()
+            .any(|r| r.get("kind") == Some("ProseLiteral"))
+        {
+            return Err(unsupported_prose());
+        }
         return Ok(records);
     }
 
@@ -457,18 +463,34 @@ fn supports_typed_body_projection(
 /// This is exposed for repository benchmark instrumentation; ordinary callers
 /// should use [`export_telex`].
 #[doc(hidden)]
-#[must_use]
-pub fn project_aes_event_records(events: &[AssignmentEvent]) -> Vec<AesEventRecord> {
+pub fn project_aes_event_records(
+    events: &[AssignmentEvent],
+) -> Result<Vec<AesEventRecord>, TelexEncodeError> {
     let mut records = Vec::with_capacity(events.len());
-    project_portable_events_into(events, &mut AesEventRecordSink(&mut records));
-    records
+    let mut sink = AesEventRecordSink(&mut records, false);
+    project_portable_events_into(events, &mut sink);
+    if sink.1 {
+        return Err(unsupported_prose());
+    }
+    Ok(records)
+}
+
+fn unsupported_prose() -> TelexEncodeError {
+    TelexEncodeError {
+        code: "AES_UNKNOWN_KIND",
+        detail: "The selected Telex vocabulary cannot carry ProseLiteral".into(),
+        counter: None,
+        observed: None,
+        limit: None,
+    }
 }
 
 /// Project a mutable body-plane event stream, taking scalar payload strings
 /// while its container remains alive through validation and encoding.
 #[doc(hidden)]
-#[must_use]
-pub fn project_aes_event_records_taken(events: &mut [AssignmentEvent]) -> Vec<AesEventRecord> {
+pub fn project_aes_event_records_taken(
+    events: &mut [AssignmentEvent],
+) -> Result<Vec<AesEventRecord>, TelexEncodeError> {
     if events.len() < MIN_TAKEN_AES_EVENT_RECORDS
         || events.iter().any(|event| !event.annotations.is_empty())
     {
@@ -479,16 +501,16 @@ pub fn project_aes_event_records_taken(events: &mut [AssignmentEvent]) -> Vec<Ae
     for event in events {
         let translated_path = aes_canonical_path(&event.path);
         if matches!(unwrap_typed_value(&event.value), Value::NodeLiteral { .. }) {
-            emit_projected_assignment(
-                event,
-                translated_path,
-                &mut AesEventRecordSink(&mut records),
-            );
+            let mut sink = AesEventRecordSink(&mut records, false);
+            emit_projected_assignment(event, translated_path, &mut sink);
+            if sink.1 {
+                return Err(unsupported_prose());
+            }
             continue;
         }
 
         let address = AesEventAddress::Path(translated_path);
-        let (kind, value) = project_taken_value(&mut event.value);
+        let (kind, value) = project_taken_value(&mut event.value)?;
         let datatype = event.datatype.take().map(|raw| {
             parse_datatype_descriptor(&raw, &TelexLimits::default()).unwrap_or(DatatypeDescriptor {
                 datatype: raw,
@@ -507,7 +529,7 @@ pub fn project_aes_event_records_taken(events: &mut [AssignmentEvent]) -> Vec<Ae
             span: None,
         });
     }
-    records
+    Ok(records)
 }
 
 fn project_telex_records_via_compatibility(
@@ -571,23 +593,37 @@ fn portable_body_event_to_telex(event: PortableAesEvent) -> TelexRecord {
     }
 }
 
-fn project_revised_header_events(events: &[AssignmentEvent]) -> Vec<PortableAesEvent> {
+pub(crate) fn project_revised_header_events(events: &[AssignmentEvent]) -> Vec<PortableAesEvent> {
+    project_inspected_events(events, true, &TelexLimits::default())
+}
+
+pub(crate) fn project_inspected_events(
+    events: &[AssignmentEvent],
+    header: bool,
+    limits: &TelexLimits,
+) -> Vec<PortableAesEvent> {
     let mut projected = Vec::with_capacity(events.len());
-    for event in events {
-        let start = projected.len();
-        emit_projected_assignment(event, aes_revised_header_path(&event.path), &mut projected);
-        if let [
-            PathSegment::Root,
-            PathSegment::Header,
-            PathSegment::Member(member),
-        ] = event.path.segments.as_slice()
-            && let Some(root) = projected.get_mut(start)
-            && root.kind == "NodeLiteral"
-        {
-            root.tag = Some(member.clone());
+    if !header {
+        project_portable_events_into(events, &mut projected);
+    } else {
+        for event in events {
+            let start = projected.len();
+            emit_projected_assignment(event, aes_revised_header_path(&event.path), &mut projected);
+            if let [
+                PathSegment::Root,
+                PathSegment::Header,
+                PathSegment::Member(member),
+            ] = event.path.segments.as_slice()
+                && let Some(root) = projected.get_mut(start)
+                && root.kind == "NodeLiteral"
+            {
+                root.tag = Some(member.clone());
+            }
         }
     }
-    split_projected_datatypes(&mut projected);
+    for event in &mut projected {
+        split_datatype_with_limits(event, limits);
+    }
     projected
 }
 
@@ -658,6 +694,9 @@ fn merge_header_projections(
 fn compatibility_event_to_telex(
     event: &PortableAesCompatibilityEvent,
 ) -> Result<TelexRecord, TelexEncodeError> {
+    if event.kind == "ProseLiteral" {
+        return Err(unsupported_prose());
+    }
     let (address_field, address) = match (&event.path, &event.header) {
         (Some(path), None) => ("path", path),
         (None, Some(header)) => ("header", header),
@@ -752,7 +791,7 @@ impl PortableEventSink for TelexRecordSink<'_> {
     }
 }
 
-struct AesEventRecordSink<'a>(&'a mut Vec<AesEventRecord>);
+struct AesEventRecordSink<'a>(&'a mut Vec<AesEventRecord>, bool);
 
 impl PortableEventSink for AesEventRecordSink<'_> {
     fn reserve(&mut self, additional: usize) {
@@ -760,6 +799,10 @@ impl PortableEventSink for AesEventRecordSink<'_> {
     }
 
     fn push(&mut self, event: ProjectedAesEvent) {
+        if event.kind == "ProseLiteral" {
+            self.1 = true;
+            return;
+        }
         let datatype = event.datatype.map(|raw| {
             parse_datatype_descriptor(&raw, &TelexLimits::default()).unwrap_or(DatatypeDescriptor {
                 datatype: raw,
@@ -904,10 +947,14 @@ fn split_projected_datatypes(events: &mut [PortableAesEvent]) {
 }
 
 fn split_projected_datatype(event: &mut PortableAesEvent) {
+    split_datatype_with_limits(event, &TelexLimits::default());
+}
+
+fn split_datatype_with_limits(event: &mut PortableAesEvent, limits: &TelexLimits) {
     let Some(raw) = event.datatype.clone() else {
         return;
     };
-    if let Ok(descriptor) = parse_datatype_descriptor(&raw, &TelexLimits::default()) {
+    if let Ok(descriptor) = parse_datatype_descriptor(&raw, limits) {
         event.datatype = Some(descriptor.datatype);
         event.generics = descriptor.generics;
         event.clarifiers = descriptor.clarifiers;
@@ -1126,6 +1173,7 @@ where
 fn project_value(value: &Value) -> (&'static str, Option<String>) {
     match value {
         Value::TypedValue { value, .. } => project_value(value),
+        Value::ProseLiteral { value } => ("ProseLiteral", Some(value.clone())),
         Value::StringLiteral { value, .. } => ("StringLiteral", Some(value.clone())),
         Value::NumberLiteral { raw } => ("NumberLiteral", Some(normalize_number_literal(raw))),
         Value::InfinityLiteral { raw, .. } => ("InfinityLiteral", Some(raw.clone())),
@@ -1181,9 +1229,12 @@ fn project_value(value: &Value) -> (&'static str, Option<String>) {
     }
 }
 
-fn project_taken_value(value: &mut Value) -> (AesValueKind, Option<String>) {
-    match value {
-        Value::TypedValue { value, .. } => project_taken_value(value),
+fn project_taken_value(
+    value: &mut Value,
+) -> Result<(AesValueKind, Option<String>), TelexEncodeError> {
+    Ok(match value {
+        Value::TypedValue { value, .. } => return project_taken_value(value),
+        Value::ProseLiteral { .. } => return Err(unsupported_prose()),
         Value::StringLiteral { value, .. } => {
             (AesValueKind::StringLiteral, Some(std::mem::take(value)))
         }
@@ -1277,7 +1328,7 @@ fn project_taken_value(value: &mut Value) -> (AesValueKind, Option<String>) {
                 Some(format_reference_target(&segments)),
             )
         }
-    }
+    })
 }
 
 fn ordered_keys<'a>(
@@ -2264,8 +2315,8 @@ mod tests {
                 .join(",")
         );
         let mut events = compile(&source, CompileOptions::default()).events;
-        let borrowed = project_aes_event_records(&events);
-        let taken = project_aes_event_records_taken(&mut events);
+        let borrowed = project_aes_event_records(&events).expect("legacy kinds");
+        let taken = project_aes_event_records_taken(&mut events).expect("legacy kinds");
 
         assert_eq!(taken, borrowed);
         assert!(matches!(

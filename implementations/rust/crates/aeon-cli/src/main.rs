@@ -1,3 +1,4 @@
+use aeon_cli::generic_argument_json;
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
@@ -31,9 +32,8 @@ use aeon_finalize::{
     finalize_json, finalize_map, finalize_portable_json, value_to_ast_json,
 };
 use aes_telex::{
-    ClarifierKind, DatatypeDescriptor, GenericArgument, TelexLimits, TelexRecord,
-    encode_telex_with_projection_and_limits, parse_telex_with_limits,
-    validate_telex_records_with_projection_and_limits,
+    ClarifierKind, TelexLimits, TelexRecord, encode_telex_with_projection_and_limits,
+    parse_telex_with_limits, validate_telex_records_with_projection_and_limits,
 };
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
@@ -311,29 +311,6 @@ fn telex_record_json(record: &TelexRecord) -> JsonValue {
     JsonValue::Object(object)
 }
 
-fn generic_argument_json(argument: &GenericArgument) -> JsonValue {
-    match argument {
-        GenericArgument::Datatype(datatype) => datatype_descriptor_json(datatype),
-        GenericArgument::NumberLiteral(value) => {
-            json!({"kind": "NumberLiteral", "value": value})
-        }
-    }
-}
-
-fn datatype_descriptor_json(datatype: &DatatypeDescriptor) -> JsonValue {
-    json!({
-        "datatype": datatype.datatype,
-        "generics": datatype.generics.iter().map(generic_argument_json).collect::<Vec<_>>(),
-        "clarifiers": datatype.clarifiers.iter().map(|clarifier| json!({
-            "kind": match clarifier.kind {
-                ClarifierKind::StringLiteral => "StringLiteral",
-                ClarifierKind::NumberLiteral => "NumberLiteral",
-            },
-            "value": clarifier.value,
-        })).collect::<Vec<_>>(),
-    })
-}
-
 fn telex_validation_json(validation: &aes_telex::ValidationResult) -> JsonValue {
     json!({
         "valid": validation.valid,
@@ -348,10 +325,30 @@ fn telex_validation_json(validation: &aes_telex::ValidationResult) -> JsonValue 
     })
 }
 
+fn header_prose_target(args: &[String]) -> Result<bool, String> {
+    match args.iter().filter(|a| *a == "--target").count() {
+        0 => return Ok(false),
+        1 => {}
+        _ => return Err("Specify --target only once".into()),
+    }
+    match flag_value(args, "--target").as_deref() {
+        Some("header-prose") => Ok(true),
+        _ => Err("Expected --target header-prose".into()),
+    }
+}
+
 fn check(args: &[String]) -> Result<ExitCode, String> {
     trace_check("check:start");
-    let file = find_file(args, &["--datatype-policy", "--max-input-bytes"])
-        .ok_or_else(|| String::from("Error: No file specified\nUsage: aeon check <file>"))?;
+    let file = find_file(
+        args,
+        &[
+            "--target",
+            "--datatype-policy",
+            "--max-input-bytes",
+            "--max-value-nesting-depth",
+        ],
+    )
+    .ok_or_else(|| String::from("Error: No file specified\nUsage: aeon check <file>"))?;
     trace_check(format!("check:file={file}"));
     let rich = args.iter().any(|arg| arg == "--rich");
     let datatype_policy = resolve_datatype_policy(flag_value(args, "--datatype-policy").as_deref(), rich)
@@ -364,6 +361,29 @@ fn check(args: &[String]) -> Result<ExitCode, String> {
         String::from("Error: Invalid value for --max-input-bytes (expected a non-negative integer)")
     })?;
 
+    if header_prose_target(args)? {
+        let options = CompileOptions {
+            datatype_policy,
+            max_input_bytes,
+            mode: resolve_behavior_mode(args)?,
+            max_value_nesting_depth: optional_numeric_flag_value(
+                args,
+                "--max-value-nesting-depth",
+            )?,
+            ..Default::default()
+        };
+        let bytes = fs::read(&file).map_err(|e| format!("failed to read {file}: {e}"))?;
+        let doc = aeon_core::header_prose::inspect_bytes(&bytes, options);
+        for warning in &doc.warnings {
+            eprintln!("{}", warning.diagnostic);
+        }
+        if let Some(error) = doc.error {
+            eprintln!("{}", error.diagnostic);
+            return Ok(ExitCode::FAILURE);
+        }
+        println!("OK");
+        return Ok(ExitCode::SUCCESS);
+    }
     trace_check("check:read_source");
     let source =
         fs::read_to_string(&file).map_err(|error| format!("failed to read {file}: {error}"))?;
@@ -404,7 +424,7 @@ fn check(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn inspect(args: &[String]) -> Result<ExitCode, String> {
-    const INSPECT_USAGE: &str = "Usage: aeon inspect <file> [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--strict|--transport] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-events <n>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>]";
+    const INSPECT_USAGE: &str = "Usage: aeon inspect <file> [--target header-prose] [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--strict|--transport] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-events <n>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>]";
     let json_output = args.iter().any(|arg| arg == "--json");
     let telex_output = args.iter().any(|arg| arg == "--telex");
     let include_headers = args.iter().any(|arg| arg == "--include-headers");
@@ -571,6 +591,7 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
     let file = find_file(
         args,
         &[
+            "--target",
             "--datatype-policy",
             "--limits-file",
             "--max-input-bytes",
@@ -586,18 +607,7 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
         ],
     )
     .ok_or_else(|| format!("Error: No file specified\n{INSPECT_USAGE}"))?;
-    let source =
-        fs::read_to_string(&file).map_err(|error| format!("failed to read {file}: {error}"))?;
-    if let Some(limit) = max_input_bytes {
-        let actual = source.len();
-        if actual > limit {
-            eprintln!("Input size {actual} bytes exceeds configured limit of {limit} bytes");
-            return Ok(ExitCode::from(1));
-        }
-    }
-    let result = compile(
-        &source,
-        CompileOptions {
+    let options = CompileOptions {
             recovery,
             max_input_bytes,
             max_events,
@@ -624,8 +634,49 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
             max_structured_comment_characters: policy_limits.as_ref().map_or(CompileOptions::default().max_structured_comment_characters, |limits| limits.max_structured_comment_characters),
             mode: effective_mode,
             ..CompileOptions::default()
-        },
-    );
+        };
+    if header_prose_target(args)? {
+        if telex_output || recovery || source_provenance {
+            return Err(
+                "The header-prose target supports strict inspection and portable JSON only".into(),
+            );
+        }
+        let bytes = fs::read(&file).map_err(|e| format!("failed to read {file}: {e}"))?;
+        let doc = aeon_core::header_prose::inspect_bytes(&bytes, options);
+        let mut value = aeon_cli::inspect(&doc);
+        value["errors"] = json!(doc.error.iter().map(aeon_cli::failure).collect::<Vec<_>>());
+        value["warnings"] = json!(
+            doc.warnings
+                .iter()
+                .map(aeon_cli::failure)
+                .collect::<Vec<_>>()
+        );
+        if portable_aes && let Ok(events) = aeon_cli::projection(&doc, include_headers) {
+            value["events"] = events;
+        }
+        if include_annotations || annotations_only {
+            value["annotations"] = aeon_cli::annotations(&doc);
+        }
+        if annotations_only && doc.error.is_none() {
+            value = json!({"annotations":value["annotations"]});
+        }
+        println!("{value}");
+        return Ok(if doc.error.is_none() {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
+    let source =
+        fs::read_to_string(&file).map_err(|error| format!("failed to read {file}: {error}"))?;
+    if let Some(limit) = max_input_bytes {
+        let actual = source.len();
+        if actual > limit {
+            eprintln!("Input size {actual} bytes exceeds configured limit of {limit} bytes");
+            return Ok(ExitCode::from(1));
+        }
+    }
+    let result = compile(&source, options);
     if telex_output {
         if !result.errors.is_empty() {
             for error in &result.errors {
@@ -2115,6 +2166,12 @@ fn resolve_behavior_mode(args: &[String]) -> Result<Option<BehaviorMode>, String
     let transport = args
         .iter()
         .any(|arg| arg == "--transport" || arg == "--loose");
+    if args.iter().any(|a| a == "--custom") {
+        if strict || transport {
+            return Err("Conflicting external modes".into());
+        }
+        return Ok(Some(BehaviorMode::Custom));
+    }
     if strict && transport {
         return Err(String::from("Cannot use both --strict and --transport"));
     }
@@ -2687,7 +2744,9 @@ fn serialize_canonical_events(events: &[AssignmentEvent]) -> String {
 fn serialize_canonical_value(value: &Value) -> String {
     match value {
         Value::TypedValue { value, .. } => serialize_canonical_value(value),
-        Value::StringLiteral { value, .. } => format!("\"{}\"", escape_json(value)),
+        Value::ProseLiteral { value } | Value::StringLiteral { value, .. } => {
+            format!("\"{}\"", escape_json(value))
+        }
         Value::InfinityLiteral { raw, .. } => raw.clone(),
         Value::NaNLiteral { raw, .. } => raw.clone(),
         Value::NullLiteral { raw, .. } => raw.clone(),
@@ -3405,6 +3464,7 @@ fn render_value_json_string(value: &Value) -> String {
             escape_json(raw),
             escape_json(&normalize_number_literal(raw))
         ),
+        Value::ProseLiteral { value } => json!({"type":"ProseLiteral","value":value}).to_string(),
         Value::StringLiteral {
             value,
             raw,
@@ -3590,6 +3650,9 @@ fn render_human_value(value: &Value) -> String {
                 head.push_str(datatype);
             }
             format!("{head} = {}", render_human_value(value))
+        }
+        Value::ProseLiteral { value } => {
+            format!(">`{}`", value.replace('\\', "\\\\").replace('`', "\\`"))
         }
         Value::StringLiteral { value, .. } => {
             serde_json::to_string(value).unwrap_or_else(|_| String::from("\"\""))
@@ -4084,6 +4147,15 @@ fn core_value_to_aeos(value: &Value) -> EventValue {
             elements: Vec::new(),
             bindings: Vec::new(),
         },
+        Value::ProseLiteral { value } => EventValue {
+            structural_id: None,
+            value_type: "ProseLiteral".into(),
+            raw: None,
+            value: Some(JsonValue::String(value.clone())),
+            path: None,
+            elements: Vec::new(),
+            bindings: Vec::new(),
+        },
         Value::StringLiteral { value, raw, .. } => EventValue {
             structural_id: None,
             value_type: String::from("StringLiteral"),
@@ -4387,14 +4459,6 @@ fn split_case_corpus(raw: &str) -> Vec<String> {
     cases
 }
 
-fn apply_mode_to_snippet(snippet: &str, mode: &str) -> String {
-    let stripped = snippet.trim_start();
-    if stripped.starts_with("aeon:mode") || stripped.starts_with("aeon:header") {
-        return snippet.to_string();
-    }
-    format!("aeon:mode = \"{mode}\"\n{snippet}")
-}
-
 fn build_inspect_case_results(
     cases: &[String],
     mode: &str,
@@ -4404,7 +4468,18 @@ fn build_inspect_case_results(
         .iter()
         .enumerate()
         .map(|(index, snippet)| {
-            let compiled = compile(&apply_mode_to_snippet(snippet, mode), options.clone());
+            let policy = match mode {
+                "strict" => BehaviorMode::Strict,
+                "custom" => BehaviorMode::Custom,
+                _ => BehaviorMode::Transport,
+            };
+            let compiled = compile(
+                snippet,
+                CompileOptions {
+                    mode: Some(policy),
+                    ..options.clone()
+                },
+            );
             InspectCaseResult {
                 index: index + 1,
                 ok: compiled.errors.is_empty(),

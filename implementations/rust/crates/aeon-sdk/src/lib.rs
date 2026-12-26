@@ -10,10 +10,10 @@ use aeon_aeos::{
     validate_telex_records as validate_aeos_telex_records,
 };
 use aeon_core::{
-    AeonCompileLimits, AeonicLimitsV1, AssignmentEvent, AttributeValue, CompileOptions,
-    DatatypePolicy, Diagnostic, EffectiveTelexConfiguration, LimitsDiagnostic, NullLiteralMode,
-    PathSegment, ReferenceSegment, Value, aeon_compile_limits, compile, compile_to_telex,
-    effective_telex_configuration, normalize_number_literal,
+    AeonCompileLimits, AeonicLimitsV1, AssignmentEvent, AttributeValue, Diagnostic,
+    EffectiveTelexConfiguration, LimitsDiagnostic, NullLiteralMode, PathSegment, ReferenceSegment,
+    Value, aeon_compile_limits, compile, compile_to_telex, effective_telex_configuration,
+    normalize_number_literal,
 };
 use aeon_finalize::{
     FinalizeOptions, FinalizePortableJsonOptions, MaterializeError, finalize_into,
@@ -31,7 +31,10 @@ pub mod sansa_document;
 #[cfg(feature = "sansa")]
 pub mod sansa_positional;
 
-pub use aeon_core::{CompileToTelexOptions, CompileToTelexResult};
+pub use aeon_core::{
+    BehaviorMode, CompileOptions, CompileToTelexOptions, CompileToTelexResult, DatatypePolicy,
+    header_prose,
+};
 pub use aeon_document::{
     AeonDocument, CapabilityState, DocumentCapabilities, DocumentInput, TelexGraphError,
 };
@@ -943,6 +946,11 @@ fn core_value_to_aeos(value: &Value) -> EventValue {
             "NumberLiteral",
             raw.clone(),
             JsonValue::String(normalize_number_literal(raw)),
+        ),
+        Value::ProseLiteral { value } => scalar_value(
+            "ProseLiteral",
+            value.clone(),
+            JsonValue::String(value.clone()),
         ),
         Value::StringLiteral { value, .. } => scalar_value(
             "StringLiteral",
