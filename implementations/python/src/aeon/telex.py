@@ -5,6 +5,7 @@ import re
 from typing import Iterable, Mapping
 
 from ._compat import dataclass
+from ._numbers import normalize_number_literal
 
 
 TELEX_VERSION = "1"
@@ -693,7 +694,7 @@ def _validate_aes_records(
             diagnostics.append(_diagnostic("AES_UNKNOWN_KIND", f"Unknown AES value kind: {kind}", **context, field="kind"))
         if known_kind:
             _validate_node_tag(event, path_details, diagnostics, opts, context)
-            _validate_event_value(event, index, diagnostics, opts)
+            _validate_event_value(event, index, diagnostics, opts, header_prose=header_prose)
         _validate_optional_fields(event, index, diagnostics, opts)
         candidates.append(_Candidate(event, index, address_field, address if isinstance(address, str) else None, path_details))
     body = [candidate for candidate in candidates if candidate.address_field == "path"]
@@ -840,7 +841,9 @@ def _validate_node_tag(
             diagnostics.append(_diagnostic("AES_INVALID_TAG", "A named node's tag must equal the terminal address key", **context, field="tag"))
 
 
-def _validate_event_value(event: dict[str, object], index: int, diagnostics: list[dict[str, object]], limits: TelexLimits) -> None:
+def _validate_event_value(
+    event: dict[str, object], index: int, diagnostics: list[dict[str, object]], limits: TelexLimits, *, header_prose: bool,
+) -> None:
     context = _event_context(event, index)
     kind = event.get("kind")
     if kind in VALUELESS_KINDS:
@@ -853,6 +856,14 @@ def _validate_event_value(event: dict[str, object], index: int, diagnostics: lis
     value = event.get("value")
     if not isinstance(value, str):
         return
+    if header_prose and kind == "NumberLiteral" and (
+        not NUMBER.fullmatch(value) or normalize_number_literal(value) != value
+    ):
+        diagnostics.append(_diagnostic("AES_INVALID_VALUE", "Expected canonical finite numeric text", **context, field="value"))
+    if header_prose and kind == "SymbolicLiteral" and (
+        not value or any(0xD800 <= ord(char) <= 0xDFFF for char in value)
+    ):
+        diagnostics.append(_diagnostic("AES_INVALID_VALUE", "Expected a nonempty Unicode symbol", **context, field="value"))
     if kind == "ProseLiteral":
         from .prose import is_valid_prose
 

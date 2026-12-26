@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Collection
+import sys
+from collections.abc import Collection, Generator
 from typing import cast
 
 from ._compat import dataclass
@@ -71,8 +72,7 @@ BARE_KEY_TOKEN_KINDS = {"IDENT", "TRUE", "FALSE", "YES", "NO", "ON", "OFF"}
 DATATYPE_NAME_TOKEN_KINDS = BARE_KEY_TOKEN_KINDS
 
 PARSER_STACK_SAFE_MAX_NESTING_DEPTH = 512
-# Each named or indexed child can use three Python frames. Leave room for
-# the caller, token routines and the interpreter's default 1,000-frame stack.
+# Downstream AST consumers support the portable 256-level nesting limit.
 HEADER_PROSE_MAX_NESTING_DEPTH = 256
 
 
@@ -101,6 +101,7 @@ class Parser:
     ) -> None:
         self.header_prose = header_prose
         self.in_header = False
+        self.selectors: list[ReferencePathSegment] = []
         self.source = source
         self.tokens = tokens
         self.current = 0
@@ -262,7 +263,7 @@ class Parser:
                     raise SyntaxError("Expected '=' after the bare header wrapper", Span(pos, end))
                 self.advance()
                 self.skip_layout()
-                bindings = self.parse_object().bindings
+                bindings = self.parse_tree(self.parse_object()).bindings
                 if not bindings:
                     raise SyntaxError("The header must contain a field", self.previous().span)
             else:
@@ -319,55 +320,93 @@ class Parser:
             wrapper_attributes=wrapper_attributes,
         )
 
+    def parse_tree(self, root: Generator):
+        """Drive recursive grammar productions without growing the Python call stack.
+
+        Each production yields a child parser and receives the completed child.
+        Keep the active selectors until its caller resumes, including attributes
+        and anonymous items which have no binding frame of their own.
+        """
+        stack = [root]
+        # Preserve the legacy parser's stack budget for recursive consumers
+        # such as canonicalization. The revised target uses its value limit.
+        legacy_budget = None if self.header_prose else sys.getrecursionlimit()
+        result = None
+        try:
+            while stack:
+                try:
+                    child = stack[-1].send(result)
+                except StopIteration as done:
+                    stack.pop()
+                    result = done.value
+                else:
+                    if legacy_budget is not None and len(stack) >= legacy_budget:
+                        raise AeonError("Parser stack limit exceeded", self.peek().span, "UNSAFE_MAX_NESTING_DEPTH")
+                    stack.append(child)
+                    result = None
+            return result
+        except (NestingDepthExceededError, DuplicateStructuralIdentityError) as error:
+            if self.header_prose:
+                from .core import HEADER_ROOT, format_reference_target_path
+                root_path = HEADER_ROOT if self.in_header else "$"
+                error.path = root_path + format_reference_target_path(self.selectors)[1:]
+            raise
+        finally:
+            for parser in reversed(stack):
+                parser.close()
+            self.selectors.clear()
+
     def parse_binding(self, *, header_key: str | None = None, header_start: Position | None = None) -> Binding:
+        return self.parse_tree(self.binding(header_key=header_key, header_start=header_start))
+
+    def binding(self, *, header_key: str | None = None, header_start: Position | None = None) -> Generator[Generator, object, Binding]:
         key_index = self.skip_layout_index(self.current + 1) if self.check("LANGLE") else self.current
         name = self.tokens[key_index]
         key_span = name.span if self.header_prose else None
-        try:
-            start = header_start or self.peek().span.start
-            if header_key is None:
-                if self.check("LANGLE"):
-                    node = cast(NodeLiteral, self.parse_value())
-                    return Binding(key=node.tag, value=node, datatype=None, attributes=[], span=cast(Span, node.span), key_span=key_span)
-                key = self.key_from_token(self.consume_key_token("Expected binding key"))
-            else:
-                key = header_key
-                self.skip_separators()
-            if header_key is None:
-                self.skip_layout()
-            structural_id = self.parse_optional_structural_identity()
+        self.selectors.append(name.value)
+        start = header_start or self.peek().span.start
+        if header_key is None:
+            if self.check("LANGLE"):
+                node = cast(NodeLiteral, (yield self.parse_value()))
+                self.selectors.pop()
+                return Binding(key=node.tag, value=node, datatype=None, attributes=[], span=cast(Span, node.span), key_span=key_span)
+            key = self.key_from_token(self.consume_key_token("Expected binding key"))
+        else:
+            key = header_key
+            self.skip_separators()
+        if header_key is None:
             self.skip_layout()
-            attributes: list[Attribute] = []
+        structural_id = self.parse_optional_structural_identity()
+        self.skip_layout()
+        attributes: list[Attribute] = []
+        if self.check("AT"):
+            attributes.append((yield self.parse_attribute(1)))
+            self.skip_layout()
             if self.check("AT"):
-                attributes.append(self.parse_attribute(1))
-                self.skip_layout()
-                if self.check("AT"):
-                    raise SyntaxError("Only one attribute block is allowed before a binding datatype", self.peek().span)
-            datatype: TypeAnnotation | None = None
-            if self.check("COLON"):
-                self.advance()
-                self.skip_layout()
-                datatype = self.parse_type_annotation()
-                self.skip_layout()
-            self.consume("EQUALS", f"Expected '=' after key '{key}'")
-            if header_key is None and not self.header_prose:
-                self.skip_separators()
-            else:
-                self.skip_layout()
-            # The structured header groups fields without adding a value nesting level.
-            value = self.parse_object() if header_key == "header" and self.check("LBRACE") else self.parse_value(allow_node=False)
-            end = self.previous().span.end
-            if self.check("AT"):
-                raise SyntaxError("Postfix literal attributes are not valid Core v1 syntax", self.peek().span)
-            return Binding(key=key, value=value, datatype=datatype, attributes=attributes, span=Span(start=start, end=end), structural_id=structural_id, key_span=key_span)
-        except (NestingDepthExceededError, DuplicateStructuralIdentityError) as error:
-            if self.header_prose:
-                from .portable import format_member
-                root = '$.<"aeon">' if self.in_header else '$'
-                error.path = root + format_member(name.value) + (error.path or "")[len(root):]
-            raise
+                raise SyntaxError("Only one attribute block is allowed before a binding datatype", self.peek().span)
+        datatype: TypeAnnotation | None = None
+        if self.check("COLON"):
+            self.advance()
+            self.skip_layout()
+            datatype = self.parse_type_annotation()
+            self.skip_layout()
+        self.consume("EQUALS", f"Expected '=' after key '{key}'")
+        if header_key is None and not self.header_prose:
+            self.skip_separators()
+        else:
+            self.skip_layout()
+        # The structured header groups fields without adding a value nesting level.
+        if header_key == "header" and self.check("LBRACE"):
+            value = yield self.parse_object()
+        else:
+            value = yield self.parse_value(allow_node=False)
+        end = self.previous().span.end
+        if self.check("AT"):
+            raise SyntaxError("Postfix literal attributes are not valid Core v1 syntax", self.peek().span)
+        self.selectors.pop()
+        return Binding(key=key, value=value, datatype=datatype, attributes=attributes, span=Span(start=start, end=end), structural_id=structural_id, key_span=key_span)
 
-    def parse_attribute(self, depth: int) -> Attribute:
+    def parse_attribute(self, depth: int) -> Generator[Generator, object, Attribute]:
         if depth > self.max_attribute_depth:
             raise AttributeDepthExceededError("$", depth, self.max_attribute_depth, self.peek().span)
         start = self.peek().span.start
@@ -378,7 +417,10 @@ class Parser:
         self.skip_layout()
         while not self.check("RBRACE"):
             if self.check("LANGLE"):
-                node = cast(NodeLiteral, self.parse_value(node_attribute_depth=depth + 1))
+                name = self.tokens[self.skip_layout_index(self.current + 1)]
+                self.selectors.append(AttributePathSegment(key=name.value))
+                node = cast(NodeLiteral, (yield self.parse_value(node_attribute_depth=depth + 1)))
+                self.selectors.pop()
                 span = cast(Span, node.head_span)
                 if node.tag in RESERVED_ATTRIBUTE_KEYS:
                     raise SyntaxError(f"Reserved attribute key: {node.tag}", span)
@@ -388,6 +430,7 @@ class Parser:
                 self.consume_member_delimiter("RBRACE", "Expected attribute delimiter")
                 continue
             key_token = self.consume_key_token("Expected attribute key")
+            self.selectors.append(AttributePathSegment(key=key_token.value))
             entry_start = key_token.span.start
             key = self.key_from_token(key_token)
             if key in RESERVED_ATTRIBUTE_KEYS:
@@ -399,7 +442,7 @@ class Parser:
             self.skip_layout()
             attributes: list[Attribute] = []
             if self.check("AT"):
-                attributes.append(self.parse_attribute(depth + 1))
+                attributes.append((yield self.parse_attribute(depth + 1)))
                 self.skip_layout()
                 if self.check("AT"):
                     raise SyntaxError("Only one attribute block is allowed before an attribute entry datatype", self.peek().span)
@@ -411,7 +454,8 @@ class Parser:
                 self.skip_layout()
             self.consume("EQUALS", "Expected '=' in attribute")
             self.skip_value_layout()
-            value = self.parse_value(allow_node=False)
+            value = yield self.parse_value(allow_node=False)
+            self.selectors.pop()
             entries[key] = AttributeEntry(
                 value=value,
                 datatype=datatype,
@@ -608,7 +652,7 @@ class Parser:
     def is_allowed_separator_spec_char(value: str) -> bool:
         return bool(re.fullmatch(r"[A-Za-z0-9!#$%&*+\-.:;=?@^_|~<>]", value))
 
-    def parse_value(self, node_attribute_depth: int = 1, *, allow_node: bool = True) -> Value:
+    def parse_value(self, node_attribute_depth: int = 1, *, allow_node: bool = True) -> Generator[Generator, object, Value]:
         if not allow_node and self.check("LANGLE"):
             raise SyntaxError("A node declaration carries its own tag and metadata", self.peek().span)
         counts_toward_nesting = self.check("LANGLE") or self.check("LBRACE") or self.check("LBRACKET") or self.check("LPAREN")
@@ -620,18 +664,18 @@ class Parser:
                 raise NestingDepthExceededError(observed_depth, self.max_value_nesting_depth, self.peek().span)
         try:
             if self.check("LANGLE"):
-                return self.parse_node(node_attribute_depth)
+                return (yield self.parse_node(node_attribute_depth))
             if self.check("RANGLE"):
                 return self.parse_prose() if self.header_prose else self.parse_trimtick_string()
             if self.check("IDENT") and self.check_next("LANGLE"):
                 self.record_legacy_node_followup_error()
                 raise SyntaxError("Node values must use the '<tag>' or '<tag(...)>' forms", self.peek().span)
             if self.check("LBRACE"):
-                return self.parse_object()
+                return (yield self.parse_object())
             if self.check("LBRACKET"):
-                return self.parse_list()
+                return (yield self.parse_list())
             if self.check("LPAREN"):
-                return self.parse_tuple()
+                return (yield self.parse_tuple())
             if self.check("TILDE_ARROW"):
                 return self.parse_pointer_reference()
             if self.check("TILDE"):
@@ -641,15 +685,15 @@ class Parser:
             if counts_toward_nesting:
                 self.current_nesting_depth -= 1
 
-    def parse_anonymous_value(self) -> Value:
+    def parse_anonymous_value(self) -> Generator[Generator, object, Value]:
         if not self.check("STRUCTURAL_IDENTITY") and not self.check("COLON") and not self.check("AT"):
-            return self.parse_value()
+            return (yield self.parse_value())
         start = self.peek().span.start
         structural_id = self.parse_optional_structural_identity()
         self.skip_layout()
         attributes: list[Attribute] = []
         if self.check("AT"):
-            attributes.append(self.parse_attribute(1))
+            attributes.append((yield self.parse_attribute(1)))
             self.skip_layout()
             if self.check("AT"):
                 raise SyntaxError("Only one attribute block is allowed before an anonymous value datatype", self.peek().span)
@@ -661,7 +705,7 @@ class Parser:
         self.skip_layout()
         self.consume("EQUALS", "Expected '=' after anonymous value head")
         self.skip_value_layout()
-        value = self.parse_value(allow_node=False)
+        value = yield self.parse_value(allow_node=False)
         return TypedValue(
             datatype=datatype,
             attributes=attributes,
@@ -680,7 +724,7 @@ class Parser:
         self.structural_identities.add(structural_id)
         return structural_id
 
-    def parse_node(self, attribute_depth: int) -> NodeLiteral:
+    def parse_node(self, attribute_depth: int) -> Generator[Generator, object, NodeLiteral]:
         start = self.consume("LANGLE", "Expected '<' to start node literal").span.start
         self.skip_layout()
         tag_token = self.consume_key_token("Expected node tag after '<'")
@@ -694,7 +738,7 @@ class Parser:
         self.skip_layout()
         attributes: list[Attribute] = []
         if self.check("AT"):
-            attributes.append(self.parse_attribute(attribute_depth))
+            attributes.append((yield self.parse_attribute(attribute_depth)))
             head_end = attributes[-1].span.end
             self.skip_layout()
             if self.check("AT"):
@@ -721,7 +765,9 @@ class Parser:
         self.consume("LPAREN", "Expected '(' or '>' after node tag")
         self.skip_layout()
         while not self.check("RPAREN"):
-            children.append(self.parse_anonymous_value())
+            self.selectors.append(len(children))
+            children.append((yield self.parse_anonymous_value()))
+            self.selectors.pop()
             self.consume_member_delimiter("RPAREN", "Expected node child delimiter")
         self.consume("RPAREN", "Expected ')' to close node children")
         self.skip_layout()
@@ -736,33 +782,37 @@ class Parser:
             head_span=Span(start=head_start, end=head_end),
         )
 
-    def parse_object(self) -> ObjectNode:
+    def parse_object(self) -> Generator[Generator, object, ObjectNode]:
         start = self.consume("LBRACE", "Expected '{'").span.start
         bindings: list[Binding] = []
         self.skip_layout()
         while not self.check("RBRACE"):
-            binding = self.parse_binding()
+            binding = yield self.binding()
             bindings.append(binding)
             self.consume_member_delimiter("RBRACE", "Expected object member delimiter")
         end = self.consume("RBRACE", "Expected '}' to close object").span.end
         return ObjectNode(bindings=bindings, attributes=[], span=Span(start=start, end=end))
 
-    def parse_list(self) -> ListNode:
+    def parse_list(self) -> Generator[Generator, object, ListNode]:
         start = self.consume("LBRACKET", "Expected '['").span.start
         elements: list[Value] = []
         self.skip_layout()
         while not self.check("RBRACKET"):
-            elements.append(self.parse_anonymous_value())
+            self.selectors.append(len(elements))
+            elements.append((yield self.parse_anonymous_value()))
+            self.selectors.pop()
             self.consume_member_delimiter("RBRACKET", "Expected list delimiter")
         end = self.consume("RBRACKET", "Expected ']' to close list").span.end
         return ListNode(elements=elements, attributes=[], span=Span(start=start, end=end))
 
-    def parse_tuple(self) -> TupleLiteral:
+    def parse_tuple(self) -> Generator[Generator, object, TupleLiteral]:
         start = self.consume("LPAREN", "Expected '('").span.start
         elements: list[Value] = []
         self.skip_layout()
         while not self.check("RPAREN"):
-            elements.append(self.parse_anonymous_value())
+            self.selectors.append(len(elements))
+            elements.append((yield self.parse_anonymous_value()))
+            self.selectors.pop()
             if self.check("COMMA"):
                 self.advance()
                 self.skip_layout()

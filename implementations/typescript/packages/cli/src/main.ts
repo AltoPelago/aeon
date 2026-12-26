@@ -1709,7 +1709,7 @@ function outputJSON(
                 includeHeaders: options.includeHeaders,
                 headerMapping: 'revised',
                 headerFieldNames: result.header ? [...result.header.fields.keys()] : [],
-                ...(options.sourceBytes === undefined ? {} : { sourceBytes: options.sourceBytes }),
+                ...(options.sourceBytes === undefined || result.events.length === 0 ? {} : { sourceBytes: options.sourceBytes }),
             }).events]
             : visibleEvents.map(event => ({
                 path: formatPath(event.path),

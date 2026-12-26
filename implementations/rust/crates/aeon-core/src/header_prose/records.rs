@@ -1,8 +1,6 @@
 //! Encoding-neutral document records. The optional descriptor is atomic.
 use super::{PortableAesEvent, normalize_prose, validate_prose};
-use crate::{
-    Diagnostic, SansaRoot, SansaSelector, SourcePlane, parse_sansa_address, render_member_segment,
-};
+use crate::{Diagnostic, SansaSelector, SourcePlane, sansa::data_path_tail as ancestry};
 use aes_telex::{
     DatatypeDescriptor, TelexLimits, format_datatype_descriptor, parse_datatype_descriptor,
 };
@@ -66,35 +64,44 @@ impl Record {
     }
 }
 
-fn ancestry(path: &str) -> Option<(String, SansaSelector)> {
-    let address = parse_sansa_address(path).ok()?;
-    if address.root != SansaRoot::Absolute
-        || !matches!(
-            address.selectors.first(),
-            Some(SansaSelector::Member { .. })
-        )
-    {
-        return None;
-    }
-    let mut canonical = String::from("$");
-    let mut parent = String::new();
-    let mut last = None;
-    for step in address.selectors {
-        if !matches!(last, Some(SansaSelector::AttributeSpace)) {
-            parent.clone_from(&canonical);
+// Validate exact spellings without converting through floating point.
+fn canonical_number(value: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let unsigned = value.strip_prefix('-').unwrap_or(value);
+    let mantissa = if let Some((m, e)) = unsigned.split_once('e') {
+        if !digits(e.strip_prefix('-').unwrap_or(e)) {
+            return false;
         }
-        match &step {
-            SansaSelector::Member { name, .. } => canonical.push_str(&render_member_segment(name)),
-            SansaSelector::Position { index } => canonical.push_str(&format!("[{index}]")),
-            SansaSelector::AttributeSpace => canonical.push_str(".@"),
-            _ => return None,
+        m
+    } else {
+        unsigned
+    };
+    let valid = mantissa.split_once('.').map_or_else(
+        || digits(mantissa),
+        |(integer, fraction)| digits(integer) && digits(fraction),
+    );
+    valid && crate::normalize_number_literal(value) == value
+}
+
+fn valid_scalar(kind: &str, text: &str) -> bool {
+    match kind {
+        "NumberLiteral" => canonical_number(text),
+        "SymbolicLiteral" => !text.is_empty(),
+        "InfinityLiteral" => matches!(text, "Infinity" | "-Infinity"),
+        "NaNLiteral" => matches!(text, "NaN" | "-NaN"),
+        "BooleanLiteral" => matches!(text, "true" | "false"),
+        "ToggleLiteral" => matches!(text, "yes" | "no" | "on" | "off"),
+        "HexLiteral" => {
+            !text.is_empty()
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         }
-        last = Some(step);
+        "WTCDateTimeLiteral" => text
+            .rsplit_once('&')
+            .is_none_or(|(_, zone)| !zone.eq_ignore_ascii_case("local") || zone == "local"),
+        _ => true,
     }
-    if canonical != path || matches!(last, Some(SansaSelector::AttributeSpace)) {
-        return None;
-    }
-    Some((parent, last?))
 }
 
 /// Validate portable values and plane ancestry, without applying AEON
@@ -168,14 +175,28 @@ pub fn validate_records(records: &[Record], partial_body: bool) -> Result<(), Di
             | "TimeLiteral"
             | "DateTimeLiteral"
             | "WTCDateTimeLiteral" => {
-                if record.value.is_none() {
-                    return Err(record.error("AES_MISSING_VALUE"));
+                let text = record
+                    .value
+                    .as_deref()
+                    .ok_or_else(|| record.error("AES_MISSING_VALUE"))?;
+                if !valid_scalar(&record.kind, text) {
+                    return Err(record.error("AES_INVALID_VALUE"));
                 }
             }
             _ => return Err(record.error("AES_UNKNOWN_KIND")),
         }
-        if (record.kind == "NodeLiteral") != record.tag.is_some() {
-            return Err(record.error("AES_INVALID_VALUE"));
+        if record.kind == "NodeLiteral" {
+            let tag = record
+                .tag
+                .as_deref()
+                .ok_or_else(|| record.error("AES_INVALID_TAG"))?;
+            if let SansaSelector::Member { name, .. } = &step
+                && name != tag
+            {
+                return Err(record.error("AES_INVALID_TAG"));
+            }
+        } else if record.tag.is_some() {
+            return Err(record.error("AES_UNEXPECTED_TAG"));
         }
         if let Some(descriptor) = &record.descriptor {
             if descriptor.datatype.is_empty() {
@@ -201,7 +222,7 @@ pub fn validate_records(records: &[Record], partial_body: bool) -> Result<(), Di
             }
         }
         if complete && parent != "$" {
-            match index.get(&(record.plane, parent.as_str())) {
+            match index.get(&(record.plane, parent)) {
                 None if complete => return Err(record.error("AES_MISSING_PARENT")),
                 Some(kind) if !record.address[parent.len()..].starts_with(".@.") => {
                     let valid = match step {
@@ -220,4 +241,69 @@ pub fn validate_records(records: &[Record], partial_body: bool) -> Result<(), Di
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn structural_paths_borrow_the_parent_boundary() {
+        for path in [
+            "$",
+            "$[1]",
+            "$.@.x",
+            "$.x.@",
+            "$.x.@[1]",
+            "$.x.@.@.z",
+            "$.x:f(g(1))",
+            "$.x.*",
+            "$.x[1..2]",
+            "$.x[01]",
+        ] {
+            assert!(ancestry(path).is_none(), "{path}");
+        }
+        assert_eq!(
+            ancestry(r#"$.x.@.["a:b"]"#).expect("quoted attribute").0,
+            "$.x"
+        );
+        for width in [32, 128] {
+            let path = String::from("$") + &".a".repeat(width);
+            let parent = ancestry(&path).expect("valid path").0;
+            assert_eq!(parent.len(), path.len() - 2);
+            assert_eq!(parent.as_ptr(), path.as_ptr());
+        }
+    }
+
+    #[test]
+    fn intrinsic_values_are_checked_in_both_planes() {
+        for plane in [SourcePlane::Body, SourcePlane::Header] {
+            for partial in [true, false] {
+                for (kind, invalid, good) in [
+                    ("NumberLiteral", "abc", "9007199254740993"),
+                    ("NumberLiteral", "1.00", "1.0"),
+                    ("NumberLiteral", "1e+1", "-1e-1"),
+                    ("SymbolicLiteral", "", "x"),
+                    ("BooleanLiteral", "0", "false"),
+                    ("NaNLiteral", "nan", "NaN"),
+                    ("InfinityLiteral", "inf", "-Infinity"),
+                    ("ToggleLiteral", "true", "on"),
+                    ("HexLiteral", "AF", "af"),
+                ] {
+                    let mut record = Record::prose("$.n", "ok");
+                    record.plane = plane;
+                    record.kind = kind.into();
+                    record.value = Some(invalid.into());
+                    assert_eq!(
+                        validate_records(std::slice::from_ref(&record), partial)
+                            .expect_err("invalid scalar")
+                            .code,
+                        "AES_INVALID_VALUE"
+                    );
+                    record.value = Some(good.into());
+                    validate_records(&[record], partial).expect("valid scalar");
+                }
+            }
+        }
+    }
 }

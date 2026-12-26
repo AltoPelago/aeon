@@ -553,7 +553,7 @@ fn parse_tokenized_document_recovery(
 }
 
 struct TokenParser<'a> {
-    trace: Option<header_prose::Trace>,
+    trace: Option<header_prose::Trace<'a>>,
     tokens: &'a [Token],
     current: usize,
     max_value_nesting_depth: usize,
@@ -832,9 +832,11 @@ impl<'a> TokenParser<'a> {
         let datatype = self.parse_datatype_annotation(0, &mut component_count)?;
         let end = self.previous_non_newline().span.end;
         if let Some(trace) = &mut self.trace {
-            let record = trace.locations.entry(trace.path.clone()).or_default();
+            let record = trace
+                .locations
+                .get_mut(&trace.path)
+                .expect("admitted occurrence");
             record.datatype = Some(Span { start, end });
-            record.custom_trimtick = crate::validation::datatype_base(&datatype) == "trimtick";
         }
         Ok(datatype)
     }
@@ -1045,7 +1047,7 @@ impl<'a> TokenParser<'a> {
         node_attribute_depth: usize,
     ) -> Result<Value, Diagnostic> {
         if let Some(trace) = &mut self.trace {
-            trace.literal(self.tokens[self.current].span.start);
+            trace.literal(&self.tokens[self.current]);
         }
         let counts_toward_nesting = matches!(
             self.peek().kind,
@@ -1055,38 +1057,7 @@ impl<'a> TokenParser<'a> {
                 | TokenKind::LeftAngle
         );
         if counts_toward_nesting {
-            self.current_nesting_depth += 1;
-            if self.trace.is_none()
-                && let Some(projected_depth) = self.projected_opening_container_depth()
-            {
-                let span = self.peek().span;
-                self.current_nesting_depth -= 1;
-                return Err(Diagnostic {
-                    code: String::from("NESTING_DEPTH_EXCEEDED"),
-                    path: Some(String::from("$")),
-                    span: Some(span),
-                    phase: None,
-                    message: format!(
-                        "Value nesting depth {} exceeds max_value_nesting_depth {}",
-                        projected_depth, self.max_value_nesting_depth
-                    ),
-                });
-            }
-            if self.current_nesting_depth > self.max_value_nesting_depth {
-                let span = self.peek().span;
-                let observed_depth = self.current_nesting_depth;
-                self.current_nesting_depth -= 1;
-                return Err(Diagnostic {
-                    code: String::from("NESTING_DEPTH_EXCEEDED"),
-                    path: Some(String::from("$")),
-                    span: Some(span),
-                    phase: None,
-                    message: format!(
-                        "Value nesting depth {} exceeds max_value_nesting_depth {}",
-                        observed_depth, self.max_value_nesting_depth
-                    ),
-                });
-            }
+            self.enter_container()?;
         }
         let result = self.do_parse_value(node_attribute_depth);
         if counts_toward_nesting {
@@ -1095,11 +1066,48 @@ impl<'a> TokenParser<'a> {
         result
     }
 
-    fn parse_item(&mut self, index: usize) -> Result<Value, Diagnostic> {
-        let start = self.peek().span.start;
+    fn enter_container(&mut self) -> Result<(), Diagnostic> {
+        self.current_nesting_depth += 1;
+        if self.trace.is_none()
+            && let Some(projected_depth) = self.projected_opening_container_depth()
+        {
+            let span = self.peek().span;
+            self.current_nesting_depth -= 1;
+            return Err(Diagnostic {
+                code: String::from("NESTING_DEPTH_EXCEEDED"),
+                path: Some(String::from("$")),
+                span: Some(span),
+                phase: None,
+                message: format!(
+                    "Value nesting depth {} exceeds max_value_nesting_depth {}",
+                    projected_depth, self.max_value_nesting_depth
+                ),
+            });
+        }
+        if self.current_nesting_depth > self.max_value_nesting_depth {
+            let span = self.peek().span;
+            let observed_depth = self.current_nesting_depth;
+            self.current_nesting_depth -= 1;
+            return Err(Diagnostic {
+                code: String::from("NESTING_DEPTH_EXCEEDED"),
+                path: Some(String::from("$")),
+                span: Some(span),
+                phase: None,
+                message: format!(
+                    "Value nesting depth {} exceeds max_value_nesting_depth {}",
+                    observed_depth, self.max_value_nesting_depth
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    fn parse_item(&mut self, index: usize, container: TokenKind) -> Result<Value, Diagnostic> {
+        let span = self.peek().span;
+        let start = span.start;
         let parent_len = self.trace.as_ref().map_or(0, |t| t.path.len());
         if let Some(trace) = &mut self.trace {
-            trace.path.push_str(&format!("[{index}]"));
+            trace.item(index, container, span)?;
         }
         let value = self.parse_anonymous_value()?;
         let end = self.previous().span.end;
@@ -1439,7 +1447,7 @@ impl<'a> TokenParser<'a> {
         let mut items = Vec::new();
         self.skip_newlines();
         while !self.check(TokenKind::RightParen) {
-            items.push(self.parse_item(items.len())?);
+            items.push(self.parse_item(items.len(), TokenKind::LeftParen)?);
             if self.match_kind(TokenKind::Comma) {
                 self.skip_newlines();
                 if self.check(TokenKind::RightParen) {
@@ -1701,7 +1709,14 @@ impl<'a> TokenParser<'a> {
 
     fn parse_attribute_value_shape(&mut self) -> Result<AttributeValue, Diagnostic> {
         if self.check(TokenKind::LeftBrace) {
-            let (members, member_order) = self.parse_attribute_object_members()?;
+            if self.trace.is_some() {
+                self.enter_container()?;
+            }
+            let result = self.parse_attribute_object_members();
+            if self.trace.is_some() {
+                self.current_nesting_depth -= 1;
+            }
+            let (members, member_order) = result?;
             return Ok(AttributeValue::with_parts(
                 None,
                 None,
@@ -1746,7 +1761,12 @@ impl<'a> TokenParser<'a> {
         let mut items = Vec::new();
         self.skip_newlines();
         while !self.check(terminator) {
-            items.push(self.parse_item(items.len())?);
+            let container = if terminator == TokenKind::RightBracket {
+                TokenKind::LeftBracket
+            } else {
+                TokenKind::LeftAngle
+            };
+            items.push(self.parse_item(items.len(), container)?);
             self.consume_member_delimiter(terminator, delimiter_message)?;
         }
         Ok(items)
@@ -1849,7 +1869,7 @@ impl<'a> TokenParser<'a> {
             self.consume(TokenKind::Equals, equals_message)?;
             self.skip_newlines();
             if let Some(trace) = &mut self.trace {
-                trace.literal(self.tokens[self.current].span.start);
+                trace.literal(&self.tokens[self.current]);
             }
             let value = self.parse_attribute_value_shape()?;
             let entry_end = self.previous().span.end;

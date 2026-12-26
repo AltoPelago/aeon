@@ -11,6 +11,7 @@ from ._numbers import format_clarifier
 from ._radix import radix_base_from_number
 from .ast import (
     Attribute,
+    AttributeEntry,
     AttributePathSegment,
     Binding,
     CloneReference,
@@ -262,33 +263,44 @@ def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_le
     resolved_bindings, path_errors = resolve_paths(parse_result.document, header_prose=revised)
     if path_errors and not opts.recovery:
         return CompileResult(events=[], errors=[*lex_result.errors, *parse_errors, *path_errors], warnings=warnings)
-    for binding in resolved_bindings:
-        depth = max(0, len(binding.path.segments) - 1)
-        if depth > opts.max_path_depth:
-            return CompileResult(events=[], errors=[ResourceLimitExceededError("max_path_depth", depth, opts.max_path_depth)], warnings=warnings)
-        characters = len(format_path(binding.path))
-        if characters > opts.max_path_characters:
-            return CompileResult(events=[], errors=[ResourceLimitExceededError("max_path_characters", characters, opts.max_path_characters)], warnings=warnings)
+    if not revised:
+        for binding in resolved_bindings:
+            depth = max(0, len(binding.path.segments) - 1)
+            if depth > opts.max_path_depth:
+                return CompileResult(events=[], errors=[ResourceLimitExceededError("max_path_depth", depth, opts.max_path_depth)], warnings=warnings)
+            characters = len(format_path(binding.path))
+            if characters > opts.max_path_characters:
+                return CompileResult(events=[], errors=[ResourceLimitExceededError("max_path_characters", characters, opts.max_path_characters)], warnings=warnings)
 
     if revised:
         declaration_error = inspect_header(parse_result.document, resolved_bindings, opts, info)
         if declaration_error:
             return CompileResult([], [declaration_error], warnings=warnings)
+    if revised and info.version_support == "unsupported":
+        version = parse_result.document.header.fields["version"]
+        warnings.append(info.diagnostic(AeonError(
+            "Unsupported AEON version", version.span, "UNSUPPORTED_VERSION", HEADER_ROOT + ".version", "capability",
+        )))
+    # A datatype can follow only a legal, earlier body occurrence. In
+    # particular, neither a later value nor a header can supply its family.
+    reference_errors = []
+    if revised:
+        reference_errors = validate_references(
+            resolved_bindings, opts.max_attribute_depth, parse_result.document.header, header_prose=True,
+        )
+        if reference_errors:
+            return CompileResult([], reference_errors, warnings=warnings)
     gp_active = uses_gp_profile(opts, parse_result.document)
     mode_errors = enforce_mode(
         parse_result.document, resolved_bindings, opts.datatype_policy, info.effective_mode if revised else opts.mode,
         header_prose=revised,
         custom_datatype_kinds=gp_custom_datatype_kinds if gp_active else None,
     )
-    if revised and info.version_support == "unsupported":
-        version = parse_result.document.header.fields["version"]
-        warnings.append(info.diagnostic(AeonError(
-            "Unsupported AEON version", version.span, "UNSUPPORTED_VERSION", HEADER_ROOT + ".version", "capability",
-        )))
     if mode_errors and not opts.recovery:
         return CompileResult(events=[], errors=[*lex_result.errors, *parse_errors, *path_errors, *mode_errors], warnings=warnings)
 
-    reference_errors = validate_references(resolved_bindings, opts.max_attribute_depth, parse_result.document.header, header_prose=revised)
+    if not revised:
+        reference_errors = validate_references(resolved_bindings, opts.max_attribute_depth, parse_result.document.header)
     profile_errors = (
         validate_gp_datatypes(parse_result.document, resolved_bindings, replace(opts, mode=info.effective_mode) if revised else opts)
         if gp_active
@@ -309,11 +321,7 @@ def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_le
             info.claim_error.stage = "claim"
     internal_events = [resolved_binding_to_event(binding, include_annotations=True) for binding in resolved_bindings]
     event_count = len(internal_events)
-    if revised and opts.max_events is not None:
-        from .portable import project_portable_events
-
-        event_count = len(project_portable_events(internal_events, header_mapping="native"))
-    if opts.max_events is not None and event_count > opts.max_events:
+    if not revised and opts.max_events is not None and event_count > opts.max_events:
         return CompileResult(
             events=[],
             errors=[*all_errors, EventCountExceededError(event_count, opts.max_events)],
@@ -337,7 +345,7 @@ def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_le
     )
 
 
-def validate_source_structure(document: Document, options: CompileOptions) -> ResourceLimitExceededError | None:
+def validate_source_structure(document: Document, options: CompileOptions) -> AeonError | None:
     def check_key(key: str) -> ResourceLimitExceededError | None:
         return ResourceLimitExceededError("max_key_segment_codepoints", len(key), options.max_key_segment_codepoints) if len(key) > options.max_key_segment_codepoints else None
 
@@ -347,14 +355,6 @@ def validate_source_structure(document: Document, options: CompileOptions) -> Re
         for clarifier in datatype.clarifiers:
             if isinstance(clarifier, str) and len(clarifier) > options.max_string_codepoints:
                 return ResourceLimitExceededError("max_string_codepoints", len(clarifier), options.max_string_codepoints, datatype.span)
-        return None
-
-    def check_attributes(attributes: list[Attribute]) -> ResourceLimitExceededError | None:
-        for attribute in attributes:
-            for key, entry in attribute.entries.items():
-                error = check_key(key) or check_datatype(entry.datatype) or check_attributes(entry.attributes) or check_value(entry.value)
-                if error is not None:
-                    return error
         return None
 
     def check_reference(value: CloneReference | PointerReference) -> ResourceLimitExceededError | None:
@@ -378,36 +378,78 @@ def validate_source_structure(document: Document, options: CompileOptions) -> Re
             return ResourceLimitExceededError("max_string_codepoints", len(value.value), options.max_string_codepoints, value.span) if len(value.value) > options.max_string_codepoints else None
         if isinstance(value, NumberLiteral):
             return ResourceLimitExceededError("max_numeric_literal_characters", len(value.raw), options.max_numeric_literal_characters, value.span) if len(value.raw) > options.max_numeric_literal_characters else None
-        if isinstance(value, ListNode):
-            if len(value.elements) > options.max_list_items:
-                return ResourceLimitExceededError("max_list_items", len(value.elements), options.max_list_items, value.span)
-            return next((error for item in value.elements if (error := check_value(item)) is not None), None) or check_attributes(value.attributes)
-        if isinstance(value, TupleLiteral):
-            if len(value.elements) > options.max_tuple_items:
-                return ResourceLimitExceededError("max_tuple_items", len(value.elements), options.max_tuple_items, value.span)
-            return next((error for item in value.elements if (error := check_value(item)) is not None), None) or check_attributes(value.attributes)
-        if isinstance(value, ObjectNode):
-            return next((error for binding in value.bindings if (error := check_binding(binding)) is not None), None) or check_attributes(value.attributes)
+        if isinstance(value, ListNode) and len(value.elements) > options.max_list_items:
+            return ResourceLimitExceededError("max_list_items", len(value.elements), options.max_list_items, value.span)
+        if isinstance(value, TupleLiteral) and len(value.elements) > options.max_tuple_items:
+            return ResourceLimitExceededError("max_tuple_items", len(value.elements), options.max_tuple_items, value.span)
         if isinstance(value, NodeLiteral):
-            return check_key(value.tag) or check_datatype(value.datatype) or check_attributes(value.attributes) or next((error for child in value.children if (error := check_value(child)) is not None), None)
-        if isinstance(value, TypedValue):
-            return check_datatype(value.datatype) or check_attributes(value.attributes) or (check_value(value.value) if value.value is not None else None)
+            return check_key(value.tag) or check_datatype(value.datatype)
         if isinstance(value, (CloneReference, PointerReference)):
             return check_reference(value)
         return None
 
-    def check_binding(binding: Binding) -> ResourceLimitExceededError | None:
-        return check_key(binding.key) or check_datatype(binding.datatype) or check_attributes(binding.attributes) or check_value(binding.value)
+    # Count each native occurrence once, including metadata. Iterator frames
+    # retain only the ancestor paths and never materialize a projection.
+    def attributes(blocks: list[Attribute]):
+        for block in blocks:
+            for key, entry in block.entries.items():
+                yield AttributePathSegment(key=key), entry
 
+    def roots(bindings: list[Binding], blocks: list[Attribute]):
+        yield from attributes(blocks)
+        for binding in bindings:
+            yield binding.key, binding
+
+    def children(blocks: list[Attribute], value: Value):
+        yield from attributes(blocks)
+        if isinstance(value, (ObjectNode, ListNode, TupleLiteral, NodeLiteral)):
+            yield from attributes(value.attributes)
+            if isinstance(value, ObjectNode):
+                for binding in value.bindings:
+                    yield binding.key, binding
+            else:
+                yield from enumerate(value.children if isinstance(value, NodeLiteral) else value.elements)
+
+    revised = options.target == "header-prose"
+    pending = [("$", 0, roots(document.bindings, []))]
     if document.header is not None:
-        if (error := check_attributes(document.header.wrapper_attributes)) is not None:
-            return error
-        for binding in document.header.bindings:
-            if (error := check_binding(binding)) is not None:
+        pending.append((HEADER_ROOT, 1, roots(document.header.bindings, document.header.wrapper_attributes)))
+    count = 0
+    while pending:
+        parent, parent_depth, siblings = pending[-1]
+        try:
+            segment, item = next(siblings)
+        except StopIteration:
+            pending.pop()
+            continue
+        count += 1
+        if not isinstance(segment, int):
+            key = segment.key if isinstance(segment, AttributePathSegment) else segment
+            if error := check_key(key):
                 return error
-    for binding in document.bindings:
-        if (error := check_binding(binding)) is not None:
+        if isinstance(item, (Binding, AttributeEntry, TypedValue)):
+            if error := check_datatype(item.datatype):
+                return error
+            value, blocks = item.value, item.attributes
+        else:
+            value, blocks = item, []
+        if error := check_value(value):
             return error
+        depth = parent_depth + 1
+        path = parent + format_reference_target_path([segment])[1:] if revised else ""
+        if revised:
+            for counter, actual, limit in (
+                ("max_path_depth", depth, options.max_path_depth),
+                ("max_path_characters", len(path), options.max_path_characters),
+            ):
+                if actual > limit:
+                    error = ResourceLimitExceededError(counter, actual, limit, item.span)
+                    error.path = path
+                    return error
+        if blocks or isinstance(value, (ObjectNode, ListNode, TupleLiteral, NodeLiteral)):
+            pending.append((path, depth, children(blocks, value)))
+    if revised and options.max_events is not None and count > options.max_events:
+        return EventCountExceededError(count, options.max_events)
     return None
 
 
@@ -986,8 +1028,21 @@ def annotations_to_json(annotations: dict[str, dict[str, object]]) -> dict[str, 
 
 
 def value_to_json(value: Value) -> dict[str, object]:
-    if is_dataclass(value):
-        payload: dict[str, object] = {"type": getattr(value, "type")}
+    # A value may contain bindings whose attributes contain more values.
+    # Allocate each child in place and populate it outside its parent's call.
+    pending: list[tuple[Value, dict[str, object]]] = []
+
+    def enqueue(child: Value) -> dict[str, object]:
+        payload: dict[str, object] = {}
+        pending.append((child, payload))
+        return payload
+
+    result = enqueue(value)
+    while pending:
+        value, payload = pending.pop()
+        if not is_dataclass(value):
+            raise TypeError("Unsupported value")
+        payload["type"] = value.type
         for field in fields(value):
             key = field.name
             if key == "type":
@@ -1004,44 +1059,43 @@ def value_to_json(value: Value) -> dict[str, object]:
             elif key == "structural_id":
                 payload["structuralId"] = raw
             elif key == "attributes":
-                payload[key] = [attribute_to_json(item) for item in raw]
+                payload[key] = [attribute_to_json(item, enqueue) for item in raw]
             elif key == "trimticks":
                 payload[key] = raw
             elif key == "bindings":
-                payload[key] = [binding_to_json(item) for item in raw]
+                payload[key] = [binding_to_json(item, enqueue) for item in raw]
             elif key in {"elements", "children"}:
-                payload[key] = [value_to_json(item) for item in raw]
+                payload[key] = [enqueue(item) for item in raw]
             elif key == "value" and isinstance(value, TypedValue):
-                payload[key] = value_to_json(raw)
+                payload[key] = enqueue(raw)
             elif key == "path":
                 payload[key] = reference_path_to_json(raw)
             else:
                 payload[key] = raw
-        return payload
-    raise TypeError("Unsupported value")
+    return result
 
 
-def binding_to_json(binding: Binding) -> dict[str, object]:
+def binding_to_json(binding: Binding, encode=value_to_json) -> dict[str, object]:
     return {
         "type": "Binding",
         "key": binding.key,
         "structuralId": binding.structural_id,
         "datatype": type_annotation_to_json(binding.datatype),
-        "attributes": [attribute_to_json(item) for item in binding.attributes],
-        "value": value_to_json(binding.value),
+        "attributes": [attribute_to_json(item, encode) for item in binding.attributes],
+        "value": encode(binding.value),
         "span": binding.span.to_json(),
     }
 
 
-def attribute_to_json(attribute: Attribute) -> dict[str, object]:
+def attribute_to_json(attribute: Attribute, encode=value_to_json) -> dict[str, object]:
     return {
         "type": "Attribute",
         "entries": {
             key: {
                 "structuralId": entry.structural_id,
                 "datatype": type_annotation_to_json(entry.datatype),
-                "attributes": [attribute_to_json(item) for item in entry.attributes],
-                "value": value_to_json(entry.value),
+                "attributes": [attribute_to_json(item, encode) for item in entry.attributes],
+                "value": encode(entry.value),
                 "span": entry.span.to_json() if entry.span is not None else None,
             }
             for key, entry in attribute.entries.items()
@@ -1079,6 +1133,11 @@ def inspect_header(
         info.wrapper_span = header.span
     direct = {b.key: b for b in bindings if b.source_plane == "header" and len(b.path.segments) == 3}
     if "mode" in direct:
+        if isinstance(direct["mode"].value, (CloneReference, PointerReference)):
+            reference = direct["mode"].value
+            error = MissingReferenceTargetError(format_reference_target_path(reference.path), reference.span)
+            error.path = HEADER_ROOT + ".mode"
+            return error
         error = standard_field_error(direct["mode"])
         if error:
             error.stage = "declaration"
@@ -1151,7 +1210,7 @@ def enforce_mode(
                 errors.append(InvalidNodeDatatypeError(path, binding.datatype, binding.span))
                 continue
         if binding.datatype is None:
-            if needs_type:
+            if needs_type or (header_prose and mode == "strict" and value_kind(binding.value) == "ToggleLiteral"):
                 errors.append(missing_datatype_error(binding, mode))
             continue
         expected = expected_kinds_for_reserved_datatype(binding.datatype, header_prose)
@@ -1258,11 +1317,11 @@ def validate_references(
                 child = [*path, binding.key]
                 first = seen.get(binding.key)
                 if first is not None:
-                    if isinstance(first.value, NodeLiteral) or isinstance(binding.value, NodeLiteral):
+                    if header_prose or isinstance(first.value, NodeLiteral) or isinstance(binding.value, NodeLiteral):
                         child_path = format_reference_target_path(child)
                         if plane == "header":
                             child_path = HEADER_ROOT + child_path[1:]
-                        errors.append(DuplicateCanonicalPathError(child_path, binding.span))
+                        errors.append(DuplicateCanonicalPathError(child_path, binding.key_span or binding.span))
                     continue
                 seen[binding.key] = binding
                 raw_attributes(binding.attributes, child, targetable, child if targetable else owner)
@@ -1382,18 +1441,19 @@ def validate_annotation_entries(
                 errors.append(InvalidNodeDatatypeError(path, datatype, location))
                 return
         if datatype is None:
-            if named and not isinstance(value, NodeLiteral) and mode in {"strict", "custom"}:
-                if mode == "strict" and value_kind(value) == "ToggleLiteral":
-                    errors.append(UntypedToggleLiteralError(path, location))
-                else:
-                    errors.append(UntypedValueInStrictModeError(path, location))
+            if (named or header_prose) and mode == "strict" and value_kind(value) == "ToggleLiteral":
+                errors.append(UntypedToggleLiteralError(path, location))
+            elif named and not isinstance(value, NodeLiteral) and mode in {"strict", "custom"}:
+                errors.append(UntypedValueInStrictModeError(path, location))
             return
         expected = expected_kinds_for_reserved_datatype(datatype, header_prose)
         if mode in {"strict", "custom"} and expected is None and effective_policy == "reserved_only":
             errors.append(CustomDatatypeNotAllowedError(path, datatype, location))
-        elif expected is not None:
+        elif expected is not None or (header_prose and (mode == "strict" or datatype_base(datatype) == "switch")):
             actual = datatype_check_kind(value, lookup, datatype, terminal_values)
-            if actual not in expected:
+            if expected is None and actual == "ToggleLiteral":
+                errors.append(CustomToggleAliasNotAllowedError(path, datatype, location))
+            elif expected is not None and actual not in expected:
                 errors.append(DatatypeLiteralMismatchError(path, datatype, actual, expected, value.span if header_prose else location))
 
     def entries(items: dict[str, dict[str, object]] | None, owner: str, location: Span) -> None:
@@ -1415,7 +1475,7 @@ def validate_annotation_entries(
             entries(build_annotations(value.attributes), path, location)
             for index, child in enumerate(value.children):
                 child_path = f"{path}[{index}]"
-                if isinstance(child, NodeLiteral):
+                if isinstance(child, NodeLiteral) or (header_prose and not isinstance(child, TypedValue)):
                     claim(child, None, child_path, child.span or location, named=False)
                 walk(child, child_path, child.span or location, node_payload=True)
         elif isinstance(value, ObjectNode):
@@ -1428,7 +1488,7 @@ def validate_annotation_entries(
         elif isinstance(value, (ListNode, TupleLiteral)):
             for index, child in enumerate(value.elements):
                 child_path = f"{path}[{index}]"
-                if isinstance(child, NodeLiteral):
+                if isinstance(child, NodeLiteral) or (header_prose and not isinstance(child, TypedValue)):
                     claim(child, None, child_path, child.span or location, named=False)
                 walk(child, child_path, child.span or location, node_payload=node_payload)
 

@@ -79,22 +79,35 @@ pub fn record(event: &Record) -> Value {
 }
 
 fn bindings(doc: &Inspection, only_spans: bool) -> Vec<Value> {
-    doc.native_events().into_iter().filter_map(|event|{
-        let location=doc.locations.get(&event.path)?;
-        let payload=event.value?;
-        let mut row=json!({"path":event.path,"binding_span":span(location.binding),"literal_span":span(location.literal)});
-        if !only_spans {
-            row["kind"]=json!(event.kind);
-            row["value"]=json!(payload);
-            if let Some(datatype)=event.datatype {
-                let d=DatatypeDescriptor{datatype,generics:event.generics,clarifiers:event.clarifiers};
-                descriptor(&mut row,&d);
+    doc.native_events()
+        .into_iter()
+        .filter_map(|event| {
+            let location = doc.locations.get(&event.path)?;
+            let mut row = json!({
+                "path": event.path,
+                "binding_span": span(location.binding),
+                "literal_span": span(location.literal)
+            });
+            if !only_spans {
+                row["kind"] = json!(event.kind);
+                row["value"] = json!(event.value?);
+                if let Some(datatype) = event.datatype {
+                    let d = DatatypeDescriptor {
+                        datatype,
+                        generics: event.generics,
+                        clarifiers: event.clarifiers,
+                    };
+                    descriptor(&mut row, &d);
+                }
+                if let Some(id) = event.identity {
+                    row["identity"] = json!(id);
+                }
             }
-            if let Some(id)=event.identity {row["identity"]=json!(id);}
-        }
-        Some(row)
-    }).collect()
+            Some(row)
+        })
+        .collect()
 }
+
 pub fn inspect(doc: &Inspection) -> Value {
     json!({"parse_ok":doc.error.is_none(),"format_id":doc.format_id,"header_present":doc.header_present,
         "declared_mode":doc.declared_mode.map(mode),"effective_mode":doc.effective_mode.map(mode),
@@ -142,13 +155,21 @@ fn read_descriptor(row: &Value) -> Option<DatatypeDescriptor> {
         .get("generics")?
         .as_array()?
         .iter()
-        .map(|child| read_descriptor(child).map(GenericArgument::Datatype))
+        .map(|child| {
+            if child.as_object()?.len() != 3 {
+                return None;
+            }
+            read_descriptor(child).map(GenericArgument::Datatype)
+        })
         .collect::<Option<_>>()?;
     let clarifiers = row
         .get("clarifiers")?
         .as_array()?
         .iter()
         .map(|entry| {
+            if entry.as_object()?.len() != 2 {
+                return None;
+            }
             Some(aes_telex::DatatypeClarifier {
                 kind: match entry.get("kind")?.as_str()? {
                     "StringLiteral" => ClarifierKind::StringLiteral,
@@ -206,6 +227,26 @@ pub fn read_record(row: &Value) -> Result<Record, Diagnostic> {
             })
             .transpose()
     };
+    // This development adapter only receives provenance-free records. Never
+    // claim a successful validation after silently discarding input fields.
+    if row.as_object().is_some_and(|fields| {
+        fields.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "path"
+                    | "header"
+                    | "kind"
+                    | "value"
+                    | "tag"
+                    | "identity"
+                    | "datatype"
+                    | "generics"
+                    | "clarifiers"
+            )
+        })
+    }) {
+        return Err(invalid("AES_INVALID_PAYLOAD"));
+    }
     let components = ["datatype", "generics", "clarifiers"]
         .iter()
         .filter(|key| row.get(**key).is_some())
@@ -222,7 +263,13 @@ pub fn read_record(row: &Value) -> Result<Record, Diagnostic> {
             .as_str()
             .ok_or_else(|| invalid("AES_MISSING_FIELD"))?
             .into(),
-        tag: optional_text("tag")?,
+        tag: optional_text("tag").map_err(|_| {
+            invalid(if row["kind"] == "NodeLiteral" {
+                "AES_INVALID_TAG"
+            } else {
+                "AES_UNEXPECTED_TAG"
+            })
+        })?,
         identity: optional_text("identity")?,
         value: optional_text("value")?,
         descriptor,

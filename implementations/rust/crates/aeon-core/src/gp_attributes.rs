@@ -1,5 +1,5 @@
-//! Profile metadata claims have no assignment events. Walk authored occurrences
-//! before projection can discard metadata, without following references.
+//! Walk authored occurrences before projection can discard metadata, without
+//! following references. Historical profiles visit only unprojected body claims.
 use super::pathing::is_identifier;
 use super::validation::AttributeDatatypeCheck;
 use super::{
@@ -113,13 +113,30 @@ fn visit_gp_unprojected_datatypes(
     bindings: &[Binding],
     mut visit: impl FnMut(&str, Option<&Value>, &str, Span, GpDatatypePosition),
 ) {
+    visit_authored_datatypes(bindings, false, |datatype, value, path, span, position| {
+        visit(datatype, Some(value), path, span, position)
+    });
+}
+
+pub(crate) fn visit_authored_datatypes<'a>(
+    bindings: &'a [Binding],
+    whole_document: bool,
+    mut visit: impl FnMut(&str, &'a Value, &str, Span, GpDatatypePosition),
+) {
     let mut tasks = Vec::new();
-    for binding in bindings.iter().rev().filter(|b| !b.is_header) {
-        tasks.push(Task::Binding(
-            binding,
-            render_child_member_path("$", &binding.key),
-            false,
-        ));
+    for binding in bindings.iter().rev() {
+        let path = if binding.is_header {
+            if !whole_document {
+                continue;
+            }
+            render_child_member_path(
+                crate::pathing::HEADER_ROOT,
+                binding.key.strip_prefix("aeon:").unwrap_or(&binding.key),
+            )
+        } else {
+            render_child_member_path("$", &binding.key)
+        };
+        tasks.push(Task::Binding(binding, path, whole_document));
     }
     while let Some(task) = tasks.pop() {
         match task {
@@ -127,7 +144,7 @@ fn visit_gp_unprojected_datatypes(
                 if metadata && let Some(datatype) = binding.datatype.as_deref() {
                     visit(
                         datatype,
-                        Some(&binding.value),
+                        &binding.value,
                         &path,
                         binding.span,
                         GpDatatypePosition::Binding,
@@ -152,7 +169,7 @@ fn visit_gp_unprojected_datatypes(
                 if let Some(datatype) = entry.datatype.as_deref() {
                     visit(
                         datatype,
-                        Some(entry.datatype_value()),
+                        entry.datatype_value(),
                         &path,
                         span,
                         GpDatatypePosition::Binding,
@@ -189,13 +206,7 @@ fn visit_gp_unprojected_datatypes(
                     ..
                 } => {
                     if metadata && let Some(datatype) = datatype.as_deref() {
-                        visit(
-                            datatype,
-                            Some(value),
-                            &path,
-                            span,
-                            GpDatatypePosition::Binding,
-                        );
+                        visit(datatype, value, &path, span, GpDatatypePosition::Binding);
                     }
                     tasks.push(Task::Value(value, path.clone(), span, metadata));
                     push_attributes(&mut tasks, attributes, attribute_order, &path, span);
@@ -230,7 +241,7 @@ fn visit_gp_unprojected_datatypes(
                     if metadata && let Some(datatype) = datatype.as_deref() {
                         visit(
                             datatype,
-                            Some(value),
+                            value,
                             &path,
                             *head_span,
                             GpDatatypePosition::NodeDeclaration,

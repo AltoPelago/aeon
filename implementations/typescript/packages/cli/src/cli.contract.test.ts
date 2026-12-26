@@ -2951,4 +2951,12 @@ it('selects the development grammar explicitly and reports claims on original fi
     const check = await runCli(['check', '--target', 'header-prose', file]);
     assert.equal(check.code, 1);
     assert.match(check.stdout, /INVALID_UTF8/);
+    const rejected = await runCli(['inspect', '--target', 'header-prose', file, '--json',
+        '--portable-aes', '--include-headers', '--source-provenance']);
+    assert.equal(rejected.code, 1);
+    const output = JSON.parse(rejected.stdout);
+    assert.deepEqual(output.events, []);
+    assert.deepEqual(output.inspection.diagnostics, [
+        { stage: 'input', code: 'INVALID_UTF8', path: null, span: [3, 4] },
+    ]);
 });

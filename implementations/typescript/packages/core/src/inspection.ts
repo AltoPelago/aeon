@@ -40,6 +40,11 @@ export interface InspectedResult extends CompileResult {
     readonly inspection: CoreInspection;
 }
 
+function scalarWidth(scalar: string): number {
+    const cp = scalar.codePointAt(0)!;
+    return cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+}
+
 /** Preserve authored declarations even when policy overrides them or verification fails. */
 export class InspectionState implements CoreInspection {
     formatId: string | null = null;
@@ -63,14 +68,19 @@ export class InspectionState implements CoreInspection {
         return new TextEncoder().encode(this.#source);
     }
 
+    byteLength(): number {
+        let bytes = 0;
+        for (const scalar of this.#source) bytes += scalarWidth(scalar);
+        return bytes;
+    }
+
     byteSpan(span: Span): OffsetRange {
         if (!this.#offsets) {
             this.#offsets = new Uint32Array(this.#source.length + 1);
             let i = 0;
             let bytes = 0;
             for (const scalar of this.#source) {
-                const cp = scalar.codePointAt(0)!;
-                bytes += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+                bytes += scalarWidth(scalar);
                 i += scalar.length;
                 this.#offsets[i] = bytes;
             }

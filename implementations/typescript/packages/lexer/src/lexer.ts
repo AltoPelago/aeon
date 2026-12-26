@@ -387,8 +387,7 @@ export class Lexer {
                 } else if (isPrintableAscii(c)) {
                     this.addToken(TokenType.Symbol, c, start);
                 } else {
-                    const invalid = this.options.target === 'header-prose' && /[\uD800-\uDBFF]/.test(c)
-                        && /[\uDC00-\uDFFF]/.test(this.peek()) ? c + this.advance() : c;
+                    const invalid = this.completeInvalidScalar(c);
                     this.errors.push(new UnexpectedCharacterError(invalid, createSpan(start, this.currentPosition())));
                 }
                 break;
@@ -534,6 +533,11 @@ export class Lexer {
         return nextSlash >= this.offset;
     }
 
+    private completeInvalidScalar(first: string): string {
+        return this.options.target === 'header-prose' && /[\uD800-\uDBFF]/.test(first)
+            && /[\uDC00-\uDFFF]/.test(this.peek()) ? first + this.advance() : first;
+    }
+
     private scanEscapeSequence(_stringStart: Position): string | null {
         if (this.isAtEnd()) {
             return null;
@@ -542,7 +546,7 @@ export class Lexer {
         const escapeStart = this.options.target === 'header-prose'
             ? createPosition(this.line, this.column - 1, this.offset - 1)
             : this.currentPosition();
-        const c = this.advance();
+        const c = this.completeInvalidScalar(this.advance());
 
         switch (c) {
             case '"': return '"';

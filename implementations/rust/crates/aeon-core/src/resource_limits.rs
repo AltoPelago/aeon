@@ -231,7 +231,7 @@ fn validate_value(value: &Value, options: &CompileOptions, span: Span) -> Option
     }
 }
 
-fn check_key(key: &str, options: &CompileOptions, span: Span) -> Option<Diagnostic> {
+pub(crate) fn check_key(key: &str, options: &CompileOptions, span: Span) -> Option<Diagnostic> {
     let observed = key.chars().count();
     (observed > options.max_key_segment_codepoints).then(|| {
         exhausted(
@@ -243,7 +243,7 @@ fn check_key(key: &str, options: &CompileOptions, span: Span) -> Option<Diagnost
     })
 }
 
-fn exhausted(counter: &str, observed: usize, limit: usize, span: Span) -> Diagnostic {
+pub(crate) fn exhausted(counter: &str, observed: usize, limit: usize, span: Span) -> Diagnostic {
     Diagnostic::new(
         format!("{}_EXCEEDED", counter.to_ascii_uppercase()),
         format!("{counter} observed value {observed} exceeds configured limit {limit}"),

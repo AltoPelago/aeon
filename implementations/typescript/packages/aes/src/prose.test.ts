@@ -27,3 +27,27 @@ it('checks established prose in generic AES without AEON field constraints or re
     assert.equal(validateTelexRecords([body], partial).diagnostics[0]?.code, 'AES_UNKNOWN_KIND');
     assert.throws(() => encodeTelex([body], partial), /ProseLiteral/);
 });
+
+it('requires canonical numbers and nonempty symbols on both planes without rewriting records', () => {
+    for (const address of [{ path: '$.x' }, { header: '$.x' }]) {
+        for (const options of [{}, { profile: PARTIAL_AES_PROFILE }]) {
+            const check = (kind: string, value: string) => validateAesEvents([Object.freeze({ ...address, kind, value })], options);
+            for (const value of ['abc', '', '1.0E+03', '1e01', '1e', '1.00', '1_0', '+2', '.5', '0e1']) {
+                assert.equal(check('NumberLiteral', value).diagnostics[0]?.code, 'AES_INVALID_VALUE', value);
+            }
+            for (const value of ['3', '-0', '1.0', '-1.2e-3', '9007199254740993']) {
+                assert.equal(check('NumberLiteral', value).valid, true, value);
+            }
+            assert.equal(check('SymbolicLiteral', '').diagnostics[0]?.code, 'AES_INVALID_VALUE');
+            assert.equal(check('SymbolicLiteral', '🌊').valid, true);
+            assert.equal(check('BooleanLiteral', '0').diagnostics[0]?.code, 'AES_INVALID_VALUE');
+        }
+    }
+});
+
+it('rejects over-budget sparse arrays before reading individual positions', () => {
+    const events = new Array(64);
+    Object.defineProperty(events, 0, { get() { throw new Error('record should not be read'); } });
+    const result = validateAesEvents(events, { limits: { maxEvents: 1 } });
+    assert.deepEqual(result.diagnostics.map(error => error.code), ['AES_LIMIT_EXCEEDED']);
+});

@@ -266,16 +266,38 @@ def project_value_tree(
             span=span,
         )
     )
-    project_mapped_attributes(mapped_attributes, path, projected)
-    project_parser_attributes(parser_attributes, path, projected)
-    project_value_children(path, value, projected)
+    # Attribute bodies can alternate with objects at every permitted value
+    # level. Resume each sibling iterator after its child's entire subtree.
+    pending = [_project_children(path, value, mapped_attributes, parser_attributes)]
+    while pending:
+        try:
+            child_path, entry = next(pending[-1])
+        except StopIteration:
+            pending.pop()
+            continue
+        child = unwrap_typed_value(entry.get("value"))
+        projected.append(make_event(
+            child_path, child, identity=optional_string(entry.get("structuralId")),
+            datatype=format_datatype(entry.get("datatype")), span=entry.get("span"),
+        ))
+        pending.append(_project_children(child_path, child, entry.get("annotations"), entry.get("attributes")))
 
 
-def project_value_children(
-    path: str,
-    value: object,
-    projected: list[PortableEvent],
-) -> None:
+def _project_children(path: str, value: object, mapped_attributes: object, parser_attributes: object):
+    def attributes(entries: object):
+        if isinstance(entries, dict):
+            for key, entry in entries.items():
+                if isinstance(entry, dict):
+                    yield append_attribute(path, str(key)), entry
+
+    def blocks(items: object):
+        if isinstance(items, list):
+            for block in items:
+                if isinstance(block, dict):
+                    yield from attributes(block.get("entries"))
+
+    yield from attributes(mapped_attributes)
+    yield from blocks(parser_attributes)
     if not isinstance(value, dict):
         return
     kind = value_type(value)
@@ -283,79 +305,19 @@ def project_value_children(
         bindings = value.get("bindings")
         if isinstance(bindings, list):
             for binding in bindings:
-                if isinstance(binding, dict):
-                    project_binding_tree(path, binding, projected)
-        return
-    if kind in {"ListNode", "TupleLiteral"}:
-        elements = value.get("elements")
-        if isinstance(elements, list):
-            for index, element in enumerate(elements):
-                project_anonymous_tree(
-                    f"{path}[{index}]",
-                    element,
-                    projected,
-                )
-        return
-    if kind == "NodeLiteral":
-        project_parser_attributes(value.get("attributes"), path, projected)
-        children = value.get("children")
-        if isinstance(children, list):
-            for index, child in enumerate(children):
-                project_anonymous_tree(
-                    f"{path}[{index}]",
-                    child,
-                    projected,
-                )
-
-
-def project_binding_tree(
-    owner_path: str,
-    binding: dict[str, object],
-    projected: list[PortableEvent],
-) -> None:
-    key = binding.get("key")
-    if not isinstance(key, str):
-        return
-    project_value_tree(
-        append_member(owner_path, key),
-        binding.get("value"),
-        identity=optional_string(binding.get("structuralId")),
-        datatype=format_datatype(binding.get("datatype")),
-        mapped_attributes=None,
-        parser_attributes=binding.get("attributes"),
-        span=binding.get("span"),
-        projected=projected,
-    )
-
-
-def project_anonymous_tree(
-    path: str,
-    raw_value: object,
-    projected: list[PortableEvent],
-) -> None:
-    if isinstance(raw_value, dict) and value_type(raw_value) == "TypedValue":
-        project_value_tree(
-            path,
-            raw_value.get("value"),
-            identity=optional_string(raw_value.get("structuralId")),
-            datatype=format_datatype(raw_value.get("datatype")),
-            mapped_attributes=None,
-            parser_attributes=raw_value.get("attributes"),
-            span=raw_value.get("span"),
-            projected=projected,
-        )
-        return
-    span = raw_value.get("span") if isinstance(raw_value, dict) else None
-    project_value_tree(
-        path,
-        raw_value,
-        identity=None,
-        datatype=None,
-        mapped_attributes=None,
-        parser_attributes=None,
-        span=span,
-        projected=projected,
-    )
+                if isinstance(binding, dict) and isinstance(binding.get("key"), str):
+                    yield append_member(path, binding["key"]), binding
+    elif kind in {"ListNode", "TupleLiteral", "NodeLiteral"}:
+        if kind == "NodeLiteral":
+            yield from blocks(value.get("attributes"))
+        items = value.get("children" if kind == "NodeLiteral" else "elements")
+        if isinstance(items, list):
+            for index, item in enumerate(items):
+                if value_type(item) == "TypedValue":
+                    yield f"{path}[{index}]", item
+                else:
+                    span = item.get("span") if isinstance(item, dict) else None
+                    yield f"{path}[{index}]", {"value": item, "span": span}
 
 
 def project_value(value: object) -> tuple[str, str | None]:

@@ -995,6 +995,43 @@ fn glob_matches(pattern: &str, name: &str) -> bool {
     dp[pattern_tokens.len()][name_chars.len()]
 }
 
+/// Parse only canonical AES data selectors. Never enter expression parsing.
+/// Keep the parent as a prefix, without copying every intermediate path.
+pub(crate) fn data_path_tail(path: &str) -> Option<(&str, SansaSelector)> {
+    let mut parser = AddressParser::new(path);
+    parser.consume('$').ok()?;
+    let mut parent = parser.index;
+    let mut last = None;
+    while !parser.at_end() {
+        let start = parser.index;
+        let attribute = matches!(last, Some(SansaSelector::AttributeSpace));
+        if !attribute {
+            parent = start;
+        }
+        let step = match parser.peek()? {
+            '.' => {
+                parser.advance();
+                structural_selector(parse_dot_step(&mut parser).ok()?)
+            }
+            '[' if last.is_some() && !attribute => parser.parse_position_selector().ok()?,
+            _ => return None,
+        };
+        let segment = &path[start..parser.index];
+        match &step {
+            SansaSelector::Member { name, .. } if segment == crate::render_member_segment(name) => {
+            }
+            SansaSelector::Position { index } if segment == format!("[{index}]") => {}
+            SansaSelector::AttributeSpace if last.is_some() && !attribute => {}
+            _ => return None,
+        }
+        last = Some(step);
+    }
+    match last? {
+        SansaSelector::AttributeSpace => None,
+        step => Some((&path[..parent], step)),
+    }
+}
+
 struct AddressParser<'a> {
     input: &'a str,
     index: usize,

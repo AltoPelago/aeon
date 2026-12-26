@@ -45,3 +45,54 @@ fn inspect_exposes_external_policy_without_editing_authored_claim() {
     assert_eq!(std::fs::read_to_string(&file).expect("source"), source);
     std::fs::remove_file(file).expect("cleanup");
 }
+
+#[test]
+fn source_spans_include_containers_without_changing_scalar_inspection() {
+    let source = ":<tag>\nx=[1]";
+    let doc = aeon_core::header_prose::inspect(source, Default::default());
+    assert!(doc.error.is_none());
+    let spans = aeon_cli::spans(&doc);
+    assert_eq!(spans["bindings"][0]["binding_span"], json!([0, 6]));
+    assert_eq!(spans["bindings"][1]["literal_span"], json!([9, 12]));
+    assert_eq!(spans["bindings"][2]["path"], "$.x[0]");
+    let inspected = aeon_cli::inspect(&doc);
+    assert_eq!(inspected["bindings"].as_array().unwrap().len(), 1);
+    assert_eq!(inspected["bindings"][0]["path"], "$.x[0]");
+}
+
+#[test]
+fn record_admission_preserves_shape_and_decoded_tags() {
+    use aeon_core::header_prose::validate_records;
+    let mut row = json!({"header":"$.p","kind":"ProseLiteral","value":"ok","x.test.other":"extra"});
+    assert_eq!(
+        aeon_cli::read_record(&row).unwrap_err().code,
+        "AES_INVALID_PAYLOAD"
+    );
+    row.as_object_mut().unwrap().remove("x.test.other");
+    row["tag"] = json!("p");
+    for partial in [false, true] {
+        for (input, code) in [
+            (row.clone(), "AES_UNEXPECTED_TAG"),
+            (
+                json!({"path":"$.p","kind":"NodeLiteral"}),
+                "AES_INVALID_TAG",
+            ),
+            (
+                json!({"path":"$.p","kind":"NodeLiteral","tag":"q"}),
+                "AES_INVALID_TAG",
+            ),
+        ] {
+            let record = aeon_cli::read_record(&input).unwrap();
+            assert_eq!(validate_records(&[record], partial).unwrap_err().code, code);
+        }
+        let valid = json!({"header":"$.[\"a:b\"]","kind":"NodeLiteral","tag":"a:b"});
+        validate_records(&[aeon_cli::read_record(&valid).unwrap()], partial).unwrap();
+    }
+    let mut nested = json!({"path":"$.p","kind":"ProseLiteral","value":"ok","datatype":"x","generics":[{"datatype":"y","generics":[],"clarifiers":[]}],"clarifiers":[]});
+    assert!(aeon_cli::read_record(&nested).is_ok());
+    nested["generics"][0]["extra"] = json!(true);
+    assert_eq!(
+        aeon_cli::read_record(&nested).unwrap_err().code,
+        "AES_INVALID_DATATYPE"
+    );
+}

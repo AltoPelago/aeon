@@ -522,6 +522,13 @@ def scan_structured_comments(source: str, *, include_host: bool = False, header_
             if char == "\n" and not raw_mode:
                 return
 
+    if header_prose:
+        if peek() == "\ufeff":
+            advance()
+        if source.startswith("#!", offset):
+            while offset < len(source) and peek() != "\n":
+                advance()
+
     while offset < len(source):
         char = peek()
         if char in {'"', "'", "`"} or (header_prose and char == "|"):

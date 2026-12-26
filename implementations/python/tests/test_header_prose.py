@@ -209,3 +209,119 @@ class HeaderProseTests(unittest.TestCase):
             invalid = subprocess.run(args, capture_output=True)
             self.assertEqual(invalid.returncode, 1)
             self.assertEqual(json.loads(invalid.stdout)["errors"][0]["code"], "INVALID_UTF8")
+
+    def test_metadata_names_and_native_limits(self):
+        for prefix, root in [(":", '$.<"aeon">'), ("", "$")]:
+            for duplicate in ("a", r'"\u0061"'):
+                source = prefix + 'p@{q={a=1,' + duplicate + '=>` x`}}=1'
+                error = self.compile(source).errors[0]
+                self.assertEqual((error.code, error.path), ("DUPLICATE_KEY", root + ".p.@.q.a"))
+                self.assertEqual(source[error.span.start.offset:error.span.end.offset], duplicate)
+            source = prefix + 'p@{q={a=1,b=>` x`}}=1'
+            aeon.validate_aes(aeon.project_aes(self.compile(source)))
+            path = root + ".p.@.q.b"
+            depth = 4 if prefix else 3
+            for counter, limit in (("max_path_depth", depth), ("max_path_characters", len(path))):
+                self.assertFalse(self.compile(source, **{counter: limit}).errors)
+                error = self.compile(source, **{counter: limit - 1}).errors[0]
+                self.assertEqual((error.code, error.path), (counter.upper() + "_EXCEEDED", root + ".p.@.q.a"))
+
+    def test_nested_metadata_at_portable_depth(self):
+        for opening, closing in [("{a@{k=", "}=1}"), ("[@{k=", "}=1]")]:
+            for n in (208, 256, 257):
+                source = ":x=" + opening * n + ">`x`" + closing * n
+                result = self.compile(source, max_events=2 * n + 1)
+                if n == 257:
+                    self.assertEqual(result.errors[0].code, "NESTING_DEPTH_EXCEEDED")
+                    continue
+                self.assertEqual(len(aeon.project_aes(result)), 2 * n + 1)
+                self.assertEqual(aeon.native_aes(result, with_spans=True)[-1]["value"], "x")
+                self.assertEqual(self.compile(source, max_events=1).errors[0].code, "EVENT_COUNT_EXCEEDED")
+
+        source = ":x=" + "{a@{k@{v=" * 256 + ">`x`" + "}=1}=1}" * 256
+        result = self.compile(source, max_attribute_depth=2)
+        self.assertEqual(len(aeon.project_aes(result)), 769)
+
+    def test_depth_diagnostics_include_all_selectors(self):
+        for source, depth, path in [
+            (':x=[{y=[1]}]', 2, '$.<"aeon">.x[0].y'),
+            (':x@{a=[1]}=1', 0, '$.<"aeon">.x.@.a'),
+            (':aeon={x@{"a.b"=(1,[1])}=1}', 1, '$.<"aeon">.x.@.["a.b"][1]'),
+            ('<x(1,<y>)>', 1, '$.x[1]'),
+        ]:
+            error = self.compile(source, max_value_nesting_depth=depth).errors[0]
+            self.assertEqual((error.code, error.path), ("NESTING_DEPTH_EXCEEDED", path))
+
+    def test_header_references_do_not_consult_the_body(self):
+        for ref in ("~n", "~>n"):
+            for source, path in [
+                (':x:prose=' + ref, ".x"), (':mode:symbol=' + ref, ".mode"),
+                (':aeon={x@{p:prose=' + ref + '}=1}', ".x.@.p"),
+                (':x@{p:list=[:prose=' + ref + ']}=1', ".x.@.p[0]"),
+            ]:
+                for body in ("", "\nn=1", "\nn=>`ok`"):
+                    error = self.compile(source + body).errors[0]
+                    self.assertEqual((error.code, error.path), ("MISSING_REFERENCE_TARGET", '$.<"aeon">' + path))
+                    self.assertEqual(source[error.span.start.offset:error.span.end.offset], ref)
+        self.assertFalse(self.compile('n=>`a`\nx@{p:prose=~n}=1').errors)
+
+    def test_body_reference_legality_precedes_datatype_following(self):
+        for operator in ("~", "~>"):
+            for head, tail, path in [("x:prose=", "", "$.x"), ("x@{p:prose=", "}=1", "$.x.@.p")]:
+                source = head + operator + "n" + tail
+                for case, code in [
+                    (source, "MISSING_REFERENCE_TARGET"),
+                    (source + ",n=1", "FORWARD_REFERENCE"),
+                    (source + ",n=>`later`", "FORWARD_REFERENCE"),
+                    ("n=1," + source, "DATATYPE_LITERAL_MISMATCH"),
+                    (head + operator + "x" + tail, "SELF_REFERENCE"),
+                ]:
+                    error = self.compile(case).errors[0]
+                    self.assertEqual((error.code, error.path), (code, path))
+                self.assertFalse(self.compile("n=>`earlier`," + source).errors)
+
+    def test_metadata_family_policy_and_claim(self):
+        for source in (':x@{p:q=on}:n=1', 'x@{p:list=[:trimtick=yes]}:n=1'):
+            error = self.compile(source, mode="strict", datatype_policy="allow_custom").errors[0]
+            self.assertEqual(error.code, "CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED")
+            self.assertFalse(self.compile(source, mode="custom").errors)
+        self.assertFalse(self.compile(':x@{p:toggle=on}:n=1', mode="strict").errors)
+        for items in ("list=[:prose=\"x\"]", "tuple=(:prose=\"x\",)", "list=[{n:prose=\"x\"}]"):
+            error = self.compile(':x@{a:' + items + '}:n=1').errors[0]
+            self.assertEqual(error.code, "DATATYPE_LITERAL_MISMATCH")
+        for item, code in [("yes", "UNTYPED_TOGGLE_LITERAL"), (":copy=>`x`", "CUSTOM_DATATYPE_NOT_ALLOWED")]:
+            source = ':mode=|strict|,:x@{a:list=[' + item + ']}:n=1'
+            result = self.compile(source, mode="transport")
+            self.assertFalse(result.errors)
+            self.assertEqual(result.inspection.claim, "failed")
+            self.assertEqual(result.conformance_errors()[0].code, code)
+        self.assertFalse(self.compile(':mode=|strict|,:x@{a:list=[:prose=>`x`]}:n=1').conformance_errors())
+        self.assertEqual(self.compile(':mode=|strict|,x:list=[yes]').errors[0].code, "UNTYPED_TOGGLE_LITERAL")
+
+    def test_shebang_is_opaque_and_bare_cr_is_payload(self):
+        for prefix in ("#!//#fake", "\ufeff#!`", "#!\""):
+            source = prefix + "\r\n//#real\r\n:aeon={a=1}"
+            records = aeon.inspect_annotations(self.compile(source, max_structured_comment_characters=4))
+            self.assertEqual([record["raw"] for record in records], ["//#real"])
+            start = source.encode().index(b"//#real")
+            self.assertEqual(records[0]["span"], [start, start + 7])
+        self.assertFalse(self.compile("#!//#fake\nx=1", max_structured_comment_characters=0).errors)
+        for ending in ("", "\r\n"):
+            result = self.compile("x=3 //@ a\r" + ending)
+            record, = aeon.inspect_annotations(result)
+            self.assertEqual((record["raw"], record["span"]), ("//@ a\r", [4, 10]))
+
+    def test_intrinsic_scalar_payloads(self):
+        for partial in (False, True):
+            for field in ("header", "path"):
+                for kind, values in [
+                    ("NumberLiteral", ("abc", "1E+2", "1.00", ".1", "1_000", "0e3", "1e", "1e+2", "١")),
+                    ("SymbolicLiteral", ("", "\ud800")),
+                ]:
+                    for value in values:
+                        with self.assertRaises(aeon.AesError) as captured:
+                            aeon.validate_aes([{field: "$.x", "kind": kind, "value": value}], partial=partial)
+                        self.assertEqual(captured.exception.code, "AES_INVALID_VALUE")
+                for value in ("3", "-0.0", "9007199254740993", "1e99999999999999999999999"):
+                    aeon.validate_aes([{field: "$.x", "kind": "NumberLiteral", "value": value}], partial=partial)
+                aeon.validate_aes([{field: "$.x", "kind": "SymbolicLiteral", "value": "🌊"}], partial=partial)

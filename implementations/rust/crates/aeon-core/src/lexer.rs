@@ -107,9 +107,19 @@ pub fn tokenize(input: &str, options: LexerOptions) -> LexResult {
 
 /// AEON header/prose target, where only LF supplies layout separation.
 pub fn tokenize_header_prose(input: &str, options: LexerOptions) -> LexResult {
+    tokenize_header_prose_with_limit(input, options, None).0
+}
+
+pub(crate) fn tokenize_header_prose_with_limit(
+    input: &str,
+    options: LexerOptions,
+    comment_limit: Option<usize>,
+) -> (LexResult, Option<StructuredCommentLimitViolation>) {
     let mut lexer = LexerSession::one_shot(options);
     lexer.lf_separators = true;
-    tokenize_with_session(input, &mut lexer)
+    lexer.max_structured_comment_characters = comment_limit;
+    let result = tokenize_with_session(input, &mut lexer);
+    (result, lexer.structured_comment_limit_violation())
 }
 
 pub(crate) fn tokenize_sofia(input: &str, options: LexerOptions) -> LexResult {

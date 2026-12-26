@@ -144,7 +144,11 @@ describe('header and prose input readers', () => {
         }
         assert.equal(compileBytes(encode('\uFEFF\uFEFFx=1')).inspection.diagnostics[0]?.stage, 'syntax');
         assert.deepEqual(inspectAeon('🌊\uD800').inspection.diagnostics[0]?.span, [2, 3]);
-        assert.deepEqual(inspectAeon('x=🌊').inspection.diagnostics[0]?.span, [2, 6]);
+        for (const scalar of ['\0', '\u2028', '🌊']) {
+            const diagnostic = inspectAeon('x=' + scalar).inspection.diagnostics[0];
+            assert.equal(diagnostic?.code, 'SYNTAX_ERROR');
+            assert.deepEqual(diagnostic?.span, [2, 2 + encode(scalar).length]);
+        }
     });
 
     it('bounds a stream before parsing and restarts the byte budget for the next frame', () => {
@@ -154,5 +158,81 @@ describe('header and prose input readers', () => {
         assert.equal(reader.endFrame().errors[0]?.code, 'INPUT_SIZE_EXCEEDED');
         reader.write(encode('x=2'));
         assert.equal(reader.endFrame().errors.length, 0);
+    });
+});
+
+describe('header and prose validation boundaries', () => {
+    it('checks named standard fields and nested attribute items including independent claims', () => {
+        for (const source of [':aeon={<version>,mode:symbol=|strict|}', ':<profile:custom>',
+            ':x@{a:list=[:prose="text"]}=0', ':x@{a=[{p:string=>`a`}]}=1']) {
+            assert.equal(inspectAeon(source).errors[0]?.code, 'DATATYPE_LITERAL_MISMATCH', source);
+        }
+        const source = ':mode=|strict|,:x@{a:list=[:copy=>`x`]}:number=0';
+        const result = inspectAeon(source, { mode: 'transport' });
+        assert.equal(result.inspection.claimError?.code, 'CUSTOM_DATATYPE_NOT_ALLOWED');
+        assert.equal(result.inspection.claimError?.path, '$.<"aeon">.x.@.a[0]');
+    });
+
+    it('applies strict toggle requirements on metadata and anonymous values', () => {
+        const strict = { mode: 'strict', datatypePolicy: 'allow_custom' } as const;
+        for (const source of [':x@{p:q=on}:n=1', 'x:trimtick=yes', ':x@{p:list=[:q=on]}:n=1']) {
+            assert.equal(inspectAeon(source, strict).errors[0]?.code, 'CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED', source);
+            assert.equal(inspectAeon(source, { mode: 'custom' }).errors.length, 0);
+        }
+        for (const source of ['x:list=[yes]', ':x@{p:list=[yes]}:n=1']) {
+            assert.equal(inspectAeon(source, strict).errors[0]?.code, 'UNTYPED_TOGGLE_LITERAL');
+            assert.equal(inspectAeon(source.replace('yes', ':toggle=yes'), strict).errors.length, 0);
+            const result = inspectAeon(':mode=|strict|,' + source, { mode: 'transport' });
+            assert.equal(result.inspection.claimError?.code, 'UNTYPED_TOGGLE_LITERAL');
+        }
+    });
+
+    it('keeps typed header references isolated from body datatype lookup', () => {
+        for (const reference of ['~n', '~>n']) {
+            for (const body of ['', '\nn=1', '\nn=>`ok`', '\nn=yes']) {
+                for (const source of [':x:prose=' + reference, ':x@{a:prose=' + reference + '}=1',
+                    ':x@{a:list=[:prose=' + reference + ']}=1']) {
+                    const result = inspectAeon(source + body);
+                    assert.deepEqual(result.errors.map(error => error.code), ['MISSING_REFERENCE_TARGET'], source + body);
+                }
+            }
+        }
+    });
+
+    it('charges exact event and native path budgets through attribute descendants', () => {
+        const source = ':x@{y={z=[>`a`]}}=1';
+        const path = '$.<"aeon">.x.@.y.z[0]';
+        const exact = { maxEvents: 4, maxPathDepth: 5, maxPathCharacters: path.length };
+        const result = inspectAeon(source, exact);
+        const events = projectNativeEvents(result.events);
+        assert.equal(events.length, exact.maxEvents);
+        assert.equal(events.at(-1)?.path, path);
+        assert.equal(inspectAeon(source, { maxEvents: 3 }).errors[0]?.code, 'EVENT_COUNT_EXCEEDED');
+        assert.equal(inspectAeon(source, { maxPathDepth: 4 }).errors[0]?.code, 'MAX_PATH_DEPTH_EXCEEDED');
+        assert.equal(inspectAeon(source, { maxPathCharacters: path.length - 1 }).errors[0]?.code, 'MAX_PATH_CHARACTERS_EXCEEDED');
+        const attribute = ':x@{y=>`a`}=1';
+        assert.equal(inspectAeon(attribute, { maxEvents: 1 }).errors[0]?.code, 'EVENT_COUNT_EXCEEDED');
+        assert.equal(inspectAeon(attribute, { maxPathCharacters: 12 }).errors[0]?.code, 'MAX_PATH_CHARACTERS_EXCEEDED');
+    });
+
+    it('measures comment payloads with the selected lexer and retains standalone CR', () => {
+        for (const ending of ['\n', '\r\n']) {
+            const result = inspectAeon('//#A' + ending + ':x=1', { maxStructuredCommentCharacters: 1 });
+            assert.equal(result.annotations?.[0]?.raw, '//#A');
+        }
+        for (const ending of ['', '\r\n']) {
+            const source = 'x=3 //@ a\r' + ending;
+            const result = inspectAeon(source, { maxStructuredCommentCharacters: 3 });
+            const comment = result.annotations![0]!;
+            assert.equal(comment.raw, '//@ a\r');
+            assert.deepEqual(result.inspection.byteSpan(comment.span), [4, 10]);
+            assert.equal(inspectAeon(source, { maxStructuredCommentCharacters: 2 }).errors[0]?.code,
+                'MAX_STRUCTURED_COMMENT_CHARACTERS_EXCEEDED');
+        }
+    });
+
+    it('reports the whole UTF-8 scalar for invalid escapes', () => {
+        assert.deepEqual(inspectAeon(':x=>`\\🌊`').inspection.diagnostics[0],
+            { stage: 'syntax', code: 'INVALID_ESCAPE', path: null, span: [5, 10] });
     });
 });

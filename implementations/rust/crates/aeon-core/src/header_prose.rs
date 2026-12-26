@@ -63,9 +63,10 @@ impl Value {
 
 use crate::{
     AssignmentEvent, BehaviorMode, Binding, CanonicalPath, CompileOptions, DatatypePolicy,
-    Position, SourcePlane, Span, flatten, token_parser, utf8_decoder::Utf8Decoder, validation,
+    Position, SourcePlane, Span, TokenKind, flatten, token_parser, utf8_decoder::Utf8Decoder,
+    validation,
 };
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 pub use crate::portable::PortableAesEvent;
 
@@ -89,7 +90,7 @@ pub struct SourceLocation {
     pub literal: Span,
     pub datatype: Option<Span>,
     pub intrinsic: bool,
-    pub(crate) custom_trimtick: bool,
+    pub(crate) literal_token: TokenKind,
 }
 impl Default for SourceLocation {
     fn default() -> Self {
@@ -99,7 +100,7 @@ impl Default for SourceLocation {
             literal: Span::zero(),
             datatype: None,
             intrinsic: false,
-            custom_trimtick: false,
+            literal_token: TokenKind::Eof,
         }
     }
 }
@@ -336,12 +337,13 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
         return Err(Failure::new("input", error));
     }
     out.format_id = discover_format(&out.source).map(str::to_owned);
-    let lexed = tokenize(
+    let (lexed, comment_limit) = crate::lexer::tokenize_header_prose_with_limit(
         &out.source,
         crate::LexerOptions {
             include_newlines: true,
             include_comments: false,
         },
+        Some(options.max_structured_comment_characters),
     );
     if let Some(e) = lexed.errors.into_iter().next() {
         let code = if e.code == "UNEXPECTED_CHARACTER" {
@@ -356,13 +358,16 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
     }
     let parsed = token_parser::header_prose::parse(&lexed.tokens, options).map_err(|e| {
         Failure::new(
-            if matches!(
-                e.code.as_str(),
-                "DUPLICATE_KEY"
-                    | "DUPLICATE_STRUCTURAL_IDENTITY"
-                    | "HEADER_CONFLICT"
-                    | "NESTING_DEPTH_EXCEEDED"
-            ) {
+            if e.code.starts_with("MAX_")
+                || matches!(
+                    e.code.as_str(),
+                    "DUPLICATE_KEY"
+                        | "DUPLICATE_STRUCTURAL_IDENTITY"
+                        | "HEADER_CONFLICT"
+                        | "NESTING_DEPTH_EXCEEDED"
+                        | "EVENT_COUNT_EXCEEDED"
+                )
+            {
                 "structure"
             } else {
                 "syntax"
@@ -374,8 +379,18 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
     out.locations = parsed.locations;
     out.wrapper_span = parsed.wrapper;
     out.header_present = Some(bindings.first().is_some_and(|b| b.is_header));
-    if let Some(e) = crate::validate_source_resource_limits(&out.source, &bindings, options) {
+    if let Some(e) = crate::resource_limits::validate_binding_resource_limits(&bindings, options) {
         return Err(Failure::new("structure", e));
+    }
+    if let Some(limit) = comment_limit {
+        return Err(Failure::new(
+            "structure",
+            crate::resource_limits::structured_comment_limit_diagnostic(
+                limit.observed,
+                limit.limit,
+                limit.span,
+            ),
+        ));
     }
     // Lower only the internal namespace key for the shared event traversal.
     // Node tags and literal prefixes remain the decoded authored names.
@@ -384,19 +399,6 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
     }
     let flat =
         flatten::flatten_projection(&bindings, &CanonicalPath::root(), false, false, true, true);
-    if let Some(e) =
-        crate::validate_event_path_limits(&flat.events, &flat.rendered_event_paths, options)
-    {
-        return Err(Failure::new("structure", e));
-    }
-    if let Some(max) = options.max_events
-        && flat.events.len() > max
-    {
-        return Err(Failure::new(
-            "structure",
-            crate::event_count_exceeded_error(flat.events.len(), max),
-        ));
-    }
     let mut field_failure = None;
     let mut version_present = false;
     let mode_path = CanonicalPath::header_root().member("mode");
@@ -427,6 +429,7 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
         if key == "version" {
             version_present = true;
             if event.datatype.is_none()
+                && !matches!(event.value, Value::NodeLiteral { .. })
                 && matches!(
                     options.mode.or(out.declared_mode),
                     Some(BehaviorMode::Strict | BehaviorMode::Custom)
@@ -513,6 +516,10 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
         options.max_attribute_depth,
         &mut references,
     );
+    let invalid_references = references
+        .iter()
+        .filter_map(|error| error.span.map(|span| span.start.offset))
+        .collect();
     if let Some(error) = references.first_mut()
         && let Some(span) = error.span
         && let Some((path, _)) = out
@@ -522,24 +529,21 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
     {
         error.path = Some(path.clone());
     }
-    let indexes = crate::build_validation_indexes(&flat);
     let validate = |mode, policy| {
         let presence_or_type = validate_mode(
-            &flat,
             &bindings,
             &out.locations,
-            &out.source,
+            &invalid_references,
             mode,
             policy,
             options,
-            &indexes.event_lookup,
         )
         .err();
         let reference = references
             .first()
             .cloned()
             .map(|d| Failure::new("reference", d));
-        [presence_or_type, field_failure.clone(), reference]
+        [reference, field_failure.clone(), presence_or_type]
             .into_iter()
             .flatten()
             .min_by_key(|f| {
@@ -552,9 +556,10 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
                 let order = match f.stage {
                     "presence" => 0,
                     "policy" => 1,
-                    "family" => 2,
-                    "value" => 3,
-                    _ => 4,
+                    "reference" => 2,
+                    "family" => 3,
+                    "value" => 4,
+                    _ => 5,
                 };
                 (offset.or(d.span.map(|s| s.start.offset)), order)
             })
@@ -586,26 +591,21 @@ pub fn is_reserved_datatype_name(name: &str) -> bool {
     name != "trimtick" && crate::is_reserved_datatype_name(name)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn validate_mode(
-    flat: &flatten::FlattenedDocument,
     bindings: &[Binding],
     locations: &BTreeMap<String, SourceLocation>,
-    source: &str,
+    invalid_references: &HashSet<usize>,
     mode: BehaviorMode,
     policy: Option<DatatypePolicy>,
     options: &CompileOptions,
-    index: &BTreeMap<String, usize>,
 ) -> Result<(), Failure> {
     let mut errors = Vec::new();
     let policy = validation::effective_datatype_policy(mode, policy);
     for (path, location) in locations {
-        if mode != BehaviorMode::Transport
-            && location.key.is_some()
-            && location.datatype.is_none()
-            && !location.intrinsic
-            && source.as_bytes().get(location.literal.start.offset) != Some(&b'<')
-        {
+        if mode == BehaviorMode::Transport || location.datatype.is_some() || location.intrinsic {
+            continue;
+        }
+        if location.key.is_some() && location.literal_token != TokenKind::LeftAngle {
             errors.push(
                 Diagnostic::new(
                     "UNTYPED_VALUE_IN_STRICT_MODE",
@@ -614,39 +614,37 @@ fn validate_mode(
                 .at_path(path)
                 .with_span(location.binding),
             );
-        }
-        if location.custom_trimtick && policy == DatatypePolicy::ReservedOnly {
+        } else if mode == BehaviorMode::Strict
+            && matches!(
+                location.literal_token,
+                TokenKind::Yes | TokenKind::No | TokenKind::On | TokenKind::Off
+            )
+        {
             errors.push(
-                Diagnostic::new("CUSTOM_DATATYPE_NOT_ALLOWED", "trimtick is a custom type")
-                    .at_path(path)
-                    .with_span(location.binding),
+                Diagnostic::new(
+                    "UNTYPED_TOGGLE_LITERAL",
+                    "Strict mode requires ':toggle' on toggle literals",
+                )
+                .at_path(path)
+                .with_span(location.binding),
             );
         }
     }
-    let mut type_errors = Vec::new();
-    validation::validate_datatypes(
-        &flat.events,
-        &flat.rendered_event_paths,
-        index,
+    let first_type_error = errors.len();
+    validation::validate_header_prose_datatypes(
         bindings,
-        Some(mode),
-        Some(policy),
-        options.effective_max_clarifier_values(),
-        options.max_generic_depth,
-        false,
-        options.loaded_datatype_profile(),
-        &mut type_errors,
+        invalid_references,
+        mode,
+        policy,
+        options,
+        &mut errors,
     );
-    for mut error in type_errors {
+    for error in &mut errors[first_type_error..] {
         if let Some(path) = &error.path
             && let Some(location) = locations.get(path)
         {
-            if location.custom_trimtick && error.code == "DATATYPE_LITERAL_MISMATCH" {
-                continue;
-            }
             error.span = Some(location.binding);
         }
-        errors.push(error);
     }
     let priority = |d: &Diagnostic| match d.code.as_str() {
         "UNTYPED_VALUE_IN_STRICT_MODE" | "UNTYPED_TOGGLE_LITERAL" => 0,
