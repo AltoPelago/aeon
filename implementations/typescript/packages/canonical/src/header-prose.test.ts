@@ -72,3 +72,26 @@ test('reconstruction preserves reserved nulls and distinct quoted reasons beside
         { path: '$.y', kind: 'NullLiteral', value: 'missing' },
     ]), ':aeon = {\n  summary = >`Hello`\n}\n\nx = !none\ny = !"missing"\n');
 });
+
+test('canonical and GP replay permit layout expansion past the source byte budget', () => {
+    const source = 'x=>`😀`';
+    const bytes = new TextEncoder().encode(source);
+    for (const emit of [canonicalizeHeaderProse, gpCoveredBytes]) {
+        for (const input of [source, bytes]) {
+            const rejected = emit(input, { maxInputBytes: bytes.length - 1 });
+            assert.ok(!rejected.ok);
+            assert.equal(rejected.error.code, 'INPUT_SIZE_EXCEEDED');
+            check(emit(input, { maxInputBytes: bytes.length }), 'x = >`😀`\n');
+        }
+    }
+});
+
+test('wide prose renders in headers and nested collections beyond JS call argument limits', () => {
+    const count = 130_001;
+    const prose = '>`a' + '\na'.repeat(count - 1) + '`';
+    const source = ':summary=' + prose + '\nx=[{y=' + prose + '}]';
+    const result = canonicalizeHeaderProse(source);
+    assert.ok(result.ok);
+    assert.equal(result.text, ':aeon = {\n  summary = >`\n' + '    a\n'.repeat(count)
+        + '  `\n}\n\nx = [\n  {\n    y = >`\n' + '      a\n'.repeat(count) + '    `\n  }\n]\n');
+});

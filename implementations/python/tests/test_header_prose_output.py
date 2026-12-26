@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import aeon
+from aeon.telex import parse_canonical_path
 from cts_header_prose import execute
 
 OPTIONS = aeon.CompileOptions(target="header-prose")
@@ -46,6 +47,30 @@ class HeaderProseOutputTests(unittest.TestCase):
             with self.assertRaises(aeon.OutputError):
                 emit(doc)
         self.assertEqual(prose.value, "  invalid")
+
+    def test_output_rechecks_original_document_before_envelope_exclusion(self):
+        cases = [
+            ("x=1", lambda result: setattr(result.document.bindings[0], "key", "y")),
+            ("z=1,a=~z", lambda result: result.document.bindings.reverse()),
+            (":mode=|strict|,x:number=1", lambda result: setattr(result.document.bindings[0], "datatype", None)),
+            ("x=1\n" + ENVELOPE[:-1] + "p=>`ok`}",
+             lambda result: setattr(result.document.bindings[-1].value.bindings[0].value, "value", "  bad")),
+            ("x=1", lambda result: setattr(result.inspection, "source", "x=2")),
+            ("x=1", lambda result: result.events.clear()),
+            (":mode=|strict|,x=1", lambda result: setattr(result.inspection, "claim_error", None)),
+            ("x=~missing", lambda result: result.errors.clear()),
+        ]
+        for source, mutate in cases:
+            doc = aeon.compile_source(source, aeon.CompileOptions(target="header-prose", mode="transport"))
+            mutate(doc)
+            for emit in (aeon.canonical_bytes, aeon.gp_covered_bytes):
+                with self.subTest(source=source, emit=emit), self.assertRaises(aeon.OutputError):
+                    emit(doc)
+
+    def test_reconstruction_at_value_depth_limit_with_attribute_edges(self):
+        source = "x=" + "{x@{a=" * 256 + ">`a`" + "}=1}" * 256
+        events = aeon.project_aes(aeon.compile_source(source, OPTIONS))
+        self.assertEqual(aeon.reconstruct_bytes(events), aeon.canonical_bytes(source))
 
     def test_gp_coverage_and_placement(self):
         source = ':profile = "core"\n:summary = >`  First\\n    Second`\nn=^1'
@@ -135,6 +160,49 @@ class HeaderProseOutputTests(unittest.TestCase):
                 aeon.parse_telex(wire, version=2, nodes="tagged")
         with self.assertRaises(aeon.TelexSyntaxError):
             aeon.encode_telex([dict(node, tag="n")], version=2, nodes="indexed")
+
+    def test_partial_indexed_heads_still_require_an_index(self):
+        for path in ("$.x", "$.x.attr", "$.x.@.attr", "$.x[0]"):
+            row = dict(path=path, kind="NodeHead", value="abc")
+            wire = f"telex.aes=2\nprofile=aes.partial.v1\n\npath={path}\nkind=NodeHead\nvalue=abc\n"
+            opts = dict(version=2, nodes="indexed")
+            if path == "$.x[0]":
+                self.assertEqual(aeon.encode_telex([row], profile=aeon.PARTIAL_AES_PROFILE, **opts), wire)
+                self.assertEqual(aeon.parse_telex(wire, **opts).records, [row])
+                continue
+            with self.subTest(path=path), self.assertRaises(aeon.TelexSyntaxError) as captured:
+                aeon.encode_telex([row], profile=aeon.PARTIAL_AES_PROFILE, **opts)
+            self.assertEqual(captured.exception.code, "AES_INVALID_NODE_HEAD")
+            with self.assertRaises(aeon.TelexSyntaxError):
+                aeon.parse_telex(wire, **opts)
+
+    def test_registered_fields_during_telex_load(self):
+        for version in (1, 2):
+            wire = f"telex.aes={version}\n\npath=$.x\nkind=StringLiteral\nvalue=ok\nx.example.note=hi\n"
+            opts = aeon.TelexLoadOptions(version=version, registered_fields=("x.example.note",))
+            self.assertEqual(aeon.load_telex_text(wire, opts).require_ok().document, {"x": "ok"})
+            failed = aeon.load_telex_text(wire, aeon.TelexLoadOptions(version=version))
+            self.assertEqual(failed.errors[0]["code"], "AES_UNKNOWN_FIELD")
+
+    def test_over_limit_addresses_skip_prefix_allocation(self):
+        address = "$" + ".a" * 64
+        wire = f"telex.aes=2\nprofile=aes.partial.v1\n\npath={address}\nkind=ListNode\n"
+        for counter, observed in (("max_path_depth", 64), ("max_path_characters", len(address))):
+            limits = aeon.TelexLimits(**{counter: 1})
+            self.assertEqual(parse_canonical_path(address, limits=limits).prefixes, [])
+            result = aeon.validate_telex(wire, version=2, limits=limits)
+            self.assertEqual(result["diagnostics"][0]["observed"], observed)
+            with self.assertRaises(aeon.TelexSyntaxError):
+                aeon.parse_telex(wire, version=2, limits=limits)
+
+    def test_unicode_validation_precedes_scope_selection(self):
+        for extra in ({"value": "\ud800"}, {"identity": "\udfff"}, {"x.note": "\ud800"},
+                      dict(datatype="label", generics=[], clarifiers=[dict(kind="StringLiteral", value="\ud800")])):
+            row = {"header": "$.x", "kind": "StringLiteral", "value": "ok", **extra}
+            for scope in ("aes.scope.document.v1", "aes.scope.body.v1"):
+                with self.subTest(scope=scope, extra=extra), self.assertRaises(aeon.AesError):
+                    aeon.aes_integrity_bytes([row], scope=scope, projection=PROJECTION, registered_fields=("x.note",),
+                                             ordering="aes.order.exact.v1", provenance="aes.provenance.excluded.v1")
 
     def test_structural_integrity(self):
         records = [

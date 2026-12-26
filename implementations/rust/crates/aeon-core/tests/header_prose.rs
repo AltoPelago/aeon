@@ -591,3 +591,33 @@ fn clarifier_contents_and_source_limits_survive_projection() {
     );
     assert_eq!(doc.native_events()[1].clarifiers.len(), 2);
 }
+
+#[test]
+fn taking_a_diagnostic_does_not_admit_an_empty_stream() {
+    for text in ["x={", "x=~missing"] {
+        let mut doc = inspect(text, Default::default());
+        let original = doc.error.take().expect("invalid");
+        for complete in [false, true] {
+            assert_eq!(
+                doc.tagged_stream(complete).expect_err("still invalid"),
+                original
+            );
+        }
+    }
+    assert!(
+        inspect("", Default::default())
+            .tagged_stream(true)
+            .unwrap()
+            .records
+            .is_empty()
+    );
+    let doc = inspect(
+        ":mode=|strict|,x=1",
+        CompileOptions {
+            mode: Some(BehaviorMode::Transport),
+            ..Default::default()
+        },
+    );
+    assert!(doc.aeos_gate().is_err());
+    assert!(doc.tagged_stream(true).is_ok());
+}

@@ -252,7 +252,8 @@ carrier APIs retain their historical defaults.
   projection. The independent carrier default is indexed heads.
   `aeonToTelex(source, { compile: { target: 'header-prose' }, includeHeaders: true })`
   produces full-document Telex 2 text. Omitting `includeHeaders` produces
-  body-only text.
+  body-only text. An explicit `aeon.document.v1` projection requires
+  `includeHeaders: true` on both Telex 2 export paths.
 - Use `new Telex2Reader(options)` with `write(bytes)` and `finish()`.
   For Film use `createFilm2Reader(options)` with `push(bytes)` and `finish()`.
   Film batches remain provisional until completion.

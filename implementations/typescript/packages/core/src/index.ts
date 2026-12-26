@@ -493,6 +493,9 @@ export function compileToTelex(
         return { compile: compileResult, records: [], telex: null };
     }
 
+    if (options.compile?.target === 'header-prose') {
+        checkTelex2Projection(options.includeHeaders, options.telex?.projection);
+    }
     const records = projectAssignmentEventsToTelex(
         compileResult.events,
         options.includeHeaders ?? false,
@@ -513,6 +516,12 @@ export function compileToTelex(
     };
 }
 
+function checkTelex2Projection(includeHeaders?: boolean, projection?: string): void {
+    if (projection !== undefined && (includeHeaders !== true || projection !== AEON_DOCUMENT_PROJECTION)) {
+        throw new TypeError('Telex 2 document projection requires includeHeaders: true and projection aeon.document.v1');
+    }
+}
+
 // Core's native node projection carries tags on the owning event.
 function exportTelex2Records(records: readonly (TelexRecord | PortableAesEvent)[], options: TelexEncodeOptions): string {
     const { profile, projection, ...limits } = options;
@@ -530,6 +539,7 @@ export function exportTelex(
 ): string {
     const includeHeaders = options.includeHeaders ?? false;
     const { includeHeaders: _includeHeaders, headerFieldNames, sourceBytes, target, ...encodeOptions } = options;
+    if (target === 'header-prose') checkTelex2Projection(includeHeaders, encodeOptions.projection);
     const encode = target === 'header-prose' ? exportTelex2Records : encodeTelex;
     return encode(projectAssignmentEventsToTelex(events, includeHeaders, sourceBytes, headerFieldNames), includeHeaders
         ? { ...encodeOptions, projection: AEON_DOCUMENT_PROJECTION }

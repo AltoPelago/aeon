@@ -185,7 +185,13 @@ impl Inspection {
     }
 
     pub fn project_body(&self) -> Result<Vec<PortableAesEvent>, &Failure> {
-        if let Some(error) = &self.error {
+        // Source projection requires successful effective inspection. A
+        // separate declared-mode failure remains available to the AEOS gate.
+        if let Some(error) = self.error.as_ref().or_else(|| {
+            self.admission_error
+                .as_deref()
+                .filter(|e| e.stage != "claim")
+        }) {
             return Err(error);
         }
         let index = self

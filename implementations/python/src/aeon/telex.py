@@ -17,7 +17,9 @@ AEON_DOCUMENT_PROJECTION = "aeon.document.v1"
 
 VERSION_LINE = "telex.aes=1"
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9-]*(?:\.[a-z][a-z0-9-]*)*$")
-BARE_MEMBER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+BARE_MEMBER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+PATH_INDEX = re.compile(r"\[(0|[1-9][0-9]*)\]")
+SURROGATE = re.compile(r"[\ud800-\udfff]")
 DATATYPE_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 NUMBER = re.compile(r"^[+-]?(?:(?:[0-9]+(?:\.[0-9]*)?)|(?:\.[0-9]+))(?:[eE][+-]?[0-9]+)?$")
 FIELD_ORDER = {
@@ -375,7 +377,8 @@ def _assert_tagged_literal(value: object, allowed: set[str]) -> None:
     payload = value.get("value")
     if kind not in allowed or not isinstance(payload, str):
         raise DatatypeError("Invalid datatype component", "AES_INVALID_DATATYPE")
-    _assert_unicode_scalars(payload, "Datatype component")
+    if SURROGATE.search(payload):
+        raise DatatypeError("Datatype component must contain only Unicode scalar values", "AES_INVALID_DATATYPE")
     if kind == "NumberLiteral" and NUMBER.fullmatch(payload) is None:
         raise DatatypeError("Invalid numeric datatype component", "AES_INVALID_DATATYPE")
 
@@ -427,12 +430,12 @@ class TelexReader:
 
 def parse_telex(
     source: str, limits: TelexLimits | Mapping[str, object] | None = None, *,
-    version: int = 1, nodes: str = "tagged",
+    version: int = 1, nodes: str = "tagged", registered_fields: Iterable[str] = (),
 ) -> ParsedTelex:
     """Parse only the requested framing. Format 2 also requires valid established records."""
     parsed = _parse_telex(source, limits, version)
     if version == 2:
-        _require_valid(validate_telex(parsed, limits=limits, nodes=nodes))
+        _require_valid(validate_telex(parsed, limits=limits, nodes=nodes, registered_fields=registered_fields))
     return parsed
 
 
@@ -736,6 +739,9 @@ def _validate_aes_records(
         for name, payload in event.items():
             if name not in {"generics", "clarifiers", "tag"} and not isinstance(payload, str):
                 diagnostics.append(_diagnostic("AES_INVALID_PAYLOAD", f"Field '{name}' must have a string payload", **context, field=name))
+            if header_prose and isinstance(payload, str) and SURROGATE.search(payload):
+                code = "AES_INVALID_VALUE" if name == "value" else "AES_INVALID_PAYLOAD"
+                diagnostics.append(_diagnostic(code, "Expected Unicode scalar text", **context, field=name))
             if name not in CORE_FIELDS and name not in registered:
                 diagnostics.append(_diagnostic("AES_UNKNOWN_FIELD", f"Field '{name}' is not registered by profile '{profile}'", **context, field=name))
         has_path, has_header = "path" in event, "header" in event
@@ -748,10 +754,12 @@ def _validate_aes_records(
         path_details: _PathDetails | None = None
         if isinstance(address, str):
             try:
-                path_details = parse_canonical_path(address)
+                path_details = parse_canonical_path(address, limits=opts)
                 if address == "$":
                     raise ValueError("The root is not an event path")
                 _validate_path_limits(address, path_details, opts, diagnostics, context, address_field or "path")
+                if not path_details.prefixes:
+                    path_details = None  # Over budget. Skip all ancestry work for this address.
             except ValueError as error:
                 code = "AES_INVALID_HEADER_PATH" if address_field == "header" else "AES_INVALID_PATH"
                 diagnostics.append(_diagnostic(code, str(error), **context, field=address_field or "path"))
@@ -778,9 +786,12 @@ def _validate_aes_records(
                 _validate_node_tag(event, path_details, diagnostics, opts, context)
             elif "tag" in event:
                 diagnostics.append(_diagnostic("AES_UNEXPECTED_TAG", "Indexed nodes use NodeHead", **context))
-            elif kind == "NodeHead" and isinstance(event.get("value"), str):
-                _validate_codepoint_limit("max_key_segment_codepoints", event["value"],
-                                          opts.max_key_segment_codepoints, diagnostics, context, "value")
+            elif kind == "NodeHead":
+                if path_details is not None and path_details.segments[-1][0] != "index":
+                    diagnostics.append(_diagnostic("AES_INVALID_NODE_HEAD", "NodeHead requires a terminal index", **context))
+                if isinstance(event.get("value"), str):
+                    _validate_codepoint_limit("max_key_segment_codepoints", event["value"],
+                                              opts.max_key_segment_codepoints, diagnostics, context, "value")
             _validate_event_value(event, index, diagnostics, opts, header_prose=header_prose)
         _validate_optional_fields(event, index, diagnostics, opts)
         candidates.append(_Candidate(event, index, address_field, address if isinstance(address, str) else None, path_details))
@@ -790,7 +801,7 @@ def _validate_aes_records(
     _validate_represented_structural_limits(header, opts, diagnostics)
     if profile == COMPLETE_AES_PROFILE:
         _validate_complete_stream(body, diagnostics, nodes)
-        _validate_reference_targets(body + (header if projection == AEON_DOCUMENT_PROJECTION else []), body, diagnostics)
+        _validate_reference_targets(body + (header if projection == AEON_DOCUMENT_PROJECTION else []), body, diagnostics, opts)
     if projection == AEON_DOCUMENT_PROJECTION:
         _validate_complete_stream(header, diagnostics, nodes)
         if not diagnostics:
@@ -800,16 +811,15 @@ def _validate_aes_records(
     return {"valid": not diagnostics, "profile": profile, "diagnostics": diagnostics}
 
 
-def parse_canonical_path(path: str) -> _PathDetails:
+def parse_canonical_path(path: str, *, limits: TelexLimits | None = None) -> _PathDetails:
     if not isinstance(path, str) or not path.startswith("$"):
         raise ValueError(f"Expected an absolute canonical path: {path}")
     if path == "$":
         return _PathDetails([], [])
     cursor = 1
-    prefixes: list[str] = []
+    ends: list[int] = []
     segments: list[tuple[str, str | int]] = []
     while cursor < len(path):
-        start = cursor
         if path.startswith(".@.", cursor):
             cursor += 3
             member, cursor = _read_member(path, cursor)
@@ -819,15 +829,18 @@ def parse_canonical_path(path: str) -> _PathDetails:
             member, cursor = _read_member(path, cursor)
             segments.append(("member", member))
         elif path[cursor] == "[":
-            match = re.match(r"\[(0|[1-9][0-9]*)\]", path[cursor :])
+            match = PATH_INDEX.match(path, cursor)
             if match is None:
                 raise ValueError(f"Invalid canonical index in path: {path}")
-            cursor += len(match.group(0))
+            cursor = match.end()
             segments.append(("index", int(match.group(1))))
         else:
             raise ValueError(f"Invalid canonical path segment in: {path}")
-        prefixes.append(f"{prefixes[-1] if prefixes else '$'}{path[start:cursor]}")
-    return _PathDetails(prefixes, segments)
+        ends.append(cursor)
+    # Keep exact counters, but never copy all prefixes of an over-limit address.
+    if limits and (len(path) > limits.max_path_characters or len(segments) > limits.max_path_depth):
+        return _PathDetails([], segments)
+    return _PathDetails([path[:end] for end in ends], segments)
 
 
 def _read_member(path: str, cursor: int) -> tuple[str, int]:
@@ -836,10 +849,9 @@ def _read_member(path: str, cursor: int) -> tuple[str, int]:
             raise ValueError(f"Expected a quoted canonical member in path: {path}")
         decoder = json.JSONDecoder()
         try:
-            value, consumed = decoder.raw_decode(path[cursor + 1 :])
+            value, end = decoder.raw_decode(path, cursor + 1)
         except json.JSONDecodeError as error:
             raise ValueError(f"Invalid quoted canonical member in path: {path}") from error
-        end = cursor + 1 + consumed
         encoded = path[cursor + 1 : end]
         if end >= len(path) or path[end] != "]" or not isinstance(value, str):
             raise ValueError(f"Unterminated quoted canonical member in path: {path}")
@@ -848,7 +860,7 @@ def _read_member(path: str, cursor: int) -> tuple[str, int]:
             raise ValueError(f"Non-canonical quoted member in path: {path}")
         _assert_unicode_scalars(value, "Canonical path member")
         return value, end + 1
-    match = re.match(r"[A-Za-z_][A-Za-z0-9_]*", path[cursor :])
+    match = BARE_MEMBER.match(path, cursor)
     if match is None:
         raise ValueError(f"Invalid canonical member in path: {path}")
     value = match.group(0)
@@ -948,9 +960,7 @@ def _validate_event_value(
         or normalize_number_literal(value) != value
     ):
         diagnostics.append(_diagnostic("AES_INVALID_VALUE", "Expected canonical finite numeric text", **context, field="value"))
-    if header_prose and kind == "SymbolicLiteral" and (
-        not value or any(0xD800 <= ord(char) <= 0xDFFF for char in value)
-    ):
+    if header_prose and kind == "SymbolicLiteral" and not value:
         diagnostics.append(_diagnostic("AES_INVALID_VALUE", "Expected a nonempty Unicode symbol", **context, field="value"))
     if kind == "ProseLiteral":
         from .prose import is_valid_prose
@@ -969,7 +979,7 @@ def _validate_event_value(
             diagnostics.append(_diagnostic("AES_INVALID_VALUE", "The reserved WTC reference must be exact lowercase 'local'", **context, field="value"))
     if kind in {"CloneReference", "PointerReference"}:
         try:
-            details = parse_canonical_path(value)
+            details = parse_canonical_path(value, limits=limits)
             if value == "$":
                 raise ValueError("The root is not an event path")
             _validate_path_limits(value, details, limits, diagnostics, context, "value")
@@ -1063,7 +1073,8 @@ def _validate_complete_stream(events: list[_Candidate], diagnostics: list[dict[s
             diagnostics.append(_incompatible_parent(candidate, parent_path, str(parent_kind), "ListNode, TupleLiteral, or NodeLiteral"))
 
 
-def _validate_reference_targets(reference_events: list[_Candidate], body_events: list[_Candidate], diagnostics: list[dict[str, object]]) -> None:
+def _validate_reference_targets(reference_events: list[_Candidate], body_events: list[_Candidate],
+                                diagnostics: list[dict[str, object]], limits: TelexLimits) -> None:
     paths = {item.address for item in body_events if item.path_details is not None}
     for candidate in reference_events:
         if candidate.event.get("kind") not in {"CloneReference", "PointerReference"}:
@@ -1072,7 +1083,7 @@ def _validate_reference_targets(reference_events: list[_Candidate], body_events:
         if not isinstance(target, str) or target == "$":
             continue
         try:
-            parse_canonical_path(target)
+            parse_canonical_path(target, limits=limits)
         except ValueError:
             continue
         if target not in paths:

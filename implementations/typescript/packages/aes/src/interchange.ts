@@ -1,5 +1,5 @@
-import { COMPLETE_AES_PROFILE, type AesDiagnostic, type TelexLimitOptions, type TelexRecord } from './telex.js';
-import { encodeTelexV2Records, nativeAddressFromValidatedRecord, validateTelexRecordsForMapping } from './telex-internal.js';
+import { COMPLETE_AES_PROFILE, normalizeTelexLimits, type AesDiagnostic, type TelexLimitOptions, type TelexRecord } from './telex.js';
+import { encodeTelexV2Records, limitDiagnostic, nativeAddressFromValidatedRecord, validateTelexRecordsForMapping } from './telex-internal.js';
 import { IncrementalTelexDecoder } from './telex-incremental-internal.js';
 import type { FilmDecodeOptions, FilmStream, IncrementalFilmDecoder } from './film.js';
 import { IncrementalFilmDecoder as FilmReader, normalizeAesLimits } from './film-internal.js';
@@ -86,6 +86,10 @@ export function importAesEvents(stream: AesStream, options: EventOptions = {}): 
 
 /** Validate edits to native addressed events before publishing a portable stream. */
 export function exportAesEvents(stream: NativeEventStream, options: EventOptions = {}): AesStream {
+    const { maxEvents } = normalizeTelexLimits(options);
+    if (stream.events.length > maxEvents) {
+        throw new AesStreamError([limitDiagnostic('max_events', stream.events.length, maxEvents)]);
+    }
     const prefix = '$.<"aeon">';
     const events = stream.events.map(({ path, ...rest }) => {
         if ('header' in rest) throw new TypeError('Native events require exactly one path');

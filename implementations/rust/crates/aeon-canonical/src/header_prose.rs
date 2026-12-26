@@ -125,6 +125,24 @@ pub fn reconstruct_document_with_mode(
     records: &[Record],
     mode: Option<BehaviorMode>,
 ) -> Result<Inspection, Failure> {
+    reconstruct_document_checked(
+        records,
+        CompileOptions {
+            mode,
+            ..Default::default()
+        },
+        |_| Ok(()),
+    )
+}
+
+/// Reconstruct with caller-selected Core limits. Run the caller's source
+/// budget check on the actual generated spelling before Core expands paths.
+/// The candidate is unverified until inspection and exact re-projection pass.
+pub fn reconstruct_document_checked<E: From<Failure>>(
+    records: &[Record],
+    options: CompileOptions,
+    preflight: impl FnOnce(&str) -> Result<(), E>,
+) -> Result<Inspection, E> {
     validate_records(records, false).map_err(|diagnostic| Failure {
         stage: "aes",
         diagnostic,
@@ -154,15 +172,10 @@ pub fn reconstruct_document_with_mode(
         source.push_str(&join(body.body));
     }
     if !groups.is_empty() {
-        return Err(loss());
+        return Err(loss().into());
     }
-    let doc = inspect(
-        &source,
-        CompileOptions {
-            mode,
-            ..Default::default()
-        },
-    );
+    preflight(&source)?;
+    let doc = inspect(&source, options);
     doc.aeos_gate().map_err(|error| {
         let mut error = error.clone();
         // Generated spans are not locations in a portable record stream.
@@ -170,7 +183,7 @@ pub fn reconstruct_document_with_mode(
         error
     })?;
     if doc.project_document().map_err(Clone::clone)? != records {
-        return Err(loss());
+        return Err(loss().into());
     }
     Ok(doc)
 }

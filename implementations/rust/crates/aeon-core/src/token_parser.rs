@@ -2113,6 +2113,10 @@ fn render_quoted_string(value: &str) -> String {
             '\t' => output.push_str("\\t"),
             '\u{08}' => output.push_str("\\b"),
             '\u{0C}' => output.push_str("\\f"),
+            ch if ch < ' ' => {
+                use std::fmt::Write;
+                write!(output, "\\u{:04x}", u32::from(ch)).expect("writing to String");
+            }
             _ => output.push(ch),
         }
     }

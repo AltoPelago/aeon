@@ -1,7 +1,7 @@
 """Header/prose output. Validate before exposing any covered bytes."""
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import fields, is_dataclass, replace
 
 from ._canonical_ordering import _orders, _Renderer
 from .aes import AesError, project_aes, validate_events
@@ -23,9 +23,44 @@ class OutputError(ValueError):
         return self.details.copy()
 
 
+def _unchanged(result: CompileResult, replay: CompileResult) -> bool:
+    # Deep dataclass equality can exhaust the stack on a valid document.
+    pending = [(result, replay)]
+    while pending:
+        actual, expected = pending.pop()
+        if type(actual) is not type(expected):
+            return False
+        if is_dataclass(expected):
+            # Inspection populates its byte offset cache lazily.
+            pending.extend((getattr(actual, f.name), getattr(expected, f.name))
+                           for f in fields(expected) if f.name != "_offsets")
+        elif isinstance(expected, dict):
+            if tuple(actual) != tuple(expected):
+                return False
+            pending.extend(zip(actual.values(), expected.values()))
+        elif isinstance(expected, (list, tuple)):
+            if len(actual) != len(expected):
+                return False
+            pending.extend(zip(actual, expected))
+        elif actual != expected:
+            return False
+    return True
+
+
 def _emit(source: str | CompileResult, *, gp: bool) -> bytes:
-    result = compile_source(source, CompileOptions(target="header-prose", mode="transport" if gp else None)) \
-        if isinstance(source, str) else source
+    if isinstance(source, str):
+        result = compile_source(source, CompileOptions(target="header-prose", mode="transport" if gp else None))
+    elif source._output_input is not None:
+        # Only the original source and policy can establish a fresh admission.
+        result = compile_source(*source._output_input)
+        if not _unchanged(source, result):
+            raise OutputError("input", "MODIFIED_COMPILE_RESULT")
+    else:
+        result = source
+    return _emit_checked(result, gp=gp)
+
+
+def _emit_checked(result: CompileResult, *, gp: bool) -> bytes:
     info = result.inspection
     if info is None:
         raise ValueError("Header/prose inspection required")
@@ -36,6 +71,8 @@ def _emit(source: str | CompileResult, *, gp: bool) -> bytes:
         if gp:
             error["stage"] = "claim"
         raise OutputError(**error)
+    if result._output_input is None:
+        raise OutputError("input", "UNVERIFIED_COMPILE_RESULT")
     doc = result.document
     if doc is None:
         raise OutputError("input", "MISSING_DOCUMENT")
@@ -76,16 +113,19 @@ def reconstruct_bytes(
     if profile != COMPLETE_AES_PROFILE or projection != AEON_DOCUMENT_PROJECTION:
         raise OutputError("aes", "INCOMPLETE_DOCUMENT")
     children = {}
+    rows = []
     for row in events:
         plane = "header" if "header" in row else "path"
         address = row[plane]
         path = parse_canonical_path(address)
         parent = path.prefixes[-2] if len(path.prefixes) > 1 else "$"
-        children.setdefault((plane, parent), []).append((path.segments[-1], row))
+        segment = path.segments[-1]
+        children.setdefault((plane, parent, segment[0] == "attribute"), []).append(address)
+        rows.append((len(path.segments), plane, segment, row))
 
+    rendered = {}
     def members(plane, address, attributes=False):
-        return ", ".join(render(plane, segment, row) for segment, row in children.get((plane, address), [])
-                         if (segment[0] == "attribute") == attributes)
+        return ", ".join(rendered.pop((plane, child)) for child in children.get((plane, address, attributes), ()))
 
     def render(plane, segment, row):
         address = row[plane]
@@ -131,12 +171,15 @@ def reconstruct_bytes(
             raise OutputError("aes", "UNREPRESENTABLE_EVENT", address)
         return (head + " = " if head else "") + value
 
+    # Fold deepest rows first, keeping each parent's authored sibling order.
+    for _, plane, segment, row in sorted(rows, key=lambda entry: entry[0], reverse=True):
+        rendered[plane, row[plane]] = render(plane, segment, row)
     header = members("header", "$")
     source = (":aeon = {" + header + "}\n" if header else "") + members("path", "$")
     result = compile_source(source, CompileOptions(target="header-prose", mode="transport" if gp else None))
     try:
         # Check envelope placement before canonical ordering can change the authored order.
-        data = gp_covered_bytes(result) if gp else canonical_bytes(result)
+        data = _emit_checked(result, gp=gp)
     except OutputError as error:
         error.details["span"] = None
         raise

@@ -49,7 +49,9 @@ export function output(
     try {
         const orders = referenceSafeOrders(document, limit, document === original.document ? original.events : undefined);
         const text = render(reorderDocument(document, orders));
-        const replay = inspectAeon(text, options);
+        // The source byte budget was checked at ingress. Layout can add whitespace.
+        const { maxInputBytes: _inputLimit, ...replayOptions } = options;
+        const replay = inspectAeon(text, replayOptions);
         if (checkDocumentConformance(replay)) return failure('canonical', 'CANONICAL_ORDERING_CONFLICT');
         return { ok: true, text, bytes: new TextEncoder().encode(text), warnings };
     } catch (cause) {

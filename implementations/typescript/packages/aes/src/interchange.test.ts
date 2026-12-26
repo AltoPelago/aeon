@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    Telex2Reader, createFilm2Reader, decodeTelex2, decodeFilm2, encodeTelex2, encodeFilm2,
+    AesStreamError, FilmDecodeError, Telex2Reader, createFilm2Reader, decodeTelex2, decodeFilm2, encodeTelex2, encodeFilm2,
     readAesEvents, writeAesEvents, importAesEvents, exportAesEvents, aesIntegrityDigest, aesIntegrityBytes, parseTelex, decodeFilm,
 } from './index.js';
 
@@ -75,4 +75,65 @@ test('native headers remain independent from equally named body members', () => 
     const changed = { ...native.events[0]!, value: ' bad' };
     assert.throws(() => exportAesEvents({ ...native, events: [changed] }), { code: 'AES_INVALID_VALUE' });
     assert.throws(() => exportAesEvents({ ...native, context: {} }));
+});
+
+test('indexed heads enforce local shape and Unicode tag length even in partial streams', () => {
+    const head = { path: '$.n[0]', kind: 'NodeHead', value: '😀a' };
+    const partial = { profile: 'aes.partial.v1' };
+    for (const path of ['$.n', '$.n.name', '$.n.@.x']) {
+        assert.throws(() => readAesEvents({ context: partial, events: [{ ...head, path }] }),
+            { code: 'AES_INVALID_NODE_HEAD' });
+    }
+    const list = { events: [{ path: '$.n', kind: 'ListNode' }, head] };
+    assert.throws(() => readAesEvents({ context: {}, ...list }), { code: 'AES_INVALID_NODE_HEAD' });
+    readAesEvents({ context: partial, ...list });
+    const limits = { maxKeySegmentCodepoints: 1 };
+    for (const input of [
+        { context: partial, events: [head] },
+        { context: {}, events: [{ path: '$.n', kind: 'NodeLiteral' }, head] },
+    ]) {
+        readAesEvents(input, { maxKeySegmentCodepoints: 2 });
+        const telex = encodeTelex2(input);
+        const film = encodeFilm2(input);
+        for (const run of [
+            () => readAesEvents(input, limits), () => encodeTelex2(input, limits), () => decodeTelex2(telex, limits),
+            () => encodeFilm2(input, { aesLimits: limits }), () => decodeFilm2(film, { aesLimits: limits }),
+        ]) {
+            assert.throws(run, (error: unknown) => {
+                assert.ok(error instanceof AesStreamError || error instanceof FilmDecodeError);
+                const diagnostic = error.diagnostics[0]!;
+                assert.equal(diagnostic.code, 'AES_LIMIT_EXCEEDED');
+                assert.equal(diagnostic.counter, 'max_key_segment_codepoints');
+                assert.equal(diagnostic.observed, 2);
+                assert.equal(diagnostic.field, 'value');
+                return true;
+            });
+        }
+    }
+});
+
+test('body integrity checks Unicode scalar fields in excluded headers', () => {
+    const policy = { scope: 'aes.scope.body.v1', ordering: 'aes.order.exact.v1',
+        provenance: 'aes.provenance.excluded.v1', digest: 'sha256' } as const;
+    const header = { header: '$.h', kind: 'StringLiteral', value: '😀' };
+    const options = { registeredFields: ['x.example.note'] };
+    aesIntegrityBytes({ context: stream.context, events: [header] }, policy, options);
+    for (const field of ['value', 'identity', 'x.example.note']) {
+        const input = { context: stream.context, events: [{ ...header, [field]: '\ud800' }] };
+        assert.throws(() => aesIntegrityBytes(input, policy, options),
+            { code: field === 'value' ? 'AES_INVALID_VALUE' : 'AES_INVALID_PAYLOAD' });
+    }
+});
+
+test('native export guards the count before mapping rows and skips rejected path ancestry', () => {
+    const row = { get path(): string { throw new Error('read past event cap'); }, kind: 'ListNode' };
+    assert.throws(() => exportAesEvents({ context: {}, events: [row, row] }, { limits: { maxEvents: 1 } }),
+        { code: 'AES_LIMIT_EXCEEDED' });
+    const path = '$' + '.a'.repeat(64);
+    assert.throws(() => readAesEvents({ context: {}, events: [{ path, kind: 'ListNode' }] }, { maxPathDepth: 1 }),
+        (error: unknown) => {
+            assert.ok(error instanceof AesStreamError);
+            assert.deepEqual(error.diagnostics.map(({ counter, observed }) => [counter, observed]), [['max_path_depth', 64]]);
+            return true;
+        });
 });

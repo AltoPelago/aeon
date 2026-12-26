@@ -280,6 +280,11 @@ function referenceState(document: Document, maxAttributeDepth: number, eventOrde
     return { events, errors: validateReferences(events, { maxAttributeDepth }).errors };
 }
 
+// The number of lines in a single prose value can exceed the JS argument limit.
+function appendLines(lines: string[], rendered: readonly string[], start = 0): void {
+    for (let i = start; i < rendered.length; i++) lines.push(rendered[i]!);
+}
+
 export function emitFromObject(
     object: Readonly<Record<string, unknown>>,
     options: EmitObjectOptions = {}
@@ -296,10 +301,10 @@ export function emitFromObject(
             profile: 'aeon.gp.profile.v1',
             version: 1,
         };
-        lines.push(...renderHeaderFromObject(fields, sortKeys, errors));
+        appendLines(lines, renderHeaderFromObject(fields, sortKeys, errors));
     }
 
-    lines.push(...renderObjectBindingsFromObject(object, 0, '$', sortKeys, errors));
+    appendLines(lines, renderObjectBindingsFromObject(object, 0, '$', sortKeys, errors));
 
     if (errors.length > 0) {
         return { text: '', errors };
@@ -312,18 +317,18 @@ function renderDocument(document: Document, referencePath: ReferenceFormatter = 
     if (referencePath.revised) {
         if (document.header) {
             lines.push(':aeon = {');
-            for (const field of document.header.bindings) lines.push(...renderBinding(field, 2, referencePath));
+            for (const field of document.header.bindings) appendLines(lines, renderBinding(field, 2, referencePath));
             lines.push('}');
             if (document.bindings.length) lines.push('');
         }
         if (!document.header && !document.bindings.length) return '';
     } else {
-        lines.push(...renderHeader(document, referencePath));
+        appendLines(lines, renderHeader(document, referencePath));
     }
 
     const bindings = document.bindings;
     for (const binding of bindings) {
-        lines.push(...renderBinding(binding, 0, referencePath));
+        appendLines(lines, renderBinding(binding, 0, referencePath));
     }
     // Join the terminal newline once, avoiding a second retained string/rope.
     lines.push('');
@@ -347,7 +352,7 @@ function renderHeader(document: Document, referencePath: ReferenceFormatter): st
     const lines: string[] = [];
     lines.push('aeon:header = {');
     for (const binding of bindings) {
-        lines.push(...renderBinding(binding, 2, referencePath));
+        appendLines(lines, renderBinding(binding, 2, referencePath));
     }
     lines.push('}');
     return lines;
@@ -372,11 +377,8 @@ function renderBinding(binding: Binding, indent: number, referencePath: Referenc
         return renderTupleBinding(prefix, key, binding.value, indent, referencePath);
     }
     const valueLines = renderValue(binding.value, indent, { inlineOnly: true }, referencePath);
-    if (valueLines.length === 1) {
-        return [`${prefix}${key} = ${valueLines[0] ?? ''}`];
-    }
-    const [first, ...rest] = valueLines;
-    return [`${prefix}${key} = ${first ?? ''}`, ...rest];
+    valueLines[0] = `${prefix}${key} = ${valueLines[0] ?? ''}`;
+    return valueLines;
 }
 
 function renderTupleBinding(prefix: string, key: string, tuple: Value, indent: number, referencePath: ReferenceFormatter): string[] {
@@ -399,7 +401,7 @@ function renderTupleBinding(prefix: string, key: string, tuple: Value, indent: n
         if (index < elements.length - 1 && lastIndex >= 0) {
             itemLines[lastIndex] = `${itemLines[lastIndex]},`;
         }
-        lines.push(...itemLines);
+        appendLines(lines, itemLines);
     });
     lines.push(`${prefix})`);
     return lines;
@@ -411,7 +413,7 @@ function renderObjectBinding(prefix: string, key: string, obj: Value, indent: nu
     const objectNode = obj as Extract<Value, { type: 'ObjectNode' }>;
     const sorted = objectNode.bindings;
     for (const binding of sorted) {
-        lines.push(...renderBinding(binding, indent + 2, referencePath));
+        appendLines(lines, renderBinding(binding, indent + 2, referencePath));
     }
     lines.push(`${prefix}}`);
     return lines;
@@ -437,7 +439,7 @@ function renderListBinding(prefix: string, key: string, list: Value, indent: num
         if (index < elements.length - 1 && lastIndex >= 0) {
             itemLines[lastIndex] = `${itemLines[lastIndex]},`;
         }
-        lines.push(...itemLines);
+        appendLines(lines, itemLines);
     });
     lines.push(`${prefix}]`);
     return lines;
@@ -457,7 +459,8 @@ function renderValue(value: Value, indent: number, opts: { inlineOnly: boolean }
             // the enclosing sequence supplies the head's indentation. Keep
             // historical bytes unchanged outside the explicit new contract.
             const first = referencePath.referenceSafe ? (rendered[0] ?? '').trimStart() : (rendered[0] ?? '');
-            return [`${head} = ${first}`, ...rendered.slice(1)];
+            rendered[0] = `${head} = ${first}`;
+            return rendered;
         }
         case 'ProseLiteral':
             return formatTrimticks(value.value, indent);
@@ -501,7 +504,7 @@ function renderValue(value: Value, indent: number, opts: { inlineOnly: boolean }
             lines.push(`${prefix}{`.trimEnd());
             const sorted = value.bindings;
             for (const binding of sorted) {
-                lines.push(...renderBinding(binding, indent + 2, referencePath));
+                appendLines(lines, renderBinding(binding, indent + 2, referencePath));
             }
             lines.push(`${prefix}}`.trimEnd());
             return lines;
@@ -522,7 +525,7 @@ function renderValue(value: Value, indent: number, opts: { inlineOnly: boolean }
                 if (index < value.elements.length - 1 && lastIndex >= 0) {
                     itemLines[lastIndex] = `${itemLines[lastIndex]},`;
                 }
-                lines.push(...itemLines);
+                appendLines(lines, itemLines);
             });
             lines.push(`${prefix}]`.trimEnd());
             return lines;
@@ -543,7 +546,7 @@ function renderValue(value: Value, indent: number, opts: { inlineOnly: boolean }
                 if (index < value.elements.length - 1 && lastIndex >= 0) {
                     itemLines[lastIndex] = `${itemLines[lastIndex]},`;
                 }
-                lines.push(...itemLines);
+                appendLines(lines, itemLines);
             });
             lines.push(`${prefix})`.trimEnd());
             return lines;
@@ -586,7 +589,7 @@ function renderNodeValue(
         if (index < children.length - 1 && lastIndex >= 0) {
             itemLines[lastIndex] = `${itemLines[lastIndex]},`;
         }
-        lines.push(...itemLines);
+        appendLines(lines, itemLines);
     });
     lines.push(`${prefix})>`.trimEnd());
     return lines;
@@ -754,7 +757,7 @@ function renderObjectBindingsFromObject(
             continue;
         }
         lines.push(`${prefix}${formatBindingKey(key)} = ${rendered[0] ?? ''}`);
-        lines.push(...rendered.slice(1));
+        appendLines(lines, rendered, 1);
     }
     return lines;
 }
@@ -838,7 +841,7 @@ function renderObjectValue(
                 continue;
             }
             lines.push(`${entryPrefix}${childLines[0] ?? ''}`);
-            lines.push(...childLines.slice(1));
+            appendLines(lines, childLines, 1);
         }
         lines.push(`${prefix}}`);
         return lines;

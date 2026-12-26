@@ -162,3 +162,19 @@ fn tagged_carrier_preserves_planes_and_distinctions() {
     assert_eq!(doc.project_document().expect("original"), rows);
     assert_eq!(canonical_bytes(&doc), reconstruct_bytes(&rows));
 }
+
+#[test]
+fn descriptor_controls_round_trip_through_projected_records() {
+    for ch in 0..32 {
+        let doc = inspect(
+            &format!("x:custom[\"A\\u{ch:04x}B\"]=1"),
+            Default::default(),
+        );
+        let rows = doc.project_document().expect("valid descriptor");
+        assert_eq!(rows[0].descriptor.as_ref().unwrap().datatype, "custom");
+        assert_eq!(
+            reconstruct_bytes(&rows).unwrap(),
+            canonical_bytes(&doc).unwrap()
+        );
+    }
+}

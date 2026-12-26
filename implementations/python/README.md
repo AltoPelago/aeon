@@ -118,7 +118,9 @@ aeon.validate_aes(aeon.project_aes(result))
   succeed while an authored strict claim fails.
 - `canonical_bytes(source_or_result)` checks claims before emitting UTF-8.
   `gp_covered_bytes(source_or_result)` also checks the designated envelope and
-  excludes it from the output. Both raise `OutputError` on failure.
+  excludes it from the output. When passed a compile result, both functions
+  recompile the retained source under the original options and reject changes
+  to the result before rendering. Both raise `OutputError` on failure.
   `reconstruct_bytes(events)` requires complete, losslessly representable
   portable AES. It checks the reconstructed records before returning bytes.
   Pass `gp=True` to check envelope placement in the original record order

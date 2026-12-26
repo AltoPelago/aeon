@@ -279,7 +279,7 @@ def load_telex_text(source: str, options: TelexLoadOptions | None = None) -> Loa
             ),
         )
     try:
-        parsed = parse_telex(source, codec_limits, version=opts.version)
+        parsed = parse_telex(source, codec_limits, version=opts.version, registered_fields=opts.registered_fields)
     except TelexSyntaxError as error:
         return LoadedTelexDocument(
             source=source,
