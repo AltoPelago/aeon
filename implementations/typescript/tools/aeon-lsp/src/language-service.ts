@@ -1,4 +1,4 @@
-import { compile, formatPath, type AEONError } from '@altopelago/aeon-core';
+import { compile, inspectAeon, checkDocumentConformance, formatPath, type AEONError } from '@altopelago/aeon-core';
 import { tokenize, TokenType, type Span } from '@altopelago/aeon-lexer';
 import {
     parse,
@@ -91,7 +91,18 @@ const GP_DOCUMENT_FIELDS = [
     'location',
 ] as const;
 
-export function getDiagnostics(text: string): Diagnostic[] {
+export function getDiagnostics(text: string, target?: 'header-prose'): Diagnostic[] {
+    if (target) {
+        const inspected = inspectAeon(text);
+        if (inspected.errors.length) return inspected.errors.map(toDiagnostic);
+        const problem = checkDocumentConformance(inspected);
+        if (!problem) return [];
+        return [{
+            severity: DiagnosticSeverity.Error, code: problem.code, source: 'aeon',
+            message: [problem.code, problem.path].filter(Boolean).join(' '),
+            range: { start: {line: 0, character: 0}, end: {line: 0, character: 1} },
+        }];
+    }
     const result = compile(text);
     const diagnostics = suppressMultilineStringCascadeDiagnostics(text, result.errors.map(toDiagnostic));
     const document = parseDocument(text);

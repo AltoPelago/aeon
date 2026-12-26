@@ -54,6 +54,7 @@ export type RuntimeOutput = 'json' | 'linked-json' | 'map' | 'node';
 export interface RuntimeOptions {
     readonly mode?: RuntimeMode;
     /** Trusted AEON behavior mode, ahead of profile defaults and document headers. */
+    readonly target?: 'header-prose';
     readonly effectiveMode?: Mode;
     /** Runtime preset alias. 'rich' maps to datatypePolicy=allow_custom unless explicitly overridden. */
     readonly preset?: 'rich';
@@ -325,6 +326,7 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
         ?? (options.preset === 'rich' ? 'allow_custom' : profile.coreDefaults?.datatypePolicy)
         ?? (legacyDefaults ? 'reserved_only' : undefined);
     const compileResult = compileProfile(input, {
+        ...(options.target && { target: options.target }),
         profile: stripProfileProcessors(profile),
         registry,
         mode,
@@ -342,6 +344,7 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
     const needCoreMetadata = includeAnnotations || scope !== 'payload';
     const coreResult = needCoreMetadata
         ? compileCore(input, {
+            ...(options.target && { target: options.target }),
             recovery: mode === 'loose',
             ...(effectiveMode ? { mode: effectiveMode } : {}),
             ...(datatypePolicy ? { datatypePolicy } : {}),
@@ -363,7 +366,7 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
 
     let aes = compileResult.aes;
 
-    if (mode === 'strict' && errors.length > 0) {
+    if ((mode === 'strict' || options.target) && errors.length > 0) {
         return {
             aes,
             ...(annotations ? { annotations } : {}),
@@ -714,6 +717,7 @@ export function runTypedRuntime<TDocument>(
 ): TypedRuntimeResult<TDocument> {
     const mode = options.mode ?? 'strict';
     const runtimeOptions: RuntimeOptions = {
+        ...(options.target && { target: options.target }),
         mode,
         ...(options.effectiveMode !== undefined ? { effectiveMode: options.effectiveMode } : {}),
         ...(options.preset !== undefined ? { preset: options.preset } : {}),

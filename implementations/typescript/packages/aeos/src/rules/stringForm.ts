@@ -140,7 +140,7 @@ export function checkPatterns(
 }
 
 function isStringLikeLiteral(type: string): boolean {
-    return type === 'StringLiteral'
+    return type === 'StringLiteral' || type === 'ProseLiteral'
         || type === 'SeparatorLiteral'
         || type === 'SymbolicLiteral'
         || type === 'SansaAddressLiteral'

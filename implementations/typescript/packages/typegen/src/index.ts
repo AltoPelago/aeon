@@ -143,6 +143,11 @@ function resolveScalarType(
         return options.datatypeMap[constraints.datatype] as string;
     }
 
+    if (constraints?.any_of?.length) {
+        const { any_of, ...shared } = constraints;
+        const alternatives = any_of.map(branch => resolveScalarType(path, { ...branch, ...shared }, diagnostics, options));
+        return [...new Set(alternatives)].join(' | ');
+    }
     const type = constraints?.type;
     if (!type) return 'unknown';
 

@@ -85,6 +85,7 @@ DEFAULT_RESOURCE_POLICY = {
 
 STRING_LIKE_VALUE_TYPES = {
     "StringLiteral",
+    "ProseLiteral",
     "TrimtickLiteral",
     "SeparatorLiteral",
     "SymbolicLiteral",
@@ -198,6 +199,7 @@ def _portable_pattern_problem(pattern: str) -> str | None:
 TYPE_ALIASES = {
     "NumberLiteral": {"NumberLiteral", "IntegerLiteral", "FloatLiteral"},
     "StringLiteral": {"StringLiteral"},
+    "ProseLiteral": {"ProseLiteral"},
     "SymbolicLiteral": {"SymbolicLiteral"},
     "BooleanLiteral": {"BooleanLiteral"},
     "NullLiteral": {"NullLiteral"},
@@ -1520,7 +1522,7 @@ def build_guarantees(bound_paths: set[str], events: dict[str, dict[str, object]]
                 add(path, "integer-representable")
             if float_re.match(raw):
                 add(path, "float-representable")
-        elif typ == "StringLiteral":
+        elif typ in {"StringLiteral", "ProseLiteral"}:
             if int_re.match(value):
                 add(path, "integer-representable")
             if float_re.match(value):
@@ -1915,7 +1917,7 @@ def select_any_of_rules(rule_index: dict[str, dict[str, object]], events: dict[s
             emit_error(ctx, create_diag(path, event.get("span"), f"Value does not match any allowed constraint branch at {path}", ERROR_CODES["type_mismatch"]))
             selected[path] = {**rule, "constraints": outer}
             continue
-        selected[path] = {**rule, "constraints": {**outer, **branch}}
+        selected[path] = {**rule, "constraints": {**branch, **outer}}
     return selected
 
 
@@ -2034,6 +2036,8 @@ def format_canonical_path(path: object) -> str:
         seg_type = segment.get("type")
         if seg_type == "root":
             result = "$"
+        elif seg_type == "header":
+            result += '.<"aeon">'
         elif seg_type == "member":
             key = str(segment.get("key", ""))
             if is_identifier_safe(key):
@@ -2372,6 +2376,7 @@ def is_digit_form_literal(value_type: str) -> bool:
 def is_string_like_literal(value_type: str) -> bool:
     return value_type in {
         "StringLiteral",
+        "ProseLiteral",
         "TrimtickLiteral",
         "TrimtickStringLiteral",
         "SeparatorLiteral",
@@ -2480,3 +2485,40 @@ def validate_cts_payload(payload_text: str) -> str:
         schema["rules"][index]["constraints"][key] = None
     result = validate(aes, schema, options if isinstance(options, dict) else None)
     return json.dumps(result)
+
+
+def add_alternative(rule: dict, alternative: dict) -> dict:
+    """Build an independent branch. Keep explicit shared requirements on the owner."""
+    common = dict(rule["constraints"])
+    branches = common.pop("any_of", None)
+    if branches is None:
+        shared = {"required", "find_at_least", "find_at_most", "attributes", "closed_attributes"}
+        branches = [{k: common.pop(k) for k in list(common) if k not in shared}]
+    return {**rule, "constraints": {**common, "any_of": [*branches, alternative]}}
+
+
+def validate_schema_stream(events: list[dict], schema: dict, options: dict | None = None, *,
+                           profile: str = "aes.complete.v1", projection: str | None = None) -> dict:
+    """Admit established AES first. Scope the header independently of the body."""
+    from .aes import validate_events as admit
+    admit(events, profile=profile, projection=projection)
+    header = portable_records_to_aeos([{**r, "path": r["header"]} for r in events if "header" in r])
+    for event in header:
+        event["path"]["segments"].insert(1, {"type": "header"})
+        event["sourcePlane"] = "header"
+    body = portable_records_to_aeos(events)
+    for event in body:
+        event["sourcePlane"] = "body"
+    return _validate(header + body, schema, options, True, events)
+
+
+def validate_document(source: str, schema: dict, options: dict | None = None, *, mode: str | None = None) -> dict:
+    """Check effective policy and the document's claim before any schema evaluation."""
+    from .aes import project_aes
+    from .core import CompileOptions, compile_source
+    doc = compile_source(source, CompileOptions(target="header-prose", mode=mode))
+    errors = doc.conformance_errors()
+    if errors:
+        return {"schema_checked": False, "diagnostic": doc.inspection.diagnostic(errors[0])}
+    result = validate_schema_stream(project_aes(doc), schema, options, projection="aeon.document.v1")
+    return {"schema_checked": True, "validation": result}

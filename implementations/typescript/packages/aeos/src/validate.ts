@@ -39,6 +39,7 @@ import {
 const TYPE_ALIASES: Record<string, readonly string[]> = {
     NumberLiteral: ['NumberLiteral'],
     StringLiteral: ['StringLiteral'],
+    ProseLiteral: ['ProseLiteral'],
     BooleanLiteral: ['BooleanLiteral'],
     NullLiteral: ['NullLiteral'],
     ObjectNode: ['ObjectNode'],
@@ -222,6 +223,7 @@ function emitResourceError(
 
 const STRING_LIKE_VALUE_TYPES = new Set([
     'StringLiteral',
+    'ProseLiteral',
     'TrimtickLiteral',
     'SeparatorLiteral',
     'SymbolicLiteral',
@@ -755,7 +757,7 @@ function validateBody(
         if (t === 'NumberLiteral') {
             if (intRe.test(raw)) addGuarantee(path, 'integer-representable');
             if (floatRe.test(raw)) addGuarantee(path, 'float-representable');
-        } else if (t === 'StringLiteral') {
+        } else if (t === 'StringLiteral' || t === 'ProseLiteral') {
             if (intRe.test(val)) addGuarantee(path, 'integer-representable');
             if (floatRe.test(val)) addGuarantee(path, 'float-representable');
             if (val === 'true' || val === 'false') addGuarantee(path, 'boolean-representable');
@@ -799,9 +801,8 @@ function checkWorldPolicy(
     }
     const selectorPaths = [...matchedSets];
     for (const event of aes) {
-        const key = typeof event.key === 'string' ? event.key : '';
-        if (event.sourcePlane === 'header' || (event.sourcePlane === undefined && key.startsWith('aeon:'))) continue;
         const path = formatCanonicalPathLocal(event.path);
+        if (event.sourcePlane === 'header' || path.startsWith('$.<"aeon">.')) continue;
         if (!boundPaths.has(path)) continue;
         if (exactPaths.has(path) || selectorPaths.some(matches => matches.has(path))) continue;
         emitError(ctx, createDiag(
@@ -966,7 +967,7 @@ function selectAnyOfRules(
             selected.set(path, { ...rule, constraints: outer });
             continue;
         }
-        selected.set(path, { ...rule, constraints: { ...outer, ...branch } });
+        selected.set(path, { ...rule, constraints: { ...branch, ...outer } });
     }
     return selected;
 }
@@ -1943,7 +1944,7 @@ function radixConstraintMatches(datatype: string | undefined, raw: string, const
 }
 
 function isStringType(type: string): boolean {
-    return type === 'StringLiteral'
+    return type === 'StringLiteral' || type === 'ProseLiteral'
         || type === 'TrimtickLiteral'
         || type === 'TrimtickStringLiteral'
         || type === 'SeparatorLiteral'

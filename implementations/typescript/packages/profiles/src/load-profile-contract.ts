@@ -13,7 +13,7 @@ const GENERIC_FIELDS = [
     'binding_node_reserved_arguments',
 ];
 const LITERAL_KINDS = [
-    'StringLiteral', 'TrimtickStringLiteral', 'NumberLiteral', 'InfinityLiteral', 'NaNLiteral', 'NullLiteral',
+    'StringLiteral', 'ProseLiteral', 'TrimtickStringLiteral', 'NumberLiteral', 'InfinityLiteral', 'NaNLiteral', 'NullLiteral',
     'BooleanLiteral', 'ToggleLiteral', 'HexLiteral', 'RadixLiteral', 'EncodingLiteral', 'SeparatorLiteral',
     'SymbolicLiteral', 'SansaAddressLiteral', 'DateLiteral', 'TimeLiteral', 'DateTimeLiteral', 'WTCDateTimeLiteral',
 ];
@@ -86,20 +86,24 @@ function names(value: Value | undefined, path: string, allowed: (name: string) =
     return Object.freeze([...result]);
 }
 
-function readGenericAdmission(value: Value | undefined): GenericAdmissionPolicy {
+function reserved(name: string, revised: boolean): boolean {
+    return name === 'trimtick' ? !revised : isReservedDatatypeName(name);
+}
+
+function readGenericAdmission(value: Value | undefined, revised: boolean): GenericAdmissionPolicy {
     const path = '$.generic_admission';
     const record = fields(value, path, GENERIC_FIELDS);
     const customDatatypes = record.get('custom_datatypes');
     return Object.freeze({
-        reservedDatatypes: names(record.get('reserved_datatypes'), `${path}.reserved_datatypes`, isReservedDatatypeName),
+        reservedDatatypes: names(record.get('reserved_datatypes'), `${path}.reserved_datatypes`, name => reserved(name, revised)),
         customLabels: boolean(record.get('custom_labels'), `${path}.custom_labels`),
         ...(customDatatypes === undefined ? {} : {
             customDatatypes: names(customDatatypes, `${path}.custom_datatypes`, name =>
-                DATATYPE_NAME.test(name) && !isReservedDatatypeName(name)),
+                DATATYPE_NAME.test(name) && !reserved(name, revised)),
         }),
-        customValueKinds: names(record.get('custom_value_kinds'), `${path}.custom_value_kinds`, name => VALUE_KINDS.has(name)),
+        customValueKinds: names(record.get('custom_value_kinds'), `${path}.custom_value_kinds`, name => VALUE_KINDS.has(name) && (!revised || name !== 'TrimtickStringLiteral')),
         nodeHeadDatatypes: names(record.get('node_head_datatypes'), `${path}.node_head_datatypes`, name => DATATYPE_NAME.test(name)),
-        bindingNodeReservedArguments: names(record.get('binding_node_reserved_arguments'), `${path}.binding_node_reserved_arguments`, isReservedDatatypeName),
+        bindingNodeReservedArguments: names(record.get('binding_node_reserved_arguments'), `${path}.binding_node_reserved_arguments`, name => reserved(name, revised)),
     });
 }
 
@@ -130,7 +134,7 @@ function readClarifierRules(source: Value): Readonly<Record<string, ClarifierRul
     return Object.freeze(Object.fromEntries(entries));
 }
 
-function readDatatypeSemantics(value: Value | undefined, clarifierRules: ProfilePolicy['clarifierRules']): ProfilePolicy['datatypeSemantics'] {
+function readDatatypeSemantics(value: Value | undefined, clarifierRules: ProfilePolicy['clarifierRules'], revised: boolean): ProfilePolicy['datatypeSemantics'] {
     const rules = fields(value, '$.datatype_semantics');
     const entries = new Map<string, DatatypeSemantics>();
     for (const [name, value] of rules) {
@@ -144,7 +148,7 @@ function readDatatypeSemantics(value: Value | undefined, clarifierRules: Profile
             invalid(`${path}.clarifiers`, `unsupported value ${JSON.stringify(clarifiers)}: unknown clarifier rule`);
         }
         entries.set(name, Object.freeze({
-            literalFamily: choice(rule.get('literal_family'), LITERAL_KINDS, `${path}.literal_family`),
+            literalFamily: choice(rule.get('literal_family'), revised ? LITERAL_KINDS.filter(k => k !== 'TrimtickStringLiteral') : LITERAL_KINDS, `${path}.literal_family`),
             clarifiers,
             ...(aliasOf === undefined ? {} : { aliasOf }),
             ...(equivalentTo === undefined ? {} : { equivalentTo }),
@@ -153,7 +157,7 @@ function readDatatypeSemantics(value: Value | undefined, clarifierRules: Profile
     return Object.freeze(Object.fromEntries(entries));
 }
 
-function readCollections(value: Value | undefined): NonNullable<ProfilePolicy['collections']> {
+function readCollections(value: Value | undefined, revised: boolean): NonNullable<ProfilePolicy['collections']> {
     const collections = fields(value, '$.collections');
     return Object.freeze(Object.fromEntries([...collections].map(([name, value]) => {
         const path = `$.collections.${name}`;
@@ -161,7 +165,7 @@ function readCollections(value: Value | undefined): NonNullable<ProfilePolicy['c
         const keys = ['ordered', 'heterogeneous', 'unique', 'fixed_length'];
         const record = fields(value, path, builtIn ? keys : [...keys, 'base', 'length']);
         if (!builtIn) {
-            checkCustomShapeName(name, path);
+            checkCustomShapeName(name, path, revised);
             const base = choice(record.get('base'), ['list', 'tuple'] as const, `${path}.base`);
             const lengthSource = record.get('length');
             const fixedLength = defaultBoolean(record, 'fixed_length', path, lengthSource !== undefined);
@@ -187,11 +191,11 @@ function readCollections(value: Value | undefined): NonNullable<ProfilePolicy['c
     })));
 }
 
-function checkCustomShapeName(name: string, path: string): void {
-    if (!DATATYPE_NAME.test(name) || isReservedDatatypeName(name)) invalid(path, 'expected a custom datatype name');
+function checkCustomShapeName(name: string, path: string, revised: boolean): void {
+    if (!DATATYPE_NAME.test(name) || reserved(name, revised)) invalid(path, 'expected a custom datatype name');
 }
 
-function readContainers(value: Value | undefined): NonNullable<ProfilePolicy['containers']> {
+function readContainers(value: Value | undefined, revised: boolean): NonNullable<ProfilePolicy['containers']> {
     const containers = fields(value, '$.containers');
     const objectPath = '$.containers.object';
     const nodePath = '$.containers.node';
@@ -217,7 +221,7 @@ function readContainers(value: Value | undefined): NonNullable<ProfilePolicy['co
     for (const [name, value] of containers) {
         if (name === 'object' || name === 'node') continue;
         const path = `$.containers.${name}`;
-        checkCustomShapeName(name, path);
+        checkCustomShapeName(name, path, revised);
         const record = fields(value, path);
         const base = choice(record.get('base'), ['object', 'node'] as const, `${path}.base`);
         const settings = {
@@ -239,8 +243,9 @@ function readContainers(value: Value | undefined): NonNullable<ProfilePolicy['co
 }
 
 /** Decode a caller-selected AEON profile artifact without applying a profile to the artifact itself. */
-export function loadProfileContract(source: string): ProfilePolicy {
-    const parsed = compile(source, { mode: 'transport', emitAnnotations: false });
+export function loadProfileContract(source: string, options: { target?: 'header-prose' } = {}): ProfilePolicy {
+    const revised = options.target === 'header-prose';
+    const parsed = compile(source, { ...options, mode: 'transport', emitAnnotations: false });
     const error = parsed.errors[0];
     if (error) invalid('$', `${error.code}: ${error.message}`);
     if (parsed.header) invalid('$', 'profile contracts use body bindings only');
@@ -270,9 +275,9 @@ export function loadProfileContract(source: string): ProfilePolicy {
     const capabilities = fields(bindings.get('capabilities'), '$.capabilities', ['references', 'clones']);
     const clarifierSource = bindings.get('clarifier_rules');
     const clarifierRules = clarifierSource === undefined ? undefined : readClarifierRules(clarifierSource);
-    const collections = readCollections(bindings.get('collections'));
-    const containers = readContainers(bindings.get('containers'));
-    const datatypeSemantics = readDatatypeSemantics(bindings.get('datatype_semantics'), clarifierRules);
+    const collections = readCollections(bindings.get('collections'), revised);
+    const containers = readContainers(bindings.get('containers'), revised);
+    const datatypeSemantics = readDatatypeSemantics(bindings.get('datatype_semantics'), clarifierRules, revised);
     for (const [name, rule] of Object.entries(collections)) {
         if ('base' in rule && (Object.hasOwn(containers, name) || Object.hasOwn(datatypeSemantics, name))) {
             invalid(`$.collections.${name}`, 'datatype already has another definition');
@@ -291,7 +296,7 @@ export function loadProfileContract(source: string): ProfilePolicy {
         containers,
         datatypeSemantics,
         ...(clarifierRules === undefined ? {} : { clarifierRules }),
-        genericAdmission: readGenericAdmission(bindings.get('generic_admission')),
+        genericAdmission: readGenericAdmission(bindings.get('generic_admission'), revised),
         capabilities: Object.freeze({
             references: boolean(capabilities.get('references'), '$.capabilities.references'),
             clones: boolean(capabilities.get('clones'), '$.capabilities.clones'),

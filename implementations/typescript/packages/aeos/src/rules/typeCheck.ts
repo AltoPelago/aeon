@@ -21,6 +21,7 @@ const TYPE_ALIASES: Record<string, string[]> = {
     // Parser type → Constraint types it satisfies
     'NumberLiteral': ['NumberLiteral'],
     'StringLiteral': ['StringLiteral'],
+    'ProseLiteral': ['ProseLiteral'],
     'BooleanLiteral': ['BooleanLiteral'],
     'NullLiteral': ['NullLiteral'],
     'ToggleLiteral': ['ToggleLiteral'],

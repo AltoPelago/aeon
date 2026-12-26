@@ -25,6 +25,7 @@ export type AeonNamespaceScope = 'payload' | 'header' | 'full';
 export type AeonNumericMaterialization = 'lossless' | 'native';
 
 export interface CreateAeonNamespaceOptions {
+  readonly target?: 'header-prose';
   /** Select the AEON document plane exposed at the SANSA root. Defaults to `payload`. */
   readonly scope?: AeonNamespaceScope;
   /** Materialize finite numbers as canonical strings or JavaScript numbers. Defaults to `lossless`. */
@@ -34,7 +35,7 @@ export interface CreateAeonNamespaceOptions {
 }
 
 export interface ReadAeonNamespaceOptions extends ReadAeonOptions {
-  readonly namespace?: Omit<CreateAeonNamespaceOptions, 'sourceBytes'>;
+  readonly namespace?: Omit<CreateAeonNamespaceOptions, 'sourceBytes' | 'target'>;
 }
 
 export interface AeonSansaBinding extends SansaResolveBinding {
@@ -91,7 +92,9 @@ export function createAeonNamespace(
   const byAddress = new Map<string, AeonSansaBinding>([['$', root]]);
   const parents = new Map<AeonSansaBinding, AeonSansaBinding | undefined>([[root, undefined]]);
 
-  if (scope === 'full') {
+  const revised = options.target === 'header-prose';
+  const headerAddress = '$.<"aeon">';
+  if (!revised && scope === 'full') {
     for (const sourcePlane of ['header', 'body'] as const) {
       const address = appendMember('$', sourcePlane);
       const planeRoot: AeonSansaBinding = {
@@ -116,7 +119,7 @@ export function createAeonNamespace(
     const location = portableEventLocation(event);
     if (!planeIsInScope(location.sourcePlane, scope)) continue;
     const address = scope === 'full'
-      ? addressInPlane(location.sourcePlane, location.path)
+      ? addressInPlane(location.sourcePlane, location.path, revised)
       : location.path;
     const existing = byAddress.get(address);
     if (existing) {
@@ -139,6 +142,17 @@ export function createAeonNamespace(
     let currentAddress = '$';
     let parent = root;
     for (const selector of selectors.slice(0, -1)) {
+      if (revised && selector.type === 'localSpace' && selector.name === 'aeon' && parent === root) {
+        let header = byAddress.get(headerAddress);
+        if (!header) {
+          header = { address: headerAddress, sourcePlane: 'header', representationKind: 'ObjectNode', children: [] };
+          byAddress.set(headerAddress, header);
+          parents.set(header, root);
+        }
+        currentAddress = headerAddress;
+        parent = header;
+        continue;
+      }
       if (selector.type === 'attributeSpace') {
         const spaceAddress = `${currentAddress}.@`;
         let space = byAddress.get(spaceAddress);
@@ -176,6 +190,7 @@ export function createAeonNamespace(
       final.type === 'member' ? { name: final.name } : { index: final.index },
       numericMaterialization,
       scope,
+      revised,
     );
     byAddress.set(address, binding);
     parents.set(binding, parent);
@@ -244,6 +259,7 @@ export function createAeonNamespace(
         get parentTraversal() { return options.parentTraversal; },
       } as SansaPositionalResolveOptions<AeonSansaBinding>);
     },
+    localSpace: (binding, name) => binding === root && name === 'aeon' ? byAddress.get(headerAddress) : undefined,
     children: (binding) => binding.children,
     parent: (binding) => parents.get(binding),
     member: (binding, name) => binding.children.find((child) => child.name === name),
@@ -301,12 +317,14 @@ export function readAeonNamespace(
     eventsByPath: indexEventsByPath(result.compile.events),
     namespace: createAeonNamespace(result.compile.events, {
       ...namespaceOptions,
+      ...((options.target || options.compile?.target) && { target: 'header-prose' }),
       sourceBytes: new TextEncoder().encode(input),
     }),
   };
 }
 
-function addressInPlane(sourcePlane: 'header' | 'body', address: string): string {
+function addressInPlane(sourcePlane: 'header' | 'body', address: string, revised: boolean): string {
+  if (revised) return sourcePlane === 'body' ? address : '$.<"aeon">' + address.slice(1);
   const planeRoot = appendMember('$', sourcePlane);
   return address === '$' ? planeRoot : `${planeRoot}${address.slice(1)}`;
 }
@@ -336,8 +354,9 @@ function bindingFromPortableEvent(
   segment: { readonly name: string } | { readonly index: number },
   numericMaterialization: AeonNumericMaterialization,
   scope: AeonNamespaceScope,
+  revised: boolean,
 ): AeonSansaBinding {
-  const semanticType = event.datatype ?? portableSemanticType(event.kind);
+  const semanticType = event.datatype ?? (revised ? undefined : portableSemanticType(event.kind));
   const binding: AeonSansaBinding = {
     address,
     children: [],
@@ -354,7 +373,7 @@ function bindingFromPortableEvent(
   };
 
   const scalarKind = portableScalarKind(event.kind);
-  if (scalarKind !== undefined) binding.scalarKind = scalarKind;
+  if (scalarKind !== undefined) binding.scalarKind = revised && event.kind === 'ProseLiteral' ? 'string' : scalarKind;
   if (event.kind === 'NullLiteral' && event.value !== undefined) binding.nullReason = event.value;
   if (event.kind === 'NumberLiteral' && event.value !== undefined) binding.numericLexeme = event.value;
   const radixBase = radixBaseFromPortableEvent(event);
@@ -363,7 +382,7 @@ function bindingFromPortableEvent(
     const radixScale = aeonRadixScale(event.value, radixBase);
     if (radixScale !== null) binding.radixScale = radixScale;
   }
-  const scalar = scalarFromPortableEvent(event, numericMaterialization, sourcePlane, scope);
+  const scalar = scalarFromPortableEvent(event, numericMaterialization, sourcePlane, scope, revised);
   if (scalar.ok) binding.value = scalar.value;
   if (event.kind === 'NodeLiteral' && event.tag !== undefined) binding.nodeTag = event.tag;
 
@@ -375,6 +394,7 @@ function scalarFromPortableEvent(
   numericMaterialization: AeonNumericMaterialization,
   sourcePlane: 'header' | 'body',
   scope: AeonNamespaceScope,
+  revised: boolean,
 ): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
   switch (event.kind) {
     case 'ProseLiteral':
@@ -415,7 +435,7 @@ function scalarFromPortableEvent(
     case 'CloneReference':
     case 'PointerReference': {
       const referencePath = scope === 'full'
-        ? addressInPlane(sourcePlane, event.value ?? '')
+        ? addressInPlane(sourcePlane, event.value ?? '', revised)
         : event.value ?? '';
       return {
         ok: true,

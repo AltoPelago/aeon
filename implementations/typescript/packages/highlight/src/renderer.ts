@@ -4,6 +4,7 @@ import {highlightJson as renderJson} from './presentation-highlight.mjs';
 
 export {MAX_HIGHLIGHT_SOURCE_CODE_UNITS};
 export interface HighlightOptions {
+    readonly target?: 'header-prose';
     readonly diagnosticLine?: number;
     readonly diagnosticColumn?: number;
 }
@@ -21,7 +22,7 @@ export function createHighlighter(provider: LexerProvider): Highlighter {
     const renderer = createAeonHighlighter(provider);
     return {
         highlightAeon(source, options = {}) {
-            return renderer.highlightAeon(source, options.diagnosticLine ?? null, options.diagnosticColumn ?? 1);
+            return renderer.highlightAeon(source, options.diagnosticLine ?? null, options.diagnosticColumn ?? 1, options.target);
         },
         highlightJson(source) { return renderJson(source); },
     };

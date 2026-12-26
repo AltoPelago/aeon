@@ -1,3 +1,6 @@
+mod header_prose;
+pub use header_prose::{add_alternative, validate_document, validate_schema_stream};
+
 use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -360,6 +363,7 @@ fn is_string_like_value_type(value_type: &str) -> bool {
     matches!(
         value_type,
         "StringLiteral"
+            | "ProseLiteral"
             | "TrimtickLiteral"
             | "SymbolicLiteral"
             | "SeparatorLiteral"
@@ -3489,7 +3493,7 @@ fn build_guarantees(
             "FloatLiteral" => {
                 labels.push(String::from("float-representable"));
             }
-            "StringLiteral" => {
+            "StringLiteral" | "ProseLiteral" => {
                 if string_value(event.value.as_ref())
                     .map(|value| !value.is_empty())
                     .unwrap_or(false)
@@ -4037,7 +4041,7 @@ fn select_any_of_rules(
             selected.insert(path.clone(), outer);
             continue;
         };
-        selected.insert(path.clone(), merge_constraints(&outer, branch));
+        selected.insert(path.clone(), merge_constraints(branch, &outer));
     }
     selected
 }
@@ -4983,6 +4987,7 @@ fn is_string_like_literal(value_type: &str) -> bool {
     matches!(
         value_type,
         "StringLiteral"
+            | "ProseLiteral"
             | "TrimtickLiteral"
             | "TrimtickStringLiteral"
             | "SymbolicLiteral"

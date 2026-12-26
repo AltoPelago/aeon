@@ -4,6 +4,8 @@ AEON implementations for TypeScript, Rust, and Python, with libraries and
 command-line tools for parsing, validation, canonical formatting, and AES/Telex
 interchange.
 
+See [header and prose consumers](docs/implementations/header-prose-consumers.md) for candidate validation APIs and installed-package checks.
+
 License: MIT. See [LICENSE](./LICENSE).
 
 Public language guide and user-facing documentation: [AltoPelago/aeon wiki](https://github.com/AltoPelago/aeon/wiki).

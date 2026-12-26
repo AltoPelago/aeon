@@ -20,21 +20,25 @@ import { getConfiguredDiagnostics, type ValidationConfig } from './validation.js
 
 const connection = createConnection(ProposedFeatures.all);
 const documents = new TextDocuments(TextDocument);
+let target: ValidationConfig['target'];
 let hasConfigurationCapability = false;
 
 connection.onInitialize((_params: InitializeParams): InitializeResult => ({
     ...(() => {
+        target = _params.initializationOptions?.target;
+        if (target !== undefined && target !== 'header-prose') throw new Error('Unknown AEON target');
         hasConfigurationCapability = !!_params.capabilities.workspace?.configuration;
         return {};
     })(),
     capabilities: {
+        ...(target && { experimental: { aeonTarget: target } }),
         textDocumentSync: TextDocumentSyncKind.Incremental,
-        hoverProvider: true,
-        completionProvider: {
+        hoverProvider: !target,
+        ...(target ? {} : { completionProvider: {
             triggerCharacters: ['~', '.', ':', '@'],
             resolveProvider: false,
-        },
-        codeActionProvider: true,
+        } }),
+        codeActionProvider: !target,
     },
 }));
 
@@ -58,19 +62,19 @@ connection.onDidChangeConfiguration(() => {
 
 connection.onHover((params: HoverParams) => {
     const document = documents.get(params.textDocument.uri);
-    if (!document) return null;
+    if (!document || target) return null;
     return getHover(document.getText(), params.position);
 });
 
 connection.onCompletion((params: CompletionParams): CompletionItem[] => {
     const document = documents.get(params.textDocument.uri);
-    if (!document) return [];
+    if (!document || target) return [];
     return getCompletionItems(document.getText(), params.position);
 });
 
 connection.onCodeAction((params: CodeActionParams): CodeAction[] => {
     const document = documents.get(params.textDocument.uri);
-    if (!document) return [];
+    if (!document || target) return [];
     return getCodeActions(document.getText(), params.context.diagnostics).map((action) => {
         if (!action.edit) {
             return action;
@@ -98,11 +102,11 @@ async function validate(document: TextDocument): Promise<void> {
     const extra = getConfiguredDiagnostics(
         document.getText(),
         documentPath,
-        config,
+        target ? { ...config, target } : config,
     );
     connection.sendDiagnostics({
         uri: document.uri,
-        diagnostics: [...getDiagnostics(document.getText()), ...extra],
+        diagnostics: [...getDiagnostics(document.getText(), target), ...extra],
     });
 }
 
