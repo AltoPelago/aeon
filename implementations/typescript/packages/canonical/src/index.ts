@@ -1,3 +1,6 @@
+import { AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, type AesStream, type PortableAesCompatibilityEvent } from '@altopelago/aeon-aes';
+import { reconstruct } from './reconstruct.js';
+import { failure, output, type DocumentOutput, type OutputOptions } from './output.js';
 import { tokenize, type LexerError, type Span } from '@altopelago/aeon-lexer';
 import { normalizeNumberLiteral, parse, ParserError, type ParserOptions, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue } from '@altopelago/aeon-parser';
 import { formatReferencePath } from './reference-path.js';
@@ -16,6 +19,7 @@ export type { TelexLimitOptions, TelexRecord } from '@altopelago/aeon-aes';
 interface ReferenceFormatter {
     readonly format: (path: Parameters<typeof formatReferencePath>[0]) => string;
     readonly referenceSafe: boolean;
+    readonly revised?: boolean;
 }
 
 // Immutable stateless formatting policy; no per-operation sessions or handles.
@@ -305,7 +309,17 @@ export function emitFromObject(
 
 function renderDocument(document: Document, referencePath: ReferenceFormatter = { format: formatReferencePath, referenceSafe: false }): string {
     const lines: string[] = [];
-    lines.push(...renderHeader(document, referencePath));
+    if (referencePath.revised) {
+        if (document.header) {
+            lines.push(':aeon = {');
+            for (const field of document.header.bindings) lines.push(...renderBinding(field, 2, referencePath));
+            lines.push('}');
+            if (document.bindings.length) lines.push('');
+        }
+        if (!document.header && !document.bindings.length) return '';
+    } else {
+        lines.push(...renderHeader(document, referencePath));
+    }
 
     const bindings = document.bindings;
     for (const binding of bindings) {
@@ -445,6 +459,8 @@ function renderValue(value: Value, indent: number, opts: { inlineOnly: boolean }
             const first = referencePath.referenceSafe ? (rendered[0] ?? '').trimStart() : (rendered[0] ?? '');
             return [`${head} = ${first}`, ...rendered.slice(1)];
         }
+        case 'ProseLiteral':
+            return formatTrimticks(value.value, indent);
         case 'StringLiteral':
             return value.trimticks
                 ? formatTrimticks(value.value, indent)
@@ -618,6 +634,8 @@ function renderCompactInlineValue(value: Value, referencePath: ReferenceFormatte
             const rendered = renderCompactInlineValue(value.value, referencePath);
             return referencePath.referenceSafe && head === '' ? rendered : `${head} = ${rendered}`;
         }
+        case 'ProseLiteral':
+            return '>`' + formatTrimtickLine(value.value) + '`';
         case 'StringLiteral':
             return value.trimticks
                 ? formatCompactTrimtick(value.value)
@@ -866,7 +884,7 @@ function formatHeadKey(key: string, head: Pick<Binding, 'structuralId' | 'attrib
     // `aeon:` is lexed as a namespace token, not a key followed by a type.
     // Only emitted head components can separate it; empty attributes vanish.
     const hasAttributes = head.attributes.some(attribute => attribute.entries.size > 0);
-    return (contract.referenceSafe || isNodeTag) && key === 'aeon' && head.datatype !== null && !head.structuralId && !hasAttributes
+    return !contract.revised && (contract.referenceSafe || isNodeTag) && key === 'aeon' && head.datatype !== null && !head.structuralId && !hasAttributes
         ? formatString(key) : formatBindingKey(key);
 }
 
@@ -1003,6 +1021,7 @@ function formatSymbolic(value: string): string {
 }
 
 function isSimpleValue(value: Value): boolean {
+    if (value.type === 'ProseLiteral') return !value.value.includes('\n');
     if (value.type === 'StringLiteral' && value.trimticks && value.value.includes('\n')) {
         return false;
     }
@@ -1032,4 +1051,43 @@ function isSimpleValue(value: Value): boolean {
         default:
             return false;
     }
+}
+
+export type { DocumentOutput, OutputDiagnostic, OutputOptions } from './output.js';
+
+function renderRevised(document: Document): string {
+    return renderDocument(document, { ...referenceSafeFormatter, revised: true });
+}
+
+/** Header and prose revision. Empty success and failure have disjoint result shapes. */
+export function canonicalizeHeaderProse(input: string | Uint8Array, options: OutputOptions = {}): DocumentOutput {
+    return output(input, options, false, renderRevised);
+}
+
+/** GP input after validating the original document, including any declared mode. */
+export function gpCoveredBytes(input: string | Uint8Array, options: OutputOptions = {}): DocumentOutput {
+    return output(input, options, true, renderRevised);
+}
+
+const spellings = {
+    quote: formatString,
+    symbol: formatSymbolic,
+    prose: (value: string) => '>`' + formatTrimtickLine(value) + '`',
+};
+
+/** Reconstruct complete, unambiguous document events. No source spans are invented. */
+export function reconstructHeaderProse(events: readonly PortableAesCompatibilityEvent[], options: OutputOptions = {}): DocumentOutput {
+    return reconstruct(events, options, spellings, canonicalizeHeaderProse);
+}
+
+/** Check the GP envelope in authored order, before canonical ordering can change its placement. */
+export function gpCoveredStream(stream: AesStream, options: OutputOptions = {}): DocumentOutput {
+    if (!stream || !Array.isArray(stream.events) || !stream.context
+        || Object.keys(stream).some(key => key !== 'events' && key !== 'context')
+        || Object.keys(stream.context).some(key => key !== 'profile' && key !== 'projection')
+        || stream.context.projection !== AEON_DOCUMENT_PROJECTION
+        || (stream.context.profile !== undefined && stream.context.profile !== COMPLETE_AES_PROFILE)) {
+        return failure('aes', 'INCOMPLETE_DOCUMENT');
+    }
+    return reconstruct(stream.events, options, spellings, gpCoveredBytes);
 }

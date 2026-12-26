@@ -14,6 +14,7 @@ from .canonical import CanonicalizeOptions, canonicalize
 from .core import CompileOptions, compile_source
 from .finalize import FinalizeOptions, finalize_json, finalize_map
 from .limits import aeon_compile_limits, finalization_limits, load_aeonic_limits, telex_limits
+from .output import OutputError, canonical_bytes, gp_covered_bytes
 from .portable import adapt_python_assignment_events_to_portable_aes, export_telex
 from .portable_finalize import PortableFinalizeOptions, finalize_portable_json
 from .telex import TelexSyntaxError, encode_telex, parse_telex, validate_telex_records
@@ -52,8 +53,17 @@ def main(argv: list[str] | None = None) -> int:
         print_help()
         return 0
     command = args[0]
-    if "--target" in args and command != "inspect":
-        print("Error: --target is supported only by inspect", file=sys.stderr)
+    if "--target" in args:
+        if command not in {"inspect", "fmt", "telex"}:
+            print("Error: --target is supported by inspect, fmt and telex", file=sys.stderr)
+            return 2
+        if args.count("--target") != 1 or flag_value(args, "--target") not in {"legacy", "header-prose"}:
+            print("Error: select one --target legacy or header-prose", file=sys.stderr)
+            return 2
+    if "--gp-covered" in args and (
+        command != "fmt" or flag_value(args, "--target") != "header-prose" or "--write" in args
+    ):
+        print("Error: --gp-covered requires fmt --target header-prose without --write", file=sys.stderr)
         return 2
     if command in {"version", "--version", "-v"}:
         print("aeon-python 0.21.0")
@@ -169,11 +179,8 @@ def inspect(args: list[str]) -> int:
         print("Error: No file specified", file=sys.stderr)
         return 2
     target = flag_value(args, "--target") if "--target" in args else "legacy"
-    if target not in {"legacy", "header-prose"} or args.count("--target") > 1:
-        print("Error: select one --target legacy or header-prose", file=sys.stderr)
-        return 2
-    if target == "header-prose" and (telex_output or recovery):
-        print("Error: header-prose inspection does not support --telex or --recovery", file=sys.stderr)
+    if target == "header-prose" and recovery:
+        print("Error: header-prose inspection does not support --recovery", file=sys.stderr)
         return 2
     source_bytes = Path(file_arg).read_bytes()
     compile_kwargs: dict[str, object] = {"target": target}
@@ -212,6 +219,20 @@ def inspect(args: list[str]) -> int:
     if target == "header-prose":
         result = compile_bytes(source_bytes, CompileOptions(**compile_kwargs))
         info = result.inspection
+        if telex_output:
+            if errors := result.conformance_errors():
+                for error in errors:
+                    print(f"[{error.code}] {error.message}", file=sys.stderr)
+                return 1
+            rows = project_aes(result, include_headers=include_headers, source_provenance=source_provenance)
+            try:
+                wire = encode_telex(rows, version=2, projection="aeon.document.v1" if include_headers else None,
+                                    limits=telex_limits(loaded.limits) if limits_file else None)
+            except TelexSyntaxError as error:
+                print(f"[{error.code}] {error.detail}", file=sys.stderr)
+                return 1
+            sys.stdout.buffer.write(wire.encode("utf-8"))
+            return 0
         if json_output:
             annotations = inspect_annotations(result) if include_annotations and not result.errors else []
             if annotations_only and not result.errors:
@@ -292,7 +313,11 @@ def inspect(args: list[str]) -> int:
 
 
 def telex(args: list[str]) -> int:
-    usage = "Usage: aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
+    version = 2 if flag_value(args, "--target") == "header-prose" else 1
+    if "--target" in args:
+        index = args.index("--target")
+        args = args[:index] + args[index + 2:]
+    usage = "Usage: aeon-python telex <decode|canonicalize|materialize> <file> [--target legacy|header-prose] [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
     if len(args) < 2 or args[0] not in {"decode", "canonicalize", "materialize"} or args[1].startswith("--"):
         print(usage, file=sys.stderr)
         return 2
@@ -333,7 +358,7 @@ def telex(args: list[str]) -> int:
         # Universal newline conversion would hide a forbidden bare CR.
         with Path(file_arg).open("r", encoding="utf-8", newline="") as stream:
             source = stream.read()
-        parsed = parse_telex(source, codec_limits)
+        parsed = parse_telex(source, codec_limits, version=version)
     except UnicodeDecodeError:
         print("[TELEX_INVALID_UTF8] Telex input must be valid UTF-8", file=sys.stderr)
         return 1
@@ -346,7 +371,7 @@ def telex(args: list[str]) -> int:
             parsed.records,
             profile=parsed.profile,
             projection=parsed.projection,
-            limits=codec_limits,
+            limits=codec_limits, version=version,
         )
 
     if action == "canonicalize":
@@ -360,7 +385,7 @@ def telex(args: list[str]) -> int:
                 parsed.records,
                 profile=parsed.profile if parsed.profile_explicit else None,
                 projection=parsed.projection,
-                limits=codec_limits,
+                limits=codec_limits, version=version,
             ))
         except TelexSyntaxError as error:
             print(f"[{error.code}] {error.detail}", file=sys.stderr)
@@ -377,7 +402,7 @@ def telex(args: list[str]) -> int:
             scope=scope,
             profile=parsed.profile,
             projection=parsed.projection,
-            limits=codec_limits,
+            limits=codec_limits, version=version,
             **finalize_kwargs,
         ),
     )
@@ -421,6 +446,23 @@ def fmt(args: list[str]) -> int:
     if write_output and file_arg is None:
         print("Error: --write requires a file path", file=sys.stderr)
         return 2
+    if flag_value(args, "--target") == "header-prose":
+        gp = "--gp-covered" in args
+        raw = Path(file_arg).read_bytes() if file_arg else sys.stdin.buffer.read()
+        compiled = compile_bytes(raw, CompileOptions(
+            target="header-prose", mode="transport" if gp else None,
+            max_value_nesting_depth=max_value_nesting_depth, max_input_bytes=max_input_bytes,
+        ))
+        try:
+            data = gp_covered_bytes(compiled) if gp else canonical_bytes(compiled)
+        except OutputError as error:
+            print(f"[{error.diagnostic()['code']}] {error}", file=sys.stderr)
+            return 1
+        if write_output:
+            Path(file_arg).write_bytes(data)
+        else:
+            sys.stdout.buffer.write(data)
+        return 0
     source = Path(file_arg).read_text(encoding="utf-8") if file_arg is not None else sys.stdin.read()
     actual_bytes = len(source.encode("utf-8"))
     if max_input_bytes is not None and actual_bytes > max_input_bytes:
@@ -595,7 +637,7 @@ def numeric_flag_value(args: list[str], flag: str) -> int | None:
 
 def print_help() -> None:
     print(
-        "Usage: aeon-python fmt [file] [--write] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--target legacy|header-prose] [--strict|--transport|--custom] [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
+        "Usage: aeon-python fmt [file] [--target legacy|header-prose] [--write|--gp-covered] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--target legacy|header-prose] [--strict|--transport|--custom] [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--target legacy|header-prose] [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
     )
 
 

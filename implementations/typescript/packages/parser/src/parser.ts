@@ -964,7 +964,8 @@ class Parser {
     }
 
     private parseObject(): ObjectNode {
-        const start = this.peek().span.start;
+        const opening = this.peek().span;
+        const start = opening.start;
         this.advance(); // consume {
 
         const bindings: Binding[] = [];
@@ -1003,7 +1004,7 @@ class Parser {
         if (!this.check(TokenType.RightBrace)) {
             throw new SyntaxError(
                 "Expected '}' to close object",
-                this.peek().span,
+                this.headerProse ? opening : this.peek().span,
                 '}',
                 this.peek().value
             );

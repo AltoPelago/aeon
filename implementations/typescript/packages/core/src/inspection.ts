@@ -1,5 +1,5 @@
 import { resolveDeclaredMode, enforceMode, ModeEnforcementError, type Mode, type AssignmentEvent } from '@altopelago/aeon-aes';
-import type { Header } from '@altopelago/aeon-parser';
+import type { Header, Document } from '@altopelago/aeon-parser';
 import type { Span } from '@altopelago/aeon-lexer';
 import type { AEONError, AEONWarning, CompileOptions, CompileResult } from './index.js';
 
@@ -38,6 +38,8 @@ export interface CoreInspection {
 
 export interface InspectedResult extends CompileResult {
     readonly inspection: CoreInspection;
+    /** Retain authored heads for validated output and GP exclusion. */
+    readonly document?: Document;
 }
 
 function scalarWidth(scalar: string): number {

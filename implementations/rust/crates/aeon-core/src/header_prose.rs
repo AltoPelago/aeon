@@ -107,6 +107,11 @@ impl Default for SourceLocation {
 
 #[derive(Debug, Clone)]
 pub struct Inspection {
+    bindings: Vec<Binding>,
+    // Retain admission independently of the public diagnostics. Taking an
+    // error for display must never turn failed input into empty success.
+    admission_error: Option<Box<Failure>>,
+    trailing_comma: bool,
     descriptor_limits: aes_telex::TelexLimits,
     pub source: String,
     pub format_id: Option<String>,
@@ -129,6 +134,9 @@ impl Inspection {
     fn empty(source: String) -> Self {
         Self {
             source,
+            bindings: Vec::new(),
+            admission_error: None,
+            trailing_comma: false,
             descriptor_limits: aes_telex::TelexLimits::default(),
             format_id: None,
             header_present: None,
@@ -147,11 +155,32 @@ impl Inspection {
         }
     }
 
+    /// Validated top-level bindings with decoded keys in authored order.
+    /// Header fields have `is_header` set. Callers producing output must
+    /// also check for a failed declaration under an external override.
+    #[must_use]
+    pub fn bindings(&self) -> &[Binding] {
+        &self.bindings
+    }
+
+    /// Whether a delimiter follows the last binding before trailing trivia.
+    #[must_use]
+    pub fn has_trailing_comma(&self) -> bool {
+        self.trailing_comma
+    }
+
+    /// Return the original bindings only after both policy checks pass.
+    pub fn verified_bindings(&self) -> Result<&[Binding], &Failure> {
+        self.aeos_gate()?;
+        Ok(self.bindings())
+    }
+
     /// Apply the independent declared-mode gate before schema evaluation.
     pub fn aeos_gate(&self) -> Result<(), &Failure> {
         self.error
             .as_ref()
             .or(self.claim_error.as_ref())
+            .or(self.admission_error.as_deref())
             .map_or(Ok(()), Err)
     }
 
@@ -297,6 +326,7 @@ fn input_span(start: usize, end: usize) -> Span {
 fn input_failure(d: Diagnostic) -> Inspection {
     let mut result = Inspection::empty(String::new());
     result.error = Some(Failure::new("input", d));
+    result.admission_error = result.error.clone().map(Box::new);
     result
 }
 #[must_use]
@@ -339,6 +369,7 @@ fn inspect_owned(source: String, options: &CompileOptions) -> Inspection {
         ..Default::default()
     };
     result.error = process(&mut result, options).err();
+    result.admission_error = result.aeos_gate().err().cloned().map(Box::new);
     result
 }
 pub(crate) fn standard(key: &str) -> Option<(&'static str, &'static str)> {
@@ -393,6 +424,12 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
             e,
         )
     })?;
+    out.trailing_comma = lexed
+        .tokens
+        .iter()
+        .rev()
+        .find(|token| !matches!(token.kind, TokenKind::Eof | TokenKind::Newline))
+        .is_some_and(|token| token.kind == TokenKind::Comma);
     let mut bindings = parsed.bindings;
     out.locations = parsed.locations;
     out.wrapper_span = parsed.wrapper;
@@ -598,6 +635,12 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
             out.claim = "verified";
         }
     }
+    // Undo exactly the internal prefix added for flattening. A field may
+    // itself have a decoded name beginning with "aeon:".
+    for binding in bindings.iter_mut().take_while(|b| b.is_header) {
+        binding.key.drain(.."aeon:".len());
+    }
+    out.bindings = bindings;
     out.events = flat.events;
     Ok(())
 }
@@ -692,6 +735,8 @@ fn validate_mode(
     Ok(())
 }
 
+mod carrier;
+pub use carrier::tagged_document;
 mod records;
 pub use records::{Record, validate_records};
 

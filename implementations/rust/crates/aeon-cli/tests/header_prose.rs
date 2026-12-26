@@ -122,3 +122,35 @@ fn record_admission_preserves_shape_and_decoded_tags() {
         "AES_INVALID_DATATYPE"
     );
 }
+
+#[test]
+fn fmt_and_gp_return_exact_bytes_without_writing_on_failure() {
+    let file = std::env::temp_dir().join(format!("aeon-hp-fmt-{}.aeon", std::process::id()));
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_aeon-rust"))
+            .args(["fmt", "--target", "header-prose"])
+            .args(args)
+            .arg(&file)
+            .output()
+            .expect("fmt")
+    };
+    std::fs::write(&file, "p=>`  text`").expect("source");
+    let output = run(&[]);
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"p = >`text`\n");
+    std::fs::write(&file, r#""aeon:envelope":securityEnvelope={}"#).expect("envelope");
+    let output = run(&["--gp-covered"]);
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(!run(&["--gp-covered", "--write"]).status.success());
+    let source = ":mode=|strict|, x=1";
+    std::fs::write(&file, source).expect("invalid claim");
+    for args in [["--write", "--transport"], ["--gp-covered", "--transport"]] {
+        let output = run(&args);
+        assert!(!output.status.success());
+        assert!(output.stdout.is_empty());
+        assert_eq!(std::fs::read_to_string(&file).expect("source"), source);
+        assert!(!file.with_extension("aeon.bak").exists());
+    }
+    std::fs::remove_file(file).expect("cleanup");
+}

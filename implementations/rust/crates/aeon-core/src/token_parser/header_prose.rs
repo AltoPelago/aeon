@@ -148,7 +148,41 @@ pub(crate) fn parse(tokens: &[Token], options: &CompileOptions) -> Result<Parsed
         {
             error.span = Some(escape_span(token));
         }
-        if matches!(error.code.as_str(), "SYNTAX_ERROR" | "INVALID_ESCAPE") {
+        if error.code == "UNTERMINATED_STRING"
+            && let Some(span) = error.span
+            && let Some(token) = tokens.iter().find(|token| token.span == span)
+            && let Some(offset) = token.text.find(['\n', '\r'])
+        {
+            let mut start = token.span.start;
+            start.offset += offset;
+            start.column += token.text[..offset].chars().count();
+            let mut end = start;
+            end.offset += 1;
+            if token.text.as_bytes()[offset] == b'\n' {
+                end.column = 1;
+                end.line += 1;
+            } else {
+                end.column += 1;
+            }
+            error.span = Some(Span { start, end });
+        }
+        if error.code == "SYNTAX_ERROR"
+            && parser.is_at_end()
+            && let Some(token) = tokens
+                .iter()
+                .rev()
+                .find(|t| !matches!(t.kind, TokenKind::Newline | TokenKind::Eof))
+            && matches!(
+                token.kind,
+                TokenKind::LeftBrace | TokenKind::LeftBracket | TokenKind::LeftParen
+            )
+        {
+            error.span = Some(token.span);
+        }
+        if matches!(
+            error.code.as_str(),
+            "SYNTAX_ERROR" | "INVALID_ESCAPE" | "UNTERMINATED_STRING"
+        ) {
             error.path = None;
         } else if error.path.as_deref() == Some("$") {
             error.path = parser

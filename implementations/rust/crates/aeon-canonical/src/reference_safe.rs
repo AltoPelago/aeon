@@ -95,7 +95,7 @@ fn canonicalize_source(
     prepare_bindings(&mut body, lexical).map_err(|error| vec![error])?;
     if lexical {
         return Ok((
-            super::render_document(header.unwrap_or_else(super::default_header), body),
+            super::render_document::<false>(header.unwrap_or_else(super::default_header), body),
             newline_span,
         ));
     }
@@ -115,7 +115,7 @@ fn canonicalize_source(
         }
         apply_bindings(&mut body, &orders).map_err(|error| vec![error])?;
     }
-    let text = super::render_document(header.unwrap_or_else(super::default_header), body);
+    let text = super::render_document::<false>(header.unwrap_or_else(super::default_header), body);
     // Rendering is a separate trust boundary: no partial text or lexical
     // fallback if the emitted syntax or reference availability is invalid.
     let (header, body) = {
@@ -132,6 +132,23 @@ fn canonicalize_source(
         )]);
     }
     Ok((text, newline_span))
+}
+
+/// Header/prose bindings are already split from their wrapper and have
+/// passed Core reference validation in authored order, before any GP cut.
+pub(super) fn render_inspected(authored: &[aeon_core::Binding]) -> Result<String, Diagnostic> {
+    let (fields, payload) = authored.split_at(authored.partition_point(|b| b.is_header));
+    let mut header = fields.iter().map(convert_binding).collect::<Vec<_>>();
+    let mut body = payload.iter().map(convert_binding).collect::<Vec<_>>();
+    for entries in [&mut header, &mut body] {
+        prepare_bindings(entries, false)?;
+    }
+    let orders =
+        Index::build(&header, &body).plan(CanonicalizeOptions::default().max_ordering_edges)?;
+    for entries in [&mut header, &mut body] {
+        apply_bindings(entries, &orders)?;
+    }
+    Ok(super::render_document::<true>(header, body))
 }
 
 type DocumentParts = (Option<Vec<Binding>>, Vec<Binding>);

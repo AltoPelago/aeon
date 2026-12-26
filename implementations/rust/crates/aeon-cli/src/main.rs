@@ -1793,6 +1793,59 @@ fn execute_bind(args: &[String]) -> Result<(ExitCode, JsonValue), String> {
     ))
 }
 
+fn fmt_header_prose(
+    args: &[String],
+    file: Option<&str>,
+    options: CompileOptions,
+) -> Result<ExitCode, String> {
+    use aeon_canonical::header_prose::Output;
+
+    let gp = args.iter().any(|arg| arg == "--gp-covered");
+    let write = args.iter().any(|arg| arg == "--write");
+    if gp && write {
+        return Err("Cannot replace a document with its GP covered bytes".into());
+    }
+    if args.iter().any(|arg| arg == "--warn-newlines") {
+        return Err("--warn-newlines is unavailable for the header-prose target".into());
+    }
+    let source = if let Some(path) = file {
+        fs::read(path).map_err(|error| format!("failed to read {path}: {error}"))?
+    } else {
+        let mut bytes = Vec::new();
+        io::stdin()
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("failed to read stdin: {error}"))?;
+        bytes
+    };
+    let doc = aeon_core::header_prose::inspect_bytes(&source, options);
+    for warning in &doc.warnings {
+        eprintln!("{}", warning.diagnostic);
+    }
+    let output = if gp {
+        Output::GpCovered
+    } else {
+        Output::Canonical
+    };
+    let bytes = match output.render_inspection(&doc) {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            eprintln!("{}: {}", error.stage, error.diagnostic);
+            return Ok(ExitCode::FAILURE);
+        }
+    };
+    if write && let Some(path) = file {
+        if source != bytes {
+            write_file_with_backup(path, std::str::from_utf8(&bytes).expect("canonical UTF-8"))?;
+        }
+    } else {
+        io::stdout()
+            .lock()
+            .write_all(&bytes)
+            .map_err(|error| format!("failed to write stdout: {error}"))?;
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
 fn fmt(args: &[String]) -> Result<ExitCode, String> {
     let write_output = args.iter().any(|arg| arg == "--write");
     let max_input_bytes = optional_numeric_flag_value(args, "--max-input-bytes").map_err(|_| {
@@ -1802,11 +1855,26 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
         .map_err(|_| {
             String::from("Error: Invalid value for --max-value-nesting-depth (expected a non-negative integer)")
         })?;
-    let file = find_file(args, &["--max-input-bytes", "--max-value-nesting-depth"]);
+    let file = find_file(
+        args,
+        &["--target", "--max-input-bytes", "--max-value-nesting-depth"],
+    );
     if write_output && file.is_none() {
         return Err(String::from(
             "Error: --write requires a file path\nUsage: aeon fmt [file] [--write] [--warn-newlines]",
         ));
+    }
+    if header_prose_target(args)? {
+        let options = CompileOptions {
+            mode: resolve_behavior_mode(args)?,
+            max_input_bytes,
+            max_value_nesting_depth,
+            ..Default::default()
+        };
+        return fmt_header_prose(args, file.as_deref(), options);
+    }
+    if args.iter().any(|arg| arg == "--gp-covered") {
+        return Err("--gp-covered requires --target header-prose".into());
     }
     let source = match file {
         Some(ref path) => {
@@ -2963,6 +3031,9 @@ fn print_help() {
     );
     println!(
         "  fmt [file] [--write] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>]"
+    );
+    println!(
+        "  fmt [file] --target header-prose [--write|--gp-covered] [--strict|--custom|--transport]"
     );
     println!("  cts-adapter");
 }

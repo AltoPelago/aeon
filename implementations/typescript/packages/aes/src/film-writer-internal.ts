@@ -1,7 +1,7 @@
 /** Bounded canonical Film v1 encoder for already validated logical AES records. */
 
 import type { FilmDecodeOptions, FilmStream } from './film.js';
-import { FilmDecodeError, FILM_V1_PREAMBLE, KIND_NAMES, VALUELESS_KINDS, normalizeFilmLimits } from './film-internal.js';
+import { FilmDecodeError, FILM_V1_PREAMBLE, FILM_V2_PREAMBLE, KIND_NAMES, VALUELESS_KINDS, normalizeFilmLimits } from './film-internal.js';
 import type { AesDatatypeDescriptor, TelexRecord } from './telex.js';
 
 type Layout = 'legacy' | 'tagged';
@@ -155,7 +155,8 @@ function descriptor(
     return body.output();
 }
 
-function kindCode(kind: string, layout: Layout, record: number): number {
+function kindCode(kind: string, layout: Layout, record: number, version: number): number {
+    if (version === 2 && kind === 'ProseLiteral') return 0x1a;
     if (layout === 'legacy' && kind === 'NodeLiteral') return 0x14;
     if (layout === 'legacy' && kind === 'NodeHead') return 0x15;
     if (layout === 'tagged' && kind === 'NodeHead') {
@@ -174,7 +175,7 @@ function spanInteger(value: string, record: number): bigint {
     return BigInt(value);
 }
 
-function recordBytes(record: TelexRecord, index: number, limits: Limits, layout: Layout, maxInputPayloadBytes: number): Uint8Array {
+function recordBytes(record: TelexRecord, index: number, limits: Limits, layout: Layout, version: number, maxInputPayloadBytes: number): Uint8Array {
     const payload = new Writer([
         { counter: 'max_record_bytes', max: limits.maxRecordBytes },
         { counter: 'max_buffered_bytes', max: limits.maxBufferedBytes },
@@ -190,7 +191,7 @@ function recordBytes(record: TelexRecord, index: number, limits: Limits, layout:
     if (record.identity !== undefined) control |= 0x04;
     if (record.origin !== undefined) control |= 0x08;
     if (record.span !== undefined) control |= 0x10;
-    payload.push([control, kindCode(record.kind, layout, index)]);
+    payload.push([control, kindCode(record.kind, layout, index, version)]);
     pushString(payload, address, limits, 'address', index);
     if (record.datatype !== undefined) {
         const encoded = descriptor({
@@ -204,7 +205,7 @@ function recordBytes(record: TelexRecord, index: number, limits: Limits, layout:
     if (record.identity !== undefined) pushString(payload, record.identity, limits, 'identity', index);
     if (record.kind === 'NodeLiteral' && layout === 'tagged') {
         pushString(payload, record.tag!, limits, 'tag', index);
-    } else if (record.kind === 'NodeLiteral') {
+    } else if (record.kind === 'NodeLiteral' && (version === 1 || record.tag !== undefined)) {
         throw encodeError('FILM_ENCODE_ERROR', 'tag', index,
             'The legacy Film layout cannot preserve a NodeLiteral tag');
     } else if (!(VALUELESS_KINDS as Set<string>).has(record.kind)) {
@@ -236,7 +237,7 @@ function recordBytes(record: TelexRecord, index: number, limits: Limits, layout:
     return payload.output();
 }
 
-export function encodeFilmForLayout(stream: FilmStream, options: FilmDecodeOptions, layout: Layout): Uint8Array {
+export function encodeFilmForLayout(stream: FilmStream, options: FilmDecodeOptions, layout: Layout, version: 1 | 2 = 1): Uint8Array {
     const limits = normalizeFilmLimits(options);
     if (typeof stream.profile !== 'string' || typeof stream.profileExplicit !== 'boolean'
         || (stream.profileExplicit ? stream.profile.length === 0 : stream.profile !== 'aes.complete.v1')
@@ -245,12 +246,12 @@ export function encodeFilmForLayout(stream: FilmStream, options: FilmDecodeOptio
         throw encodeError('FILM_ENCODE_ERROR', 'stream-context', null, 'Inconsistent Film stream context');
     }
     const output = new Writer([{ counter: 'max_input_bytes', max: limits.maxInputBytes }], 'stream', null);
-    output.push(FILM_V1_PREAMBLE);
+    output.push(version === 2 ? FILM_V2_PREAMBLE : FILM_V1_PREAMBLE);
     output.byte((stream.profileExplicit ? 0x01 : 0) | (stream.projectionExplicit ? 0x02 : 0));
     if (stream.profileExplicit) pushString(output, stream.profile, limits, 'profile', null);
     if (stream.projectionExplicit) pushString(output, stream.projection!, limits, 'projection', null);
     for (const [index, record] of stream.records.entries()) {
-        const payload = recordBytes(record, index, limits, layout,
+        const payload = recordBytes(record, index, limits, layout, version,
             Math.max(0, output.remaining().bytes - 1));
         output.uleb(BigInt(payload.length));
         output.push(payload);

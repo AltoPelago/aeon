@@ -21,6 +21,7 @@ from .aeos import (
 )
 from .core import CompileOptions, CompileResult, compile_source
 from .inspection import ByteReader, Inspection, compile_bytes, compile_utf16
+from .aes import import_aes, export_aes, validate_events
 from .aes import AesError, construct_prose, convert_prose, inspect_annotations, native_aes, project_aes, validate_aes
 from .prose import normalize_prose, is_valid_prose
 from .limits import (
@@ -51,6 +52,7 @@ from .telex import (
     COMPLETE_AES_PROFILE,
     PARTIAL_AES_PROFILE,
     ParsedTelex,
+    TelexReader,
     TelexLimits,
     TelexSyntaxError,
     canonicalize_telex,
@@ -64,7 +66,11 @@ from .telex import (
     validate_telex_records,
 )
 
+from .output import aes_integrity_bytes, OutputError, canonical_bytes, gp_covered_bytes, reconstruct_bytes
+
 __all__ = [
+    "aes_integrity_bytes", "validate_events", "import_aes", "export_aes", "TelexReader",
+    "OutputError", "canonical_bytes", "gp_covered_bytes", "reconstruct_bytes",
     "ByteReader", "Inspection", "compile_bytes", "compile_utf16",
     "AesError", "construct_prose", "convert_prose", "inspect_annotations", "native_aes",
     "project_aes", "validate_aes", "normalize_prose", "is_valid_prose",

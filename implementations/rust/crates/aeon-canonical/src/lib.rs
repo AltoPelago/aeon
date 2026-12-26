@@ -6,6 +6,7 @@ use aeon_core::{Diagnostic, Span, normalize_number_literal};
 
 pub use aes_telex::{canonicalize_telex, canonicalize_telex_with_limits};
 
+pub mod header_prose;
 mod reference_safe;
 pub use reference_safe::{
     CanonicalOrdering, CanonicalizeOptions, canonicalize_with_newline_warnings,
@@ -132,18 +133,30 @@ fn default_header() -> Vec<Binding> {
     ]
 }
 
-fn render_document(mut header: Vec<Binding>, mut body: Vec<Binding>) -> String {
+fn render_document<const HEADER_PROSE: bool>(
+    mut header: Vec<Binding>,
+    mut body: Vec<Binding>,
+) -> String {
     header.sort_by(compare_bindings);
     body.sort_by(compare_bindings);
 
     let mut lines = Vec::new();
-    lines.push(String::from("aeon:header = {"));
-    for binding in header {
-        lines.extend(render_binding(&binding, 2));
+    if !HEADER_PROSE || !header.is_empty() {
+        lines.push(String::from(if HEADER_PROSE {
+            ":aeon = {"
+        } else {
+            "aeon:header = {"
+        }));
+        for binding in header {
+            lines.extend(render_binding::<HEADER_PROSE>(&binding, 2));
+        }
+        lines.push(String::from("}"));
+        if HEADER_PROSE && !body.is_empty() {
+            lines.push(String::new());
+        }
     }
-    lines.push(String::from("}"));
     for binding in body {
-        lines.extend(render_binding(&binding, 0));
+        lines.extend(render_binding::<HEADER_PROSE>(&binding, 0));
     }
     let mut text = lines.join("\n");
     if !text.is_empty() {
@@ -152,19 +165,23 @@ fn render_document(mut header: Vec<Binding>, mut body: Vec<Binding>) -> String {
     text
 }
 
-fn render_binding(binding: &Binding, indent: usize) -> Vec<String> {
+fn render_binding<const HEADER_PROSE: bool>(binding: &Binding, indent: usize) -> Vec<String> {
     if binding.canonical_key
         && let Value::Node(node) = &binding.value
     {
-        return render_node(node, indent, false);
+        return render_node::<HEADER_PROSE>(
+            node,
+            indent,
+            HEADER_PROSE && node.children.iter().all(is_simple_scalar),
+        );
     }
     let prefix = " ".repeat(indent);
     let left = format!(
         "{}{}{}{}{}",
         prefix,
-        render_binding_key(binding),
+        render_binding_key::<HEADER_PROSE>(binding),
         render_structural_identity(binding.structural_id.as_deref()),
-        render_attributes(&binding.attributes),
+        render_attributes::<HEADER_PROSE>(&binding.attributes),
         render_canonical_datatype(binding.datatype.as_deref(), binding.canonical_key)
     );
 
@@ -174,15 +191,15 @@ fn render_binding(binding: &Binding, indent: usize) -> Vec<String> {
             nested.sort_by(compare_bindings);
             let mut lines = vec![format!("{left} = {{")];
             for binding in nested {
-                lines.extend(render_binding(&binding, indent + 2));
+                lines.extend(render_binding::<HEADER_PROSE>(&binding, indent + 2));
             }
             lines.push(format!("{prefix}}}"));
             lines
         }
-        Value::List(items) => render_sequence(&left, items, indent, '[', ']'),
-        Value::Tuple(items) => render_sequence(&left, items, indent, '(', ')'),
+        Value::List(items) => render_sequence::<HEADER_PROSE>(&left, items, indent, '[', ']'),
+        Value::Tuple(items) => render_sequence::<HEADER_PROSE>(&left, items, indent, '(', ')'),
         Value::Node(node) => {
-            let rendered = render_node(node, indent, false);
+            let rendered = render_node::<HEADER_PROSE>(node, indent, false);
             if rendered.len() == 1 {
                 vec![format!("{left} = {}", rendered[0].trim_start())]
             } else {
@@ -195,16 +212,19 @@ fn render_binding(binding: &Binding, indent: usize) -> Vec<String> {
             value,
             trimticks: true,
         } if value.contains('\n') => {
-            let rendered = render_trimtick_lines(value, indent);
+            let rendered = render_trimtick_lines::<HEADER_PROSE>(value, indent);
             let mut lines = vec![format!("{left} = {}", rendered[0])];
             lines.extend(rendered.into_iter().skip(1));
             lines
         }
-        other => vec![format!("{left} = {}", render_value_inline(other))],
+        other => vec![format!(
+            "{left} = {}",
+            render_value_inline::<HEADER_PROSE>(other)
+        )],
     }
 }
 
-fn render_sequence(
+fn render_sequence<const HEADER_PROSE: bool>(
     left: &str,
     items: &[Value],
     indent: usize,
@@ -214,7 +234,7 @@ fn render_sequence(
     if items.iter().all(is_simple_scalar) {
         let rendered = items
             .iter()
-            .map(render_value_inline)
+            .map(render_value_inline::<HEADER_PROSE>)
             .collect::<Vec<_>>()
             .join(", ");
         return vec![format!("{left} = {open}{rendered}{close}")];
@@ -223,7 +243,7 @@ fn render_sequence(
     let prefix = " ".repeat(indent);
     let mut lines = vec![format!("{left} = {open}")];
     for (index, item) in items.iter().enumerate() {
-        let mut item_lines = render_value_multiline(item, indent + 2);
+        let mut item_lines = render_value_multiline::<HEADER_PROSE>(item, indent + 2);
         if index + 1 < items.len()
             && let Some(last) = item_lines.last_mut()
         {
@@ -235,7 +255,7 @@ fn render_sequence(
     lines
 }
 
-fn render_value_multiline(value: &Value, indent: usize) -> Vec<String> {
+fn render_value_multiline<const HEADER_PROSE: bool>(value: &Value, indent: usize) -> Vec<String> {
     let prefix = " ".repeat(indent);
     match value {
         Value::Attributed {
@@ -245,11 +265,11 @@ fn render_value_multiline(value: &Value, indent: usize) -> Vec<String> {
             datatype,
             value,
         } => {
-            let rendered = render_value_multiline(value, indent);
+            let rendered = render_value_multiline::<HEADER_PROSE>(value, indent);
             let head = format!(
                 "{}{}{}",
                 render_structural_identity(structural_id.as_deref()),
-                render_attributes(attributes),
+                render_attributes::<HEADER_PROSE>(attributes),
                 render_canonical_datatype(datatype.as_deref(), *canonical_head)
             );
             if let Some((first, rest)) = rendered.split_first() {
@@ -265,7 +285,7 @@ fn render_value_multiline(value: &Value, indent: usize) -> Vec<String> {
             value,
             trimticks: true,
         } if value.contains('\n') => {
-            let mut lines = render_trimtick_lines(value, indent);
+            let mut lines = render_trimtick_lines::<HEADER_PROSE>(value, indent);
             if let Some(first) = lines.first_mut() {
                 *first = format!("{prefix}{first}");
             }
@@ -276,7 +296,7 @@ fn render_value_multiline(value: &Value, indent: usize) -> Vec<String> {
             nested.sort_by(compare_bindings);
             let mut lines = vec![format!("{prefix}{{")];
             for binding in nested {
-                lines.extend(render_binding(&binding, indent + 2));
+                lines.extend(render_binding::<HEADER_PROSE>(&binding, indent + 2));
             }
             lines.push(format!("{prefix}}}"));
             lines
@@ -284,7 +304,7 @@ fn render_value_multiline(value: &Value, indent: usize) -> Vec<String> {
         Value::List(items) => {
             let mut lines = vec![format!("{prefix}[")];
             for (index, item) in items.iter().enumerate() {
-                let mut item_lines = render_value_multiline(item, indent + 2);
+                let mut item_lines = render_value_multiline::<HEADER_PROSE>(item, indent + 2);
                 if index + 1 < items.len()
                     && let Some(last) = item_lines.last_mut()
                 {
@@ -298,7 +318,7 @@ fn render_value_multiline(value: &Value, indent: usize) -> Vec<String> {
         Value::Tuple(items) => {
             let mut lines = vec![format!("{prefix}(")];
             for (index, item) in items.iter().enumerate() {
-                let mut item_lines = render_value_multiline(item, indent + 2);
+                let mut item_lines = render_value_multiline::<HEADER_PROSE>(item, indent + 2);
                 if index + 1 < items.len()
                     && let Some(last) = item_lines.last_mut()
                 {
@@ -309,16 +329,23 @@ fn render_value_multiline(value: &Value, indent: usize) -> Vec<String> {
             lines.push(format!("{prefix})"));
             lines
         }
-        Value::Node(node) => render_node(node, indent, false),
-        other => vec![format!("{prefix}{}", render_value_inline(other))],
+        Value::Node(node) => render_node::<HEADER_PROSE>(node, indent, false),
+        other => vec![format!(
+            "{prefix}{}",
+            render_value_inline::<HEADER_PROSE>(other)
+        )],
     }
 }
 
-fn render_node(node: &NodeValue, indent: usize, inline_only: bool) -> Vec<String> {
+fn render_node<const HEADER_PROSE: bool>(
+    node: &NodeValue,
+    indent: usize,
+    inline_only: bool,
+) -> Vec<String> {
     let prefix = " ".repeat(indent);
     let head = format!(
         "<{}{}{}{}",
-        render_head_key(
+        render_head_key::<HEADER_PROSE>(
             &node.tag,
             node.canonical_key,
             node.structural_id.as_deref(),
@@ -326,7 +353,7 @@ fn render_node(node: &NodeValue, indent: usize, inline_only: bool) -> Vec<String
             node.datatype.as_deref()
         ),
         render_structural_identity(node.structural_id.as_deref()),
-        render_attributes(&node.attributes),
+        render_attributes::<HEADER_PROSE>(&node.attributes),
         render_canonical_datatype(node.datatype.as_deref(), node.canonical_key)
     );
 
@@ -338,7 +365,7 @@ fn render_node(node: &NodeValue, indent: usize, inline_only: bool) -> Vec<String
         let children = node
             .children
             .iter()
-            .map(render_value_inline)
+            .map(render_value_inline::<HEADER_PROSE>)
             .collect::<Vec<_>>()
             .join(", ");
         return vec![format!("{prefix}{head}({children})>")];
@@ -346,7 +373,7 @@ fn render_node(node: &NodeValue, indent: usize, inline_only: bool) -> Vec<String
 
     let mut lines = vec![format!("{prefix}{head}(")];
     for (index, child) in node.children.iter().enumerate() {
-        let mut child_lines = render_node_child(child, indent + 2);
+        let mut child_lines = render_node_child::<HEADER_PROSE>(child, indent + 2);
         if index + 1 < node.children.len()
             && let Some(last) = child_lines.last_mut()
         {
@@ -358,7 +385,7 @@ fn render_node(node: &NodeValue, indent: usize, inline_only: bool) -> Vec<String
     lines
 }
 
-fn render_node_child(value: &Value, indent: usize) -> Vec<String> {
+fn render_node_child<const HEADER_PROSE: bool>(value: &Value, indent: usize) -> Vec<String> {
     match value {
         Value::Attributed {
             canonical_head: true,
@@ -367,13 +394,13 @@ fn render_node_child(value: &Value, indent: usize) -> Vec<String> {
             datatype,
             value,
         } => {
-            let mut rendered = render_node_child(value, indent);
+            let mut rendered = render_node_child::<HEADER_PROSE>(value, indent);
             if let Some(first) = rendered.first_mut() {
                 *first = format!(
                     "{}{}{}{} = {}",
                     " ".repeat(indent),
                     render_structural_identity(structural_id.as_deref()),
-                    render_attributes(attributes),
+                    render_attributes::<HEADER_PROSE>(attributes),
                     render_canonical_datatype(datatype.as_deref(), true),
                     first.trim_start()
                 );
@@ -384,28 +411,30 @@ fn render_node_child(value: &Value, indent: usize) -> Vec<String> {
             vec![format!(
                 "{}{}",
                 " ".repeat(indent),
-                render_value_inline(value)
+                render_value_inline::<HEADER_PROSE>(value)
             )]
         }
         Value::Tuple(items) if items.iter().all(is_simple_value) => {
             vec![format!(
                 "{}{}",
                 " ".repeat(indent),
-                render_value_inline(value)
+                render_value_inline::<HEADER_PROSE>(value)
             )]
         }
         Value::Node(node) if node.children.iter().all(is_simple_value) => {
             vec![format!(
                 "{}{}",
                 " ".repeat(indent),
-                render_value_inline(value)
+                render_value_inline::<HEADER_PROSE>(value)
             )]
         }
-        _ => render_value_multiline(value, indent),
+        _ => render_value_multiline::<HEADER_PROSE>(value, indent),
     }
 }
 
-fn render_attributes(attributes: &BTreeMap<String, AttributeEntry>) -> String {
+fn render_attributes<const HEADER_PROSE: bool>(
+    attributes: &BTreeMap<String, AttributeEntry>,
+) -> String {
     if attributes.is_empty() {
         return String::new();
     }
@@ -419,11 +448,11 @@ fn render_attributes(attributes: &BTreeMap<String, AttributeEntry>) -> String {
         .into_iter()
         .map(|(key, entry)| {
             if entry.rank.is_some() && matches!(entry.value, Value::Node(_)) {
-                return render_value_inline_with_contract(&entry.value, true);
+                return render_value_inline_with_contract::<HEADER_PROSE>(&entry.value, true);
             }
             format!(
                 "{}{}{}{} = {}",
-                render_head_key(
+                render_head_key::<HEADER_PROSE>(
                     key,
                     entry.rank.is_some(),
                     entry.structural_id.as_deref(),
@@ -431,9 +460,12 @@ fn render_attributes(attributes: &BTreeMap<String, AttributeEntry>) -> String {
                     entry.datatype.as_deref()
                 ),
                 render_structural_identity(entry.structural_id.as_deref()),
-                render_attributes(&entry.attributes),
+                render_attributes::<HEADER_PROSE>(&entry.attributes),
                 render_canonical_datatype(entry.datatype.as_deref(), entry.rank.is_some()),
-                render_value_inline_with_contract(&entry.value, entry.rank.is_some())
+                render_value_inline_with_contract::<HEADER_PROSE>(
+                    &entry.value,
+                    entry.rank.is_some()
+                )
             )
         })
         .collect::<Vec<_>>()
@@ -442,13 +474,16 @@ fn render_attributes(attributes: &BTreeMap<String, AttributeEntry>) -> String {
     format!("@{{{rendered}}}")
 }
 
-fn render_value_inline(value: &Value) -> String {
-    render_value_inline_with_contract(value, false)
+fn render_value_inline<const HEADER_PROSE: bool>(value: &Value) -> String {
+    render_value_inline_with_contract::<HEADER_PROSE>(value, false)
 }
 
 // Attribute values use compact rendering recursively. Preserve historical
 // empty-object bytes unless the ordering planner supplied the explicit contract.
-fn render_value_inline_with_contract(value: &Value, reference_safe: bool) -> String {
+fn render_value_inline_with_contract<const HEADER_PROSE: bool>(
+    value: &Value,
+    reference_safe: bool,
+) -> String {
     match value {
         Value::Attributed {
             canonical_head,
@@ -460,14 +495,17 @@ fn render_value_inline_with_contract(value: &Value, reference_safe: bool) -> Str
             format!(
                 "{}{}{} = {}",
                 render_structural_identity(structural_id.as_deref()),
-                render_attributes(attributes),
+                render_attributes::<HEADER_PROSE>(attributes),
                 render_canonical_datatype(datatype.as_deref(), *canonical_head),
-                render_value_inline_with_contract(value, reference_safe || *canonical_head)
+                render_value_inline_with_contract::<HEADER_PROSE>(
+                    value,
+                    reference_safe || *canonical_head
+                )
             )
         }
         Value::String { value, trimticks } => {
             if *trimticks {
-                format_compact_trimtick(value)
+                format_compact_trimtick::<HEADER_PROSE>(value)
             } else {
                 format!("\"{}\"", escape_string(value))
             }
@@ -492,18 +530,21 @@ fn render_value_inline_with_contract(value: &Value, reference_safe: bool) -> Str
                     .iter()
                     .map(|binding| {
                         if binding.canonical_key && matches!(binding.value, Value::Node(_)) {
-                            return render_value_inline_with_contract(&binding.value, true);
+                            return render_value_inline_with_contract::<HEADER_PROSE>(
+                                &binding.value,
+                                true,
+                            );
                         }
                         format!(
                             "{}{}{}{} = {}",
-                            render_binding_key(binding),
+                            render_binding_key::<HEADER_PROSE>(binding),
                             render_structural_identity(binding.structural_id.as_deref()),
-                            render_attributes(&binding.attributes),
+                            render_attributes::<HEADER_PROSE>(&binding.attributes),
                             render_canonical_datatype(
                                 binding.datatype.as_deref(),
                                 binding.canonical_key
                             ),
-                            render_value_inline_with_contract(
+                            render_value_inline_with_contract::<HEADER_PROSE>(
                                 &binding.value,
                                 reference_safe || binding.canonical_key,
                             )
@@ -517,7 +558,7 @@ fn render_value_inline_with_contract(value: &Value, reference_safe: bool) -> Str
             "[{}]",
             items
                 .iter()
-                .map(|item| render_value_inline_with_contract(item, reference_safe))
+                .map(|item| render_value_inline_with_contract::<HEADER_PROSE>(item, reference_safe))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -525,14 +566,14 @@ fn render_value_inline_with_contract(value: &Value, reference_safe: bool) -> Str
             "({})",
             items
                 .iter()
-                .map(|item| render_value_inline_with_contract(item, reference_safe))
+                .map(|item| render_value_inline_with_contract::<HEADER_PROSE>(item, reference_safe))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
         Value::Node(node) => {
             let head = format!(
                 "<{}{}{}{}",
-                render_head_key(
+                render_head_key::<HEADER_PROSE>(
                     &node.tag,
                     node.canonical_key,
                     node.structural_id.as_deref(),
@@ -544,7 +585,7 @@ fn render_value_inline_with_contract(value: &Value, reference_safe: bool) -> Str
                 } else {
                     String::new()
                 },
-                render_attributes(&node.attributes),
+                render_attributes::<HEADER_PROSE>(&node.attributes),
                 render_canonical_datatype(node.datatype.as_deref(), node.canonical_key)
             );
             if node.children.is_empty() {
@@ -555,7 +596,7 @@ fn render_value_inline_with_contract(value: &Value, reference_safe: bool) -> Str
                     node.children
                         .iter()
                         .map(|child| {
-                            render_value_inline_with_contract(
+                            render_value_inline_with_contract::<HEADER_PROSE>(
                                 child,
                                 reference_safe || node.canonical_key,
                             )
@@ -592,8 +633,8 @@ fn render_canonical_key(key: &str, canonical: bool) -> String {
     }
 }
 
-fn render_binding_key(binding: &Binding) -> String {
-    render_head_key(
+fn render_binding_key<const HEADER_PROSE: bool>(binding: &Binding) -> String {
+    render_head_key::<HEADER_PROSE>(
         &binding.key,
         binding.canonical_key,
         binding.structural_id.as_deref(),
@@ -602,7 +643,7 @@ fn render_binding_key(binding: &Binding) -> String {
     )
 }
 
-fn render_head_key(
+fn render_head_key<const HEADER_PROSE: bool>(
     key: &str,
     canonical: bool,
     structural_id: Option<&str>,
@@ -612,7 +653,8 @@ fn render_head_key(
     // Bare `aeon:` is one namespace token even inside metadata and node heads.
     // An emitted identity or nonempty attribute head separates the key from
     // the colon; otherwise preserve quoting when a datatype follows directly.
-    if canonical
+    if !HEADER_PROSE
+        && canonical
         && key == "aeon"
         && structural_id.is_none()
         && attributes.is_empty()
@@ -722,13 +764,16 @@ fn format_symbol(value: &str) -> String {
     out
 }
 
-fn render_trimtick_lines(value: &str, indent: usize) -> Vec<String> {
+fn render_trimtick_lines<const HEADER_PROSE: bool>(value: &str, indent: usize) -> Vec<String> {
     if !value.contains('\n') {
-        return vec![format_compact_trimtick(value)];
+        return vec![format_compact_trimtick::<HEADER_PROSE>(value)];
     }
     let nonblank = value.split('\n').filter(|line| !line.is_empty());
-    if nonblank.clone().next().is_some() && nonblank.clone().all(|line| line.starts_with(' ')) {
-        return vec![format_compact_trimtick(value)];
+    if !HEADER_PROSE
+        && nonblank.clone().next().is_some()
+        && nonblank.clone().all(|line| line.starts_with(' '))
+    {
+        return vec![format_compact_trimtick::<HEADER_PROSE>(value)];
     }
     let prefix = " ".repeat(indent);
     let body_prefix = " ".repeat(indent + 2);
@@ -742,8 +787,8 @@ fn render_trimtick_lines(value: &str, indent: usize) -> Vec<String> {
     lines
 }
 
-fn format_compact_trimtick(value: &str) -> String {
-    if !value.contains('\n') {
+fn format_compact_trimtick<const HEADER_PROSE: bool>(value: &str) -> String {
+    if HEADER_PROSE || !value.contains('\n') {
         return format!(">`{}`", escape_trimtick_line(value));
     }
     let first_nonblank = value

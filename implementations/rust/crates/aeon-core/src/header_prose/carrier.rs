@@ -1,0 +1,109 @@
+//! Owned tagged-node frames for the explicit Telex 2 and Film 2 codecs.
+//! This module performs no physical version detection or source rendering.
+use super::{Diagnostic, Failure, Inspection, Record, validate_records};
+use crate::SourcePlane;
+use aes_telex::{AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, TelexRecord, film::FilmStream};
+
+impl Inspection {
+    /// Prepare a complete portable projection for a v2 tagged-node writer.
+    /// The writer remains responsible for the physical limits and vocabulary.
+    pub fn tagged_stream(&self, include_headers: bool) -> Result<FilmStream, Failure> {
+        let rows = if include_headers {
+            self.project_document().map_err(Clone::clone)?
+        } else {
+            self.project_body()
+                .map_err(Clone::clone)?
+                .into_iter()
+                .map(|row| Record::from_projection(SourcePlane::Body, row))
+                .collect()
+        };
+        validate_records(&rows, false).map_err(|diagnostic| Failure {
+            stage: "aes",
+            diagnostic,
+        })?;
+        let records = rows
+            .into_iter()
+            .map(|record| {
+                let address = if record.plane == SourcePlane::Header {
+                    "header"
+                } else {
+                    "path"
+                };
+                let mut fields = vec![
+                    (address.to_owned(), record.address),
+                    ("kind".into(), record.kind),
+                ];
+                for (name, value) in [
+                    ("tag", record.tag),
+                    ("identity", record.identity),
+                    ("value", record.value),
+                ] {
+                    if let Some(value) = value {
+                        fields.push((name.into(), value));
+                    }
+                }
+                match record.descriptor {
+                    Some(d) => TelexRecord::with_datatype(fields, d),
+                    None => TelexRecord::new(fields),
+                }
+            })
+            .collect();
+        Ok(FilmStream {
+            records,
+            profile: COMPLETE_AES_PROFILE.into(),
+            profile_explicit: false,
+            projection: include_headers.then(|| AEON_DOCUMENT_PROJECTION.to_owned()),
+            projection_explicit: include_headers,
+        })
+    }
+}
+
+/// Admit an already decoded, complete, tagged document for source reconstruction.
+/// A body-only stream does not establish header absence. Reject provenance and
+/// extension fields which cannot survive a round trip through AEON source.
+pub fn tagged_document(stream: &FilmStream) -> Result<Vec<Record>, Diagnostic> {
+    if stream.profile != COMPLETE_AES_PROFILE
+        || !stream.projection_explicit
+        || stream.projection.as_deref() != Some(AEON_DOCUMENT_PROJECTION)
+    {
+        return Err(Diagnostic::new(
+            "INCOMPLETE_DOCUMENT",
+            "Expected a complete document projection",
+        ));
+    }
+    let loss = || {
+        Diagnostic::new(
+            "LOSSY_RECONSTRUCTION",
+            "Expected a lossless portable record",
+        )
+    };
+    let mut rows = Vec::with_capacity(stream.records.len());
+    for r in &stream.records {
+        let (plane, address) = match (r.get("header"), r.get("path")) {
+            (Some(address), None) => (SourcePlane::Header, address),
+            (None, Some(address)) => (SourcePlane::Body, address),
+            _ => return Err(loss()),
+        };
+        let mut fields = std::collections::HashSet::new();
+        for (key, _) in r.fields() {
+            if !matches!(
+                key.as_str(),
+                "header" | "path" | "kind" | "identity" | "datatype" | "tag" | "value"
+            ) || !fields.insert(key)
+            {
+                return Err(loss());
+            }
+        }
+        rows.push(Record {
+            plane,
+            address: address.into(),
+            kind: r.get("kind").ok_or_else(loss)?.into(),
+            tag: r.get("tag").map(str::to_owned),
+            identity: r.get("identity").map(str::to_owned),
+            descriptor: r.datatype().cloned(),
+            value: r.get("value").map(str::to_owned),
+        });
+    }
+    validate_records(&rows, false)?;
+    Ok(rows)
+}

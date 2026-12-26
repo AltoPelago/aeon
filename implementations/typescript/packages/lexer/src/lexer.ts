@@ -418,7 +418,9 @@ export class Lexer {
             }
 
             if ((c === '\n' || c === '\r') && !isMultiline) {
-                this.errors.push(new UnterminatedStringError(delimiter, createSpan(start, this.currentPosition())));
+                const opening = this.options.target === 'header-prose' ? this.currentPosition() : start;
+                if (this.options.target === 'header-prose') this.advance();
+                this.errors.push(new UnterminatedStringError(delimiter, createSpan(opening, this.currentPosition())));
                 return;
             }
 
@@ -578,8 +580,13 @@ export class Lexer {
                 if (isHexDigit(this.peek())) {
                     hex += this.advance();
                 } else {
+                    const invalid = this.peek();
+                    if (this.options.target === 'header-prose' && this.peekNext() === '}') {
+                        this.advance();
+                        if (this.peek() === '}') this.advance();
+                    }
                     this.errors.push(new InvalidEscapeSequenceError(
-                        `\\u{${hex}${this.peek()}`,
+                        `\\u{${hex}${invalid}`,
                         createSpan(start, this.currentPosition())
                     ));
                     return null;
@@ -659,7 +666,7 @@ export class Lexer {
             if (lowCodeUnit < 0xDC00 || lowCodeUnit > 0xDFFF) {
                 this.errors.push(new InvalidEscapeSequenceError(
                     `\\u${hex}\\u${lowHex}`,
-                    createSpan(start, this.currentPosition())
+                    createSpan(start, this.options.target === 'header-prose' ? slashPos : this.currentPosition())
                 ));
                 return null;
             }

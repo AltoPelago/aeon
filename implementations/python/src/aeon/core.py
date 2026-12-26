@@ -107,6 +107,8 @@ class CompileResult:
     warnings: list[dict[str, object]] = field(default_factory=list)
     inspection: Inspection | None = None
 
+    document: Document | None = field(default=None, repr=False, compare=False)
+
     def conformance_errors(self) -> list[AeonError]:
         """Default pre-schema gate. An override cannot waive an authored claim."""
         if self.errors:
@@ -346,6 +348,7 @@ def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_le
         errors=all_errors,
         internal_events=internal_events,
         header=header_to_result(parse_result.document),
+        document=parse_result.document if revised else None,
         warnings=warnings,
     )
 

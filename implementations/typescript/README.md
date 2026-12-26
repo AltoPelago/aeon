@@ -228,5 +228,42 @@ and SDK entry points below select the same grammar directly.
 
 After `pnpm build`, use `node packages/cli/dist/main.js check --target header-prose file.aeon`
 or `node packages/cli/dist/main.js inspect --target header-prose file.aeon --json --portable-aes --include-headers`.
-The v2 Core, annotations and AES adapter is `node tools/header-prose-cts.mjs`.
-Canonical output and carrier changes are separate work.
+For canonical output, use `fmt --target header-prose` with a file or stdin. Add
+`--gp-covered` to emit the GP hash input on stdout. Failure exits nonzero
+with diagnostics on stderr. An empty document succeeds with zero output bytes.
+`inspect --target header-prose --telex` selects Telex 2 using tagged nodes.
+
+### Output and interchange
+
+The TypeScript SDK exports these opt-in operations. Existing grammar and
+carrier APIs retain their historical defaults.
+
+- `canonicalizeHeaderProse(input, options)` and `gpCoveredBytes(input, options)`
+  accept host text or UTF-8 bytes. Check `ok` before using `text` or `bytes`.
+  Both check effective policy and independent authored claims. GP excludes
+  only the verified final envelope binding before ordering.
+- `reconstructHeaderProse(events)` accepts complete document events in
+  authored order, using tagged nodes. It fails if a source distinction
+  is unavailable, including the reserved versus quoted null form.
+  `gpCoveredStream(stream)` additionally requires an explicit document projection.
+- `decodeTelex2` and `decodeFilm2` consume bytes. `encodeTelex2` and
+  `encodeFilm2` consume `{ context, events }` and return bytes. Omitted
+  context fields stay omitted. Pass `{ nodes: 'tagged' }` for Core's node
+  projection. The independent carrier default is indexed heads.
+  `aeonToTelex(source, { compile: { target: 'header-prose' }, includeHeaders: true })`
+  produces full-document Telex 2 text. Omitting `includeHeaders` produces
+  body-only text.
+- Use `new Telex2Reader(options)` with `write(bytes)` and `finish()`.
+  For Film use `createFilm2Reader(options)` with `push(bytes)` and `finish()`.
+  Film batches remain provisional until completion.
+- `importAesEvents` and `exportAesEvents` map between plane-relative portable
+  addresses and native header addresses. `aesIntegrityBytes` and
+  `aesIntegrityDigest` apply the specified scope, order and provenance
+  policy after validating both planes.
+- The separate WASM SDK offers `canonicalizeHeaderProse` and `gpCoveredBytes`
+  on the loaded runtime. Both require Uint8Array input and return Uint8Array
+  output or throw.
+
+Run the protocol v2 adapter with `node tools/header-prose-cts.mjs`. It
+accepts Core, annotations, AES, canonical, Events, Telex, Film and integrity
+requests.

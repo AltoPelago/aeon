@@ -27,7 +27,7 @@ import {
     EventEmissionError,
     AEON_DOCUMENT_PROJECTION,
     adaptTypeScriptAssignmentEventsToPortableAes,
-    encodeTelex,
+    encodeTelex, encodeTelex2,
     type AssignmentEvent,
     type PortableAesEvent,
     type TelexEncodeOptions,
@@ -229,6 +229,7 @@ export interface CompileToTelexOptions {
 }
 
 export interface ExportTelexOptions extends TelexEncodeOptions {
+    readonly target?: 'header-prose';
     /** Include AEON document headers in the explicit header plane. Default: false. */
     readonly includeHeaders?: boolean;
     /** Exact unprefixed fields from a retained AEON header model. */
@@ -448,6 +449,7 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
 
     if (state && !allErrors.length) state.verify(modeResult.events, parseResult.document.header);
     const result: CompileResult = {
+        ...(state ? { document: parseResult.document } : {}),
         events: modeResult.events,
         errors: allErrors,
         warnings,
@@ -486,9 +488,6 @@ export function compileToTelex(
     input: string,
     options: CompileToTelexOptions = {},
 ): CompileToTelexResult {
-    if (options.compile?.target === 'header-prose') {
-        throw new TypeError('Telex export is unavailable for the header-prose development target');
-    }
     const compileResult = compile(input, options.compile);
     if (compileResult.errors.length > 0) {
         return { compile: compileResult, records: [], telex: null };
@@ -508,8 +507,20 @@ export function compileToTelex(
     return {
         compile: compileResult,
         records,
-        telex: encodeTelex(records, telexOptions),
+        telex: options.compile?.target === 'header-prose'
+            ? exportTelex2Records(records, telexOptions)
+            : encodeTelex(records, telexOptions),
     };
+}
+
+// Core's native node projection carries tags on the owning event.
+function exportTelex2Records(records: readonly (TelexRecord | PortableAesEvent)[], options: TelexEncodeOptions): string {
+    const { profile, projection, ...limits } = options;
+    const bytes = encodeTelex2({
+        context: { ...(profile !== undefined ? { profile } : {}), ...(projection !== undefined ? { projection } : {}) },
+        events: records.map(record => ({ ...record })),
+    }, { ...limits, nodes: 'tagged' });
+    return new TextDecoder().decode(bytes);
 }
 
 /** Export existing Core assignment events without recompiling their source. */
@@ -518,8 +529,9 @@ export function exportTelex(
     options: ExportTelexOptions = {},
 ): string {
     const includeHeaders = options.includeHeaders ?? false;
-    const { includeHeaders: _includeHeaders, headerFieldNames, sourceBytes, ...encodeOptions } = options;
-    return encodeTelex(projectAssignmentEventsToTelex(events, includeHeaders, sourceBytes, headerFieldNames), includeHeaders
+    const { includeHeaders: _includeHeaders, headerFieldNames, sourceBytes, target, ...encodeOptions } = options;
+    const encode = target === 'header-prose' ? exportTelex2Records : encodeTelex;
+    return encode(projectAssignmentEventsToTelex(events, includeHeaders, sourceBytes, headerFieldNames), includeHeaders
         ? { ...encodeOptions, projection: AEON_DOCUMENT_PROJECTION }
         : encodeOptions);
 }
@@ -989,3 +1001,9 @@ function collectSpanTargets(document: Document): readonly { readonly start: { re
 
     return spans;
 }
+
+export {
+    Telex2Reader, createFilm2Reader, decodeTelex2, encodeTelex2, decodeFilm2, encodeFilm2,
+    readAesEvents, writeAesEvents, importAesEvents, exportAesEvents, aesIntegrityBytes, aesIntegrityDigest, AesStreamError,
+    type AesIntegrityPolicy, type AesStream, type NativeEventStream, type EventOptions, type Film2Options, type NodeModel,
+} from '@altopelago/aeon-aes';

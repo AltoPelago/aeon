@@ -308,7 +308,11 @@ export function encodeTelexForStaging(records, options = {}) {
   return encodeTelexInternal(records, options, false);
 }
 
-function encodeTelexInternal(records, options, structuralPrepass) {
+export function encodeTelexV2Records(records, options) {
+  return encodeTelexInternal(records, options, false, 2);
+}
+
+function encodeTelexInternal(records, options, structuralPrepass, version = 1) {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
@@ -327,7 +331,7 @@ function encodeTelexInternal(records, options, structuralPrepass) {
   if (structuralPrepass) {
     assertEncodeStructuralLimits(records, profile ?? COMPLETE_AES_PROFILE, projection ?? null, limits);
   }
-  const headerLines = [VERSION_LINE];
+  const headerLines = [`telex.aes=${version}`];
   assertTelexLimit('max_line_bytes', VERSION_LINE.length, limits.maxLineBytes, 1);
   let decodedPayloadBytes = 0;
   if (profile !== undefined) {
@@ -363,7 +367,7 @@ function encodeTelexInternal(records, options, structuralPrepass) {
   assertTelexLimit('max_input_bytes', outputBytes, limits.maxInputBytes);
   let lineNumber = headerLines.length + 2;
   for (let recordIndex = 0; recordIndex < records.length; recordIndex += 1) {
-    if (records[recordIndex]?.kind === 'ProseLiteral') {
+    if (version === 1 && records[recordIndex]?.kind === 'ProseLiteral') {
       throw new TypeError('Telex v1 does not carry ProseLiteral');
     }
     const entries = encodeWireRecord(records[recordIndex], recordIndex, datatypeLimits);
@@ -485,12 +489,13 @@ export function validateTelexRecords(records, options = {}) {
 }
 
 /** Internal entry point, used after cutover pin admission. */
-export function validateTelexRecordsForMapping(records, options, headerMapping, vocabulary?: 'header-prose') {
+export function validateTelexRecordsForMapping(records, options, headerMapping, vocabulary?: 'header-prose', indexed = false) {
   if (!Array.isArray(records)) {
     throw new TypeError('Telex records must be an array');
   }
   const state = createTelexValidationState(options, headerMapping);
   state.vocabulary = vocabulary;
+  state.indexed = indexed;
   // Do not expand sparse arrays into a diagnostic per slot after the budget is exceeded.
   if (vocabulary !== 'header-prose' || records.length <= state.limits.maxEvents) {
     prepareTelexValidationRecords(state, records, 0);
@@ -640,6 +645,7 @@ export function prepareTelexValidationRecords(state, records, firstRecord) {
     }
 
     const knownKind = typeof event.kind === 'string' && (VALUE_KINDS.has(event.kind)
+      || (state.indexed && event.kind === 'NodeHead')
       || (state.vocabulary === 'header-prose' && event.kind === 'ProseLiteral'));
     if (typeof event.kind === 'string' && !knownKind) {
       state.diagnostics.push(diagnostic(
@@ -651,7 +657,10 @@ export function prepareTelexValidationRecords(state, records, firstRecord) {
 
     if (knownKind) {
       validateEventValue(event, recordIndex, state.diagnostics, state.limits, state.vocabulary);
-      validateNodeTag(event, pathDetails?.segments.at(-1), state.limits, state.diagnostics, context);
+      if (state.indexed && event.kind === 'NodeHead' && pathDetails?.segments.at(-1)?.type !== 'index') {
+        state.diagnostics.push(diagnostic('AES_INCOMPATIBLE_PARENT', 'NodeHead requires an indexed address', context));
+      }
+      validateNodeTag(event, pathDetails?.segments.at(-1), state.limits, state.diagnostics, context, state.indexed);
     }
     validateOptionalCoreFields(event, recordIndex, state.diagnostics, state.limits);
 
@@ -673,7 +682,7 @@ export function finalizeTelexValidationState(state, recordCount) {
   validateRepresentedStructuralLimits(bodyEvents, state.limits, state.diagnostics);
   validateRepresentedStructuralLimits(headerEvents, state.limits, state.diagnostics);
   if (state.profile === COMPLETE_AES_PROFILE) {
-    validateCompleteStream(bodyEvents, state.diagnostics);
+    validateCompleteStream(bodyEvents, state.diagnostics, state.indexed);
     validateReferenceTargets(
       [...bodyEvents, ...(state.projection === AEON_DOCUMENT_PROJECTION ? headerEvents : [])],
       bodyEvents,
@@ -681,7 +690,7 @@ export function finalizeTelexValidationState(state, recordCount) {
     );
   }
   if (state.projection === AEON_DOCUMENT_PROJECTION) {
-    validateCompleteStream(headerEvents, state.diagnostics);
+    validateCompleteStream(headerEvents, state.diagnostics, state.indexed);
     if (state.diagnostics.length === 0) validateHeaderOrder(headerEvents, state.diagnostics);
   }
   validateIdentityUniqueness(
@@ -780,9 +789,9 @@ function validateEventValue(event, index, diagnostics, limits, vocabulary) {
   }
 }
 
-function validateNodeTag(event, segment, limits, diagnostics, context) {
+function validateNodeTag(event, segment, limits, diagnostics, context, indexed) {
   const details = { ...context, field: 'tag' };
-  if (event.kind !== 'NodeLiteral') {
+  if (indexed || event.kind !== 'NodeLiteral') {
     if (Object.hasOwn(event, 'tag')) {
       diagnostics.push(diagnostic('AES_UNEXPECTED_TAG', `Kind '${event.kind}' must not carry 'tag'`, details));
     }
@@ -925,7 +934,7 @@ function validateHeaderOrder(events, diagnostics) {
   }
 }
 
-function validateCompleteStream(events, diagnostics) {
+function validateCompleteStream(events, diagnostics, indexed) {
   const byPath = new Map();
 
   for (const candidate of events) {
@@ -972,7 +981,11 @@ function validateCompleteStream(events, diagnostics) {
 
     if (segment.type === 'member' && parent.event.kind !== 'ObjectNode') {
       diagnostics.push(incompatibleParent(event, index, parentPath, parent.event.kind, 'ObjectNode'));
-    } else if (segment.type === 'index' && !INDEX_CONTAINER_KINDS.has(parent.event.kind)) {
+    } else if (indexed && segment.type === 'index' && (parent.event.kind === 'NodeLiteral') !== (event.kind === 'NodeHead')) {
+      diagnostics.push(incompatibleParent(event, index, parentPath, parent.event.kind,
+        event.kind === 'NodeHead' ? 'NodeLiteral' : 'ListNode, TupleLiteral, or NodeHead'));
+    } else if (segment.type === 'index' && !INDEX_CONTAINER_KINDS.has(parent.event.kind)
+        && !(indexed && parent.event.kind === 'NodeHead')) {
       diagnostics.push(incompatibleParent(event, index, parentPath, parent.event.kind, 'ListNode, TupleLiteral, or NodeLiteral'));
     }
   }

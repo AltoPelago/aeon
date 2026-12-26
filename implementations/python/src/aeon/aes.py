@@ -1,6 +1,7 @@
 """Header-prose AES. Native paths identify both planes without a root event."""
 from __future__ import annotations
 
+from copy import deepcopy
 from typing import Iterable, Mapping
 
 from .annotations import build_annotation_stream, parse_span
@@ -23,9 +24,18 @@ class AesError(ValueError):
 
 def validate_aes(records: Iterable[Mapping[str, object]], *, partial: bool = False) -> None:
     """Validate established document records, without AEON datatype or header-field policy."""
+    validate_events(records, profile=PARTIAL_AES_PROFILE if partial else COMPLETE_AES_PROFILE,
+                    projection=AEON_DOCUMENT_PROJECTION)
+
+
+def validate_events(
+    records: Iterable[Mapping[str, object]], *, profile: str = COMPLETE_AES_PROFILE,
+    projection: str | None = None, nodes: str = "tagged", registered_fields: Iterable[str] = (),
+) -> None:
+    """Check the complete stream context, defaulting to complete body-only records."""
     result = _validate_aes_records(
-        records, profile=PARTIAL_AES_PROFILE if partial else COMPLETE_AES_PROFILE,
-        projection=AEON_DOCUMENT_PROJECTION, header_prose=True,
+        records, profile=profile, projection=projection, header_prose=True, nodes=nodes,
+        registered_fields=registered_fields,
     )
     if not result["valid"]:
         error = result["diagnostics"][0]
@@ -33,6 +43,37 @@ def validate_aes(records: Iterable[Mapping[str, object]], *, partial: bool = Fal
         if error["code"] in {"AES_INVALID_PATH", "AES_INVALID_HEADER_PATH"}:
             path = None
         raise AesError(error["code"], error["message"], path)
+
+
+def import_aes(records: Iterable[Mapping[str, object]], **context) -> list[dict[str, object]]:
+    """Read portable records as independent native AES, retaining authored order."""
+    items = list(records)
+    validate_events(items, **context)
+    native = []
+    for item in items:
+        row = deepcopy(dict(item))
+        if "header" in row:
+            row["path"] = HEADER_ROOT + row.pop("header")[1:]
+        native.append(row)
+    return native
+
+
+def _portable_address(record):
+    path = record.get("path")
+    if isinstance(path, str) and path.startswith(HEADER_ROOT + "."):
+        record["header"] = "$" + record.pop("path")[len(HEADER_ROOT):]
+    return record
+
+
+def export_aes(records: Iterable[Mapping[str, object]], **context) -> list[dict[str, object]]:
+    """Write native AES with explicit portable plane-relative addresses."""
+    output = []
+    for item in records:
+        if not isinstance(item, Mapping) or "header" in item:
+            raise AesError("AES_INVALID_EVENT", "Expected native records with a single path")
+        output.append(_portable_address(deepcopy(dict(item))))
+    validate_events(output, **context)
+    return output
 
 
 def construct_prose(text: str, *, path: str) -> dict[str, object]:
@@ -86,9 +127,7 @@ def project_aes(
     events = result.internal_events if include_headers else result.events
     output = []
     for record in _records(events or []):
-        if record["path"].startswith(HEADER_ROOT + "."):
-            record["header"] = "$" + record.pop("path")[len(HEADER_ROOT):]
-        output.append(apply_source_provenance(record, context))
+        output.append(apply_source_provenance(_portable_address(record), context))
     return output
 
 

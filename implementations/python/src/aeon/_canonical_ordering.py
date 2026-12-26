@@ -12,11 +12,12 @@ from typing import TYPE_CHECKING
 
 from .ast import (
     Attribute, AttributePathSegment, Binding, CloneReference, Document,
-    ListNode, NodeLiteral, ObjectNode, PointerReference, TupleLiteral, TypedValue,
+    ListNode, NodeLiteral, ObjectNode, ProseLiteral, PointerReference, TupleLiteral, TypedValue,
     Value,
 )
 from .core import resolve_paths, validate_references
 from .errors import CanonicalOrderingError
+from .prose import is_valid_prose
 
 if TYPE_CHECKING:
     from .canonical import CanonicalizeOptions, CanonicalResult
@@ -75,6 +76,8 @@ def _orders(document: Document, max_edges: int, resolved) -> dict[int, list[int]
             value(binding.value, child, membership, targetable)
 
     def value(payload: Value, path: Path, membership: _Membership | None, targetable: bool) -> None:
+        if isinstance(payload, ProseLiteral) and not is_valid_prose(payload.value):
+            raise CanonicalOrderingError("AES_INVALID_VALUE", "Invalid established prose", payload.span or document.span)
         if isinstance(payload, TypedValue):
             attributes(payload.attributes, path, membership, targetable)
             value(payload.value, path, membership, targetable)
@@ -150,8 +153,10 @@ def _orders(document: Document, max_edges: int, resolved) -> dict[int, list[int]
 class _Renderer:
     """Read the plan without mutating or re-sorting the authored AST."""
 
-    def __init__(self, document: Document, orders: dict[int, list[int]]) -> None:
+    def __init__(self, document: Document, orders: dict[int, list[int]], *, revised: bool = False) -> None:
         from . import canonical
+
+        self.revised = revised
 
         self.format = canonical
         self.document = document
@@ -169,7 +174,7 @@ class _Renderer:
         attributes = self.attributes(owner.attributes)
         if key is None:
             formatted = ""
-        elif key == "aeon" and owner.datatype is not None and not identity and not attributes:
+        elif not self.revised and key == "aeon" and owner.datatype is not None and not identity and not attributes:
             formatted = self.format.format_string(key)  # Avoid the aeon: namespace token.
         else:
             formatted = key if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key) else self.format.format_string(key)
@@ -219,7 +224,7 @@ class _Renderer:
                 return [f"{prefix}{key} = {opening}{body}{closing}"]
             lines = self.collection(payload.elements, indent, opening, closing)
         elif isinstance(payload, NodeLiteral):
-            lines = self.node(payload, indent, False)
+            lines = self.node(payload, indent, self.revised)
             return [prefix + lines[0].lstrip(), *lines[1:]]
         else:
             lines = self.value(payload, indent, True)
@@ -267,6 +272,12 @@ class _Renderer:
             return self.node(payload, indent, inline)
         if isinstance(payload, (CloneReference, PointerReference)):
             return [self.reference(payload)]
+        if isinstance(payload, ProseLiteral):
+            if "\n" not in payload.value:
+                return [self.compact(payload)]
+            prefix = " " * indent
+            return [">`", *(prefix + "  " + self.format.format_trimtick_line(line)
+                            for line in payload.value.split("\n")), prefix + "`"]
         return self.format.render_value(payload, indent, inline_only=inline)
 
     def compact(self, payload: Value) -> str:
@@ -289,9 +300,24 @@ class _Renderer:
                            if payload.children else ">")
         if isinstance(payload, (CloneReference, PointerReference)):
             return self.reference(payload)
+        if isinstance(payload, ProseLiteral):
+            return ">`" + self.format.format_trimtick_line(payload.value) + "`"
         return self.format.render_compact_inline_value(payload)
 
     def render(self) -> str:
+        if self.revised:
+            lines = []
+            if self.document.header is not None:
+                lines.append(":aeon = {")
+                fields = self.document.header.bindings
+                for binding in self.ordered(fields, fields):
+                    lines.extend(self.binding(binding, 2))
+                lines.append("}")
+                if self.document.bindings:
+                    lines.append("")
+            for binding in self.ordered(self.document.bindings, self.document.bindings):
+                lines.extend(self.binding(binding, 0))
+            return "".join(line + "\n" for line in lines)
         lines = ["aeon:header = {"]
         if self.document.header is None:
             # Default bindings are introduced only after authored validation.

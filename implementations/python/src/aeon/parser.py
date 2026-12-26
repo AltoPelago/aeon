@@ -786,10 +786,13 @@ class Parser:
         )
 
     def parse_object(self) -> Generator[Generator, object, ObjectNode]:
-        start = self.consume("LBRACE", "Expected '{'").span.start
+        opening = self.consume("LBRACE", "Expected '{'").span
+        start = opening.start
         bindings: list[Binding] = []
         self.skip_layout()
         while not self.check("RBRACE"):
+            if self.header_prose and self.check("EOF"):
+                raise SyntaxError("Expected '}' to close object", opening)
             binding = yield self.binding()
             bindings.append(binding)
             self.consume_member_delimiter("RBRACE", "Expected object member delimiter")

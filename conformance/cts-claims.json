@@ -50,6 +50,91 @@
           "snapshot_id": "film-tagged-node-carrier-cts-v1-snapshot-0.2",
           "status": "experimental",
           "command": "pnpm test:cts:film"
+        },
+        {
+          "surface": "core",
+          "snapshot_id": "core-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py typescript core"
+        },
+        {
+          "surface": "annotations",
+          "snapshot_id": "annotations-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py typescript annotations"
+        },
+        {
+          "surface": "aes",
+          "snapshot_id": "aes-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py typescript aes"
+        },
+        {
+          "surface": "canonical",
+          "snapshot_id": "canonical-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py typescript canonical"
+        },
+        {
+          "surface": "events",
+          "snapshot_id": "events-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py typescript events",
+          "read": true,
+          "write": true,
+          "incremental_read": false,
+          "projections": [
+            "body",
+            "aeon.document.v1"
+          ]
+        },
+        {
+          "surface": "telex",
+          "snapshot_id": "telex-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py typescript telex",
+          "read": true,
+          "write": true,
+          "incremental_read": true,
+          "projections": [
+            "body",
+            "aeon.document.v1"
+          ]
+        },
+        {
+          "surface": "film",
+          "snapshot_id": "film-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py typescript film",
+          "read": true,
+          "write": true,
+          "incremental_read": true,
+          "projections": [
+            "body",
+            "aeon.document.v1"
+          ]
+        },
+        {
+          "surface": "integrity",
+          "snapshot_id": "integrity-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py typescript integrity"
         }
       ]
     },
@@ -81,6 +166,99 @@
           "snapshot_id": "sansa-node-model-revision-cts-v1-snapshot-0.2",
           "status": "experimental",
           "command": "python3 tools/run_cts.py node-model-sansa"
+        },
+        {
+          "surface": "core",
+          "snapshot_id": "core-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py rust core"
+        },
+        {
+          "surface": "annotations",
+          "snapshot_id": "annotations-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py rust annotations"
+        },
+        {
+          "surface": "aes",
+          "snapshot_id": "aes-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py rust aes"
+        },
+        {
+          "surface": "canonical",
+          "snapshot_id": "canonical-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py rust canonical"
+        },
+        {
+          "surface": "events",
+          "snapshot_id": "events-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py rust events",
+          "read": true,
+          "write": true,
+          "incremental_read": false,
+          "projections": [
+            "body",
+            "aeon.document.v1"
+          ],
+          "provider": "altopelago-aes-telex",
+          "provider_version": "0.5.0"
+        },
+        {
+          "surface": "telex",
+          "snapshot_id": "telex-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py rust telex",
+          "read": true,
+          "write": true,
+          "incremental_read": true,
+          "projections": [
+            "body",
+            "aeon.document.v1"
+          ],
+          "provider": "altopelago-aes-telex",
+          "provider_version": "0.5.0"
+        },
+        {
+          "surface": "film",
+          "snapshot_id": "film-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py rust film",
+          "read": true,
+          "write": true,
+          "incremental_read": true,
+          "projections": [
+            "body",
+            "aeon.document.v1"
+          ],
+          "provider": "altopelago-aes-telex",
+          "provider_version": "0.5.0"
+        },
+        {
+          "surface": "integrity",
+          "snapshot_id": "integrity-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py rust integrity",
+          "provider": "altopelago-aes-telex",
+          "provider_version": "0.5.0"
         }
       ]
     },
@@ -124,6 +302,76 @@
           "snapshot_id": "telex-tagged-node-carrier-cts-v1-snapshot-0.2",
           "status": "experimental",
           "command": "python3 -m unittest discover -s tests -p test_telex.py -k tagged_node_carrier_cts"
+        },
+        {
+          "surface": "core",
+          "snapshot_id": "core-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py python core"
+        },
+        {
+          "surface": "annotations",
+          "snapshot_id": "annotations-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py python annotations"
+        },
+        {
+          "surface": "aes",
+          "snapshot_id": "aes-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py python aes"
+        },
+        {
+          "surface": "canonical",
+          "snapshot_id": "canonical-header-prose-next-cts-v1-snapshot-0.2",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py python canonical"
+        },
+        {
+          "surface": "events",
+          "snapshot_id": "events-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py python events",
+          "read": true,
+          "write": true,
+          "incremental_read": false,
+          "projections": [
+            "body",
+            "aeon.document.v1"
+          ]
+        },
+        {
+          "surface": "telex",
+          "snapshot_id": "telex-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py python telex",
+          "read": true,
+          "write": true,
+          "incremental_read": true,
+          "projections": [
+            "body",
+            "aeon.document.v1"
+          ]
+        },
+        {
+          "surface": "integrity",
+          "snapshot_id": "integrity-header-prose-cts-v1-snapshot-0.1",
+          "status": "experimental",
+          "cts_protocol": "cts.protocol.v2",
+          "specification_revision": "6ff3df3916ccb33beb8ad2a57982e69283674c77",
+          "command": "python3 -B ../../scripts/header-prose-i2.py python integrity"
         }
       ]
     }

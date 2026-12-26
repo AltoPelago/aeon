@@ -31,6 +31,7 @@ class PortableFinalizeOptions:
     limits: TelexLimits | Mapping[str, object] | None = None
     max_materialized_weight: int | None = None
     max_reference_depth: int | None = None
+    version: int = 1
 
 
 @dataclass(slots=True)
@@ -80,7 +81,7 @@ def finalize_portable_json(
         profile=opts.profile,
         projection=opts.projection,
         limits=opts.limits,
-        registered_fields=opts.registered_fields,
+        registered_fields=opts.registered_fields, version=opts.version,
     )
     errors = [
         {
@@ -184,7 +185,7 @@ def _materialize_record(
         receiver = record
     kind = str(record.get("kind", ""))
     value = str(record.get("value", ""))
-    if kind == "StringLiteral":
+    if kind in {"StringLiteral", "ProseLiteral"}:
         return value
     if kind == "SymbolicLiteral":
         ctx.report(

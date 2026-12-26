@@ -41,9 +41,10 @@ describe('header and prose development grammar', () => {
         assert.equal(written.datatypeSpan?.start.offset, 9);
     });
 
-    it('rejects unknown targets, partial output and premature carrier export', () => {
+    it('rejects unknown targets and partial output, selects Telex 2 explicitly', () => {
         assert.throws(() => compile('x=1', { target: 'unknown' as never }), /Unsupported AEON grammar target/);
-        assert.throws(() => compileToTelex('x=1', { compile: { target: 'header-prose' } }), /Telex export/);
+        const projected = compileToTelex('x=>`Hello`', { compile: { target: 'header-prose' } });
+        assert.equal(projected.telex, 'telex.aes=2\n\npath=$.x\nkind=ProseLiteral\nvalue=Hello\n');
         const result = compile('x=1\ny=~z', { target: 'header-prose', recovery: true });
         assert.deepEqual(result.events, []);
         assert.equal(result.errors[0]?.code, 'MISSING_REFERENCE_TARGET');

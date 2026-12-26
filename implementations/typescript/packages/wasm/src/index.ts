@@ -295,7 +295,14 @@ interface RustWasmProcessResult {
   errors: Diagnostic[];
 }
 
+export interface HeaderProseOptions {
+  readonly mode?: 'transport' | 'strict' | 'custom';
+  readonly maxValueNestingDepth?: number;
+}
+
 export interface AeonWasmRuntime {
+  canonicalizeHeaderProse(source: Uint8Array, options?: HeaderProseOptions): Uint8Array;
+  gpCoveredBytes(source: Uint8Array, options?: HeaderProseOptions): Uint8Array;
   canonicalize(source: string, options?: CanonicalizeOptions): CanonicalResult;
   processAeon(source: string, options?: ProcessOptions): ProcessResult;
   createAeonStream(options?: AeonStreamOptions): AeonStream;
@@ -306,6 +313,8 @@ export interface AeonWasmRuntime {
 }
 
 interface GeneratedAeonWasmModule {
+  canonical_header_prose(source: Uint8Array, mode?: string, depth?: number): Uint8Array;
+  gp_covered_bytes(source: Uint8Array, mode?: string, depth?: number): Uint8Array;
   default: (initInput?: unknown) => Promise<unknown>;
   AeonStream: new (optionsJson: string) => GeneratedAeonStream;
   process_aeon(source: string, optionsJson: string): string;
@@ -347,6 +356,26 @@ let nextStreamId = 0;
 export async function loadAeonWasm(initInput?: unknown): Promise<AeonWasmRuntime> {
   runtimePromise ??= loadGeneratedModule(initInput);
   return runtimePromise;
+}
+
+export async function canonicalizeHeaderProse(source: Uint8Array, options?: HeaderProseOptions): Promise<Uint8Array> {
+  return (await loadAeonWasm()).canonicalizeHeaderProse(source, options);
+}
+
+export async function gpCoveredBytes(source: Uint8Array, options?: HeaderProseOptions): Promise<Uint8Array> {
+  return (await loadAeonWasm()).gpCoveredBytes(source, options);
+}
+
+function outputBytes(
+  emit: GeneratedAeonWasmModule['canonical_header_prose'], source: Uint8Array, options: HeaderProseOptions = {},
+): Uint8Array {
+  if (!(source instanceof Uint8Array)) throw new TypeError('AEON input must be a Uint8Array');
+  const { mode, maxValueNestingDepth: depth } = options;
+  if (mode !== undefined && !['strict', 'transport', 'custom'].includes(mode)) throw new TypeError('Unknown mode');
+  if (depth !== undefined && (!Number.isInteger(depth) || depth < 0 || depth > 0xffff_ffff)) {
+    throw new RangeError('maxValueNestingDepth must be a non-negative uint32 integer');
+  }
+  return emit(source, mode, depth);
 }
 
 export async function processAeon(
@@ -447,6 +476,12 @@ async function loadGeneratedModule(initInput: unknown): Promise<AeonWasmRuntime>
   });
 
   return {
+    canonicalizeHeaderProse(source, options) {
+      return outputBytes(module.canonical_header_prose, source, options);
+    },
+    gpCoveredBytes(source, options) {
+      return outputBytes(module.gp_covered_bytes, source, options);
+    },
     canonicalize(source: string, options: CanonicalizeOptions = {}): CanonicalResult {
       return JSON.parse(module.canonicalize_aeon(source, JSON.stringify(canonicalOptions(options)))) as CanonicalResult;
     },

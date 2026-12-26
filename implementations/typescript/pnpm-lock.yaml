@@ -57,6 +57,9 @@ importers:
       '@altopelago/aeon-aes':
         specifier: workspace:*
         version: link:../aes
+      '@altopelago/aeon-core':
+        specifier: workspace:*
+        version: link:../core
       '@altopelago/aeon-lexer':
         specifier: workspace:*
         version: link:../lexer

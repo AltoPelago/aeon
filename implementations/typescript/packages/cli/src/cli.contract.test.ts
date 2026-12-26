@@ -2960,3 +2960,24 @@ it('selects the development grammar explicitly and reports claims on original fi
         { stage: 'input', code: 'INVALID_UTF8', path: null, span: [3, 4] },
     ]);
 });
+
+it('emits exact revised canonical and GP bytes with failures confined to stderr', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-output-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'input.aeon');
+    const args = ['fmt', '--target', 'header-prose', file];
+    fs.writeFileSync(file, ':version=^1.0\nx=>`  Hello`');
+    assert.equal((await runCli(args)).stdout, ':aeon = {\n  version:kadot = ^1.0\n}\n\nx = >`Hello`\n');
+    assert.match((await runCli(['inspect', '--target', 'header-prose', file, '--telex'])).stdout, /^telex.aes=2\n/);
+    fs.writeFileSync(file, '"aeon:envelope":securityEnvelope={}');
+    assert.deepEqual(await runCli([...args, '--gp-covered']), { code: 0, stdout: '', stderr: '' });
+    assert.equal((await runCli([...args, '--gp-covered', '--write'])).code, 2);
+    for (const input of [Buffer.from(':mode=|strict|,x=1'), Buffer.from([0xff])]) {
+        fs.writeFileSync(file, input);
+        const out = await runCli([...args, '--transport', '--write']);
+        assert.equal(out.code, 1);
+        assert.equal(out.stdout, '');
+        assert.match(out.stderr, /claim|INVALID_UTF8/);
+        assert.deepEqual(fs.readFileSync(file), input);
+    }
+});
