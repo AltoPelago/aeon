@@ -183,6 +183,8 @@ function valueToNode(value: Value, meta: NodeMeta, ctx: NodeContext, path: strin
             };
             return valueToNode(value.value, typedMeta, ctx, path, projection);
         }
+        case 'ProseLiteral':
+            return scalarNode('Prose', value.value, value.raw, meta);
         case 'StringLiteral':
             return scalarNode('String', value.value, value.raw, meta);
         case 'NumberLiteral':

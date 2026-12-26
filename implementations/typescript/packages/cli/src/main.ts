@@ -68,7 +68,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { canonicalize } from '@altopelago/aeon-canonical';
-import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
+import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, compileBytes, type CompileOptions, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
 import { decodeFilm, DEFAULT_FILM_LIMITS, encodeTelex, parseTelex, validateTelex } from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
 import { finalizeJson, finalizeMap, finalizePortableJson, type Diagnostic, type FinalizeMeta, type FinalizedEntry, type FinalizeOptions } from '@altopelago/aeon-finalize';
@@ -113,6 +113,14 @@ const __dirname = path.dirname(__filename);
 const cliPackageRoot = path.resolve(__dirname, '..');
 const workspaceRoot = path.resolve(__dirname, '../../..');
 const repoRoot = path.resolve(__dirname, '../../../../../');
+
+const headerProse = args.includes('--target');
+if (headerProse && (getFlagValue(args, '--target') !== 'header-prose'
+    || args.filter(arg => arg === '--target').length !== 1
+    || (command !== 'check' && command !== 'inspect') || args.includes('--telex'))) {
+    console.error('Error: --target header-prose is available for check and inspect without --telex');
+    process.exit(2);
+}
 
 switch (command) {
     case 'version':
@@ -206,6 +214,8 @@ Options:
   --scope            Finalization scope: payload|header|full (finalize/bind)
   --projected        Materialize only explicitly included canonical paths (finalize/bind)
   --include-path     Canonical path to include in projected materialization (repeatable; finalize/bind)
+  --target header-prose   Select the development grammar (check and inspect)
+  --custom           Override the effective mode with custom (--target header-prose)
   --recovery         Enable recovery mode (partial results)
   --max-input-bytes  Maximum UTF-8 input size in bytes
   --max-attribute-depth  Maximum attribute selector depth
@@ -291,7 +301,7 @@ Examples:
  * Exit code: 0 = valid, 1 = errors
  */
 function check(args: string[]): void {
-    const file = findFileWithValueFlags(args, ['--datatype-policy', '--max-input-bytes']);
+    const file = findFileWithValueFlags(args, ['--target', '--datatype-policy', '--max-input-bytes']);
     if (!file) {
         console.error('Error: No file specified');
         console.error('Usage: aeon check <file>');
@@ -316,8 +326,7 @@ function check(args: string[]): void {
         process.exit(2);
     }
 
-    const input = readFileWithLimit(file, maxInputBytes);
-    const result = compile(input, {
+    const result = compileFile(file, maxInputBytes, {
         ...(effectiveMode ? { mode: effectiveMode } : {}),
         ...(datatypePolicy ? { datatypePolicy } : {}),
         ...(maxInputBytes !== undefined ? { maxInputBytes } : {}),
@@ -593,13 +602,13 @@ function film(args: string[]): void {
  */
 function inspect(args: string[]): void {
     const inspectUsage = 'Usage: aeon inspect <file> [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--strict|--transport] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-events <n>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>]';
-    const file = findFileWithValueFlags(args, ['--datatype-policy', '--limits-file', '--max-input-bytes', '--max-events', '--max-attribute-depth', '--max-clarifier-values', '--max-separator-depth', '--max-generic-depth', '--max-generic-arguments', '--max-datatype-components', '--max-value-nesting-depth', '--max-nesting-depth']);
+    const file = findFileWithValueFlags(args, ['--target', '--datatype-policy', '--limits-file', '--max-input-bytes', '--max-events', '--max-attribute-depth', '--max-clarifier-values', '--max-separator-depth', '--max-generic-depth', '--max-generic-arguments', '--max-datatype-components', '--max-value-nesting-depth', '--max-nesting-depth']);
     const jsonOutput = args.includes('--json');
     const telexOutput = args.includes('--telex');
     const includeHeaders = args.includes('--include-headers');
     const portableAes = args.includes('--portable-aes');
     const sourceProvenance = args.includes('--source-provenance');
-    const recovery = args.includes('--recovery');
+    const recovery = !headerProse && args.includes('--recovery');
      const annotationsOnly = args.includes('--annotations-only');
      const includeAnnotations = args.includes('--annotations');
     const sortAnnotations = args.includes('--sort-annotations');
@@ -714,8 +723,8 @@ function inspect(args: string[]): void {
     }
 
     const effectiveInputLimit = maxInputBytes ?? limitsOptions?.maxInputBytes;
-    const input = readFileWithLimit(file, effectiveInputLimit);
-    const result = compile(input, {
+    const input = headerProse ? readBinaryFileWithLimit(file, effectiveInputLimit) : readFileWithLimit(file, effectiveInputLimit);
+    const result = compileInput(input, {
         ...limitsOptions,
         recovery,
         emitAnnotations: includeAnnotations || annotationsOnly,
@@ -735,14 +744,14 @@ function inspect(args: string[]): void {
             : maxNestingDepth !== undefined ? { maxNestingDepth } : {}),
     });
 
-    const headerInfo = extractHeaderInfo(input);
+    const headerInfo = typeof input === 'string' ? extractHeaderInfo(input) : inspectedHeader(result);
     const mode = headerInfo.mode;
 
     if (telexOutput && result.errors.length === 0) {
         process.stdout.write(exportTelex(result.events, {
             includeHeaders,
             headerFieldNames: result.header ? [...result.header.fields.keys()] : [],
-            ...(sourceProvenance ? { sourceBytes: Buffer.from(input, 'utf8') } : {}),
+            ...(sourceProvenance ? { sourceBytes: typeof input === 'string' ? Buffer.from(input, 'utf8') : input } : {}),
         }));
     } else if (jsonOutput) {
         outputJSON(result, {
@@ -751,7 +760,7 @@ function inspect(args: string[]): void {
             sortAnnotations,
             portableAes,
             includeHeaders,
-            ...(sourceProvenance ? { sourceBytes: Buffer.from(input, 'utf8') } : {}),
+            ...(sourceProvenance ? { sourceBytes: typeof input === 'string' ? Buffer.from(input, 'utf8') : input } : {}),
         }, headerInfo);
     } else {
         outputMarkdown(file, result, {
@@ -1673,9 +1682,9 @@ function isLegacyVisibleEvent(event: AssignmentEvent): boolean {
 function outputJSON(
     result: CompileResult,
     options: { includeAnnotations: boolean; annotationsOnly: boolean; sortAnnotations: boolean; portableAes: boolean; includeHeaders: boolean; sourceBytes?: Uint8Array },
-    headerInfo?: HeaderInfo,
+    headerInfo?: Omit<HeaderInfo, 'mode'>,
 ): void {
-    const visibleEvents = result.events.filter(isLegacyVisibleEvent);
+    const visibleEvents = result.inspection ? result.events : result.events.filter(isLegacyVisibleEvent);
     const annotations = options.sortAnnotations
         ? sortAnnotationRecords(result.annotations ?? [])
         : (result.annotations ?? []);
@@ -1722,6 +1731,9 @@ function outputJSON(
             message: error.message,
         })),
     };
+    if (result.inspection) {
+        Object.assign(output, { inspection: result.inspection });
+    }
     if (options.portableAes && options.includeHeaders) {
         output.projection = 'aeon.document.v1';
     }
@@ -1760,7 +1772,10 @@ function resolveFinalizeMode(args: string[]): 'strict' | 'loose' | null {
     return 'strict';
 }
 
-function resolveCoreMode(args: string[]): 'strict' | 'transport' | null | undefined {
+function resolveCoreMode(args: string[]): 'strict' | 'transport' | 'custom' | null | undefined {
+    if (headerProse && args.includes('--custom')) {
+        return args.some(arg => ['--strict', '--transport', '--loose'].includes(arg)) ? null : 'custom';
+    }
     const hasStrict = args.includes('--strict');
     const hasTransport = args.includes('--transport') || args.includes('--loose');
     if (hasStrict && hasTransport) return null;
@@ -2164,6 +2179,14 @@ function readFile(file: string): string {
         console.error(`Error: Cannot read file: ${file}`);
         process.exit(2);
     }
+}
+
+function compileInput(input: string | Uint8Array, options: CompileOptions): CompileResult {
+    return typeof input === 'string' ? compile(input, options) : compileBytes(input, options);
+}
+
+function compileFile(file: string, limit: number | undefined, options: CompileOptions): CompileResult {
+    return compileInput(headerProse ? readBinaryFileWithLimit(file, limit) : readFileWithLimit(file, limit), options);
 }
 
 function readFileWithLimit(file: string, maxInputBytes: number | undefined): string {
@@ -2832,6 +2855,18 @@ function mergeSecurityConventionsIntoHeader(headerBlock: string, missing: readon
     return headerBlock.replace(listPattern, replacement);
 }
 
+function inspectedHeader(result: CompileResult) {
+    const profile = result.header?.fields.get('profile');
+    const schema = result.header?.fields.get('schema');
+    return {
+        mode: result.inspection?.effectiveMode ?? null,
+        version: result.inspection?.version ?? null,
+        profile: profile?.type === 'StringLiteral' ? profile.value : null,
+        schema: schema?.type === 'StringLiteral' ? schema.value : null,
+        schemas: {},
+    };
+}
+
 type HeaderInfo = {
     mode: 'transport' | 'strict';
     version: string | null;
@@ -2909,7 +2944,7 @@ function buildBindContractMeta(
     };
 }
 
-function buildDeclaredInspectContractMeta(headerInfo: HeaderInfo) {
+function buildDeclaredInspectContractMeta(headerInfo: Omit<HeaderInfo, 'mode'>) {
     const declared = {
         ...(headerInfo.schema ? { schema: headerInfo.schema } : {}),
         ...(headerInfo.profile ? { profile: headerInfo.profile } : {}),
@@ -3239,7 +3274,7 @@ function outputMarkdown(
     result: CompileResult,
     info: {
         recovery: boolean;
-        mode: 'transport' | 'strict';
+        mode: 'transport' | 'strict' | 'custom' | null;
         version: string | null;
         profile: string | null;
         schema: string | null;
@@ -3249,7 +3284,7 @@ function outputMarkdown(
         sortAnnotations: boolean;
     },
 ): void {
-    const visibleEvents = result.events.filter(isLegacyVisibleEvent);
+    const visibleEvents = result.inspection ? result.events : result.events.filter(isLegacyVisibleEvent);
     const annotations = info.sortAnnotations
         ? sortAnnotationRecords(result.annotations ?? [])
         : (result.annotations ?? []);
@@ -3278,7 +3313,12 @@ function outputMarkdown(
     console.log('## Summary');
     console.log(`- File: ${path.basename(file)}`);
     console.log(`- Version: ${info.version ?? '—'}`);
-    console.log(`- Mode: ${info.mode}`);
+    console.log(`- Mode: ${info.mode ?? 'unresolved'}`);
+    if (result.inspection) {
+        console.log(`- Declared mode: ${result.inspection.declaredMode ?? 'absent'}`);
+        console.log(`- Claim: ${result.inspection.claim}`);
+        console.log(`- Version support: ${result.inspection.versionSupport}`);
+    }
     console.log(`- Profile: ${info.profile ?? '—'}`);
     console.log(`- Schema: ${info.schema ?? '—'}`);
     console.log(`- Recovery: ${info.recovery ? 'true' : 'false'}`);
@@ -3474,6 +3514,8 @@ function renderValue(value: Record<string, unknown>): string {
             const inner = value.value && typeof value.value === 'object' ? renderValue(value.value as Record<string, unknown>) : '';
             return `:${typeof datatype === 'string' ? datatype : 'unknown'} = ${inner}`;
         }
+        case 'ProseLiteral':
+            return 'ProseLiteral(' + JSON.stringify(value.value) + ')';
         case 'StringLiteral':
             return JSON.stringify(String(value.value ?? ''));
         case 'SymbolicLiteral':

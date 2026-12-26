@@ -28,6 +28,7 @@ from .ast import (
     NumberLiteral,
     ObjectNode,
     PointerReference,
+    ProseLiteral,
     RadixLiteral,
     ReferencePathSegment,
     SansaAddressLiteral,
@@ -59,6 +60,9 @@ from .lexer import Token
 from ._reference_path import ReferenceCursor
 from .sansa import parse_address
 from .spans import Position, Span
+from .prose import normalize_prose
+
+STANDARD_FIELDS = {"mode": "symbol", "version": "kadot", "profile": "string"}
 
 RESERVED_ATTRIBUTE_KEYS = {"@", "@items", "__proto__", "constructor", "prototype"}
 
@@ -67,6 +71,9 @@ BARE_KEY_TOKEN_KINDS = {"IDENT", "TRUE", "FALSE", "YES", "NO", "ON", "OFF"}
 DATATYPE_NAME_TOKEN_KINDS = BARE_KEY_TOKEN_KINDS
 
 PARSER_STACK_SAFE_MAX_NESTING_DEPTH = 512
+# Each named or indexed child can use three Python frames. Leave room for
+# the caller, token routines and the interpreter's default 1,000-frame stack.
+HEADER_PROSE_MAX_NESTING_DEPTH = 256
 
 
 @dataclass(slots=True)
@@ -89,8 +96,11 @@ class Parser:
         max_value_nesting_depth: int = 256,
         *,
         allow_literal_word_headers: bool = True,
+        header_prose: bool = False,
         track_non_lf_strings: bool = False,
     ) -> None:
+        self.header_prose = header_prose
+        self.in_header = False
         self.source = source
         self.tokens = tokens
         self.current = 0
@@ -128,6 +138,17 @@ class Parser:
         start = self.peek().span.start
         header: Header | None = None
         bindings: list[Binding] = []
+        if self.header_prose:
+            self.skip_layout()
+            if self.check("COLON"):
+                self.in_header = True
+                header = self.parse_initial_header()
+                self.in_header = False
+            while not self.check("EOF"):
+                bindings.append(self.parse_binding())
+                self.consume_member_delimiter("EOF", "Expected top-level binding delimiter")
+            return Document(header, bindings, Span(start, self.peek().span.end))
+
         self.skip_separators()
         if self.is_header_start():
             header = self.parse_header()
@@ -216,6 +237,46 @@ class Parser:
             equals_index = None
         return colon_index, field_index, equals_index
 
+    def parse_initial_header(self) -> Header:
+        """Only the initial root slot gives a colon namespace meaning."""
+        start = self.peek().span.start
+        bindings: list[Binding] = []
+        expanded = False
+        while self.check("COLON"):
+            marker = self.advance()
+            self.skip_layout()
+            token = self.peek()
+            wrapper = token.kind == "IDENT" and token.value == "aeon"
+            if expanded or (wrapper and bindings):
+                raise AeonError("Mixed or repeated header", marker.span, "HEADER_CONFLICT")
+            if wrapper:
+                expanded = True
+                self.advance()
+                self.skip_layout()
+                if not self.check("EQUALS"):
+                    # A forbidden identity token can span more than its introducer.
+                    pos = self.peek().span.start
+                    end = self.peek().span.end
+                    if self.check("STRUCTURAL_IDENTITY"):
+                        end = Position(pos.line, pos.column + 1, pos.offset + 1)
+                    raise SyntaxError("Expected '=' after the bare header wrapper", Span(pos, end))
+                self.advance()
+                self.skip_layout()
+                bindings = self.parse_object().bindings
+                if not bindings:
+                    raise SyntaxError("The header must contain a field", self.previous().span)
+            else:
+                binding = self.parse_binding()
+                binding.span = Span(marker.span.start, binding.span.end)
+                if binding.key in STANDARD_FIELDS and binding.datatype is None and not isinstance(binding.value, NodeLiteral):
+                    binding.datatype = TypeAnnotation(
+                        STANDARD_FIELDS[binding.key], [], [], token.span, intrinsic=True,
+                    )
+                bindings.append(binding)
+            end = self.previous().span.end
+            self.consume_member_delimiter("EOF", "Expected header field delimiter")
+        return Header(bindings, {b.key: b.value for b in bindings}, expanded, not expanded, Span(start, end))
+
     def parse_header(self, *, structured_only: bool = False) -> Header:
         start = self.peek().span.start
         bindings: list[Binding] = []
@@ -259,42 +320,52 @@ class Parser:
         )
 
     def parse_binding(self, *, header_key: str | None = None, header_start: Position | None = None) -> Binding:
-        start = header_start or self.peek().span.start
-        if header_key is None:
-            if self.check("LANGLE"):
-                node = cast(NodeLiteral, self.parse_value())
-                return Binding(key=node.tag, value=node, datatype=None, attributes=[], span=cast(Span, node.span))
-            key = self.key_from_token(self.consume_key_token("Expected binding key"))
-        else:
-            key = header_key
-            self.skip_separators()
-        if header_key is None:
+        key_index = self.skip_layout_index(self.current + 1) if self.check("LANGLE") else self.current
+        name = self.tokens[key_index]
+        key_span = name.span if self.header_prose else None
+        try:
+            start = header_start or self.peek().span.start
+            if header_key is None:
+                if self.check("LANGLE"):
+                    node = cast(NodeLiteral, self.parse_value())
+                    return Binding(key=node.tag, value=node, datatype=None, attributes=[], span=cast(Span, node.span), key_span=key_span)
+                key = self.key_from_token(self.consume_key_token("Expected binding key"))
+            else:
+                key = header_key
+                self.skip_separators()
+            if header_key is None:
+                self.skip_layout()
+            structural_id = self.parse_optional_structural_identity()
             self.skip_layout()
-        structural_id = self.parse_optional_structural_identity()
-        self.skip_layout()
-        attributes: list[Attribute] = []
-        if self.check("AT"):
-            attributes.append(self.parse_attribute(1))
-            self.skip_layout()
+            attributes: list[Attribute] = []
             if self.check("AT"):
-                raise SyntaxError("Only one attribute block is allowed before a binding datatype", self.peek().span)
-        datatype: TypeAnnotation | None = None
-        if self.check("COLON"):
-            self.advance()
-            self.skip_layout()
-            datatype = self.parse_type_annotation()
-            self.skip_layout()
-        self.consume("EQUALS", f"Expected '=' after key '{key}'")
-        if header_key is None:
-            self.skip_separators()
-        else:
-            self.skip_layout()
-        # The structured header groups fields without adding a value nesting level.
-        value = self.parse_object() if header_key == "header" and self.check("LBRACE") else self.parse_value(allow_node=False)
-        end = self.previous().span.end
-        if self.check("AT"):
-            raise SyntaxError("Postfix literal attributes are not valid Core v1 syntax", self.peek().span)
-        return Binding(key=key, value=value, datatype=datatype, attributes=attributes, span=Span(start=start, end=end), structural_id=structural_id)
+                attributes.append(self.parse_attribute(1))
+                self.skip_layout()
+                if self.check("AT"):
+                    raise SyntaxError("Only one attribute block is allowed before a binding datatype", self.peek().span)
+            datatype: TypeAnnotation | None = None
+            if self.check("COLON"):
+                self.advance()
+                self.skip_layout()
+                datatype = self.parse_type_annotation()
+                self.skip_layout()
+            self.consume("EQUALS", f"Expected '=' after key '{key}'")
+            if header_key is None and not self.header_prose:
+                self.skip_separators()
+            else:
+                self.skip_layout()
+            # The structured header groups fields without adding a value nesting level.
+            value = self.parse_object() if header_key == "header" and self.check("LBRACE") else self.parse_value(allow_node=False)
+            end = self.previous().span.end
+            if self.check("AT"):
+                raise SyntaxError("Postfix literal attributes are not valid Core v1 syntax", self.peek().span)
+            return Binding(key=key, value=value, datatype=datatype, attributes=attributes, span=Span(start=start, end=end), structural_id=structural_id, key_span=key_span)
+        except (NestingDepthExceededError, DuplicateStructuralIdentityError) as error:
+            if self.header_prose:
+                from .portable import format_member
+                root = '$.<"aeon">' if self.in_header else '$'
+                error.path = root + format_member(name.value) + (error.path or "")[len(root):]
+            raise
 
     def parse_attribute(self, depth: int) -> Attribute:
         if depth > self.max_attribute_depth:
@@ -339,7 +410,7 @@ class Parser:
                 datatype = self.parse_type_annotation()
                 self.skip_layout()
             self.consume("EQUALS", "Expected '=' in attribute")
-            self.skip_separators()
+            self.skip_value_layout()
             value = self.parse_value(allow_node=False)
             entries[key] = AttributeEntry(
                 value=value,
@@ -551,7 +622,7 @@ class Parser:
             if self.check("LANGLE"):
                 return self.parse_node(node_attribute_depth)
             if self.check("RANGLE"):
-                return self.parse_trimtick_string()
+                return self.parse_prose() if self.header_prose else self.parse_trimtick_string()
             if self.check("IDENT") and self.check_next("LANGLE"):
                 self.record_legacy_node_followup_error()
                 raise SyntaxError("Node values must use the '<tag>' or '<tag(...)>' forms", self.peek().span)
@@ -589,7 +660,7 @@ class Parser:
             datatype = self.parse_type_annotation()
         self.skip_layout()
         self.consume("EQUALS", "Expected '=' after anonymous value head")
-        self.skip_separators()
+        self.skip_value_layout()
         value = self.parse_value(allow_node=False)
         return TypedValue(
             datatype=datatype,
@@ -853,6 +924,16 @@ class Parser:
             code="INVALID_NULL_LITERAL",
         )
 
+    def parse_prose(self) -> ProseLiteral:
+        marker = self.advance()
+        token = self.peek()
+        if token.kind != "STRING" or token.quote != "`" or marker.span.end.offset != token.span.start.offset:
+            raise SyntaxError("Expected a backtick immediately after '>'", marker.span)
+        self.advance()
+        return ProseLiteral(
+            value=normalize_prose(token.value), raw=token.value, span=Span(marker.span.start, token.span.end),
+        )
+
     def parse_trimtick_string(self) -> StringLiteral:
         start_token = self.advance()
 
@@ -876,6 +957,12 @@ class Parser:
         if token.kind == "STRING" and token.quote == "`":
             raise SyntaxError("Backtick-quoted keys are not supported", token.span)
         return token.value
+
+    def skip_value_layout(self) -> None:
+        if self.header_prose:
+            self.skip_layout()
+        else:
+            self.skip_separators()
 
     def skip_separators(self) -> None:
         while self.check("NEWLINE") or self.check("COMMA"):
@@ -954,17 +1041,19 @@ def parse_tokens(
     max_nesting_depth: int = 256,
     *,
     allow_literal_word_headers: bool = True,
+    header_prose: bool = False,
     track_non_lf_strings: bool = False,
 ) -> ParseResult:
     effective_clarifier_values = max_separator_depth if max_clarifier_values is None else max_clarifier_values
     effective_value_nesting_depth = max_nesting_depth if max_value_nesting_depth is None else max_value_nesting_depth
-    if effective_value_nesting_depth > PARSER_STACK_SAFE_MAX_NESTING_DEPTH:
+    safe_limit = HEADER_PROSE_MAX_NESTING_DEPTH if header_prose else PARSER_STACK_SAFE_MAX_NESTING_DEPTH
+    if effective_value_nesting_depth > safe_limit:
         return ParseResult(
             document=None,
             errors=[
                 UnsafeMaxNestingDepthError(
                     effective_value_nesting_depth,
-                    PARSER_STACK_SAFE_MAX_NESTING_DEPTH,
+                    safe_limit,
                 )
             ],
         )
@@ -978,6 +1067,7 @@ def parse_tokens(
         max_attribute_depth=max_attribute_depth,
         max_value_nesting_depth=effective_value_nesting_depth,
         allow_literal_word_headers=allow_literal_word_headers,
+        header_prose=header_prose,
         track_non_lf_strings=track_non_lf_strings,
     ).parse()
 

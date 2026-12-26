@@ -127,7 +127,7 @@ export class NestingDepthExceededError extends ParserError {
     readonly observedDepth: number;
     readonly limit: number;
 
-    constructor(observedDepth: number, limit: number, span: Span) {
+    constructor(observedDepth: number, limit: number, span: Span, readonly path?: string) {
         super(
             `Value nesting depth ${observedDepth} exceeds max_value_nesting_depth ${limit}`,
             span,
@@ -159,7 +159,7 @@ export class DuplicateKeyError extends ParserError {
 export class DuplicateStructuralIdentityError extends ParserError {
     readonly structuralId: string;
 
-    constructor(structuralId: string, span: Span) {
+    constructor(structuralId: string, span: Span, readonly path?: string) {
         super(`Duplicate structural identity: '${structuralId}'`, span, 'DUPLICATE_STRUCTURAL_IDENTITY');
         this.name = 'DuplicateStructuralIdentityError';
         this.structuralId = structuralId;

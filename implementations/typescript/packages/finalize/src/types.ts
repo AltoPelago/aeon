@@ -104,6 +104,7 @@ export interface FinalizedScalarNode extends FinalizedNodeBase {
     readonly type:
         | 'Null'
         | 'String'
+        | 'Prose'
         | 'Number'
         | 'Boolean'
         | 'Toggle'

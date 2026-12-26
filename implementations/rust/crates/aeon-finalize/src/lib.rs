@@ -377,6 +377,7 @@ pub fn value_to_ast_json(value: &Value) -> JsonValue {
             "raw": raw,
             "value": value,
         }),
+        Value::ProseLiteral { value } => json!({"type":"ProseLiteral","value":value}),
         Value::StringLiteral {
             value,
             raw,
@@ -726,7 +727,9 @@ fn value_to_json_with_active_key(
 
     let result = match value {
         Value::TypedValue { .. } => unreachable!("typed values are unwrapped before finalization"),
-        Value::StringLiteral { value, .. } => JsonValue::String(value.clone()),
+        Value::ProseLiteral { value } | Value::StringLiteral { value, .. } => {
+            JsonValue::String(value.clone())
+        }
         Value::NumberLiteral { raw } => {
             if tracker.check_number.is_some_and(|check| !check(path, raw)) {
                 errors.push(
@@ -1227,7 +1230,8 @@ fn measure_materialized_weight(
         Value::TypedValue { value, .. } => {
             measure_materialized_weight(value, current_path, path_values, tracker, stack)
         }
-        Value::StringLiteral { .. }
+        Value::ProseLiteral { .. }
+        | Value::StringLiteral { .. }
         | Value::NumberLiteral { .. }
         | Value::InfinityLiteral { .. }
         | Value::NaNLiteral { .. }

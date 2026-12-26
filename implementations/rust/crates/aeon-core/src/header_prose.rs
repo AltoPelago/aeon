@@ -1,0 +1,700 @@
+//! Explicit AEON 1.0 header and prose development target.
+//! No legacy syntax detection, fallback, source rewriting or implicit profile.
+pub use crate::lexer::tokenize_header_prose as tokenize;
+use crate::{Diagnostic, Value};
+
+/// Construct prose from decoded scalars. Indentation is an exact byte prefix
+/// of spaces and tabs. No other whitespace or Unicode normalization applies.
+#[must_use]
+pub fn normalize_prose(decoded: &str) -> String {
+    let folded = decoded.replace("\r\n", "\n").replace('\r', "\n");
+    let blank = |line: &str| line.trim_matches([' ', '\t']).is_empty();
+    let mut content = folded.split('\n').filter(|s| !blank(s));
+    let Some(first) = content.next() else {
+        return String::new();
+    };
+    let mut indent = &first[..first.len() - first.trim_start_matches([' ', '\t']).len()];
+    for line in content {
+        let common = indent
+            .bytes()
+            .zip(line.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        indent = &indent[..common];
+        if indent.is_empty() {
+            break;
+        }
+    }
+    let mut out = String::with_capacity(folded.len());
+    let mut pending = 0;
+    for line in folded.split('\n') {
+        if !blank(line) {
+            out.extend(std::iter::repeat_n('\n', pending));
+            out.push_str(&line[indent.len()..]);
+            pending = 0;
+        }
+        if !out.is_empty() {
+            pending += 1;
+        }
+    }
+    out
+}
+
+/// Check an established value without repairing it.
+pub fn validate_prose(text: &str) -> Result<(), Diagnostic> {
+    if normalize_prose(text) == text {
+        Ok(())
+    } else {
+        Err(Diagnostic::new(
+            "AES_INVALID_VALUE",
+            "Established prose must be a fixed point",
+        ))
+    }
+}
+
+impl Value {
+    #[must_use]
+    pub fn prose(decoded: &str) -> Self {
+        Self::ProseLiteral {
+            value: normalize_prose(decoded),
+        }
+    }
+}
+
+use crate::{
+    AssignmentEvent, BehaviorMode, Binding, CanonicalPath, CompileOptions, DatatypePolicy,
+    Position, SourcePlane, Span, flatten, token_parser, utf8_decoder::Utf8Decoder, validation,
+};
+use std::collections::BTreeMap;
+
+pub use crate::portable::PortableAesEvent;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Failure {
+    pub stage: &'static str,
+    pub diagnostic: Diagnostic,
+}
+impl Failure {
+    fn new(stage: &'static str, diagnostic: Diagnostic) -> Self {
+        Self { stage, diagnostic }
+    }
+}
+
+/// Source locations in the retained input, including the colon on shorthand
+/// fields and the marker on prose. Intrinsic types have no datatype span.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceLocation {
+    pub binding: Span,
+    pub key: Option<Span>,
+    pub literal: Span,
+    pub datatype: Option<Span>,
+    pub intrinsic: bool,
+    pub(crate) custom_trimtick: bool,
+}
+impl Default for SourceLocation {
+    fn default() -> Self {
+        Self {
+            binding: Span::zero(),
+            key: None,
+            literal: Span::zero(),
+            datatype: None,
+            intrinsic: false,
+            custom_trimtick: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Inspection {
+    pub source: String,
+    pub format_id: Option<String>,
+    pub header_present: Option<bool>,
+    pub wrapper_span: Option<Span>,
+    pub declared_mode: Option<BehaviorMode>,
+    pub effective_mode: Option<BehaviorMode>,
+    pub mode_source: Option<&'static str>,
+    pub version: Option<String>,
+    pub version_support: &'static str,
+    pub claim: &'static str,
+    pub claim_error: Option<Failure>,
+    pub error: Option<Failure>,
+    pub warnings: Vec<Failure>,
+    pub events: Vec<AssignmentEvent>,
+    pub locations: BTreeMap<String, SourceLocation>,
+}
+
+impl Inspection {
+    fn empty(source: String) -> Self {
+        Self {
+            source,
+            format_id: None,
+            header_present: None,
+            wrapper_span: None,
+            declared_mode: None,
+            effective_mode: None,
+            mode_source: None,
+            version: None,
+            version_support: "undiscovered",
+            claim: "absent",
+            claim_error: None,
+            error: None,
+            warnings: Vec::new(),
+            events: Vec::new(),
+            locations: BTreeMap::new(),
+        }
+    }
+
+    /// Apply the independent declared-mode gate before schema evaluation.
+    pub fn aeos_gate(&self) -> Result<(), &Failure> {
+        self.error
+            .as_ref()
+            .or(self.claim_error.as_ref())
+            .map_or(Ok(()), Err)
+    }
+
+    pub fn project_body(&self) -> Result<Vec<PortableAesEvent>, &Failure> {
+        if let Some(error) = &self.error {
+            return Err(error);
+        }
+        let index = self
+            .events
+            .partition_point(|e| e.source_plane == SourcePlane::Header);
+        Ok(crate::project_portable_events(&self.events[index..]))
+    }
+
+    pub fn project_document(&self) -> Result<Vec<Record>, &Failure> {
+        let body = self.project_body()?;
+        let index = self
+            .events
+            .partition_point(|e| e.source_plane == SourcePlane::Header);
+        let header = crate::portable::project_revised_header_events(&self.events[..index]);
+        Ok(header
+            .into_iter()
+            .map(|e| Record::from_projection(SourcePlane::Header, e))
+            .chain(
+                body.into_iter()
+                    .map(|e| Record::from_projection(SourcePlane::Body, e)),
+            )
+            .collect())
+    }
+}
+
+#[must_use]
+pub fn discover_format(source: &str) -> Option<&str> {
+    let source = source.strip_prefix('\u{feff}').unwrap_or(source);
+    let source = if source.starts_with("#!") {
+        source.split_once('\n')?.1
+    } else {
+        source
+    };
+    let line = source
+        .split_once('\n')
+        .map_or(source, |(s, _)| s.strip_suffix('\r').unwrap_or(s));
+    let id = line
+        .strip_prefix("//! format:")?
+        .trim_end_matches([' ', '\t']);
+    (id.as_bytes().first()?.is_ascii_alphanumeric()
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')))
+    .then_some(id)
+}
+
+#[derive(Debug, Default)]
+struct Frame {
+    decoder: Utf8Decoder,
+    bytes: Vec<u8>,
+    error: Option<usize>,
+    size: usize,
+}
+
+/// Incrementally validate UTF-8 across arbitrary byte boundaries. The retained
+/// frame is parsed only at EOF so input failures precede every grammar check.
+#[derive(Debug, Default)]
+pub struct Reader {
+    options: CompileOptions,
+    frame: Frame,
+}
+impl Reader {
+    #[must_use]
+    pub fn new(options: CompileOptions) -> Self {
+        Self {
+            options,
+            frame: Frame::default(),
+        }
+    }
+    pub fn push(&mut self, chunk: &[u8]) {
+        let frame = &mut self.frame;
+        frame.size = frame.size.saturating_add(chunk.len());
+        if self
+            .options
+            .max_input_bytes
+            .is_some_and(|max| frame.size > max)
+        {
+            return;
+        }
+        if frame.error.is_none()
+            && let Err(e) = frame.decoder.push(chunk, |_, _| {})
+        {
+            frame.error = Some(e.valid_up_to);
+        }
+        frame.bytes.extend_from_slice(chunk);
+    }
+    #[must_use]
+    pub fn finish_frame(&mut self) -> Inspection {
+        let frame = std::mem::take(&mut self.frame);
+        if let Some(d) = crate::input_size_diagnostic_for_len(frame.size, &self.options) {
+            return input_failure(d);
+        }
+        if let Some(offset) = frame
+            .error
+            .or_else(|| frame.decoder.finish().err().map(|e| e.valid_up_to))
+        {
+            let width = match frame.bytes[offset] {
+                0xc0..=0xdf => 2,
+                0xe0..=0xef => 3,
+                0xf0..=0xf7 => 4,
+                _ => 1,
+            };
+            let end = offset
+                + 1
+                + frame.bytes[offset + 1..]
+                    .iter()
+                    .take(width - 1)
+                    .take_while(|b| **b & 0xc0 == 0x80)
+                    .count();
+            return input_failure(
+                Diagnostic::new("INVALID_UTF8", "Malformed UTF-8")
+                    .with_span(input_span(offset, end)),
+            );
+        }
+        let source = String::from_utf8(frame.bytes).expect("validated UTF-8 frame");
+        inspect_owned(source, &self.options)
+    }
+}
+fn input_span(start: usize, end: usize) -> Span {
+    let position = |offset| Position {
+        offset,
+        column: offset + 1,
+        line: 1,
+    };
+    Span {
+        start: position(start),
+        end: position(end),
+    }
+}
+fn input_failure(d: Diagnostic) -> Inspection {
+    let mut result = Inspection::empty(String::new());
+    result.error = Some(Failure::new("input", d));
+    result
+}
+#[must_use]
+pub fn inspect_bytes(bytes: &[u8], options: CompileOptions) -> Inspection {
+    let mut reader = Reader::new(options);
+    reader.push(bytes);
+    reader.finish_frame()
+}
+#[must_use]
+pub fn inspect_utf16(units: &[u16], options: CompileOptions) -> Inspection {
+    let mut source = String::new();
+    let mut offset = 0;
+    for scalar in char::decode_utf16(units.iter().copied()) {
+        let Ok(ch) = scalar else {
+            return input_failure(
+                Diagnostic::new("INVALID_UNICODE_SCALAR", "Unpaired UTF-16 surrogate")
+                    .with_span(input_span(offset, offset + 1)),
+            );
+        };
+        offset += ch.len_utf16();
+        source.push(ch);
+    }
+    inspect_owned(source, &options)
+}
+#[must_use]
+pub fn inspect(source: &str, options: CompileOptions) -> Inspection {
+    if let Some(error) = crate::input_size_diagnostic(source, &options) {
+        return input_failure(error);
+    }
+    inspect_owned(source.to_owned(), &options)
+}
+fn inspect_owned(source: String, options: &CompileOptions) -> Inspection {
+    let mut result = Inspection::empty(source);
+    result.error = process(&mut result, options).err();
+    result
+}
+pub(crate) fn standard(key: &str) -> Option<(&'static str, &'static str)> {
+    match key {
+        "mode" => Some(("symbol", "SymbolicLiteral")),
+        "version" => Some(("kadot", "SeparatorLiteral")),
+        "profile" => Some(("string", "StringLiteral")),
+        _ => None,
+    }
+}
+
+fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure> {
+    if let Some(error) = crate::input_size_diagnostic(&out.source, options) {
+        return Err(Failure::new("input", error));
+    }
+    out.format_id = discover_format(&out.source).map(str::to_owned);
+    let lexed = tokenize(
+        &out.source,
+        crate::LexerOptions {
+            include_newlines: true,
+            include_comments: false,
+        },
+    );
+    if let Some(e) = lexed.errors.into_iter().next() {
+        let code = if e.code == "UNEXPECTED_CHARACTER" {
+            "SYNTAX_ERROR"
+        } else {
+            &e.code
+        };
+        return Err(Failure::new(
+            "syntax",
+            Diagnostic::new(code, e.message).with_span(e.span),
+        ));
+    }
+    let parsed = token_parser::header_prose::parse(&lexed.tokens, options).map_err(|e| {
+        Failure::new(
+            if matches!(
+                e.code.as_str(),
+                "DUPLICATE_KEY"
+                    | "DUPLICATE_STRUCTURAL_IDENTITY"
+                    | "HEADER_CONFLICT"
+                    | "NESTING_DEPTH_EXCEEDED"
+            ) {
+                "structure"
+            } else {
+                "syntax"
+            },
+            e,
+        )
+    })?;
+    let mut bindings = parsed.bindings;
+    out.locations = parsed.locations;
+    out.wrapper_span = parsed.wrapper;
+    out.header_present = Some(bindings.first().is_some_and(|b| b.is_header));
+    if let Some(e) = crate::validate_source_resource_limits(&out.source, &bindings, options) {
+        return Err(Failure::new("structure", e));
+    }
+    // Lower only the internal namespace key for the shared event traversal.
+    // Node tags and literal prefixes remain the decoded authored names.
+    for binding in bindings.iter_mut().take_while(|b| b.is_header) {
+        binding.key.insert_str(0, "aeon:");
+    }
+    let flat =
+        flatten::flatten_projection(&bindings, &CanonicalPath::root(), false, false, true, true);
+    if let Some(e) =
+        crate::validate_event_path_limits(&flat.events, &flat.rendered_event_paths, options)
+    {
+        return Err(Failure::new("structure", e));
+    }
+    if let Some(max) = options.max_events
+        && flat.events.len() > max
+    {
+        return Err(Failure::new(
+            "structure",
+            crate::event_count_exceeded_error(flat.events.len(), max),
+        ));
+    }
+    let mut field_failure = None;
+    let mut version_present = false;
+    let mode_path = CanonicalPath::header_root().member("mode");
+    let mode_field = flat.events.iter().filter(|e| e.path == mode_path);
+    let other_fields = flat.events.iter().filter(|e| e.path != mode_path);
+    for event in mode_field.chain(other_fields) {
+        let [
+            crate::PathSegment::Root,
+            crate::PathSegment::Header,
+            crate::PathSegment::Member(key),
+        ] = event.path.segments.as_slice()
+        else {
+            continue;
+        };
+        let Some((datatype, kind)) = standard(key) else {
+            continue;
+        };
+        let path = crate::format_path(&event.path);
+        let location = out.locations[&path];
+        let failure = |stage, code, span| {
+            Failure::new(
+                stage,
+                Diagnostic::new(code, format!("Invalid header field {key}"))
+                    .at_path(&path)
+                    .with_span(span),
+            )
+        };
+        if key == "version" {
+            version_present = true;
+            if event.datatype.is_none()
+                && matches!(
+                    options.mode.or(out.declared_mode),
+                    Some(BehaviorMode::Strict | BehaviorMode::Custom)
+                )
+            {
+                // A missing declaration blocks both the value and capability checks.
+                continue;
+            }
+            out.version_support = "invalid";
+        }
+        let wrong_type = event.datatype.as_deref().is_some_and(|d| d != datatype);
+        if wrong_type || event.value.value_kind() != kind {
+            let span = if wrong_type {
+                location.datatype.unwrap_or(location.literal)
+            } else {
+                location.literal
+            };
+            if key == "mode" {
+                return Err(failure("declaration", "DATATYPE_LITERAL_MISMATCH", span));
+            }
+            field_failure
+                .get_or_insert_with(|| failure("family", "DATATYPE_LITERAL_MISMATCH", span));
+            continue;
+        }
+        match &event.value {
+            Value::SymbolicLiteral { value, .. } => {
+                out.declared_mode = Some(match value.as_str() {
+                    "strict" => BehaviorMode::Strict,
+                    "custom" => BehaviorMode::Custom,
+                    "transport" => BehaviorMode::Transport,
+                    _ => return Err(failure("declaration", "INVALID_MODE", location.literal)),
+                });
+                out.claim = "unchecked";
+            }
+            Value::SeparatorLiteral { raw } => {
+                let version = raw.strip_prefix('^').unwrap_or(raw);
+                if !version
+                    .split('.')
+                    .all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+                {
+                    field_failure.get_or_insert_with(|| {
+                        failure("value", "INVALID_VERSION", location.literal)
+                    });
+                } else {
+                    out.version = Some(version.into());
+                    out.version_support = if version == "1.0" {
+                        "supported"
+                    } else {
+                        out.warnings.push(failure(
+                            "capability",
+                            "UNSUPPORTED_VERSION",
+                            location.literal,
+                        ));
+                        "unsupported"
+                    };
+                }
+            }
+            Value::StringLiteral { value, .. } if value.trim().is_empty() => {
+                field_failure
+                    .get_or_insert_with(|| failure("value", "INVALID_PROFILE", location.literal));
+            }
+            _ => {}
+        }
+    }
+    if !version_present {
+        out.version_support = "absent";
+    }
+    let mode = options
+        .mode
+        .or(out.declared_mode)
+        .unwrap_or(BehaviorMode::Transport);
+    out.effective_mode = Some(mode);
+    out.mode_source = Some(if options.mode.is_some() {
+        "external"
+    } else if out.declared_mode.is_some() {
+        "declared"
+    } else {
+        "default"
+    });
+    let mut references = Vec::new();
+    crate::validate_compact_reference_steps(
+        &flat.reference_steps,
+        &flat.reference_targets,
+        options.max_attribute_depth,
+        &mut references,
+    );
+    if let Some(error) = references.first_mut()
+        && let Some(span) = error.span
+        && let Some((path, _)) = out
+            .locations
+            .iter()
+            .find(|(_, loc)| loc.literal.start == span.start)
+    {
+        error.path = Some(path.clone());
+    }
+    let indexes = crate::build_validation_indexes(&flat);
+    let validate = |mode, policy| {
+        let presence_or_type = validate_mode(
+            &flat,
+            &bindings,
+            &out.locations,
+            &out.source,
+            mode,
+            policy,
+            options,
+            &indexes.event_lookup,
+        )
+        .err();
+        let reference = references
+            .first()
+            .cloned()
+            .map(|d| Failure::new("reference", d));
+        [presence_or_type, field_failure.clone(), reference]
+            .into_iter()
+            .flatten()
+            .min_by_key(|f| {
+                let d = &f.diagnostic;
+                let offset = d
+                    .path
+                    .as_ref()
+                    .and_then(|p| out.locations.get(p))
+                    .map(|loc| loc.binding.start.offset);
+                let order = match f.stage {
+                    "presence" => 0,
+                    "policy" => 1,
+                    "family" => 2,
+                    "value" => 3,
+                    _ => 4,
+                };
+                (offset.or(d.span.map(|s| s.start.offset)), order)
+            })
+            .map_or(Ok(()), Err)
+    };
+    validate(mode, options.datatype_policy)?;
+    if let Some(declared) = out.declared_mode {
+        let check = if mode == declared && options.datatype_policy.is_none() {
+            Ok(())
+        } else {
+            validate(declared, None)
+        };
+        if let Err(mut failure) = check {
+            failure.stage = "claim";
+            out.claim = "failed";
+            out.claim_error = Some(failure);
+        } else {
+            out.claim = "verified";
+        }
+    }
+    out.events = flat.events;
+    Ok(())
+}
+
+/// The legacy target reserves trimtick. In this target it is an ordinary
+/// custom name and never implies a text family.
+#[must_use]
+pub fn is_reserved_datatype_name(name: &str) -> bool {
+    name != "trimtick" && crate::is_reserved_datatype_name(name)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_mode(
+    flat: &flatten::FlattenedDocument,
+    bindings: &[Binding],
+    locations: &BTreeMap<String, SourceLocation>,
+    source: &str,
+    mode: BehaviorMode,
+    policy: Option<DatatypePolicy>,
+    options: &CompileOptions,
+    index: &BTreeMap<String, usize>,
+) -> Result<(), Failure> {
+    let mut errors = Vec::new();
+    let policy = validation::effective_datatype_policy(mode, policy);
+    for (path, location) in locations {
+        if mode != BehaviorMode::Transport
+            && location.key.is_some()
+            && location.datatype.is_none()
+            && !location.intrinsic
+            && source.as_bytes().get(location.literal.start.offset) != Some(&b'<')
+        {
+            errors.push(
+                Diagnostic::new(
+                    "UNTYPED_VALUE_IN_STRICT_MODE",
+                    "Typed mode requires a declaration",
+                )
+                .at_path(path)
+                .with_span(location.binding),
+            );
+        }
+        if location.custom_trimtick && policy == DatatypePolicy::ReservedOnly {
+            errors.push(
+                Diagnostic::new("CUSTOM_DATATYPE_NOT_ALLOWED", "trimtick is a custom type")
+                    .at_path(path)
+                    .with_span(location.binding),
+            );
+        }
+    }
+    let mut type_errors = Vec::new();
+    validation::validate_datatypes(
+        &flat.events,
+        &flat.rendered_event_paths,
+        index,
+        bindings,
+        Some(mode),
+        Some(policy),
+        options.effective_max_clarifier_values(),
+        options.max_generic_depth,
+        false,
+        options.loaded_datatype_profile(),
+        &mut type_errors,
+    );
+    for mut error in type_errors {
+        if let Some(path) = &error.path
+            && let Some(location) = locations.get(path)
+        {
+            if location.custom_trimtick && error.code == "DATATYPE_LITERAL_MISMATCH" {
+                continue;
+            }
+            error.span = Some(location.binding);
+        }
+        errors.push(error);
+    }
+    let priority = |d: &Diagnostic| match d.code.as_str() {
+        "UNTYPED_VALUE_IN_STRICT_MODE" | "UNTYPED_TOGGLE_LITERAL" => 0,
+        "CUSTOM_DATATYPE_NOT_ALLOWED" => 1,
+        _ => 2,
+    };
+    if let Some(mut error) = errors
+        .into_iter()
+        .min_by_key(|d| (d.span.map(|s| s.start.offset), priority(d)))
+    {
+        let stage = match priority(&error) {
+            0 => "presence",
+            1 => "policy",
+            _ => "family",
+        };
+        if let Some(path) = &error.path
+            && let Some(location) = locations.get(path)
+        {
+            error.span = match stage {
+                "policy" => location.datatype,
+                "presence" => Some(location.binding),
+                _ => Some(location.literal),
+            };
+        }
+        return Err(Failure::new(stage, error));
+    }
+    Ok(())
+}
+
+mod records;
+pub use records::{Record, validate_records};
+
+impl Inspection {
+    /// Assignment and attribute occurrences share one native address space.
+    /// Preserve scalar payloads, optional descriptors and original locations.
+    #[must_use]
+    pub fn native_events(&self) -> Vec<PortableAesEvent> {
+        let index = self
+            .events
+            .partition_point(|event| event.source_plane == SourcePlane::Header);
+        let mut events = crate::portable::project_revised_header_events(&self.events[..index]);
+        for field in &mut events {
+            field.path.insert_str(1, crate::pathing::HEADER_ROOT_SUFFIX);
+        }
+        events.extend(crate::project_portable_events(&self.events[index..]));
+        for event in &mut events {
+            event.span = self.locations.get(&event.path).map(|loc| loc.binding);
+        }
+        events
+    }
+}

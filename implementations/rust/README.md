@@ -23,6 +23,52 @@ The current Rust work also makes one boundary explicit:
 - `spec + CTS` are enough for the semantic core
 - TypeScript CLI contract tests are still important for full user-facing CLI parity
 
+## Opt-in header and prose reader
+
+The AEON 1.0 development grammar is available through `aeon_core::header_prose`
+and the SDK re-export `altopelago_aeon::header_prose`. Existing entry points
+keep the released grammar. Selection applies to a whole document.
+
+```rust
+use altopelago_aeon::{BehaviorMode, CompileOptions, header_prose::Reader};
+
+let mut reader = Reader::new(CompileOptions {
+    mode: Some(BehaviorMode::Transport),
+    ..Default::default()
+});
+reader.push(b":mode=|strict|\r\nsummary=>`  First\r");
+reader.push(b"\n    Second`");
+let doc = reader.finish_frame();
+assert!(doc.error.is_none());
+assert_eq!(doc.declared_mode, Some(BehaviorMode::Strict));
+assert_eq!(doc.claim, "failed");
+assert!(doc.aeos_gate().is_err());
+let body = doc.project_body().expect("valid under external transport");
+assert_eq!(body[0].kind, "ProseLiteral");
+assert_eq!(body[0].value.as_deref(), Some("First\n  Second"));
+```
+
+Use `inspect`, `inspect_bytes` or `inspect_utf16` for one document. The framed
+reader validates UTF-8 incrementally, retains the source and parses at frame
+end. Leave `CompileOptions.mode` unset to honor the authored declaration.
+Inspection reports discovery, version support, effective validation and the
+independent claim check. `native_events()` includes attributes and indexed
+children. Look up each native path in `locations` for the original byte spans.
+`project_document()` preserves both planes and datatype omission.
+`Record::prose` and `Record::convert_prose` construct from decoded text.
+`validate_records` checks established records without repairing them.
+
+```sh
+cargo run -p aeon-cli --bin aeon-rust -- check --target header-prose file.aeon
+cargo run -p aeon-cli --bin aeon-rust -- inspect --target header-prose file.aeon --json --annotations --portable-aes --include-headers
+cargo build --locked -p aeon-cli --example cts_header_prose
+```
+
+Use `target/debug/examples/cts_header_prose` with the protocol v2 Core,
+annotations and AES development lanes. Canonical writing, carrier upgrades
+and downstream schema evaluation are separate work. The existing Telex
+vocabulary cannot export prose.
+
 ## Telex and Film v1 header mapping
 
 The Rust document Telex exporter and source document graph use the revised

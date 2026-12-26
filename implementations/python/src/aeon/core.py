@@ -24,6 +24,7 @@ from .ast import (
     NumberLiteral,
     ObjectNode,
     PointerReference,
+    ProseLiteral,
     RadixLiteral,
     SeparatorLiteral,
     SymbolicLiteral,
@@ -52,7 +53,9 @@ from .errors import (
     UntypedValueInStrictModeError,
 )
 from .lexer import tokenize
-from .parser import parse_tokens
+from .parser import STANDARD_FIELDS, parse_tokens
+from .inspection import Inspection, input_error
+from .preamble import inspect_file_preamble
 from .spans import Position, Span
 
 HEADER_ROOT = '$.<"aeon">'
@@ -81,11 +84,11 @@ class CompileOptions:
     max_structured_comment_characters: int = 1_048_576
     datatype_policy: str | None = None
     profile: str | None = None
-    # Consumer-selected effective mode. When omitted, Core honors aeon:mode
-    # declared in the document for backwards-compatible authoring flows.
+    # External mode policy leaves the authored mode claim intact.
     mode: str | None = None
     max_input_bytes: int | None = None
     max_events: int | None = None
+    target: str = "legacy"
 
     def effective_max_clarifier_values(self) -> int:
         return self.max_separator_depth if self.max_clarifier_values is None else self.max_clarifier_values
@@ -101,6 +104,15 @@ class CompileResult:
     internal_events: list[dict[str, object]] | None = None
     header: dict[str, object] | None = None
     warnings: list[dict[str, object]] = field(default_factory=list)
+    inspection: Inspection | None = None
+
+    def conformance_errors(self) -> list[AeonError]:
+        """Default pre-schema gate. An override cannot waive an authored claim."""
+        if self.errors:
+            return self.errors
+        if self.inspection and self.inspection.claim_error:
+            return [self.inspection.claim_error]
+        return []
 
 
 @dataclass(slots=True, frozen=True)
@@ -125,6 +137,7 @@ class ResolvedBinding:
     annotations: dict[str, dict[str, object]] | None
     structural_id: str | None
     source_plane: str
+    descriptor: TypeAnnotation | None = None
 
 
 RESERVED_KIND_MAP = {
@@ -188,20 +201,44 @@ NUMERIC_TYPES = {
 
 def compile_source(source: str, options: CompileOptions | None = None) -> CompileResult:
     opts = options or CompileOptions()
-    warnings = compile_portability_warnings(opts) if options is not None else []
+    if opts.target == "legacy":
+        return _compile(source, opts, None)
+    if opts.target != "header-prose":
+        raise ValueError(f"Unsupported target: {opts.target}")
+    if opts.datatype_policy not in {None, "allow_custom", "reserved_only"}:
+        raise ValueError(f"Unsupported datatype policy: {opts.datatype_policy}")
+    if opts.mode not in {None, "transport", "custom", "strict"}:
+        raise ValueError(f"Unsupported mode: {opts.mode}")
+    try:
+        byte_length = len(source.encode("utf-8"))
+    except UnicodeEncodeError as exc:
+        return input_error("INVALID_UNICODE_SCALAR", exc.start, exc.start + 1)
+    info = Inspection(source=source)
+    # The revised target is fail-closed. No recovered partial stream is publishable.
+    result = _compile(source, replace(opts, recovery=False), info, byte_length)
+    result.inspection = info
+    return result
+
+
+def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_length: int | None = None) -> CompileResult:
+    revised = info is not None
+    warnings = compile_portability_warnings(opts)
     if opts.max_input_bytes is not None:
-        actual_bytes = len(source.encode("utf-8"))
+        actual_bytes = byte_length if byte_length is not None else len(source.encode("utf-8"))
         if actual_bytes > opts.max_input_bytes:
             zero = Position(line=1, column=1, offset=0)
             error = InputSizeExceededError(actual_bytes, opts.max_input_bytes, Span(start=zero, end=zero))
             return CompileResult(events=[], errors=[error], warnings=warnings)
-    lex_result = tokenize(source)
+    if revised:
+        info.format_id = inspect_file_preamble(source, target=opts.target).format
+    lex_result = tokenize(source, header_prose=revised)
     if lex_result.errors and not opts.recovery:
         return CompileResult(events=[], errors=lex_result.errors, warnings=warnings)
 
     parse_result = parse_tokens(
         source,
         lex_result.tokens,
+        header_prose=revised,
         max_clarifier_values=opts.effective_max_clarifier_values(),
         max_generic_depth=opts.max_generic_depth,
         max_generic_arguments=opts.max_generic_arguments,
@@ -218,11 +255,11 @@ def compile_source(source: str, options: CompileOptions | None = None) -> Compil
     structure_error = validate_source_structure(parse_result.document, opts)
     if structure_error is not None:
         return CompileResult(events=[], errors=[*lex_result.errors, *parse_errors, structure_error], warnings=warnings)
-    structured_comment_error = validate_structured_comment_limits(source, opts.max_structured_comment_characters)
+    structured_comment_error = validate_structured_comment_limits(source, opts.max_structured_comment_characters, header_prose=revised)
     if structured_comment_error is not None:
         return CompileResult(events=[], errors=[*lex_result.errors, *parse_errors, structured_comment_error], warnings=warnings)
 
-    resolved_bindings, path_errors = resolve_paths(parse_result.document)
+    resolved_bindings, path_errors = resolve_paths(parse_result.document, header_prose=revised)
     if path_errors and not opts.recovery:
         return CompileResult(events=[], errors=[*lex_result.errors, *parse_errors, *path_errors], warnings=warnings)
     for binding in resolved_bindings:
@@ -233,17 +270,27 @@ def compile_source(source: str, options: CompileOptions | None = None) -> Compil
         if characters > opts.max_path_characters:
             return CompileResult(events=[], errors=[ResourceLimitExceededError("max_path_characters", characters, opts.max_path_characters)], warnings=warnings)
 
+    if revised:
+        declaration_error = inspect_header(parse_result.document, resolved_bindings, opts, info)
+        if declaration_error:
+            return CompileResult([], [declaration_error], warnings=warnings)
     gp_active = uses_gp_profile(opts, parse_result.document)
     mode_errors = enforce_mode(
-        parse_result.document, resolved_bindings, opts.datatype_policy, opts.mode,
+        parse_result.document, resolved_bindings, opts.datatype_policy, info.effective_mode if revised else opts.mode,
+        header_prose=revised,
         custom_datatype_kinds=gp_custom_datatype_kinds if gp_active else None,
     )
+    if revised and info.version_support == "unsupported":
+        version = parse_result.document.header.fields["version"]
+        warnings.append(info.diagnostic(AeonError(
+            "Unsupported AEON version", version.span, "UNSUPPORTED_VERSION", HEADER_ROOT + ".version", "capability",
+        )))
     if mode_errors and not opts.recovery:
         return CompileResult(events=[], errors=[*lex_result.errors, *parse_errors, *path_errors, *mode_errors], warnings=warnings)
 
-    reference_errors = validate_references(resolved_bindings, opts.max_attribute_depth, parse_result.document.header)
+    reference_errors = validate_references(resolved_bindings, opts.max_attribute_depth, parse_result.document.header, header_prose=revised)
     profile_errors = (
-        validate_gp_datatypes(parse_result.document, resolved_bindings, opts)
+        validate_gp_datatypes(parse_result.document, resolved_bindings, replace(opts, mode=info.effective_mode) if revised else opts)
         if gp_active
         else []
     )
@@ -251,11 +298,25 @@ def compile_source(source: str, options: CompileOptions | None = None) -> Compil
     if (reference_errors or profile_errors) and not opts.recovery:
         return CompileResult(events=[], errors=all_errors, warnings=warnings)
 
+    if revised and info.declared_mode:
+        claim_errors = enforce_mode(
+            parse_result.document, resolved_bindings, None, info.declared_mode, header_prose=True,
+            custom_datatype_kinds=gp_custom_datatype_kinds if gp_active else None,
+        )
+        info.claim = "failed" if claim_errors else "verified"
+        if claim_errors:
+            info.claim_error = claim_errors[0]
+            info.claim_error.stage = "claim"
     internal_events = [resolved_binding_to_event(binding, include_annotations=True) for binding in resolved_bindings]
-    if opts.max_events is not None and len(internal_events) > opts.max_events:
+    event_count = len(internal_events)
+    if revised and opts.max_events is not None:
+        from .portable import project_portable_events
+
+        event_count = len(project_portable_events(internal_events, header_mapping="native"))
+    if opts.max_events is not None and event_count > opts.max_events:
         return CompileResult(
             events=[],
-            errors=[*all_errors, EventCountExceededError(len(internal_events), opts.max_events)],
+            errors=[*all_errors, EventCountExceededError(event_count, opts.max_events)],
             warnings=warnings,
         )
     events = [
@@ -264,7 +325,7 @@ def compile_source(source: str, options: CompileOptions | None = None) -> Compil
         # Direct header fields live in the separate header result.
         if not (
             resolved_bindings[index].source_plane == "header"
-            and len(resolved_bindings[index].path.segments) == 3
+            and (revised or len(resolved_bindings[index].path.segments) == 3)
         )
     ]
     return CompileResult(
@@ -313,7 +374,7 @@ def validate_source_structure(document: Document, options: CompileOptions) -> Re
         return None
 
     def check_value(value: Value) -> ResourceLimitExceededError | None:
-        if isinstance(value, (StringLiteral, SymbolicLiteral)):
+        if isinstance(value, (StringLiteral, ProseLiteral, SymbolicLiteral)):
             return ResourceLimitExceededError("max_string_codepoints", len(value.value), options.max_string_codepoints, value.span) if len(value.value) > options.max_string_codepoints else None
         if isinstance(value, NumberLiteral):
             return ResourceLimitExceededError("max_numeric_literal_characters", len(value.raw), options.max_numeric_literal_characters, value.span) if len(value.raw) > options.max_numeric_literal_characters else None
@@ -350,10 +411,10 @@ def validate_source_structure(document: Document, options: CompileOptions) -> Re
     return None
 
 
-def validate_structured_comment_limits(source: str, limit: int) -> ResourceLimitExceededError | None:
+def validate_structured_comment_limits(source: str, limit: int, *, header_prose: bool = False) -> ResourceLimitExceededError | None:
     from .annotations import scan_structured_comments
 
-    for comment in scan_structured_comments(source, include_host=True):
+    for comment in scan_structured_comments(source, include_host=True, header_prose=header_prose):
         payload = comment.raw[3:] if comment.form == "line" else comment.raw[2:-2]
         if len(payload) > limit:
             return ResourceLimitExceededError("max_structured_comment_characters", len(payload), limit, comment.span)
@@ -486,7 +547,7 @@ class GpNumericClarifier:
 def uses_gp_profile(options: CompileOptions, document: Document) -> bool:
     if options.profile == AEON_GP_PROFILE_ID:
         return True
-    if options.profile == SET_TO_ELEVEN_PROFILE_ID or document.header is None:
+    if options.target == "header-prose" or options.profile == SET_TO_ELEVEN_PROFILE_ID or document.header is None:
         return False
     profile = document.header.fields.get("profile")
     return isinstance(profile, StringLiteral) and profile.value == AEON_GP_PROFILE_ID
@@ -497,7 +558,7 @@ def validate_gp_datatypes(
 ) -> list[AeonError]:
     errors: list[AeonError] = []
     for binding in bindings:
-        if should_skip_header_binding_for_mode(document, binding) or binding.datatype is None:
+        if binding.datatype is None or (options.target == "legacy" and should_skip_header_binding_for_mode(document, binding)):
             continue
         surface = parse_gp_datatype_surface(binding.datatype)
         if surface is None:
@@ -782,7 +843,7 @@ def skip_gp_whitespace(source: str, index: int) -> int:
     return index
 
 
-def resolve_paths(document: Document) -> tuple[list[ResolvedBinding], list[AeonError]]:
+def resolve_paths(document: Document, *, header_prose: bool = False) -> tuple[list[ResolvedBinding], list[AeonError]]:
     bindings: list[ResolvedBinding] = []
     errors: list[AeonError] = []
     seen: set[tuple[str, str]] = set()
@@ -791,7 +852,7 @@ def resolve_paths(document: Document) -> tuple[list[ResolvedBinding], list[AeonE
     if document.header is not None:
         header_root = CanonicalPath(segments=(*root.segments, CanonicalSegment(type="header")))
         for binding in document.header.bindings:
-            if isinstance(binding.value, NodeLiteral):
+            if not header_prose and isinstance(binding.value, NodeLiteral):
                 binding = replace(binding, value=replace(binding.value, tag=f"aeon:{binding.key}"))
             resolve_binding(binding, header_root, bindings, errors, seen, "header")
 
@@ -812,7 +873,7 @@ def resolve_binding(
     path_str = format_path(path)
     registry_key = (source_plane, path_str)
     if registry_key in seen:
-        errors.append(DuplicateCanonicalPathError(path_str, binding.span))
+        errors.append(DuplicateCanonicalPathError(path_str, binding.key_span or binding.span))
         return
     seen.add(registry_key)
     bindings.append(
@@ -821,6 +882,7 @@ def resolve_binding(
             key=binding.key,
             value=binding.value,
             span=binding.span,
+            descriptor=binding.value.datatype if isinstance(binding.value, NodeLiteral) else binding.datatype,
             datatype=format_datatype(binding.value.datatype if isinstance(binding.value, NodeLiteral) else binding.datatype),
             annotations=build_annotations(binding.attributes),
             structural_id=binding.value.structural_id if isinstance(binding.value, NodeLiteral) else binding.structural_id,
@@ -836,7 +898,10 @@ def resolve_value(value: Value, parent: CanonicalPath, bindings: list[ResolvedBi
         local_keys: set[str] = set()
         for binding in value.bindings:
             if binding.key in local_keys:
-                errors.append(AeonError(message=f"Duplicate key: '{binding.key}'", span=binding.span, code="DUPLICATE_KEY"))
+                if binding.key_span:
+                    errors.append(DuplicateCanonicalPathError(format_path(extend_member(parent, binding.key)), binding.key_span))
+                else:
+                    errors.append(AeonError(message=f"Duplicate key: '{binding.key}'", span=binding.span, code="DUPLICATE_KEY"))
                 continue
             local_keys.add(binding.key)
             resolve_binding(binding, parent, bindings, errors, seen, source_plane)
@@ -860,6 +925,7 @@ def resolve_value(value: Value, parent: CanonicalPath, bindings: list[ResolvedBi
                     key=str(index),
                     value=element_value,
                     span=element.span,
+                    descriptor=element.datatype if isinstance(element, (TypedValue, NodeLiteral)) else None,
                     datatype=element_datatype,
                     annotations=element_annotations,
                     structural_id=element.structural_id if isinstance(element, (TypedValue, NodeLiteral)) else None,
@@ -984,12 +1050,70 @@ def attribute_to_json(attribute: Attribute) -> dict[str, object]:
     }
 
 
+def standard_field_error(binding: ResolvedBinding) -> AeonError | None:
+    path = format_path(binding.path)
+    datatype = STANDARD_FIELDS[binding.key]
+    expected = RESERVED_KIND_MAP[datatype]
+    value = binding.value
+    if binding.datatype is not None and binding.datatype != datatype:
+        return DatatypeLiteralMismatchError(path, binding.datatype, value.type, expected, binding.descriptor.span)
+    if value.type not in expected:
+        return DatatypeLiteralMismatchError(path, datatype, value.type, expected, value.span)
+    if binding.key == "mode" and value.value not in {"transport", "strict", "custom"}:
+        return AeonError("Unknown AEON mode", value.span, "INVALID_MODE", path, "declaration")
+    if binding.key == "version" and not re.fullmatch(r"[0-9]+(?:[.][0-9]+)*", value.value):
+        return AeonError("Expected an ASCII dotted version", value.span, "INVALID_VERSION", path)
+    if binding.key == "profile" and not any(
+        not c.isspace() or "\x1c" <= c <= "\x1f" for c in value.value
+    ):
+        return AeonError("Expected a nonblank profile", value.span, "INVALID_PROFILE", path)
+    return None
+
+
+def inspect_header(
+    document: Document, bindings: list[ResolvedBinding], options: CompileOptions, info: Inspection,
+) -> AeonError | None:
+    header = document.header
+    info.header_present = header is not None
+    if header and header.has_structured:
+        info.wrapper_span = header.span
+    direct = {b.key: b for b in bindings if b.source_plane == "header" and len(b.path.segments) == 3}
+    if "mode" in direct:
+        error = standard_field_error(direct["mode"])
+        if error:
+            error.stage = "declaration"
+            return error
+        info.declared_mode = direct["mode"].value.value
+        info.claim = "unchecked"
+    info.effective_mode = options.mode or info.declared_mode or "transport"
+    info.mode_source = "external" if options.mode else "declared" if info.declared_mode else "default"
+    version = direct.get("version")
+    if version is None:
+        info.version_support = "absent"
+    elif version.datatype is None and info.effective_mode != "transport":
+        info.version_support = "undiscovered"
+    elif standard_field_error(version):
+        info.version_support = "invalid"
+    else:
+        info.version = version.value.value
+        info.version_support = "supported" if info.version == "1.0" else "unsupported"
+    return None
+
+
+def missing_datatype_error(binding: ResolvedBinding, mode: str) -> AeonError:
+    path = format_path(binding.path)
+    if mode == "strict" and value_kind(binding.value) == "ToggleLiteral":
+        return UntypedToggleLiteralError(path, binding.span)
+    return UntypedValueInStrictModeError(path, binding.span)
+
+
 def enforce_mode(
     document: Document,
     bindings: list[ResolvedBinding],
     datatype_policy: str | None,
     effective_mode: str | None = None,
     *,
+    header_prose: bool = False,
     custom_datatype_kinds: Callable[[str], tuple[str, ...] | None] | None = None,
 ) -> list[AeonError]:
     mode = normalize_mode(effective_mode) if effective_mode is not None else extract_mode(document)
@@ -998,28 +1122,39 @@ def enforce_mode(
     lookup = {format_path(binding.path): binding for binding in bindings}
     terminal_values: dict[int, Value] = {}
     for binding in bindings:
-        if should_skip_header_binding_for_mode(document, binding):
+        if not header_prose and should_skip_header_binding_for_mode(document, binding):
             continue
         path = format_path(binding.path)
         is_node = isinstance(binding.value, NodeLiteral)
+        needs_type = (
+            binding.datatype is None and not is_node and binding.path.segments[-1].type != "index"
+            and mode in {"strict", "custom"}
+        )
+        if header_prose and needs_type:
+            # An untyped owner precedes its metadata in native occurrence order.
+            errors.append(missing_datatype_error(binding, mode))
+            continue
+        if (header_prose and binding.source_plane == "header"
+                and len(binding.path.segments) == 3 and binding.key in STANDARD_FIELDS):
+            problem = standard_field_error(binding)
+            if problem:
+                errors.append(problem)
+                continue
         errors.extend(validate_annotation_entries(
-            binding.annotations, path, binding.span, lookup, mode, effective_policy, terminal_values,
+            binding.annotations, path, binding.span, lookup, mode, effective_policy, terminal_values, header_prose,
         ))
         if is_node:
             errors.extend(validate_annotation_entries(
-                build_annotations(binding.value.attributes), path, binding.span, lookup, mode, effective_policy, terminal_values,
+                build_annotations(binding.value.attributes), path, binding.span, lookup, mode, effective_policy, terminal_values, header_prose,
             ))
             if mode == "strict" and binding.datatype is not None and datatype_base(binding.datatype) != "node":
                 errors.append(InvalidNodeDatatypeError(path, binding.datatype, binding.span))
                 continue
         if binding.datatype is None:
-            if not is_node and binding.path.segments[-1].type != "index" and mode in {"strict", "custom"}:
-                if mode == "strict" and value_kind(binding.value) == "ToggleLiteral":
-                    errors.append(UntypedToggleLiteralError(format_path(binding.path), binding.span))
-                else:
-                    errors.append(UntypedValueInStrictModeError(format_path(binding.path), binding.span))
+            if needs_type:
+                errors.append(missing_datatype_error(binding, mode))
             continue
-        expected = expected_kinds_for_reserved_datatype(binding.datatype)
+        expected = expected_kinds_for_reserved_datatype(binding.datatype, header_prose)
         kinds = expected or (custom_datatype_kinds(binding.datatype) if custom_datatype_kinds else None)
         is_switch = datatype_base(binding.datatype) == "switch"
         actual_kind = (
@@ -1037,7 +1172,7 @@ def enforce_mode(
             )
             continue
         if mode in {"strict", "custom"} and expected is None and effective_policy == "reserved_only":
-            errors.append(CustomDatatypeNotAllowedError(format_path(binding.path), binding.datatype, binding.span))
+            errors.append(CustomDatatypeNotAllowedError(path, binding.datatype, binding.descriptor.span if header_prose else binding.span))
             continue
         if mode == "strict" and expected is None and actual_kind == "ToggleLiteral":
             errors.append(
@@ -1055,7 +1190,7 @@ def enforce_mode(
                     binding.datatype,
                     actual_kind,
                     kinds,
-                    binding.span,
+                    binding.value.span if header_prose else binding.span,
                 )
             )
     return errors
@@ -1073,7 +1208,7 @@ def should_skip_header_binding_for_mode(document: Document, binding: ResolvedBin
 
 
 def validate_references(
-    bindings: list[ResolvedBinding], max_attribute_depth: int, header: Header | None = None,
+    bindings: list[ResolvedBinding], max_attribute_depth: int, header: Header | None = None, *, header_prose: bool = False,
 ) -> list[AeonError]:
     # Index actual occurrences, including metadata members, rather than assigning
     # every metadata target the ordinal of its enclosing payload binding.
@@ -1167,6 +1302,7 @@ def validate_references(
             break
 
     for reference, path, source_index, source_plane in claims:
+        before = len(errors)
         source_path = format_reference_target_path(path)
         target_path = format_reference_target_path(reference.path)
         depth = sum(isinstance(segment, AttributePathSegment) for segment in reference.path)
@@ -1180,6 +1316,8 @@ def validate_references(
             errors.append(MissingReferenceTargetError(target_path, reference.span))
         elif targets[target_path] > source_index:
             errors.append(ForwardReferenceError(source_path, target_path, reference.span))
+        if header_prose and len(errors) != before:
+            errors[-1].path = HEADER_ROOT + source_path[1:] if source_plane == "header" else source_path
     return errors
 
 
@@ -1233,6 +1371,7 @@ def validate_annotation_entries(
     mode: str,
     effective_policy: str,
     terminal_values: dict[int, Value],
+    header_prose: bool = False,
 ) -> list[AeonError]:
     errors: list[AeonError] = []
 
@@ -1249,13 +1388,13 @@ def validate_annotation_entries(
                 else:
                     errors.append(UntypedValueInStrictModeError(path, location))
             return
-        expected = expected_kinds_for_reserved_datatype(datatype)
+        expected = expected_kinds_for_reserved_datatype(datatype, header_prose)
         if mode in {"strict", "custom"} and expected is None and effective_policy == "reserved_only":
             errors.append(CustomDatatypeNotAllowedError(path, datatype, location))
         elif expected is not None:
             actual = datatype_check_kind(value, lookup, datatype, terminal_values)
             if actual not in expected:
-                errors.append(DatatypeLiteralMismatchError(path, datatype, actual, expected, location))
+                errors.append(DatatypeLiteralMismatchError(path, datatype, actual, expected, value.span if header_prose else location))
 
     def entries(items: dict[str, dict[str, object]] | None, owner: str, location: Span) -> None:
         for key, entry in (items or {}).items():
@@ -1263,7 +1402,7 @@ def validate_annotation_entries(
             value = entry["value"]
             entry_span = entry.get("span") or location
             claim(value, entry.get("datatype"), path, entry_span, named=True)
-            walk(value, path, entry_span, node_payload=False)
+            walk(value, path, entry_span, node_payload=header_prose)
             entries(entry.get("annotations"), path, entry_span)
 
     def walk(value: Value, path: str, location: Span, *, node_payload: bool) -> None:
@@ -1527,8 +1666,10 @@ def effective_datatype_policy(mode: str, datatype_policy: str | None) -> str:
     return "reserved_only" if mode == "strict" else "allow_custom"
 
 
-def expected_kinds_for_reserved_datatype(datatype: str) -> tuple[str, ...] | None:
+def expected_kinds_for_reserved_datatype(datatype: str, header_prose: bool = False) -> tuple[str, ...] | None:
     base = datatype_base(datatype)
+    if header_prose and base in {"trimtick", "prose"}:
+        return ("ProseLiteral",) if base == "prose" else None
     if base in NUMERIC_TYPES:
         return ("NumberLiteral",)
     return RESERVED_KIND_MAP.get(base)
@@ -1746,6 +1887,7 @@ def type_annotation_to_json(datatype: TypeAnnotation | None) -> dict[str, object
     name = datatype.name
     return {
         "type": "TypeAnnotation",
+        **({"intrinsic": True} if datatype.intrinsic else {}),
         "name": name,
         "genericArgs": datatype.generic_args,
         "clarifiers": [value_to_json(value) if isinstance(value, NumberLiteral) else value for value in datatype.clarifiers],

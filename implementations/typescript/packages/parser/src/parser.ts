@@ -20,6 +20,7 @@ import type {
     TupleLiteral,
     NodeLiteral,
     StringLiteral,
+    ProseLiteral,
     NumberLiteral,
     InfinityLiteral,
     NaNLiteral,
@@ -49,6 +50,7 @@ import {
     AttributeDepthExceededError,
     NestingDepthExceededError,
 } from './errors.js';
+import { normalizeProse } from './prose.js';
 import { applyTrimticks } from './trimticks.js';
 import { normalizeNumberLiteral, formatClarifierValue } from './number.js';
 
@@ -56,6 +58,8 @@ import { normalizeNumberLiteral, formatClarifierValue } from './number.js';
  * Parser options
  */
 export interface ParserOptions {
+    /** Explicit development grammar. Omit for the released grammar. */
+    readonly target?: 'header-prose';
     /** Track the source span of the first decoded string value containing CR. Defaults to false. */
     readonly trackNonLfStrings?: boolean;
     /** Maximum nesting depth for attribute heads (default: 1) */
@@ -92,6 +96,8 @@ const emptyParserTokens: readonly Token[] = Object.freeze([]);
 
 class Parser {
     private tokens: readonly Token[];
+    private readonly headerProse: boolean;
+    private bindingPath = '$';
     private readonly trackNonLfStrings: boolean;
     private nonLfStringSpan: Span | undefined;
     private readonly maxAttributeDepth: number;
@@ -108,6 +114,7 @@ class Parser {
 
     constructor(tokens: readonly Token[], options: ParserOptions = {}) {
         this.tokens = tokens;
+        this.headerProse = options.target === 'header-prose';
         this.trackNonLfStrings = options.trackNonLfStrings ?? false;
         this.maxAttributeDepth = options.maxAttributeDepth ?? 1;
         this.maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1;
@@ -138,6 +145,10 @@ class Parser {
         } catch (e) {
             if (e instanceof ParserError) {
                 this.errors.push(e);
+            } else if (this.headerProse) {
+                // A host parser failure cannot certify a successful empty document.
+                if (!(e instanceof RangeError)) throw e;
+                this.errors.push(new ParserError('Host parser limit exceeded', this.peek().span, 'PARSER_LIMIT_EXCEEDED'));
             }
             // Error stacks may retain this receiver; operation scratch is done.
             this.tokens = emptyParserTokens;
@@ -162,14 +173,16 @@ class Parser {
         const keys = new Set<string>();
 
         // Check for header forms
-        if (this.isHeaderStart()) {
+        if (this.headerProse) {
+            if (this.check(TokenType.Colon)) header = this.parseInitialHeader();
+        } else if (this.isHeaderStart()) {
             header = this.parseHeader();
         }
 
         // Parse body bindings
         while (!this.isAtEnd()) {
             try {
-                if (bindings.length > 0 && this.isStructuredHeaderStart()) {
+                if (!this.headerProse && bindings.length > 0 && this.isStructuredHeaderStart()) {
                     const headerStart = this.peek();
                     this.errors.push(
                         new SyntaxError(
@@ -185,7 +198,7 @@ class Parser {
                 const binding = this.parseBinding();
                 if (binding) {
                     if (keys.has(binding.key)) {
-                        this.errors.push(new DuplicateKeyError(binding.key, binding.span, this.rootKeyPath(binding.key)));
+                        this.errors.push(new DuplicateKeyError(binding.key, binding.keySpan ?? binding.span, this.rootKeyPath(binding.key)));
                     } else {
                         keys.add(binding.key);
                     }
@@ -218,6 +231,68 @@ class Parser {
             return `$.${key}`;
         }
         return `$.[${JSON.stringify(key)}]`;
+    }
+
+    /** Parse both initial forms with ordinary binding, attribute and node grammar. */
+    private parseInitialHeader(): Header {
+        const start = this.peek().span.start;
+        const fields = new Map<string, Value>();
+        const bindings: Binding[] = [];
+        let structured = false;
+        let end = start;
+        this.bindingPath = '$.<"aeon">';
+        while (this.check(TokenType.Colon)) {
+            const colon = this.advance();
+            const name = this.peek();
+            const wrapper = name.type === TokenType.Identifier && name.value === 'aeon';
+            if (structured || (bindings.length > 0 && wrapper)) {
+                throw new ParserError('A document permits one header form', colon.span, 'HEADER_CONFLICT');
+            }
+            if (wrapper) {
+                structured = true;
+                this.advance();
+                if (this.check(TokenType.StructuralIdentity)) {
+                    const { start } = this.peek().span;
+                    const marker = createSpan(start, { ...start, column: start.column + 1, offset: start.offset + 1 });
+                    throw new SyntaxError('A header wrapper cannot carry identity', marker, '=', this.peek().value);
+                }
+                this.consume(TokenType.Equals, "Expected '=' after :aeon");
+                if (!this.check(TokenType.LeftBrace)) {
+                    throw new SyntaxError('Expected header fields', this.peek().span, '{', this.peek().value);
+                }
+                // Namespace braces do not consume value depth.
+                const object = this.parseObject();
+                if (!object.bindings.length) {
+                    throw new SyntaxError('Empty header', this.previous().span, 'field', '}');
+                }
+                for (const binding of object.bindings) {
+                    bindings.push(binding);
+                    fields.set(binding.key, binding.value);
+                }
+                end = object.span.end;
+            } else {
+                const binding = this.parseBinding();
+                if (!binding) throw new SyntaxError('Expected header field', name.span, 'field', name.value);
+                const { key, value } = binding;
+                if (fields.has(key)) {
+                    throw new DuplicateKeyError(key, binding.keySpan ?? name.span, this.bindingPath + this.rootKeyPath(key).slice(1));
+                }
+                const intrinsic = key === 'version' ? 'kadot' : key === 'mode' ? 'symbol' : key === 'profile' ? 'string' : null;
+                const datatype = binding.datatype ?? (intrinsic && value.type !== 'NodeLiteral'
+                    ? { type: 'TypeAnnotation' as const, intrinsic: true as const, name: intrinsic, genericArgs: [], clarifiers: [], span: name.span }
+                    : null);
+                end = binding.span.end;
+                bindings.push({ ...binding, datatype, span: createSpan(colon.span.start, end) });
+                fields.set(key, value);
+            }
+            this.consumeSeparatorOrLineBreak(TokenType.EOF, 'Expected comma or newline after header');
+        }
+        this.bindingPath = '$';
+        return {
+            type: 'Header', form: structured ? 'structured' : 'shorthand',
+            hasStructured: structured, hasShorthand: !structured,
+            bindings, fields, span: createSpan(start, end),
+        };
     }
 
     private isHeaderStart(): boolean {
@@ -325,6 +400,19 @@ class Parser {
     // ============================================
 
     private parseBinding(): Binding | null {
+        if (!this.headerProse) return this.parseBindingContents();
+        const name = this.check(TokenType.LeftAngle) ? this.peekNext() : this.peek();
+        const parent = this.bindingPath;
+        if (name && this.isKeyToken(name)) this.bindingPath += this.rootKeyPath(name.value).slice(1);
+        try {
+            const binding = this.parseBindingContents();
+            return binding && name ? { ...binding, keySpan: name.span } : binding;
+        } finally {
+            this.bindingPath = parent;
+        }
+    }
+
+    private parseBindingContents(): Binding | null {
         // Skip any stray newlines at the start
         // (handled by lexer not including newlines by default)
 
@@ -419,6 +507,9 @@ class Parser {
 
         while (!this.check(TokenType.RightBrace) && !this.isAtEnd()) {
             if (this.check(TokenType.LeftAngle)) {
+                const parent = this.bindingPath;
+                const tag = this.peekNext();
+                if (this.headerProse && tag) this.bindingPath += '.@' + this.rootKeyPath(tag.value).slice(1);
                 const value = this.parseValue(depth + 1) as NodeLiteral;
                 if (RESERVED_ATTRIBUTE_KEYS.has(value.tag)) {
                     throw new SyntaxError(
@@ -426,8 +517,10 @@ class Parser {
                     );
                 }
                 if (entries.has(value.tag)) {
-                    this.errors.push(new DuplicateKeyError(value.tag, value.headSpan ?? value.span));
+                    this.errors.push(new DuplicateKeyError(value.tag, value.headSpan ?? value.span,
+                        this.headerProse ? this.bindingPath : undefined));
                 }
+                this.bindingPath = parent;
                 entries.set(value.tag, { structuralId: null, value, datatype: null, attributes: [], span: value.span });
                 this.consumeSeparatorOrLineBreak(TokenType.RightBrace, 'Expected a comma or newline between attribute entries');
                 continue;
@@ -435,6 +528,8 @@ class Parser {
             const attrKeyToken = this.consumeKeyToken("Expected attribute key");
             const entryStart = attrKeyToken.span.start;
             const attrKey = this.keyFromToken(attrKeyToken);
+            const parent = this.bindingPath;
+            if (this.headerProse) this.bindingPath += '.@' + this.rootKeyPath(attrKey).slice(1);
             if (RESERVED_ATTRIBUTE_KEYS.has(attrKey)) {
                 throw new SyntaxError(
                     `Reserved attribute key: ${attrKey}`,
@@ -468,8 +563,9 @@ class Parser {
             const attrValue = this.parseAssignedValue();
 
             if (entries.has(attrKey)) {
-                this.errors.push(new DuplicateKeyError(attrKey, attrKeyToken.span));
+                this.errors.push(new DuplicateKeyError(attrKey, attrKeyToken.span, this.headerProse ? this.bindingPath : undefined));
             }
+            this.bindingPath = parent;
             entries.set(attrKey, {
                 structuralId,
                 value: attrValue,
@@ -657,7 +753,7 @@ class Parser {
             return this.doParseValue(nodeAttributeDepth);
         }
         this.currentNestingDepth++;
-        const projectedDepth = this.projectedOpeningContainerDepth();
+        const projectedDepth = this.headerProse ? null : this.projectedOpeningContainerDepth();
         if (projectedDepth !== null) {
             this.currentNestingDepth--;
             throw new NestingDepthExceededError(projectedDepth, this.maxValueNestingDepth, this.peek().span);
@@ -665,7 +761,7 @@ class Parser {
         if (this.currentNestingDepth > this.maxValueNestingDepth) {
             const observedDepth = this.currentNestingDepth;
             this.currentNestingDepth--;
-            throw new NestingDepthExceededError(observedDepth, this.maxValueNestingDepth, this.peek().span);
+            throw new NestingDepthExceededError(observedDepth, this.maxValueNestingDepth, this.peek().span, this.headerProse ? this.bindingPath : undefined);
         }
         try {
             return this.doParseValue(nodeAttributeDepth);
@@ -674,7 +770,18 @@ class Parser {
         }
     }
 
-    private parseContainerValue(): Value {
+    private parseContainerValue(index: number): Value {
+        if (!this.headerProse) return this.parseContainerContents();
+        const parent = this.bindingPath;
+        this.bindingPath += `[${index}]`;
+        try {
+            return this.parseContainerContents();
+        } finally {
+            this.bindingPath = parent;
+        }
+    }
+
+    private parseContainerContents(): Value {
         if (!this.check(TokenType.StructuralIdentity) && !this.check(TokenType.Colon) && !this.check(TokenType.At)) {
             return this.parseValue();
         }
@@ -822,7 +929,7 @@ class Parser {
         this.consume(TokenType.LeftParen, "Expected '(' or '>' after node tag");
 
         while (!this.check(TokenType.RightParen) && !this.isAtEnd()) {
-            children.push(this.parseContainerValue());
+            children.push(this.parseContainerValue(children.length));
             if (!this.check(TokenType.RightParen)) {
                 this.consumeSeparatorOrLineBreak(TokenType.RightParen, 'Expected \',\' or newline between node children');
             }
@@ -880,7 +987,8 @@ class Parser {
             if (binding) {
                 // Check for duplicate key
                 if (keys.has(binding.key)) {
-                    this.errors.push(new DuplicateKeyError(binding.key, binding.span));
+                    this.errors.push(new DuplicateKeyError(binding.key, binding.keySpan ?? binding.span,
+                        this.headerProse ? this.bindingPath + this.rootKeyPath(binding.key).slice(1) : undefined));
                 } else {
                     keys.add(binding.key);
                 }
@@ -919,7 +1027,7 @@ class Parser {
         const attributes: Attribute[] = [];
 
         while (!this.check(TokenType.RightBracket) && !this.isAtEnd()) {
-            const element = this.parseContainerValue();
+            const element = this.parseContainerValue(elements.length);
             elements.push(element);
 
             if (!this.check(TokenType.RightBracket)) {
@@ -954,7 +1062,7 @@ class Parser {
         const attributes: Attribute[] = [];
 
         while (!this.check(TokenType.RightParen) && !this.isAtEnd()) {
-            const element = this.parseContainerValue();
+            const element = this.parseContainerValue(elements.length);
             elements.push(element);
 
             if (this.check(TokenType.Comma)) {
@@ -1144,7 +1252,7 @@ class Parser {
 
         switch (token.type) {
             case TokenType.RightAngle:
-                return this.parseTrimtickString();
+                return this.headerProse ? this.parseProse() : this.parseTrimtickString();
 
             case TokenType.String:
                 this.advance();
@@ -1278,6 +1386,19 @@ class Parser {
             raw: token.value, // Could store original with quotes if needed
             delimiter: token.quote ?? '"',
             span: token.span,
+        };
+    }
+
+    private parseProse(): ProseLiteral {
+        const marker = this.advance();
+        const token = this.peek();
+        if (token.type !== TokenType.String || token.quote !== '`' || token.span.start.offset !== marker.span.end.offset) {
+            throw new SyntaxError('Expected adjacent backtick after prose marker', marker.span, 'prose', token.value);
+        }
+        this.advance();
+        return {
+            type: 'ProseLiteral', raw: token.value, value: normalizeProse(token.value),
+            span: createSpan(marker.span.start, token.span.end),
         };
     }
 
@@ -1525,7 +1646,7 @@ class Parser {
         const structuralId = token.value;
         const identities = this.structuralIdentities ??= new Map<string, Span>();
         if (identities.has(structuralId)) {
-            this.errors.push(new DuplicateStructuralIdentityError(structuralId, token.span));
+            this.errors.push(new DuplicateStructuralIdentityError(structuralId, token.span, this.headerProse ? this.bindingPath : undefined));
         } else {
             identities.set(structuralId, token.span);
         }

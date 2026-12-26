@@ -186,6 +186,7 @@ function materializeRecord(
 ): JsonValue {
     const { record } = indexed;
     switch (record.kind) {
+        case 'ProseLiteral':
         case 'StringLiteral':
             return record.value ?? '';
         case 'NumberLiteral':

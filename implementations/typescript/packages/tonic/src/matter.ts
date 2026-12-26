@@ -509,6 +509,7 @@ function valueToMatterNode(
     switch (value.type) {
         case 'TypedValue':
             return valueToMatterNode(owner, value.value, errors, value.structuralId ?? structuralId);
+        case 'ProseLiteral':
         case 'StringLiteral':
             return new MatterScalarNode(owner, value.value, value.span, structuralId);
         case 'NumberLiteral':
@@ -811,6 +812,7 @@ function scalarValueFromValue(value: Value): MatterScalarValue | undefined {
     switch (value.type) {
         case 'TypedValue':
             return scalarValueFromValue(value.value);
+        case 'ProseLiteral':
         case 'StringLiteral':
             return value.value;
         case 'NumberLiteral':

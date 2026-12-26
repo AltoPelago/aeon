@@ -377,6 +377,7 @@ function scalarFromPortableEvent(
   scope: AeonNamespaceScope,
 ): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
   switch (event.kind) {
+    case 'ProseLiteral':
     case 'StringLiteral':
     case 'DateLiteral':
     case 'DateTimeLiteral':
@@ -435,6 +436,7 @@ function scalarFromPortableEvent(
 
 function portableSemanticType(kind: PortableAeonEvent['kind']): string | undefined {
   switch (kind) {
+    case 'ProseLiteral': return 'prose';
     case 'StringLiteral': return 'string';
     case 'NumberLiteral': return 'number';
     case 'InfinityLiteral': return 'infinity';
@@ -482,6 +484,7 @@ function portableScalarKind(kind: PortableAeonEvent['kind']): string | undefined
     case 'CloneReference':
     case 'PointerReference':
       return 'referenceForm';
+    case 'ProseLiteral': return 'prose';
     case 'StringLiteral':
     case 'BooleanLiteral':
     case 'ObjectNode':
@@ -505,6 +508,7 @@ function representationKindMatches(actual: string | undefined, expected: string)
 
 function representationAlias(kind: string): string | undefined {
   switch (kind) {
+    case 'ProseLiteral': return 'prose';
     case 'StringLiteral': return 'string';
     case 'NumberLiteral': return 'number';
     case 'InfinityLiteral': return 'infinity';

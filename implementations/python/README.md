@@ -68,6 +68,59 @@ Current mode semantics:
 - `strict`: typed values required, reserved datatypes only by default
 - `custom`: typed values required, custom datatypes allowed by default
 
+## Opt-in header and prose reader
+
+Select the AEON v1.0 development grammar with `CompileOptions(target="header-prose")`
+or `./bin/aeon-python inspect --target header-prose --json input.aeon`.
+The default remains the historical grammar. Selection applies to the whole input.
+The development reader never retries a failed parse under a different grammar.
+
+```python
+import aeon
+
+options = aeon.CompileOptions(target="header-prose")
+reader = aeon.ByteReader(options)
+reader.feed(b':profile="core"\r\n:summary=>`  First\r')
+reader.feed(b'\n    Second`\r\nn=^1')
+result = reader.finish()
+if result.errors:
+    raise result.errors[0]
+assert result.inspection.header_present
+assert aeon.project_aes(result)[1] == {
+    "header": "$.summary", "kind": "ProseLiteral", "value": "First\n  Second"
+}
+assert aeon.project_aes(result, include_headers=False)[0]["path"] == "$.n"
+aeon.validate_aes(aeon.project_aes(result))
+```
+
+- `compile_source`, `compile_bytes` and `compile_utf16` accept the same options.
+  Each `ByteReader.finish()` ends a UTF-8 frame and resets the decoder, offsets
+  and document state. The development target supports value depths through 256.
+  It rejects a larger configured depth before recursion.
+- `result.inspection` retains the original scalar source, discovery identifier,
+  declared and effective mode, version status and claim outcome. Its
+  `diagnostic(error)` reports original UTF-8 byte ranges for source errors
+  and the offending carrier offsets for invalid input. Version support is
+  limited to `1.0`. A different well-formed version emits a capability warning.
+  A profile declaration is advisory. Set `CompileOptions(profile=...)` to
+  activate a supported profile.
+- `native_aes(result, with_spans=True)` gives the native paths and byte spans.
+  `inspect_annotations(result)` includes wrapper targets. The CLI emits
+  native records by default. Use `--portable-aes` for the body or add
+  `--include-headers` for complete document records.
+- `construct_prose(text, path="$.p")` normalises decoded text. `convert_prose`
+  converts an untyped string event explicitly. `validate_aes` checks established
+  values without repair. Pass `partial=True` for a partial body and complete
+  header ancestry. Generic AES validation leaves AEON field policy to Core.
+- `LoadOptions(compile=options)` selects the same reader for `load_bytes`,
+  `load_file` and `load_text`. A schema request checks `result.conformance_errors()`
+  before loading the schema. Explicit inspection under a permissive mode can
+  succeed while an authored strict claim fails.
+- The target covers Core, annotations and AES records. Formatting, Telex and
+  other carrier writers retain their existing targets. Use
+  `python3 tools/cts_header_prose.py` as the single-exchange adapter for the
+  Core, annotations and AES `cts.protocol.v2` development lanes.
+
 ## Usage
 
 For CLI spot checks, prefer the repo wrapper [./bin/aeon-python](./bin/aeon-python) rather than a direct `python -m aeon.cli ...` invocation. The wrapper pins the repo-local source path and is the same entrypoint used by the shared stress/parity scripts.

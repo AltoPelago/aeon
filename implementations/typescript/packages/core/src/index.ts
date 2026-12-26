@@ -36,7 +36,12 @@ import {
     type DatatypePolicy,
     type Mode,
 } from '@altopelago/aeon-aes';
-import { buildAnnotationStreamFromSourceAndSpans, type AnnotationRecord } from '@altopelago/aeon-annotation-stream';
+import { InspectionState, SourceInputError, type InspectedResult, type CoreInspection } from './inspection.js';
+import { inspectFilePreamble } from './preamble.js';
+export { checkDocumentConformance, SourceInputError, type InspectedResult, type CoreInspection,
+    type CoreDiagnostic, type OffsetRange } from './inspection.js';
+export { compileBytes, AeonFrameReader } from './reader.js';
+import { buildAnnotationStream, buildAnnotationStreamFromSourceAndSpans, type AnnotationRecord } from '@altopelago/aeon-annotation-stream';
 export { inspectFilePreamble, type FilePreambleInfo, type HostDirective, type HostDirectiveKind } from './preamble.js';
 export * from './limits.js';
 export {
@@ -61,6 +66,7 @@ export const VERSION = '0.21.0';
  * Union of all possible AEON errors
  */
 export type AEONError =
+    | SourceInputError
     | LexerError
     | ParserError
     | PathResolutionError
@@ -129,6 +135,7 @@ export class ResourceLimitExceededError extends Error {
  * Compilation result
  */
 export interface CompileResult {
+    readonly inspection?: CoreInspection;
     /** Assignment events (empty if any errors occurred unless recovery mode) */
     readonly events: readonly AssignmentEvent[];
     /** All errors from all phases */
@@ -149,6 +156,8 @@ export interface CompileResult {
  * Compilation options
  */
 export interface CompileOptions {
+    /** Select the development grammar. Omission preserves the released grammar. */
+    readonly target?: 'header-prose';
     /** 
      * Enable recovery mode: emit partial events even if errors exist.
      * Default: false (fail-closed - no events on any error)
@@ -261,8 +270,29 @@ export interface CompileToTelexResult {
  * ```
  */
 export function compile(input: string, options: CompileOptions = {}): CompileResult {
+    if (options.target === undefined) return compileSource(input, options);
+    return inspectAeon(input, options);
+}
+
+/** Inspect a document under the header and prose development contract. */
+export function inspectAeon(input: string, options: CompileOptions = {}): InspectedResult {
+    if (options.target !== undefined && options.target !== 'header-prose') {
+        throw new TypeError('Unsupported AEON grammar target');
+    }
+    const state = new InspectionState(input);
+    const invalid = input.search(/[\uD800-\uDFFF]/u);
+    if (invalid !== -1) {
+        const error = new SourceInputError('INVALID_UNICODE_SCALAR', [invalid, invalid + 1]);
+        return state.finish({ events: [], errors: [error], warnings: [] });
+    }
+    state.formatId = inspectFilePreamble(input, 'header-prose').format;
+    return state.finish(compileSource(input, { ...options, target: 'header-prose' }, state));
+}
+
+function compileSource(input: string, options: CompileOptions, state?: InspectionState): CompileResult {
     const allErrors: AEONError[] = [];
-    const recovery = options.recovery ?? false;
+    // The development contract permits no partial event stream.
+    const recovery = !state && options.recovery === true;
     const maxAttributeDepth = options.maxAttributeDepth ?? 1;
     const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1;
     const maxGenericDepth = options.maxGenericDepth ?? 1;
@@ -284,7 +314,7 @@ export function compile(input: string, options: CompileOptions = {}): CompileRes
     const warnings = compilePortabilityWarnings(options);
 
     if (maxInputBytes !== undefined) {
-        const actualBytes = Buffer.byteLength(input, 'utf8');
+        const actualBytes = state ? new TextEncoder().encode(input).length : Buffer.byteLength(input, 'utf8');
         if (actualBytes > maxInputBytes) {
             allErrors.push(new InputSizeExceededError(actualBytes, maxInputBytes));
             return { events: [], errors: allErrors, warnings };
@@ -292,14 +322,16 @@ export function compile(input: string, options: CompileOptions = {}): CompileRes
     }
 
     // Phase 1: Lexing
-    const lexResult = tokenize(input, { includeComments: false });
-    allErrors.push(...normalizeLexerErrors(input, lexResult.errors));
+    const grammar = state ? { target: 'header-prose' as const } : {};
+    const lexResult = tokenize(input, { includeComments: false, ...grammar });
+    allErrors.push(...normalizeLexerErrors(input, lexResult.errors, !!state));
     if (lexResult.errors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };
     }
 
     // Phase 2: Parsing
     const parseResult = parse(lexResult.tokens, {
+        ...grammar,
         maxAttributeDepth,
         maxClarifierValues,
         maxGenericDepth,
@@ -368,25 +400,45 @@ export function compile(input: string, options: CompileOptions = {}): CompileRes
         return { events: [], errors: allErrors, warnings };
     }
 
+    if (state) {
+        const error = state.resolve(parseResult.document.header, options);
+        if (error) return { events: [], errors: [error], warnings };
+    }
+
     // Phase 5: Reference Validation
     const refResult = validateReferences(emitResult.events, { recovery, maxAttributeDepth });
-    allErrors.push(...refResult.errors);
-    if (refResult.errors.length > 0 && !recovery) {
+    if (!state) allErrors.push(...refResult.errors);
+    if (!state && refResult.errors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };
     }
 
     // Phase 6: Mode Enforcement
-    const modeResult = enforceMode(refResult.events, parseResult.document.header, {
+    const modeResult = enforceMode(state ? emitResult.events : refResult.events, parseResult.document.header, {
+        ...grammar,
         recovery,
         ...(options.mode ? { mode: options.mode } : {}),
         ...(options.customDatatypeKinds ? { customDatatypeKinds: options.customDatatypeKinds } : {}),
         ...(datatypePolicy ? { datatypePolicy } : {}),
     });
-    allErrors.push(...modeResult.errors);
-    if (modeResult.errors.length > 0 && !recovery) {
+    if (state) {
+        // A missing target cannot establish a family mismatch. Presence and
+        // independent field obligations still precede reference legality.
+        const unresolved = new Set(refResult.errors.map(error => error.sourcePath));
+        for (const error of modeResult.errors) {
+            if (error.code === 'DATATYPE_LITERAL_MISMATCH' && unresolved.has(error.path)
+                && !error.path.startsWith('$.<"aeon">.')) continue;
+            allErrors.push(error);
+        }
+        allErrors.push(...refResult.errors);
+        state.observeVersion(parseResult.document.header, modeResult.errors[0], warnings);
+    } else {
+        allErrors.push(...modeResult.errors);
+    }
+    if (allErrors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };
     }
 
+    if (state && !allErrors.length) state.verify(modeResult.events, parseResult.document.header);
     const result: CompileResult = {
         events: modeResult.events,
         errors: allErrors,
@@ -405,7 +457,11 @@ export function compile(input: string, options: CompileOptions = {}): CompileRes
     if (emitAnnotations) {
         const spanTargets = collectSpanTargets(parseResult.document);
         (result as { annotations: readonly AnnotationRecord[] }).annotations =
-            buildAnnotationStreamFromSourceAndSpans(input, modeResult.events, spanTargets);
+            state ? buildAnnotationStream({
+                tokens: tokenize(input, { ...grammar, includeComments: true }).tokens,
+                events: modeResult.events, spans: spanTargets,
+                ...(result.header?.form === 'structured' ? { wrapperSpan: result.header.span } : {}),
+            }) : buildAnnotationStreamFromSourceAndSpans(input, modeResult.events, spanTargets);
     }
 
     return result;
@@ -422,6 +478,9 @@ export function compileToTelex(
     input: string,
     options: CompileToTelexOptions = {},
 ): CompileToTelexResult {
+    if (options.compile?.target === 'header-prose') {
+        throw new TypeError('Telex export is unavailable for the header-prose development target');
+    }
     const compileResult = compile(input, options.compile);
     if (compileResult.errors.length > 0) {
         return { compile: compileResult, records: [], telex: null };
@@ -575,6 +634,7 @@ function validateSourceStructure(document: Document, limits: SourceStructureLimi
     };
     const checkValue = (value: Value): ResourceLimitExceededError | null => {
         switch (value.type) {
+            case 'ProseLiteral':
             case 'StringLiteral':
             case 'SymbolicLiteral': {
                 const observed = [...value.value].length;
@@ -637,8 +697,11 @@ function validateStructuredComments(input: string, limit: number): ResourceLimit
     return null;
 }
 
-function normalizeLexerErrors(input: string, errors: readonly LexerError[]): readonly AEONError[] {
+function normalizeLexerErrors(input: string, errors: readonly LexerError[], revised: boolean): readonly AEONError[] {
     return errors.map((error) => {
+        if (revised && error.code === 'UNEXPECTED_CHARACTER' && input[error.span.start.offset] === '\uFEFF') {
+            return new ParserSyntaxError('Unexpected BOM', error.span, null, '\uFEFF');
+        }
         if (error.code === 'INVALID_NUMBER') {
             const raw = input.slice(error.span.start.offset, error.span.end.offset);
             if (raw.startsWith('#') || raw.startsWith('$') || raw.startsWith('&')) {
@@ -678,6 +741,7 @@ export type {
     FilmSyntaxDatatypeDescriptor,
     FilmSyntaxRecord,
     FilmSyntaxStream,
+    NativeAesBinding,
     PortableAesCompatibilityEvent,
     PortableAesCompatibilityOptions,
     PortableAesCompatibilityResultV1,
@@ -689,6 +753,7 @@ export type { Span, Position } from '@altopelago/aeon-lexer';
 
 // Utility for formatting paths (commonly needed)
 export {
+    projectNativeEvents,
     formatPath,
     parseTelex,
     encodeTelex,

@@ -765,6 +765,7 @@ pub(crate) enum CompactDatatypeValue {
     Null,
     String,
     TrimtickString,
+    Prose,
     Toggle,
     Boolean,
     Hex(bool),
@@ -796,6 +797,7 @@ impl CompactDatatypeValue {
             Value::InfinityLiteral { .. } => Self::Infinity,
             Value::NaNLiteral { .. } => Self::NaN,
             Value::NullLiteral { .. } => Self::Null,
+            Value::ProseLiteral { .. } => Self::Prose,
             Value::StringLiteral { trimticks, .. } => {
                 if trimticks.is_some() {
                     Self::TrimtickString
@@ -854,6 +856,7 @@ impl CompactDatatypeValue {
             Self::NaN => "NaNLiteral",
             Self::Null => "NullLiteral",
             Self::String => "StringLiteral",
+            Self::Prose => "ProseLiteral",
             Self::TrimtickString => "TrimtickStringLiteral",
             Self::Toggle => "ToggleLiteral",
             Self::Boolean => "BooleanLiteral",
@@ -1722,7 +1725,11 @@ fn datatype_matches_compact_value(datatype: &str, value: &CompactDatatypeValue) 
         "infinity" => matches!(value, CompactDatatypeValue::Infinity),
         "nan" => matches!(value, CompactDatatypeValue::NaN),
         "string" => matches!(value, CompactDatatypeValue::String),
-        "trimtick" | "prose" => matches!(value, CompactDatatypeValue::TrimtickString),
+        "trimtick" => matches!(value, CompactDatatypeValue::TrimtickString),
+        "prose" => matches!(
+            value,
+            CompactDatatypeValue::TrimtickString | CompactDatatypeValue::Prose
+        ),
         "boolean" | "bool" => matches!(value, CompactDatatypeValue::Boolean),
         "toggle" => matches!(value, CompactDatatypeValue::Toggle),
         "hex" => matches!(value, CompactDatatypeValue::Hex(true)),
@@ -2615,7 +2622,14 @@ fn validate_attribute_datatypes_in_scope(
     checks: &mut Vec<AttributeDatatypeCheck>,
 ) {
     for binding in bindings {
-        let path = render_child_member_path(parent, &binding.key);
+        let path = if binding.is_header {
+            render_child_member_path(
+                crate::pathing::HEADER_ROOT,
+                binding.key.strip_prefix("aeon:").unwrap_or(&binding.key),
+            )
+        } else {
+            render_child_member_path(parent, &binding.key)
+        };
         if matches!(scope, AttributeValueScope::NodePayload(_))
             && !matches!(binding.value, Value::NodeLiteral { .. })
         {

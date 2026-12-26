@@ -108,13 +108,15 @@ def adapt_python_assignment_events_to_portable_aes(
 
 
 def project_portable_events(
-    events: Iterable[dict[str, object]], *, header_mapping: str = "legacy",
+    events: Iterable[dict[str, object]], *, header_mapping: str = "legacy", with_literal_spans: bool = False,
 ) -> list[PortableEvent]:
-    """Project legacy Python AES events into the portable flat event shape."""
+    """Flatten assignments and their metadata, retaining native paths on request."""
 
     projected: list[PortableEvent] = []
     for event in events:
-        path = portable_header_path(str(event.get("path", "$")), header_mapping)
+        path = str(event.get("path", "$"))
+        if header_mapping != "native":
+            path = portable_header_path(path, header_mapping)
         value = unwrap_typed_value(event.get("value"))
         record = make_event(
             path,
@@ -123,6 +125,8 @@ def project_portable_events(
             datatype=optional_string(event.get("datatype")),
             span=event.get("span"),
         )
+        if header_mapping == "native":
+            record["span"] = event.get("span")
         if header_mapping == "revised" and record["kind"] == "NodeLiteral":
             segments = parse_canonical_path(path)
             if segments and isinstance(segments[-1], str) and segments[-1] != "@":
@@ -132,6 +136,9 @@ def project_portable_events(
         if value_type(value) == "NodeLiteral" and isinstance(value, dict):
             project_parser_attributes(value.get("attributes"), path, projected)
 
+    if not with_literal_spans:
+        for record in projected:
+            record.pop("literalSpan", None)
     return projected
 
 
@@ -150,7 +157,7 @@ def make_event(
         identity = identity or optional_string(raw_value.get("structuralId"))
         datatype = datatype or format_datatype(raw_value.get("datatype"))
         span = raw_value.get("span") or span
-    return compact_event(
+    record = compact_event(
         path=path,
         kind=kind,
         tag=tag,
@@ -159,6 +166,9 @@ def make_event(
         value=value,
         span=span,
     )
+    if isinstance(raw_value, dict) and raw_value.get("span"):
+        record["literalSpan"] = raw_value["span"]
+    return record
 
 
 def compact_event(
@@ -355,6 +365,7 @@ def project_value(value: object) -> tuple[str, str | None]:
     kind = value_type(value)
     scalar_kinds = {
         "StringLiteral": "StringLiteral",
+        "ProseLiteral": "ProseLiteral",
         "InfinityLiteral": "InfinityLiteral",
         "NaNLiteral": "NaNLiteral",
         "NullLiteral": "NullLiteral",

@@ -180,7 +180,7 @@ pub fn extract_annotations(source: &str) -> Vec<AnnotationRecord> {
     comments
         .into_iter()
         .map(|comment| {
-            let target = resolve_target(comment.span, &bindables);
+            let target = resolve_target(comment.span, &bindables, true);
             let placement = resolve_placement(comment.span, &target, &bindables);
             AnnotationRecord {
                 kind: comment.kind,
@@ -233,7 +233,11 @@ fn strip_preamble_and_bom(source: &str) -> String {
     kept.join("\n")
 }
 
-fn resolve_target(comment_span: Span, bindables: &[Bindable]) -> AnnotationTarget {
+fn resolve_target(
+    comment_span: Span,
+    bindables: &[Bindable],
+    legacy_header: bool,
+) -> AnnotationTarget {
     if bindables.is_empty() {
         return AnnotationTarget::Unbound {
             reason: "no_bindable",
@@ -312,7 +316,7 @@ fn resolve_target(comment_span: Span, bindables: &[Bindable]) -> AnnotationTarge
         .collect::<Vec<_>>();
     forward.sort_by_key(|bindable| bindable.span.start.offset);
     if let Some(hit) = forward.first() {
-        if hit.path == AEON_HEADER_ROOT {
+        if legacy_header && hit.path == AEON_HEADER_ROOT {
             let descendants = bindables
                 .iter()
                 .filter(|candidate| bindable_descends_from(hit, candidate))
@@ -2263,6 +2267,89 @@ fn escape_key(value: &str) -> String {
         }
     }
     escaped
+}
+
+/// Attach comments to the parser's native locations. Keep the original BOM,
+/// preamble and line endings in the source coordinate system.
+#[must_use]
+pub fn extract_header_prose(
+    document: &aeon_core::header_prose::Inspection,
+) -> Vec<AnnotationRecord> {
+    if document.error.is_some() {
+        return Vec::new();
+    }
+    let source = &document.source;
+    let mut bindables: Vec<_> = document
+        .locations
+        .iter()
+        .map(|(path, loc)| Bindable {
+            path: path.clone(),
+            span: loc.binding,
+            value_start: loc.literal.start,
+            value_kind: if source.as_bytes().get(loc.literal.start.offset) == Some(&b'<') {
+                BindableValueKind::Node
+            } else {
+                BindableValueKind::Other
+            },
+            kind: if path.contains(".@.") {
+                BindableKind::Attribute
+            } else {
+                BindableKind::Binding
+            },
+            landmarks: vec![PlacementLandmark {
+                part: AnnotationPlacementPart::Value,
+                span: loc.literal,
+            }],
+        })
+        .collect();
+    if let Some(span) = document.wrapper_span {
+        bindables.push(Bindable {
+            path: AEON_HEADER_ROOT.into(),
+            span,
+            value_start: span.start,
+            value_kind: BindableValueKind::Other,
+            kind: BindableKind::Binding,
+            landmarks: Vec::new(),
+        });
+    }
+    bindables.sort_by_key(|b| b.span.start.offset);
+    let lexed = aeon_core::header_prose::tokenize(
+        source,
+        aeon_core::LexerOptions {
+            include_comments: true,
+            include_newlines: false,
+        },
+    );
+    lexed
+        .tokens
+        .into_iter()
+        .filter_map(|token| {
+            let comment = token.comment?;
+            let mut span = token.span;
+            let line = comment.form == aeon_core::CommentForm::Line;
+            let raw = &source[span.start.offset..span.end.offset];
+            let marker = raw.chars().nth(if line { 2 } else { 1 })?;
+            if !is_structured_marker(marker) {
+                return None;
+            }
+            let raw = if line {
+                raw.trim_end_matches(['\r', '\n'])
+            } else {
+                raw
+            };
+            span.end.offset = span.start.offset + raw.len();
+            let target = resolve_target(span, &bindables, false);
+            let placement = resolve_placement(span, &target, &bindables);
+            Some(AnnotationRecord {
+                kind: annotation_kind(marker).into(),
+                raw: raw.into(),
+                form: if line { "line" } else { "block" }.into(),
+                span,
+                target,
+                placement,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

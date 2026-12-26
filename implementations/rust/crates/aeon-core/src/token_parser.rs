@@ -1,5 +1,6 @@
 #![allow(clippy::result_large_err)]
 
+pub(crate) mod header_prose;
 mod sofia;
 
 const NODE_DECLARATION_MESSAGE: &str = "A node declaration carries its own tag and metadata";
@@ -552,6 +553,7 @@ fn parse_tokenized_document_recovery(
 }
 
 struct TokenParser<'a> {
+    trace: Option<header_prose::Trace>,
     tokens: &'a [Token],
     current: usize,
     max_value_nesting_depth: usize,
@@ -633,6 +635,7 @@ impl<'a> TokenParser<'a> {
             max_generic_arguments: limits.max_generic_arguments,
             max_datatype_components: limits.max_datatype_components,
             structural_identities: HashSet::new(),
+            trace: None,
         }
     }
 
@@ -707,11 +710,32 @@ impl<'a> TokenParser<'a> {
     }
 
     fn parse_binding(&mut self, position: BindingPosition) -> Result<Binding, Diagnostic> {
+        let key_span = self.peek().span;
+        let parent_len = self.trace.as_ref().map_or(0, |t| t.path.len());
         if self.check(TokenKind::LeftAngle) {
-            return self.parse_value().map(node_binding);
+            if let Some(trace) = &mut self.trace {
+                let token = self.tokens[self.current + 1..]
+                    .iter()
+                    .find(|t| t.kind != TokenKind::Newline)
+                    .expect("EOF token");
+                let key = if token.kind == TokenKind::String {
+                    decode_quoted_token(token)?
+                } else {
+                    token.text.clone()
+                };
+                trace.enter(&key, token.span, false)?;
+            }
+            let binding = self.parse_value().map(node_binding)?;
+            if let Some(trace) = &mut self.trace {
+                trace.leave(parent_len, binding.span);
+            }
+            return Ok(binding);
         }
-        let start = self.peek().span.start;
+        let start = key_span.start;
         let (key, is_header) = self.parse_key(position)?;
+        if let Some(trace) = &mut self.trace {
+            trace.enter(&key, key_span, false)?;
+        }
         self.skip_newlines();
         let structural_id = self.parse_optional_structural_identity()?;
         self.skip_newlines();
@@ -750,6 +774,9 @@ impl<'a> TokenParser<'a> {
             self.parse_assigned_value()?
         };
         let end = self.previous().span.end;
+        if let Some(trace) = &mut self.trace {
+            trace.leave(parent_len, Span { start, end });
+        }
         Ok(Binding {
             key,
             is_header,
@@ -801,7 +828,15 @@ impl<'a> TokenParser<'a> {
 
     fn parse_simple_datatype(&mut self) -> Result<String, Diagnostic> {
         let mut component_count = 0;
-        self.parse_datatype_annotation(0, &mut component_count)
+        let start = self.peek().span.start;
+        let datatype = self.parse_datatype_annotation(0, &mut component_count)?;
+        let end = self.previous_non_newline().span.end;
+        if let Some(trace) = &mut self.trace {
+            let record = trace.locations.entry(trace.path.clone()).or_default();
+            record.datatype = Some(Span { start, end });
+            record.custom_trimtick = crate::validation::datatype_base(&datatype) == "trimtick";
+        }
+        Ok(datatype)
     }
 
     fn parse_datatype_annotation(
@@ -1009,6 +1044,9 @@ impl<'a> TokenParser<'a> {
         &mut self,
         node_attribute_depth: usize,
     ) -> Result<Value, Diagnostic> {
+        if let Some(trace) = &mut self.trace {
+            trace.literal(self.tokens[self.current].span.start);
+        }
         let counts_toward_nesting = matches!(
             self.peek().kind,
             TokenKind::LeftBracket
@@ -1018,7 +1056,9 @@ impl<'a> TokenParser<'a> {
         );
         if counts_toward_nesting {
             self.current_nesting_depth += 1;
-            if let Some(projected_depth) = self.projected_opening_container_depth() {
+            if self.trace.is_none()
+                && let Some(projected_depth) = self.projected_opening_container_depth()
+            {
                 let span = self.peek().span;
                 self.current_nesting_depth -= 1;
                 return Err(Diagnostic {
@@ -1053,6 +1093,20 @@ impl<'a> TokenParser<'a> {
             self.current_nesting_depth -= 1;
         }
         result
+    }
+
+    fn parse_item(&mut self, index: usize) -> Result<Value, Diagnostic> {
+        let start = self.peek().span.start;
+        let parent_len = self.trace.as_ref().map_or(0, |t| t.path.len());
+        if let Some(trace) = &mut self.trace {
+            trace.path.push_str(&format!("[{index}]"));
+        }
+        let value = self.parse_anonymous_value()?;
+        let end = self.previous().span.end;
+        if let Some(trace) = &mut self.trace {
+            trace.leave(parent_len, Span { start, end });
+        }
+        Ok(value)
     }
 
     fn parse_anonymous_value(&mut self) -> Result<Value, Diagnostic> {
@@ -1343,7 +1397,19 @@ impl<'a> TokenParser<'a> {
     }
 
     fn parse_trimtick(&mut self) -> Result<Value, Diagnostic> {
-        self.advance();
+        let marker = self.advance();
+        if self.trace.is_some() {
+            if !self.check(TokenKind::String)
+                || self.peek().quote != Some('`')
+                || self.peek().span.start.offset != marker.span.end.offset
+            {
+                return Err(
+                    Diagnostic::new("SYNTAX_ERROR", "Expected adjacent prose opener")
+                        .with_span(marker.span),
+                );
+            }
+            return Ok(Value::prose(&decode_quoted_token(self.advance())?));
+        }
         if !self.check(TokenKind::String) || self.peek().quote != Some('`') {
             return Err(
                 self.error_at_current("Trimtick marker must be followed by a backtick string")
@@ -1373,7 +1439,7 @@ impl<'a> TokenParser<'a> {
         let mut items = Vec::new();
         self.skip_newlines();
         while !self.check(TokenKind::RightParen) {
-            items.push(self.parse_anonymous_value()?);
+            items.push(self.parse_item(items.len())?);
             if self.match_kind(TokenKind::Comma) {
                 self.skip_newlines();
                 if self.check(TokenKind::RightParen) {
@@ -1680,7 +1746,7 @@ impl<'a> TokenParser<'a> {
         let mut items = Vec::new();
         self.skip_newlines();
         while !self.check(terminator) {
-            items.push(self.parse_anonymous_value()?);
+            items.push(self.parse_item(items.len())?);
             self.consume_member_delimiter(terminator, delimiter_message)?;
         }
         Ok(items)
@@ -1711,9 +1777,25 @@ impl<'a> TokenParser<'a> {
         let mut member_order = Vec::new();
         self.skip_newlines();
         while !self.check(terminator) {
+            let parent_len = self.trace.as_ref().map_or(0, |t| t.path.len());
             if self.check(TokenKind::LeftAngle) {
+                if let Some(trace) = &mut self.trace {
+                    let token = self.tokens[self.current + 1..]
+                        .iter()
+                        .find(|t| t.kind != TokenKind::Newline)
+                        .expect("EOF token");
+                    let key = if token.kind == TokenKind::String {
+                        decode_quoted_token(token)?
+                    } else {
+                        token.text.clone()
+                    };
+                    trace.enter(&key, token.span, depth > 0)?;
+                }
                 let node = self.parse_value_at_attribute_depth(depth + 1)?;
                 let (key, key_span, entry) = node_attribute(node, depth > 0)?;
+                if let Some(trace) = &mut self.trace {
+                    trace.leave(parent_len, entry.span.expect("node span"));
+                }
                 if members.contains_key(&key) {
                     return Err(Diagnostic::new(
                         "DUPLICATE_KEY",
@@ -1730,6 +1812,9 @@ impl<'a> TokenParser<'a> {
             let key_span = self.peek().span;
             let entry_start = key_span.start;
             let (key, _) = self.parse_key(BindingPosition::Nested)?;
+            if let Some(trace) = &mut self.trace {
+                trace.enter(&key, key_span, depth > 0)?;
+            }
             if depth > 0 && RESERVED_ATTRIBUTE_KEYS.contains(&key.as_str()) {
                 return Err(self.error_at_current(&format!("Reserved attribute key: {}", key)));
             }
@@ -1763,6 +1848,9 @@ impl<'a> TokenParser<'a> {
             self.skip_newlines();
             self.consume(TokenKind::Equals, equals_message)?;
             self.skip_newlines();
+            if let Some(trace) = &mut self.trace {
+                trace.literal(self.tokens[self.current].span.start);
+            }
             let value = self.parse_attribute_value_shape()?;
             let entry_end = self.previous().span.end;
             if members.contains_key(&key) {
@@ -1785,6 +1873,9 @@ impl<'a> TokenParser<'a> {
                 start: entry_start,
                 end: entry_end,
             });
+            if let Some(trace) = &mut self.trace {
+                trace.leave(parent_len, entry.span.expect("attribute span"));
+            }
             members.insert(key.clone(), entry);
             if !member_order.contains(&key) {
                 member_order.push(key);
@@ -1810,7 +1901,8 @@ impl<'a> TokenParser<'a> {
                 .checked_sub(2)
                 .and_then(|index| self.tokens.get(index));
             let next_token = self.tokens.get(self.current);
-            if previous_value.is_some_and(|token| token.kind == TokenKind::SeparatorLiteral)
+            if self.trace.is_none()
+                && previous_value.is_some_and(|token| token.kind == TokenKind::SeparatorLiteral)
                 && previous_value
                     .is_some_and(|token| token.span.end.offset == comma.span.start.offset)
                 && next_token.is_some_and(|token| token.span.start.offset == comma.span.end.offset)
@@ -2007,14 +2099,23 @@ fn render_quoted_string(value: &str) -> String {
 }
 
 fn decode_quoted_text(text: &str, symbolic: bool) -> Result<String, &'static str> {
+    decode_quoted_with_offset(text, symbolic, &mut 0)
+}
+
+fn decode_quoted_with_offset(
+    text: &str,
+    symbolic: bool,
+    escape_start: &mut usize,
+) -> Result<String, &'static str> {
     if text.len() < 2 {
         return Ok(String::from(text));
     }
     let inner = &text[1..text.len() - 1];
     let mut output = String::with_capacity(inner.len());
-    let mut chars = inner.chars().peekable();
+    let mut chars = inner.chars();
     while let Some(ch) = chars.next() {
         if ch == '\\' {
+            *escape_start = inner.len() - chars.as_str().len();
             let escaped = chars.next().ok_or("Invalid escape sequence")?;
             match escaped {
                 '\\' => output.push('\\'),

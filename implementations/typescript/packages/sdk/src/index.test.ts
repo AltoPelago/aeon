@@ -460,3 +460,13 @@ test('readAeonStrictCustom accepts strict documents with custom datatypes', () =
   assert.equal(result.eventsByPath.get('$.message.bodyText')?.datatype, 'body');
   assert.equal(result.eventsByPath.get('$.message.random')?.datatype, 'salt');
 });
+
+test('header-prose reads preserve authored mode and literal kind before JSON materialization', () => {
+  const source = ':profile="aeon.gp.profile.v1"\n:mode=|strict|\nmsg=>`  Hi`';
+  const result = readAeonChecked(source, { target: 'header-prose', compile: { mode: 'transport' } });
+  assert.equal(result.compile.inspection?.declaredMode, 'strict');
+  assert.equal(result.compile.inspection?.claim, 'failed');
+  assert.equal(result.eventsByPath.get('$.msg')?.value.type, 'ProseLiteral');
+  assert.deepEqual(result.finalized.document, { msg: 'Hi' });
+  assert.throws(() => readAeonChecked(source, { target: 'header-prose' }), /UNTYPED_VALUE_IN_STRICT_MODE/);
+});

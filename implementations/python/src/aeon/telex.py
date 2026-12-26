@@ -617,6 +617,18 @@ def validate_telex_records(
     projection: str | None = None, limits: TelexLimits | Mapping[str, object] | None = None,
     registered_fields: Iterable[str] = (),
 ) -> dict[str, object]:
+    return _validate_aes_records(
+        records, profile=profile, projection=projection, limits=limits,
+        registered_fields=registered_fields, header_prose=False,
+    )
+
+
+def _validate_aes_records(
+    records: Iterable[Mapping[str, object]], *, profile: str, projection: str | None,
+    limits: TelexLimits | Mapping[str, object] | None = None,
+    registered_fields: Iterable[str] = (), header_prose: bool,
+) -> dict[str, object]:
+    """Common AES structural checks with the vocabulary selected by the caller."""
     items = list(records)
     opts = normalize_telex_limits(limits)
     registered = set(registered_fields)
@@ -676,7 +688,7 @@ def validate_telex_records(
         elif address_field == "path":
             body_seen = True
         kind = event.get("kind")
-        known_kind = isinstance(kind, str) and kind in VALUE_KINDS
+        known_kind = isinstance(kind, str) and (kind in VALUE_KINDS or (header_prose and kind == "ProseLiteral"))
         if isinstance(kind, str) and not known_kind:
             diagnostics.append(_diagnostic("AES_UNKNOWN_KIND", f"Unknown AES value kind: {kind}", **context, field="kind"))
         if known_kind:
@@ -841,7 +853,12 @@ def _validate_event_value(event: dict[str, object], index: int, diagnostics: lis
     value = event.get("value")
     if not isinstance(value, str):
         return
-    if kind == "StringLiteral":
+    if kind == "ProseLiteral":
+        from .prose import is_valid_prose
+
+        if not is_valid_prose(value):
+            diagnostics.append(_diagnostic("AES_INVALID_VALUE", "Invalid established prose", **context, field="value"))
+    if kind in {"StringLiteral", "ProseLiteral"}:
         _validate_codepoint_limit("max_string_codepoints", value, limits.max_string_codepoints, diagnostics, context, "value")
     if kind in EXACT_VALUES and value not in EXACT_VALUES[str(kind)]:
         diagnostics.append(_diagnostic("AES_INVALID_VALUE", f"Invalid '{kind}' payload: {value}", **context, field="value"))

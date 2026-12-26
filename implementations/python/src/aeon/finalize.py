@@ -241,7 +241,7 @@ def value_to_json(value: object, ctx: JsonContext, path: str, datatype: object =
         value_type = value.get("type")
         if value_type == "TypedValue":
             return value_to_json(value.get("value"), ctx, path, value.get("datatype"))
-        if value_type == "StringLiteral":
+        if value_type in {"StringLiteral", "ProseLiteral"}:
             return value.get("value")
         if value_type == "SymbolicLiteral":
             return symbolic_to_json(value, ctx, path)
@@ -615,6 +615,7 @@ def measure_materialized_weight(
     value_type = value.get("type")
     if value_type in {
         "StringLiteral",
+        "ProseLiteral",
         "NumberLiteral",
         "InfinityLiteral",
         "NaNLiteral",

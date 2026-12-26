@@ -14,6 +14,7 @@ import {
 
 export type PortableAesKind =
     | 'StringLiteral'
+    | 'ProseLiteral'
     | 'NumberLiteral'
     | 'InfinityLiteral'
     | 'NaNLiteral'
@@ -221,7 +222,8 @@ export function projectPortableEvents(
 
 interface PortableEventWithLocalSpan {
     readonly event: PortableAesEvent;
-    readonly sourceSpan?: Span;
+    readonly sourceSpan: Span;
+    readonly literalSpan: Span;
 }
 
 const PROJECTED_EVENT_LIMIT = Symbol('projected-event-limit');
@@ -240,7 +242,7 @@ function projectPortableEventsWithLocalSpans(
             ? (headerMapping === 'revised' ? formatRevisedHeaderPath(event.path) : formatLegacyAssignmentPath(event.path))
             : formatPath(event.path);
         const value = unwrapTypedValue(event.value);
-        pushProjected(projected, projectEvent(event, path, value), event.span);
+        pushProjected(projected, projectEvent(event, path, value), event.span, value.span);
         if (event.annotations !== undefined) {
             projectMappedAttributes(event.annotations, path, projected);
         } else if (value.type === 'NodeLiteral') {
@@ -334,7 +336,7 @@ function projectValueTree(
         path,
         ...portableValue,
         ...projectNodeMetadata(value, metadata.identity, metadata.datatype),
-    }, metadata.sourceSpan ?? rawValue.span);
+    }, metadata.sourceSpan ?? rawValue.span, value.span);
     projectMappedAttributes(metadata.mappedAttributes, path, projected);
     if (value.type === 'NodeLiteral' && metadata.mappedAttributes === undefined) {
         projectParserAttributes(value.attributes, path, projected);
@@ -412,6 +414,17 @@ function appendAttribute(ownerPath: string, key: string): string {
     return `${ownerPath}.@${formatPath({ segments: [{ type: 'root' }, { type: 'member', key }] }).slice(1)}`;
 }
 
+export interface NativeAesBinding extends PortableAesEvent {
+    readonly bindingSpan: Span;
+    readonly literalSpan: Span;
+}
+
+/** Native authored-order events, including attributes, indexed children and both source extents. */
+export function projectNativeEvents(events: readonly AssignmentEvent[]): readonly NativeAesBinding[] {
+    return projectPortableEventsWithLocalSpans(events).map(({ event, sourceSpan, literalSpan }) =>
+        ({ ...event, bindingSpan: sourceSpan, literalSpan }));
+}
+
 function projectEvent(
     event: AssignmentEvent,
     path: string,
@@ -449,8 +462,9 @@ function projectValue(
     switch (value.type) {
         case 'TypedValue':
             return projectValue(value.value);
+        case 'ProseLiteral':
         case 'StringLiteral':
-            return { kind: 'StringLiteral', value: value.value };
+            return { kind: value.type, value: value.value };
         case 'NumberLiteral':
             return { kind: 'NumberLiteral', value: value.value };
         case 'InfinityLiteral':
@@ -681,14 +695,15 @@ function applyPortableProvenance(
 function pushProjected(
     projected: PortableEventWithLocalSpan[],
     event: PortableAesEvent,
-    sourceSpan?: Span,
+    sourceSpan: Span,
+    literalSpan: Span,
 ): void {
     const limit = (projected as ProjectedEventBuffer)[PROJECTED_EVENT_LIMIT];
     if (limit !== undefined && projected.length >= limit) {
         throw new PortableAesSourceError('AES_LIMIT_EXCEEDED',
             'Projected AES record count exceeds maxProjectedEvents.');
     }
-    projected.push({ event, ...(sourceSpan !== undefined ? { sourceSpan } : {}) });
+    projected.push({ event, sourceSpan, literalSpan });
 }
 
 function unwrapTypedValue(value: Value): Value {

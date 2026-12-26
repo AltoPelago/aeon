@@ -70,6 +70,7 @@ changelog prose or create Git commits and tags.
 | `stress-fixtures.py` | Runs curated fixture matrix against TS/Python/Rust CLIs and checks exit/output expectations. | `python3 ./scripts/stress-fixtures.py --impl all` |
 | `stress-fuzz-artifacts.py` | Runs Rust fuzz artifacts through TS/Python/Rust `inspect --json` flows and highlights implementation disagreement. | `python3 ./scripts/stress-fuzz-artifacts.py --only-interesting` |
 | `stress-promote-artifact.py` | Copies a chosen fuzz artifact into the stress-test inbox with triage metadata and review notes. | `python3 ./scripts/stress-promote-artifact.py --artifact ... --slug ...` |
+| `stress-header-prose.py` | Exercises the [opt-in v2 readers](../docs/scripts/source-lanes.md#core-annotations-and-aes) with bytewise input, compact headers and generated prose. | `python3 -B scripts/stress-header-prose.py --sut python3 implementations/python/tools/cts_header_prose.py` |
 | `stress-positive-snippets.py` | Executes positive snippet corpora by mode (`transport`, `strict`, `custom`). | `python3 ./scripts/stress-positive-snippets.py --mode strict` |
 | `stress-negative-snippets.py` | Executes negative snippet corpora and checks reject behavior. | `python3 ./scripts/stress-negative-snippets.py --mode strict` |
 | `stress-canonical-snippets.py` | Canonical parity check for snippet corpora across implementations. | `python3 ./scripts/stress-canonical-snippets.py --mode all` |

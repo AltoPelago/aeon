@@ -15,6 +15,7 @@ class TypeAnnotation:
     # Native numbers remain accepted in caller-constructed annotations.
     clarifiers: list[str | int | float | NumberLiteral]
     span: Span
+    intrinsic: bool = False
 
 
 @dataclass(slots=True)
@@ -40,6 +41,7 @@ class Binding:
     attributes: list[Attribute]
     span: Span
     structural_id: str | None = None
+    key_span: Span | None = None
 
 
 @dataclass(slots=True)
@@ -66,6 +68,14 @@ class StringLiteral:
     raw: str = ""
     delimiter: Literal['"', "'", "`"] = '"'
     trimticks: dict[str, object] | None = None
+    span: Span | None = None
+
+
+@dataclass(slots=True)
+class ProseLiteral:
+    type: Literal["ProseLiteral"] = "ProseLiteral"
+    value: str = ""
+    raw: str = ""
     span: Span | None = None
 
 
@@ -266,6 +276,7 @@ Value = (
     TypedValue
     |
     StringLiteral
+    | ProseLiteral
     | NumberLiteral
     | InfinityLiteral
     | NaNLiteral

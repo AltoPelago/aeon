@@ -40,6 +40,7 @@ export interface Header extends ASTNode {
 export interface Binding extends ASTNode {
     readonly type: 'Binding';
     readonly key: string;
+    readonly keySpan?: Span;
     readonly structuralId: string | null;
     readonly value: Value;
     readonly datatype: TypeAnnotation | null;
@@ -51,6 +52,8 @@ export interface Binding extends ASTNode {
  */
 export interface TypeAnnotation extends ASTNode {
     readonly type: 'TypeAnnotation';
+    /** The shorthand field name itself declares this datatype. */
+    readonly intrinsic?: true;
     readonly name: string;
     readonly genericArgs: readonly string[];
     readonly clarifiers: readonly ClarifierValue[];
@@ -94,6 +97,7 @@ export interface Envelope extends ASTNode {
 export type Value =
     | TypedValue
     | StringLiteral
+    | ProseLiteral
     | NumberLiteral
     | InfinityLiteral
     | NaNLiteral
@@ -137,6 +141,13 @@ export interface StringLiteral extends ASTNode {
     readonly raw: string;
     readonly delimiter: '"' | "'" | '`';
     readonly trimticks?: TrimtickMetadata;
+}
+
+/** Intrinsically normalised prose. The datatype remains on the owning binding. */
+export interface ProseLiteral extends ASTNode {
+    readonly type: 'ProseLiteral';
+    readonly value: string;
+    readonly raw: string;
 }
 
 /**

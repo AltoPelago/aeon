@@ -13,6 +13,27 @@ class AeonError(Exception):
     span: Span
     code: str
     path: str | None = None
+    stage: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.stage is not None:
+            return
+        if self.code in {"INPUT_SIZE_EXCEEDED", "UNSAFE_MAX_NESTING_DEPTH"}:
+            self.stage = "input"
+        elif self.code.startswith("DUPLICATE_") or self.code == "HEADER_CONFLICT" or self.code.endswith("_EXCEEDED"):
+            self.stage = "structure"
+        elif self.code in {"UNTYPED_TOGGLE_LITERAL", "UNTYPED_VALUE_IN_STRICT_MODE"}:
+            self.stage = "presence"
+        elif self.code in {"CUSTOM_DATATYPE_NOT_ALLOWED", "CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED"}:
+            self.stage = "policy"
+        elif self.code in {"DATATYPE_LITERAL_MISMATCH", "INVALID_NODE_DATATYPE"}:
+            self.stage = "family"
+        elif self.code in {"MISSING_REFERENCE_TARGET", "SELF_REFERENCE", "FORWARD_REFERENCE"}:
+            self.stage = "reference"
+        elif self.code in {"INVALID_VERSION", "INVALID_PROFILE"}:
+            self.stage = "value"
+        else:
+            self.stage = "syntax"
 
     def __str__(self) -> str:
         return self.message

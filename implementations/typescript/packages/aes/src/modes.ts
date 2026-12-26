@@ -37,6 +37,9 @@ export type ModeEnforcementErrorCode =
     | 'DATATYPE_LITERAL_MISMATCH'
     | 'CUSTOM_DATATYPE_NOT_ALLOWED'
     | 'INVALID_NODE_DATATYPE'
+    | 'INVALID_MODE'
+    | 'INVALID_VERSION'
+    | 'INVALID_PROFILE'
     | 'HEADER_CONFLICT';
 
 /**
@@ -168,6 +171,7 @@ export class InvalidNodeDatatypeError extends ModeEnforcementError {
  * Mode enforcement options
  */
 export interface ModeEnforcementOptions {
+    readonly target?: 'header-prose';
     /** Enable recovery mode (return events even with errors) */
     readonly recovery?: boolean;
     /**
@@ -214,6 +218,43 @@ export function extractMode(header: Pick<Header, 'fields'> | null): Mode {
     return 'transport'; // Default
 }
 
+/** Only an exact symbol on the direct header field can select a mode. */
+export function resolveDeclaredMode(header: Header | null): Mode | ModeEnforcementError | null {
+    const binding = header?.bindings.find(entry => entry.key === 'mode');
+    if (!binding) return null;
+    const path = '$.<"aeon">.mode';
+    const { datatype, value } = binding;
+    if (datatype && formatDatatypeAnnotation(datatype) !== 'symbol') {
+        return new DatatypeLiteralMismatchError(datatype.span, path, datatype.name, value.type, ['SymbolicLiteral']);
+    }
+    if (value.type !== 'SymbolicLiteral') {
+        return new DatatypeLiteralMismatchError(value.span, path, 'symbol', value.type, ['SymbolicLiteral']);
+    }
+    if (value.value === 'transport' || value.value === 'strict' || value.value === 'custom') return value.value;
+    return new ModeEnforcementError('Invalid declared mode', value.span, 'INVALID_MODE', path);
+}
+
+function checkStandardField(event: AssignmentEvent, path: string): ModeEnforcementError | undefined {
+    if (!isHeaderPath(event.path) || event.path.segments.length !== 3) return;
+    const { key, value, datatype } = event;
+    if (key !== 'version' && key !== 'profile') return;
+    const required = key === 'version' ? 'kadot' : 'string';
+    const kind = key === 'version' ? 'SeparatorLiteral' : 'StringLiteral';
+    if (datatype && datatype !== required) {
+        return new DatatypeLiteralMismatchError(event.datatypeSpan ?? event.span, path, datatype, value.type, [kind]);
+    }
+    if (value.type !== kind) {
+        return new DatatypeLiteralMismatchError(value.span, path, required, value.type, [kind]);
+    }
+    if (value.type === 'SeparatorLiteral' && !/^[0-9]+(?:\.[0-9]+)*$/.test(value.value)) {
+        return new ModeEnforcementError('Invalid dotted version', value.span, 'INVALID_VERSION', path);
+    }
+    if (value.type === 'StringLiteral' && !/\P{White_Space}/u.test(value.value)) {
+        return new ModeEnforcementError('Profile requires nonblank text', value.span, 'INVALID_PROFILE', path);
+    }
+    return undefined;
+}
+
 /**
  * Enforce mode constraints on events
  * 
@@ -233,13 +274,17 @@ export function enforceMode(
     header: Header | null,
     options: ModeEnforcementOptions = {}
 ): ModeEnforcementResult {
-    const mode = options.mode ?? extractMode(header);
+    const revised = options.target === 'header-prose';
+    const declared = revised ? resolveDeclaredMode(header) : extractMode(header);
+    if (declared instanceof ModeEnforcementError) return { events: [], errors: [declared] };
+    const mode = options.mode ?? declared ?? 'transport';
     const datatypePolicy = options.datatypePolicy ?? defaultDatatypePolicyForMode(mode);
     const { customDatatypeKinds } = options;
     const allowCustom = mode === 'transport' || datatypePolicy === 'allow_custom';
     const errors: ModeEnforcementError[] = [];
     const pathToIndex = new Map<string, number>();
     const referenceCache: DatatypeReferenceCache = {
+        revised,
         targets: new Map(),
         kinds: new Map(),
         base64Kinds: new Map(),
@@ -247,7 +292,7 @@ export function enforceMode(
 
     for (let i = 0; i < events.length; i++) {
         const event = events[i]!;
-        if (!shouldSkipHeaderEvent(event, header)) pathToIndex.set(formatPath(event.path), i);
+        if (revised || !shouldSkipHeaderEvent(event, header)) pathToIndex.set(formatPath(event.path), i);
     }
 
     // Header correctness: structured vs shorthand mutual exclusion
@@ -256,16 +301,28 @@ export function enforceMode(
     }
 
     for (const event of events) {
-        // Header metadata is control-plane information, not payload.
-        // Shorthand and structured header forms should be equivalent here.
-        if (shouldSkipHeaderEvent(event, header)) {
+        // Only the released grammar exempts header fields from mode checks.
+        if (!revised && shouldSkipHeaderEvent(event, header)) {
             continue;
         }
 
         const owner = formatPath(event.path);
+        if (revised) {
+            if (mode !== 'transport' && !event.datatype && !isIndexedElementEvent(event) && event.value.type !== 'NodeLiteral') {
+                errors.push(mode === 'strict' && event.value.type === 'ToggleLiteral'
+                    ? new UntypedToggleLiteralError(event.span, owner)
+                    : new UntypedValueInStrictModeError(event.span, owner));
+                continue;
+            }
+            const fieldError = checkStandardField(event, owner);
+            if (fieldError) {
+                errors.push(fieldError);
+                continue;
+            }
+        }
         validateMetadataDatatypes(event, owner, (value, path, span, datatype, validation) => {
             if (value.type === 'NodeLiteral') {
-                const error = validateNodeDatatype(value, path, span, mode, allowCustom, customDatatypeKinds);
+                const error = validateNodeDatatype(value, path, span, mode, allowCustom, customDatatypeKinds, revised);
                 if (error) errors.push(error);
             } else {
                 if ((validation === 'node-child' || validation === 'node-member') && datatype) {
@@ -283,7 +340,7 @@ export function enforceMode(
                         return;
                     }
                 }
-                if (!allowCustom || !datatype || !customDatatypeKinds || expectedKindsForReservedDatatype(datatype)) return;
+                if (!allowCustom || !datatype || !customDatatypeKinds || expectedKindsForReservedDatatype(datatype, revised)) return;
                 const kinds = customDatatypeKinds(datatype);
                 if (!kinds) return;
                 const kind = resolveDatatypeCheckKind(value, events, pathToIndex, datatype, referenceCache);
@@ -291,10 +348,10 @@ export function enforceMode(
                     errors.push(new DatatypeLiteralMismatchError(span, path, datatype, kind, kinds));
                 }
             }
-        });
+        }, revised);
 
         if (event.value.type === 'NodeLiteral') {
-            const error = validateNodeDatatype(event.value, owner, event.span, mode, allowCustom, customDatatypeKinds);
+            const error = validateNodeDatatype(event.value, owner, event.span, mode, allowCustom, customDatatypeKinds, revised);
             if (error) errors.push(error);
             errors.push(...validateAnonymousTypedValues(event.value, owner, event.span, events, pathToIndex, mode, datatypePolicy, referenceCache));
             continue;
@@ -304,7 +361,7 @@ export function enforceMode(
         // They still carry explicit annotations on authored anonymous values.
         if (isIndexedElementEvent(event)) {
             const datatype = event.datatype;
-            if (datatype && allowCustom && !expectedKindsForReservedDatatype(datatype)) {
+            if (datatype && allowCustom && !expectedKindsForReservedDatatype(datatype, revised)) {
                 const kinds = customDatatypeKinds?.(datatype);
                 if (kinds) {
                     const kind = resolveDatatypeCheckKind(event.value, events, pathToIndex, datatype, referenceCache);
@@ -317,6 +374,10 @@ export function enforceMode(
         }
 
         if (!event.datatype) {
+            if (revised) {
+                errors.push(...validateAnonymousTypedValues(event.value, owner, event.span,
+                    events, pathToIndex, mode, datatypePolicy, referenceCache));
+            }
             if (mode === 'strict' || mode === 'custom') {
                 if (mode === 'strict' && event.value.type === 'ToggleLiteral') {
                     errors.push(new UntypedToggleLiteralError(event.span, owner));
@@ -327,7 +388,7 @@ export function enforceMode(
             continue;
         }
 
-        const expectedKinds = expectedKindsForReservedDatatype(event.datatype);
+        const expectedKinds = expectedKindsForReservedDatatype(event.datatype, revised);
         const kinds = expectedKinds ?? customDatatypeKinds?.(event.datatype);
         const isSwitch = datatypeBase(event.datatype) === 'switch';
         const actualKind = kinds || isSwitch || mode === 'strict'
@@ -338,7 +399,7 @@ export function enforceMode(
             continue;
         }
         if (!allowCustom && !expectedKinds) {
-            errors.push(new CustomDatatypeNotAllowedError(event.span, owner, event.datatype));
+            errors.push(new CustomDatatypeNotAllowedError(event.datatypeSpan ?? event.span, owner, event.datatype));
             continue;
         }
         if (mode === 'strict' && !expectedKinds && actualKind === 'ToggleLiteral') {
@@ -347,14 +408,14 @@ export function enforceMode(
         }
         if (kinds && actualKind !== undefined && !kinds.includes(actualKind)) {
             errors.push(new DatatypeLiteralMismatchError(
-                event.span,
+                revised ? event.value.span : event.span,
                 owner,
                 event.datatype,
                 actualKind,
                 kinds
             ));
         }
-        errors.push(...validateAnnotationEntries(
+        if (!revised) errors.push(...validateAnnotationEntries(
             event.annotations,
             owner,
             event.span,
@@ -414,6 +475,7 @@ function isIndexedElementEvent(event: AssignmentEvent): boolean {
 }
 
 interface DatatypeReferenceCache {
+    readonly revised: boolean;
     readonly targets: Map<Value, Value>;
     readonly kinds: Map<Value, string>;
     readonly base64Kinds: Map<Value, string>;
@@ -554,7 +616,7 @@ function validateAnonymousDatatype(
     events: readonly AssignmentEvent[], pathToIndex: ReadonlyMap<string, number>,
     mode: Mode, datatypePolicy: DatatypePolicy, referenceCache: DatatypeReferenceCache,
 ): ModeEnforcementError | undefined {
-    const expectedKinds = expectedKindsForReservedDatatype(datatype);
+    const expectedKinds = expectedKindsForReservedDatatype(datatype, referenceCache.revised);
     const actualKind = resolveDatatypeCheckKind(value, events, pathToIndex, datatype, referenceCache);
     if (datatypeBase(datatype) === 'switch' && actualKind === 'ToggleLiteral') {
         return new CustomToggleAliasNotAllowedError(span, path, datatype);
@@ -566,7 +628,7 @@ function validateAnonymousDatatype(
         return new CustomToggleAliasNotAllowedError(span, path, datatype);
     }
     if (expectedKinds && !expectedKinds.includes(actualKind)) {
-        return new DatatypeLiteralMismatchError(span, path, datatype, actualKind, expectedKinds);
+        return new DatatypeLiteralMismatchError(referenceCache.revised ? value.span : span, path, datatype, actualKind, expectedKinds);
     }
     return undefined;
 }
@@ -660,13 +722,14 @@ function validateNodeDatatype(
     mode: Mode,
     allowCustom: boolean,
     customKinds?: ModeEnforcementOptions['customDatatypeKinds'],
+    revised = false,
 ): ModeEnforcementError | undefined {
     if (!node.datatype) return undefined;
     const datatype = formatDatatypeAnnotation(node.datatype);
     if (mode === 'strict' && datatypeBase(datatype) !== 'node') {
         return new InvalidNodeDatatypeError(span, path, datatype);
     }
-    const reserved = expectedKindsForReservedDatatype(datatype);
+    const reserved = expectedKindsForReservedDatatype(datatype, revised);
     if (!allowCustom && !reserved) return new CustomDatatypeNotAllowedError(span, path, datatype);
     const kinds = reserved ?? customKinds?.(datatype);
     if (kinds && !kinds.includes('NodeLiteral')) {
@@ -679,6 +742,7 @@ function validateMetadataDatatypes(
     event: AssignmentEvent,
     owner: string,
     check: (value: Value, path: string, span: Span, datatype: string | null | undefined, validation?: 'node-attribute' | 'node-child' | 'node-member') => void,
+    revised: boolean,
 ): void {
     interface Claim {
         readonly value: Value;
@@ -699,7 +763,7 @@ function validateMetadataDatatypes(
                 tasks.push({
                     value: entry.value, path, span: entry.span ?? entry.value.span,
                     datatype: entry.datatype && formatDatatypeAnnotation(entry.datatype),
-                    ...(isNodeAttribute ? { validation: 'node-attribute' } : {}),
+                    ...(revised || isNodeAttribute ? { validation: 'node-attribute', nodePayload: revised } : {}),
                 });
             }
         }
@@ -711,7 +775,7 @@ function validateMetadataDatatypes(
             tasks.push({
                 value: entry.value, path, span: entry.span ?? entry.value.span,
                 datatype: entry.datatype ?? null, projectedNodeAttributes: entry.annotations !== undefined,
-                ...(inNode ? { validation: 'node-attribute' } : {}),
+                ...(revised || inNode ? { validation: 'node-attribute', nodePayload: revised } : {}),
             });
         }
     }
@@ -819,13 +883,13 @@ function validateAttributeDatatype(
             ? new UntypedToggleLiteralError(span, path)
             : new UntypedValueInStrictModeError(span, path);
     }
-    const expected = expectedKindsForReservedDatatype(datatype);
+    const expected = expectedKindsForReservedDatatype(datatype, referenceCache.revised);
     if (typedMode && !expected && datatypePolicy === 'reserved_only') {
         return new CustomDatatypeNotAllowedError(span, path, datatype);
     }
     if (expected) {
         const actual = resolveDatatypeCheckKind(value, events, pathToIndex, datatype, referenceCache);
-        if (!expected.includes(actual)) return new DatatypeLiteralMismatchError(span, path, datatype, actual, expected);
+        if (!expected.includes(actual)) return new DatatypeLiteralMismatchError(referenceCache.revised ? value.span : span, path, datatype, actual, expected);
     }
     return undefined;
 }
@@ -884,7 +948,7 @@ function unwrapTypedValue(value: Value): Value {
     return value.type === 'TypedValue' ? value.value : value;
 }
 
-function expectedKindsForReservedDatatype(datatype: string): readonly string[] | null {
+function expectedKindsForReservedDatatype(datatype: string, revised: boolean): readonly string[] | null {
     const base = datatypeBase(datatype);
 
     // Reserved scalar and container names validated by strict mode.
@@ -893,7 +957,8 @@ function expectedKindsForReservedDatatype(datatype: string): readonly string[] |
     if (base === 'infinity') return ['InfinityLiteral'];
     if (base === 'nan') return ['NaNLiteral'];
     if (base === 'string') return ['StringLiteral'];
-    if (base === 'trimtick' || base === 'prose') return ['TrimtickStringLiteral'];
+    if (revised && base === 'prose') return ['ProseLiteral'];
+    if (!revised && (base === 'trimtick' || base === 'prose')) return ['TrimtickStringLiteral'];
     if (base === 'boolean' || base === 'bool') return ['BooleanLiteral'];
     if (base === 'toggle') return ['ToggleLiteral'];
     if (base === 'symbol') return ['SymbolicLiteral'];

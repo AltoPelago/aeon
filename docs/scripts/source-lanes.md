@@ -67,14 +67,55 @@ four explicit header/prose manifests the shared runner delegates to
 `runners/run_header_prose.py` in the configured CTS checkout. Its
 `docs/protocol/v2/runner-contract.md` defines the exact adapter contract.
 Use CTS revision
-`09380152ae9c009090da22dea356cc185ec235fd` for this development target.
+`5f76945c5929a312e8d2ee7d4a071c674c9d9132` for this development target.
 Set `AEONITE_CTS_ROOT` to that checkout's `cts` directory and
 `AEONITE_SPECS_ROOT` to the specs checkout at
 `6ff3df3916ccb33beb8ad2a57982e69283674c77`. Use `AEON_CTS_PYTHON` to
 override `python3` if needed.
 
-Select a matching core, annotations, aes or canonical lane and a v2 stdin
-adapter. For example, run the Python byte probe from the repository root.
+### Core, annotations and AES
+
+Select the development grammar explicitly. The I1 adapters call the runtime
+with the header and prose target and keep the original input bytes intact.
+Each adapter handles all three lanes of snapshot 0.2. The historical v1
+commands and published claims continue to use their own targets.
+
+| Runtime | Adapter | Preparation from the repository root |
+| --- | --- | --- |
+| TypeScript | `implementations/typescript/tools/header-prose-cts.mjs` | `pnpm --dir implementations/typescript build` after installing locked dependencies |
+| Rust | `implementations/rust/target/debug/examples/cts_header_prose` | `cargo build --locked --manifest-path implementations/rust/Cargo.toml -p aeon-cli --example cts_header_prose` |
+| Python | `implementations/python/tools/cts_header_prose.py` | Python 3.12+ |
+
+For example, select the Python adapter and run all 974 cases. For another
+runtime set `adapter` to its path in the table. Use the same CTS and specs
+environment variables for every invocation.
+
+```sh
+adapter=implementations/python/tools/cts_header_prose.py
+for lane in core annotations aes
+do
+  node scripts/cts-source-lane-runner.mjs \
+    --cts "cts/$lane/v1/$lane-header-prose-cts.v1.next.json" \
+    --lane "$lane" --sut "$adapter" || exit 1
+done
+```
+
+The additional stress check submits bytewise input and all 55,987 strings
+of length zero through six over SPACE, TAB, CR, LF, `x` and NBSP. It projects
+batches of header and payload fields, then validates independently generated
+records against the same CTS authoring model. It runs outside the snapshot.
+Use the full adapter command after `--sut`.
+
+```sh
+python3 -B scripts/stress-header-prose.py --sut python3 implementations/python/tools/cts_header_prose.py
+python3 -B scripts/stress-header-prose.py --sut node implementations/typescript/tools/header-prose-cts.mjs
+python3 -B scripts/stress-header-prose.py --sut implementations/rust/target/debug/examples/cts_header_prose
+```
+
+### Canonical byte probes
+
+The separate canonical adapters still exercise the initial byte probes.
+For example, run the Python probe from the repository root.
 
 ```sh
 node scripts/cts-source-lane-runner.mjs \

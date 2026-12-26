@@ -26,6 +26,8 @@ import {
  * Lexer options
  */
 export interface LexerOptions {
+    /** Preserve line and escape extents under the development grammar. */
+    readonly target?: 'header-prose';
     /** Include comment tokens in output (default: false) */
     readonly includeComments?: boolean;
     /** Include newline tokens in output (default: false) */
@@ -385,7 +387,9 @@ export class Lexer {
                 } else if (isPrintableAscii(c)) {
                     this.addToken(TokenType.Symbol, c, start);
                 } else {
-                    this.errors.push(new UnexpectedCharacterError(c, createSpan(start, this.currentPosition())));
+                    const invalid = this.options.target === 'header-prose' && /[\uD800-\uDBFF]/.test(c)
+                        && /[\uDC00-\uDFFF]/.test(this.peek()) ? c + this.advance() : c;
+                    this.errors.push(new UnexpectedCharacterError(invalid, createSpan(start, this.currentPosition())));
                 }
                 break;
         }
@@ -535,7 +539,9 @@ export class Lexer {
             return null;
         }
 
-        const escapeStart = this.currentPosition();
+        const escapeStart = this.options.target === 'header-prose'
+            ? createPosition(this.line, this.column - 1, this.offset - 1)
+            : this.currentPosition();
         const c = this.advance();
 
         switch (c) {
@@ -1114,7 +1120,8 @@ export class Lexer {
     private scanLineComment(start: Position): void {
         let value = '//';
 
-        while (!this.isAtEnd() && this.peek() !== '\n') {
+        while (!this.isAtEnd() && this.peek() !== '\n'
+            && !(this.options.target === 'header-prose' && this.peek() === '\r' && this.peekNext() === '\n')) {
             value += this.advance();
         }
 
@@ -1127,7 +1134,8 @@ export class Lexer {
         let value = '#';
         value += this.advance(); // !
 
-        while (!this.isAtEnd() && this.peek() !== '\n') {
+        while (!this.isAtEnd() && this.peek() !== '\n'
+            && !(this.options.target === 'header-prose' && this.peek() === '\r' && this.peekNext() === '\n')) {
             value += this.advance();
         }
 
@@ -1195,6 +1203,7 @@ export class Lexer {
     }
 
     private isHostDirectiveSlot(start: Position): boolean {
+        if (this.options.target === 'header-prose' && this.sawLeadingBom && start.offset === 1) return true;
         if (start.column !== 1) {
             return false;
         }
