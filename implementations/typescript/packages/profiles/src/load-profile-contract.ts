@@ -87,7 +87,7 @@ function names(value: Value | undefined, path: string, allowed: (name: string) =
 }
 
 function reserved(name: string, revised: boolean): boolean {
-    return name === 'trimtick' ? !revised : isReservedDatatypeName(name);
+    return isReservedDatatypeName(name, revised ? 'header-prose' : undefined);
 }
 
 function readGenericAdmission(value: Value | undefined, revised: boolean): GenericAdmissionPolicy {

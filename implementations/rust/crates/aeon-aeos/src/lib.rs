@@ -1442,7 +1442,12 @@ fn validate_inner(
             &mut ctx,
             batch_index > 0,
         );
-        let selected_rule_index = select_any_of_rules(&batch, &effective_events_by_path, &mut ctx);
+        let selected_rule_index = select_any_of_rules(
+            &batch,
+            &effective_events_by_path,
+            &mut ctx,
+            &schema.datatype_rules,
+        );
         check_types(
             &selected_rule_index,
             &effective_events_by_path,
@@ -4008,10 +4013,45 @@ fn expand_selector_rules(
     expanded
 }
 
+fn candidate_matches(
+    path: &str,
+    candidate: &JsonValue,
+    event: &EventInfo,
+    datatype_rules: &BTreeMap<String, JsonValue>,
+) -> bool {
+    if !constraint_branch_matches_event(candidate, event) {
+        return false;
+    }
+    if candidate.get("attributes").is_some()
+        || candidate.get("closed_attributes") == Some(&JsonValue::Bool(true))
+    {
+        let mut probe = DiagContext::default();
+        validate_attribute_map(
+            path,
+            &event.attributes,
+            candidate,
+            datatype_rules,
+            &mut probe,
+        );
+        if !probe.errors.is_empty() {
+            return false;
+        }
+    }
+    candidate
+        .get("any_of")
+        .and_then(JsonValue::as_array)
+        .is_none_or(|children| {
+            children
+                .iter()
+                .any(|child| candidate_matches(path, child, event, datatype_rules))
+        })
+}
+
 fn select_any_of_rules(
     rule_index: &BTreeMap<String, JsonValue>,
     events_by_path: &BTreeMap<String, EventInfo>,
     ctx: &mut DiagContext,
+    datatype_rules: &BTreeMap<String, JsonValue>,
 ) -> BTreeMap<String, JsonValue> {
     let mut selected = rule_index.clone();
     for (path, constraints) in rule_index {
@@ -4027,7 +4067,7 @@ fn select_any_of_rules(
         }
         let Some(branch) = branches
             .iter()
-            .find(|branch| constraint_branch_matches_event(branch, event))
+            .find(|branch| candidate_matches(path, branch, event, datatype_rules))
         else {
             emit_error(
                 ctx,

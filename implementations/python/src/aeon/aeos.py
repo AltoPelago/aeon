@@ -372,7 +372,7 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
     for batch_index, batch in enumerate(batches):
         check_reference_forms(schema if batch_index == 0 else {**schema, "reference_policy": "allow"}, batch, events_by_path, ctx)
         effective_events_by_path = resolve_reference_form_events(batch, events_by_path, resource_policy, ctx, selected_only=batch_index > 0)
-        selected_rule_index = select_any_of_rules(batch, effective_events_by_path, ctx)
+        selected_rule_index = select_any_of_rules(batch, effective_events_by_path, ctx, schema.get("datatype_rules"))
         check_types(selected_rule_index, effective_events_by_path, ctx, effective_events_by_path if batch_index == 0 else events_by_path)
 
         for path, rule in selected_rule_index.items():
@@ -1902,7 +1902,7 @@ def get_or_create_sansa_child_binding(parent: dict[str, object], path: str, iden
 def format_sansa_member_selector(name: str) -> str:
     return f".{name}" if is_identifier_safe(name) else f".[{json.dumps(name, ensure_ascii=False)}]"
 
-def select_any_of_rules(rule_index: dict[str, dict[str, object]], events: dict[str, dict[str, object]], ctx: DiagContext) -> dict[str, dict[str, object]]:
+def select_any_of_rules(rule_index: dict[str, dict[str, object]], events: dict[str, dict[str, object]], ctx: DiagContext, datatype_rules: object = None) -> dict[str, dict[str, object]]:
     selected = dict(rule_index)
     for path, rule in rule_index.items():
         constraints = rule.get("constraints")
@@ -1912,7 +1912,17 @@ def select_any_of_rules(rule_index: dict[str, dict[str, object]], events: dict[s
         if not isinstance(event, dict):
             continue
         outer = {key: value for key, value in constraints.items() if key != "any_of"}
-        branch = next((candidate for candidate in constraints["any_of"] if isinstance(candidate, dict) and constraint_branch_matches_event(candidate, event)), None)
+        def matches(candidate):
+            if not isinstance(candidate, dict) or not constraint_branch_matches_event(candidate, event):
+                return False
+            if "attributes" in candidate or candidate.get("closed_attributes"):
+                probe = DiagContext(errors=[], warnings=[])
+                validate_attribute_map(path, event.get("attributes"), candidate, datatype_rules, probe)
+                if probe.errors:
+                    return False
+            return "any_of" not in candidate or any(matches(child) for child in candidate["any_of"])
+
+        branch = next((candidate for candidate in constraints["any_of"] if matches(candidate)), None)
         if branch is None:
             emit_error(ctx, create_diag(path, event.get("span"), f"Value does not match any allowed constraint branch at {path}", ERROR_CODES["type_mismatch"]))
             selected[path] = {**rule, "constraints": outer}

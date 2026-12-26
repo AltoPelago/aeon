@@ -200,7 +200,7 @@ function childPosition(parent: ProjectionNode, index: number): ProjectionNode {
 }
 
 function projectionContainerKind(node: ProjectionNode): 'object' | 'sequence' {
-    const type = node.rule?.constraints.type;
+    const type = projectionCase(node.rule?.constraints)?.type;
     return type === 'ListNode' || type === 'ListLiteral' || type === 'TupleLiteral'
         || node.rule?.constraints.type_is === 'list' || node.rule?.constraints.type_is === 'tuple'
         ? 'sequence'
@@ -239,8 +239,9 @@ function renderProjectionValue(node: ProjectionNode, indent: number): string {
 }
 
 function projectionDatatype(node: ProjectionNode): string {
-    if (node.rule?.constraints.datatype !== undefined) return node.rule.constraints.datatype;
-    const type = node.rule?.constraints.type;
+    const constraints = projectionCase(node.rule?.constraints);
+    if (constraints?.datatype !== undefined) return constraints.datatype;
+    const type = constraints?.type;
     if (type === 'ObjectNode' || node.members.size > 0) return 'object';
     if (type === 'TupleLiteral') return 'tuple';
     if (type === 'ListNode' || type === 'ListLiteral' || node.positions.size > 0) return 'list';
@@ -250,8 +251,19 @@ function projectionDatatype(node: ProjectionNode): string {
     }[type ?? ''] ?? 'value';
 }
 
+function projectionCase(constraints: ConstraintsV1 | undefined): ConstraintsV1 | undefined {
+    if (!constraints?.any_of?.length) return constraints;
+    const { any_of, ...common } = constraints;
+    return { ...any_of[0], ...common };
+}
+
 function projectionLiteral(constraints: ConstraintsV1 | undefined): string {
-    const effective = constraints?.any_of?.[0] === undefined ? constraints : { ...constraints, ...constraints.any_of[0], any_of: undefined };
+    const effective = projectionCase(constraints);
+    // Sample text is illustrative. Do not allocate a caller-sized placeholder.
+    if (['ProseLiteral', 'StringLiteral', 'SymbolicLiteral'].includes(effective?.type ?? '')
+        && (effective?.min_length ?? 0) > 4096) {
+        throw new SchemaInferenceError('Sample literal exceeds 4096 code units', ['PROJECTION_LITERAL_LIMIT']);
+    }
     switch (effective?.type) {
         case 'ProseLiteral':
         case 'StringLiteral': {

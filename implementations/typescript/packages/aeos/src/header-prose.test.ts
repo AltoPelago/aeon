@@ -37,3 +37,34 @@ test('the first case owns all value constraints, existing shared requirements su
     const shared = addAlternative({ ...rule, constraints: { ...rule.constraints, datatype: 'string' } }, { type: 'NumberLiteral' });
     assert.equal(validateSchemaStream({ context, events }, { rules: [shared] }).ok, false);
 });
+
+test('shared attribute presence cannot hide an alternative-specific type', () => {
+    const events = [
+        { path: '$.msg', kind: 'ProseLiteral', value: 'txt' },
+        { path: '$.msg.@.foo', kind: 'StringLiteral', value: 'bar' },
+    ];
+    const constraints = {
+        attributes: { foo: { required: true } },
+        any_of: [{ type: 'ProseLiteral', attributes: { foo: { type: 'ProseLiteral' } } }],
+    };
+    const schema = { rules: [{ path: '$.msg', constraints }] };
+    assert.equal(validateSchemaStream({ context, events }, schema).ok, false);
+    constraints.any_of.push({ type: 'ProseLiteral', attributes: { foo: { type: 'StringLiteral' } } });
+    assert.ok(validateSchemaStream({ context, events }, schema).ok);
+});
+
+test('a generated sample uses the selected alternative for its datatype and bounds text expansion', async () => {
+    const { projectSchemaToAeon } = await import('./schema-tools.js');
+    const first = { type: 'ProseLiteral', datatype: 'prose' };
+    const rule = addAlternative({ path: '$.msg', constraints: first }, { type: 'StringLiteral' });
+    const schema = { rules: [rule] };
+    const sample = projectSchemaToAeon(schema);
+    assert.match(sample.source, /msg:prose = >/);
+    const checked = validateDocument(sample.source, schema);
+    assert.ok(checked.schemaChecked && checked.validation.ok);
+    for (const type of ['ProseLiteral', 'StringLiteral', 'SymbolicLiteral']) {
+        assert.throws(() => projectSchemaToAeon({ rules: [
+            { path: '$.x', constraints: { type, min_length: 4097 } },
+        ] }), /4096/);
+    }
+});

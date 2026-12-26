@@ -21,7 +21,7 @@ interface ParsedDatatype {
 export function validateDatatypeSemantics(
     aes: readonly AssignmentEvent[],
     policy: DatatypePolicy,
-    ctx: Pick<CompileCtx, 'error'>,
+    ctx: Pick<CompileCtx, 'error' | 'target'>,
     checkShape?: NamedShapeChecker,
 ): void {
     for (const event of aes) {
@@ -51,7 +51,7 @@ function parsedAnnotation(annotation: TypeAnnotation | null): ParsedDatatype | n
 
 /** Payload descendants already have events; attribute descendants do not.
  * Walk each authored body root once, independently of metadata projection. */
-function validateUnprojectedClaims(aes: readonly AssignmentEvent[], policy: DatatypePolicy, ctx: Pick<CompileCtx, 'error'>, checkShape?: NamedShapeChecker): void {
+function validateUnprojectedClaims(aes: readonly AssignmentEvent[], policy: DatatypePolicy, ctx: Pick<CompileCtx, 'error' | 'target'>, checkShape?: NamedShapeChecker): void {
     interface Task {
         value: Value;
         path: string;
@@ -126,7 +126,7 @@ function validateUnprojectedClaims(aes: readonly AssignmentEvent[], policy: Data
 function validateParsedDatatype(
     datatype: ParsedDatatype,
     policy: DatatypePolicy,
-    ctx: Pick<CompileCtx, 'error'>,
+    ctx: Pick<CompileCtx, 'error' | 'target'>,
     path: string | undefined,
     literalFamily?: string,
     position: DatatypePosition = 'binding'
@@ -135,13 +135,13 @@ function validateParsedDatatype(
     const location = path === undefined ? {} : { path };
     if (args.length > 0) {
         const admission = policy.genericAdmission;
-        const allowsGenerics = isReservedDatatypeName(name) ? admission.reservedDatatypes.includes(name)
+        const allowsGenerics = isReservedDatatypeName(name, ctx.target) ? admission.reservedDatatypes.includes(name)
             : policy.allowsCustomGeneric(name);
         let message: string | undefined;
         if (position === 'node' && !admission.nodeHeadDatatypes.includes(name)) {
             message = `Profile does not allow generic arguments on inline node datatype ':${name}'`;
         } else if (position === 'binding' && name === 'node'
-            && args.some(arg => isReservedDatatypeName(arg.name) && !admission.bindingNodeReservedArguments.includes(arg.name))) {
+            && args.some(arg => isReservedDatatypeName(arg.name, ctx.target) && !admission.bindingNodeReservedArguments.includes(arg.name))) {
             message = 'Profile does not allow this reserved generic argument on binding datatype :node';
         } else if (!allowsGenerics) {
             message = `Profile does not allow generic arguments on datatype ':${name}'`;
@@ -168,7 +168,7 @@ function validateParsedDatatype(
 function validateOwnClarifiers(
     datatype: ParsedDatatype,
     policy: DatatypePolicy,
-    ctx: Pick<CompileCtx, 'error'>,
+    ctx: Pick<CompileCtx, 'error' | 'target'>,
     path: string | undefined,
     literalFamily: string | undefined
 ): void {
@@ -195,7 +195,7 @@ function validateOwnClarifiers(
         return;
     }
     if (datatype.clarifiers.length === 0) return;
-    if (!rule && (policy.allowLegacyReservedClarifiers || !isReservedDatatypeName(datatype.name))
+    if (!rule && (policy.allowLegacyReservedClarifiers || !isReservedDatatypeName(datatype.name, ctx.target))
         && (literalFamily === 'SeparatorLiteral' || literalFamily === 'RadixLiteral')) {
         return;
     }

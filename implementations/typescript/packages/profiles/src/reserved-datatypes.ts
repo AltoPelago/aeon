@@ -11,6 +11,7 @@ const RESERVED_V1_DATATYPES = new Set([
     'tuple', 'triple', 'list', 'object', 'obj', 'envelope', 'o', 'node', 'null',
 ]);
 
-export function isReservedDatatypeName(name: string): boolean {
+export function isReservedDatatypeName(name: string, target?: 'header-prose'): boolean {
+    if (target === 'header-prose' && name === 'trimtick') return false;
     return RESERVED_V1_DATATYPES.has(name);
 }

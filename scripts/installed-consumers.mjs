@@ -10,7 +10,7 @@ import { generateTypes } from '@altopelago/aeon-typegen';
 import { readAeonNamespace } from '@altopelago/aeon-sdk/sansa';
 import { highlightAeon } from '@altopelago/aeon-highlight';
 import { materializeMatter } from '@altopelago/aeon-tonic';
-import { loadProfileContract } from '@altopelago/aeon-profiles';
+import { compile as compileProfile, loadProfileContract, createProfile } from '@altopelago/aeon-profiles';
 import { encodeFilm2, encodeTelex2, adaptTypeScriptAssignmentEventsToPortableAes } from '@altopelago/aeon-aes';
 import { validateCarrier, parseSchemaSource, validateDocument, projectSchemaToAeon } from '@altopelago/aeos-core';
 
@@ -33,7 +33,14 @@ for (const entry of contracts) {
         }
     }
     if (entry.id === 'aeon.gp.profile.v1') {
-        assert.equal(loadProfileContract(text, { target }).datatypeSemantics.prose.literalFamily, 'ProseLiteral');
+        const contract = loadProfileContract(text, { target });
+        assert.equal(contract.datatypeSemantics.prose.literalFamily, 'ProseLiteral');
+        for (const profile of [createProfile(contract), entry.id]) {
+            const result = compileProfile('x:trimtick<string>=[]', {
+                target, effectiveMode: 'transport', datatypePolicy: 'allow_custom', profile,
+            });
+            assert.deepEqual(result.meta?.errors ?? [], []);
+        }
     }
 }
 const schema = { rules: [{ path: '$.msg', constraints: { type: 'ProseLiteral', required: true } }] };

@@ -60,6 +60,7 @@ export interface AeonSansaBinding extends SansaResolveBinding {
 }
 
 export type AeonSansaNamespace = SansaResolveNamespace<AeonSansaBinding> & {
+  readonly isNamespaceRoot?: (binding: AeonSansaBinding) => boolean;
   readonly resolvePositional: (input: string | SansaPositionalAddress, options?: SansaPositionalResolveOptions<AeonSansaBinding>) => SansaPositionalResolveResult<AeonSansaBinding>;
   readonly root: AeonSansaBinding;
   readonly numericLexeme: (binding: AeonSansaBinding) => string | undefined;
@@ -147,7 +148,7 @@ export function createAeonNamespace(
         if (!header) {
           header = { address: headerAddress, sourcePlane: 'header', representationKind: 'ObjectNode', children: [] };
           byAddress.set(headerAddress, header);
-          parents.set(header, root);
+          parents.set(header, undefined);
         }
         currentAddress = headerAddress;
         parent = header;
@@ -237,6 +238,7 @@ export function createAeonNamespace(
   };
 
   const namespace: AeonSansaNamespace = {
+    isNamespaceRoot: binding => revised && binding === byAddress.get(headerAddress),
     root,
     properties,
     resolvePositional(input, options = {}) {
