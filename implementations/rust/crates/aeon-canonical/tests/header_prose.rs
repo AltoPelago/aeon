@@ -171,10 +171,17 @@ fn descriptor_controls_round_trip_through_projected_records() {
             Default::default(),
         );
         let rows = doc.project_document().expect("valid descriptor");
-        assert_eq!(rows[0].descriptor.as_ref().unwrap().datatype, "custom");
         assert_eq!(
-            reconstruct_bytes(&rows).unwrap(),
-            canonical_bytes(&doc).unwrap()
+            rows[0]
+                .descriptor
+                .as_ref()
+                .expect("projected descriptor")
+                .datatype,
+            "custom"
+        );
+        assert_eq!(
+            reconstruct_bytes(&rows).expect("exact reconstruction"),
+            canonical_bytes(&doc).expect("valid source")
         );
     }
 }

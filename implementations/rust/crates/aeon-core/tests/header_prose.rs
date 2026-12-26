@@ -607,7 +607,7 @@ fn taking_a_diagnostic_does_not_admit_an_empty_stream() {
     assert!(
         inspect("", Default::default())
             .tagged_stream(true)
-            .unwrap()
+            .expect("valid empty document")
             .records
             .is_empty()
     );
