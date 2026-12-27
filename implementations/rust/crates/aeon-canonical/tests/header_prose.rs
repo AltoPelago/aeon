@@ -246,13 +246,15 @@ fn mixed_list_preserves_custom_dimensions() {
     );
     let doc = inspect(source, Default::default());
     assert_eq!(doc.claim, "verified");
-    let output = String::from_utf8(canonical_bytes(&doc).unwrap()).unwrap();
+    let output = String::from_utf8(canonical_bytes(&doc).expect("canonical custom dimensions"))
+        .expect("UTF-8 dimensions");
     assert!(output.contains("mode:symbol = |custom|"));
     assert!(output.contains(r#"b:dim["."] = ^2.2"#));
     assert!(output.contains(r#"c:dim["|"] = ^3|4"#));
 
     let strict = source.replace("|custom|", "|strict|");
-    let failure = canonical_bytes(&inspect(&strict, Default::default())).unwrap_err();
+    let failure = canonical_bytes(&inspect(&strict, Default::default()))
+        .expect_err("strict mode rejects custom dimensions");
     assert_eq!(failure.diagnostic.code, "CUSTOM_DATATYPE_NOT_ALLOWED");
 }
 
@@ -262,7 +264,9 @@ fn typed_tag_keeps_both_sansa_address_children() {
         "../../../../../stress-tests/header-prose/domain/literals/sansa-address-literals.aeon"
     );
     let document = inspect(source, Default::default());
-    let canonical = String::from_utf8(canonical_bytes(&document).unwrap()).unwrap();
+    let canonical =
+        String::from_utf8(canonical_bytes(&document).expect("canonical SANSA addresses"))
+            .expect("UTF-8 addresses");
     assert!(
         canonical
             .lines()
@@ -276,7 +280,9 @@ fn trailing_text_is_rejected_after_a_valid_node() {
         "../../../../../stress-tests/header-prose/edge/trailing-garbage-after-node.aeon"
     );
     let document = inspect(source, Default::default());
-    let error = canonical_bytes(&document).unwrap_err().diagnostic;
+    let error = canonical_bytes(&document)
+        .expect_err("trailing text fails canonicalization")
+        .diagnostic;
     assert_eq!(error.code, "SYNTAX_ERROR");
     let span = error.span.expect("offending token");
     assert_eq!(&source[span.start.offset..span.end.offset], "tail");
@@ -307,9 +313,15 @@ fn contained_scenarios_keep_all_explicit_node_types() {
         }
     }
     assert_eq!(count, 28);
-    let canonical = canonical_bytes(&document).unwrap();
-    let replay = inspect(std::str::from_utf8(&canonical).unwrap(), Default::default());
-    assert_eq!(canonical_bytes(&replay).unwrap(), canonical);
+    let canonical = canonical_bytes(&document).expect("canonical contained nodes");
+    let replay = inspect(
+        std::str::from_utf8(&canonical).expect("UTF-8 scenarios"),
+        Default::default(),
+    );
+    assert_eq!(
+        canonical_bytes(&replay).expect("canonical replay"),
+        canonical
+    );
 }
 
 #[test]
@@ -318,7 +330,8 @@ fn inline_separator_boundaries_keep_quoted_commas_in_the_value() {
         "../../../../../stress-tests/header-prose/domain/literals/inline-array-literals-pass.aeon"
     );
     let document = inspect(source, Default::default());
-    let text = String::from_utf8(canonical_bytes(&document).unwrap()).unwrap();
+    let text = String::from_utf8(canonical_bytes(&document).expect("canonical separator lists"))
+        .expect("UTF-8 lists");
     let inline: Vec<_> = text
         .lines()
         .filter(|line| line.starts_with("inline"))
