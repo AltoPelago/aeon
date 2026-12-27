@@ -194,3 +194,11 @@ Current baseline:
 - implementation-only ledger items: covered and separated from normative claims
 
 See `SPEC-ALIGNMENT-REVIEW.md` for the current gap list and patch plan.
+
+## Header and prose migration
+
+Pass `{ target: 'header-prose' }` to `buildSingleDocument`, `generateDepthTrees` or `renderReferencePair` to generate inputs for the revised reader. For `buildPairDocument` pass the options after the seed. The default CLI and paired pilot still use the original header and their matching reader.
+
+Named node features and recursive bindings use explicit containment. For example, `nd0:object = { <div:node("hello")> }` gives the node the address `$.nd0.div`. Clones and pointers that select the node include its tag. Anonymous children stay in their original containers. The revised recursive generator isolates each negative mutation and declares anonymous toggles in typed modes.
+
+Run `node --test src/generators/header-prose.test.js` here to check containment, quoted reference paths, mode selection, negative mutations and the paired model.

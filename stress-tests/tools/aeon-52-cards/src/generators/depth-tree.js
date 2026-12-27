@@ -15,6 +15,8 @@
  * whitespace-sensitive parser paths without changing structure.
  */
 
+import { renderHeader } from './document-builder.js';
+
 function mulberry32(a) {
     return function () {
         a |= 0;
@@ -41,36 +43,28 @@ export function generateDepthTrees(options = {}) {
         const maxAttributeDepth = measureTreeAttributeDepth(tree);
         const maxGenericDepth = measureTreeGenericDepth(tree);
 
-        const baseDoc = {
-            id: `depth-tree-${index}`,
-            source: renderTree(tree, mulberry32(seed + index * 104729 + 31), { mutateLayout: false }),
-            expectPass: true,
-            features: [...tree.features],
-            maxSepDepth: 1,
-            maxAttrDepth: maxAttributeDepth,
-            maxGenericDepth,
-            needsTransport: tree.needsTransport,
-            class: 'depth-tree',
-        };
-        applyCoverageSnippets(baseDoc, index, { invalid: false });
-        maybeApplyComments(baseDoc, seed + index * 104729 + 41, commentMutationRate);
-        documents.push(baseDoc);
-
-        if (includeLayoutMutations) {
-            const layoutDoc = {
-                id: `depth-tree-layout-${index}`,
-                source: renderTree(tree, mulberry32(seed + index * 104729 + 53), { mutateLayout: true }),
+        for (const mutateLayout of includeLayoutMutations ? [false, true] : [false]) {
+            const snippets = positiveSnippets(mutateLayout ? index + count : index);
+            const needsCustomDatatypes = snippets.some(snippet => snippet.needsCustomDatatypes);
+            const layoutSeed = seed + index * 104729 + (mutateLayout ? 53 : 31);
+            const source = renderTree(tree, mulberry32(layoutSeed), {
+                mutateLayout, target: options.target, needsCustomDatatypes,
+            });
+            const doc = {
+                id: `depth-tree-${mutateLayout ? 'layout-' : ''}${index}`,
+                source: source + snippets.map(snippet => snippet.text + '\n').join(''),
                 expectPass: true,
-                features: [...tree.features, 'layout-mutation'],
+                features: [...tree.features, ...(mutateLayout ? ['layout-mutation'] : []),
+                    ...snippets.map(snippet => snippet.featureId)],
                 maxSepDepth: 1,
                 maxAttrDepth: maxAttributeDepth,
                 maxGenericDepth,
                 needsTransport: tree.needsTransport,
                 class: 'depth-tree',
             };
-            applyCoverageSnippets(layoutDoc, index + count, { invalid: false });
-            maybeApplyComments(layoutDoc, seed + index * 104729 + 67, commentMutationRate);
-            documents.push(layoutDoc);
+            if (needsCustomDatatypes) doc.needsCustomDatatypes = true;
+            maybeApplyComments(doc, seed + index * 104729 + (mutateLayout ? 67 : 41), commentMutationRate);
+            documents.push(doc);
         }
 
         const invalidRng = mulberry32(seed + index * 104729 + 79);
@@ -78,7 +72,7 @@ export function generateDepthTrees(options = {}) {
             const invalid = buildInvalidReferenceMutation(index, invalidRng);
             const invalidDoc = {
                 id: `depth-tree-invalid-${index}`,
-                source: renderInvalidMutationSource(tree, invalid),
+                source: renderInvalidMutationSource(tree, invalid, options.target),
                 expectPass: false,
                 features: [...tree.features, 'references', invalid.featureId],
                 maxSepDepth: 1,
@@ -87,7 +81,9 @@ export function generateDepthTrees(options = {}) {
                 needsTransport: true,
                 class: 'depth-tree',
             };
-            applyCoverageSnippets(invalidDoc, index, { invalid: true });
+            // The original stress workload stacks unrelated errors. Keep the
+            // revised case isolated so it reaches its own mutation.
+            if (options.target !== 'header-prose') appendLegacyFailures(invalidDoc, index);
             maybeApplyComments(invalidDoc, seed + index * 104729 + 97, commentMutationRate / 2);
             documents.push(invalidDoc);
         }
@@ -111,7 +107,7 @@ export function buildReferencePairModel(seed, index) {
     };
 }
 
-export function renderReferencePair(model) {
+export function renderReferencePair(model, options = {}) {
     const { index, layoutSeed, childKey, targetValues, targetIndex, cloneIndexedTarget, label, marker, competitor } = model;
     const target = { value: `z${index}`, quoted: false };
     const child = { value: childKey, quoted: !/^[A-Za-z_][A-Za-z0-9_]*$/.test(childKey) };
@@ -147,8 +143,8 @@ export function renderReferencePair(model) {
         tree.bindings.push(binding(competitorKey, 'string', scalar(competitor)));
     }
     const sources = [
-        renderTree(tree, mulberry32(layoutSeed), { mutateLayout: false }),
-        renderTree(tree, mulberry32(layoutSeed), { mutateLayout: true }) + '// plain trailing comment\n',
+        renderTree(tree, mulberry32(layoutSeed), { target: options.target, mutateLayout: false }),
+        renderTree(tree, mulberry32(layoutSeed), { target: options.target, mutateLayout: true }) + '// plain trailing comment\n',
     ];
 
     // Derive portable addresses and values from the model without reading the
@@ -158,10 +154,13 @@ export function renderReferencePair(model) {
     const dependent = `$.${dependentKey}`;
     const uses = `${dependent}.uses`;
     const type = (datatype) => ({ datatype, generics: [], clarifiers: [] });
-    const expectedGraph = [
-        ...[['encoding', 'utf-8'], ['mode', 'transport']].map(([field, value]) => ({
+    const header = options.target === 'header-prose'
+        ? [{ header: '$.mode', kind: 'SymbolicLiteral', ...type('symbol'), value: 'transport' }]
+        : [['encoding', 'utf-8'], ['mode', 'transport']].map(([field, value]) => ({
             header: `$.["aeon:${field}"]`, kind: 'StringLiteral', ...type('string'), value,
-        })),
+        }));
+    const expectedGraph = [
+        ...header,
         { path: owner, kind: 'ObjectNode', ...type('object') },
         { path: `${owner}.@.label`, kind: 'StringLiteral', ...type('string'), value: label },
         { path: list, kind: 'ListNode', ...type('list') },
@@ -209,7 +208,10 @@ function buildBinding(rng, depthLeft, options, state, features, hint, pathPrefix
     };
     if (bindingPath !== null) {
         state.registry.push({
+            // Keep the seeded selection pool stable. Resolve the selected
+            // binding to its contained node only when constructing a reference.
             path: bindingPath,
+            nodeTag: value.kind === 'node' ? value.tag : undefined,
             datatype: binding.datatype,
         });
     }
@@ -385,10 +387,13 @@ function buildReference(rng, referencePool, features) {
     const target = nestedTargets.length > 0 && chance(rng, 0.55)
         ? pickOne(rng, nestedTargets)
         : pickOne(rng, referencePool);
+    const path = target.nodeTag
+        ? [...target.path, { value: target.nodeTag, quoted: false }]
+        : target.path;
     const clone = chance(rng, 0.6);
     const rootQualified = chance(rng, 0.65);
     features.add('references');
-    if (target.path.length > 1) {
+    if (path.length > 1) {
         features.add('references-nested');
         features.add('ref-dotted-path');
     }
@@ -398,30 +403,29 @@ function buildReference(rng, referencePool, features) {
     }
     if (!clone) {
         features.add('ref-pointer');
-    } else if (target.path.length === 1) {
+    } else if (path.length === 1) {
         features.add('ref-clone-simple');
     }
-    if (target.path.some((segment, index) => index > 0 && segment.quoted)) {
+    if (path.some((segment, index) => index > 0 && segment.quoted)) {
         features.add('ref-quoted-segment');
     }
-    if (target.path.some((segment) => segment.quoted) && target.path.some((segment) => !segment.quoted)) {
+    if (path.some((segment) => segment.quoted) && path.some((segment) => !segment.quoted)) {
         features.add('ref-mixed-quoted-path');
     }
     return {
         datatype: target.datatype,
         kind: 'reference',
-        literal: `${clone ? '~' : '~>'}${renderReferencePath(target.path, rootQualified)}`,
+        literal: `${clone ? '~' : '~>'}${renderReferencePath(path, rootQualified)}`,
     };
 }
 
 function renderTree(tree, rng, options) {
     const layout = createLayout(rng, options.mutateLayout);
-    const header = [
-        'aeon:header = {',
-        `${layout.indent}encoding:string${equals(layout, 1)}"utf-8"`,
-        `${layout.indent}mode:string${equals(layout, 1)}"${tree.needsTransport ? 'transport' : 'strict'}"`,
-        '}',
-    ].join('\n');
+    const mode = tree.needsTransport ? 'transport'
+        : options.target === 'header-prose' && options.needsCustomDatatypes ? 'custom' : 'strict';
+    layout.declareToggles = options.target === 'header-prose' && mode !== 'transport';
+    // Draw both separators even without encoding to preserve the seeded body layout.
+    const header = renderHeader(options.target, mode, layout.indent, equals(layout, 1), equals(layout, 1));
     const body = joinBindings(tree.bindings, 0, layout);
     return `${header}${layout.documentGap}${body}\n`;
 }
@@ -432,7 +436,12 @@ function joinBindings(bindings, level, layout) {
 }
 
 function renderBinding(binding, level, layout) {
-    return `${pad(level, layout)}${renderKey(binding.key)}${renderAttributes(binding.attrs, level, layout)}${renderDatatype(binding.datatype, level, layout)}${equals(layout, level)}${renderValue(binding.value, level, layout)}`;
+    const head = `${pad(level, layout)}${renderKey(binding.key)}${renderAttributes(binding.attrs, level, layout)}`;
+    if (binding.value.kind === 'node') {
+        const wrapper = renderDatatype('object', level, layout) + equals(layout, level);
+        return `${head}${wrapper}{ ${renderNode(binding.value, level + 1, layout, true)} }`;
+    }
+    return `${head}${renderDatatype(binding.datatype, level, layout)}${equals(layout, level)}${renderValue(binding.value, level, layout)}`;
 }
 
 function renderValue(value, level, layout) {
@@ -455,26 +464,31 @@ function renderObject(bindings, level, layout) {
     return `{${layout.containerOpenGap}${joinBindings(bindings, level + 1, layout)}${layout.containerCloseGap}${pad(level, layout)}}`;
 }
 
+function renderElement(value, level, layout) {
+    const prefix = layout.declareToggles && value.kind === 'toggle' ? ':toggle = ' : '';
+    return prefix + renderValue(value, level, layout);
+}
+
 function renderSequence(open, close, elements, level, layout) {
     if (elements.length === 0) {
         return `${open}${layout.emptyClosePadding}${close}`;
     }
     if (!layout.multiline && elements.every((element) => isScalar(element))) {
-        return `${open}${layout.inlineOpenPadding}${elements.map((element) => renderValue(element, level + 1, layout)).join(layout.inlineSeparator)}${layout.inlineClosePadding}${close}`;
+        return `${open}${layout.inlineOpenPadding}${elements.map((element) => renderElement(element, level + 1, layout)).join(layout.inlineSeparator)}${layout.inlineClosePadding}${close}`;
     }
-    const rendered = elements.map((element) => `${pad(level + 1, layout)}${renderValue(element, level + 1, layout)}`);
+    const rendered = elements.map((element) => `${pad(level + 1, layout)}${renderElement(element, level + 1, layout)}`);
     return `${open}${layout.containerOpenGap}${joinRendered(rendered, level + 1, layout)}${layout.containerCloseGap}${pad(level, layout)}${close}`;
 }
 
-function renderNode(node, level, layout) {
-    const head = `<${layout.nodeHeadPrefix}${node.tag}${renderAttributes(node.attrs, level, layout)}`;
+function renderNode(node, level, layout, declared = false) {
+    const head = `<${layout.nodeHeadPrefix}${node.tag}${renderAttributes(node.attrs, level, layout)}${declared ? ':node' : ''}`;
     if (node.children.length === 0) {
         return `${head}${layout.nodeTail}`;
     }
     if (!layout.multiline && node.children.every((child) => isScalar(child))) {
-        return `${head}${layout.nodeParenOpen}${layout.inlineOpenPadding}${node.children.map((child) => renderValue(child, level + 1, layout)).join(layout.inlineSeparator)}${layout.inlineClosePadding}${layout.nodeParenClose}>`;
+        return `${head}${layout.nodeParenOpen}${layout.inlineOpenPadding}${node.children.map((child) => renderElement(child, level + 1, layout)).join(layout.inlineSeparator)}${layout.inlineClosePadding}${layout.nodeParenClose}>`;
     }
-    const rendered = node.children.map((child) => `${pad(level + 1, layout)}${renderValue(child, level + 1, layout)}`);
+    const rendered = node.children.map((child) => `${pad(level + 1, layout)}${renderElement(child, level + 1, layout)}`);
     return `${head}${layout.nodeParenOpen}${layout.containerOpenGap}${joinRendered(rendered, level + 1, layout)}${layout.containerCloseGap}${pad(level, layout)}${layout.nodeParenClose}>`;
 }
 
@@ -620,35 +634,34 @@ function maybeApplyComments(doc, seed, rate) {
     doc.features.push(...result.features);
 }
 
-function applyCoverageSnippets(doc, index, options = {}) {
-    if (options.invalid) {
-        const invalidSnippets = [
-            buildCoverageSnippet('ref-forward-invalid', index),
-            buildCoverageSnippet('comment-unterminated-block-invalid', index),
-            buildCoverageSnippet('attr-reversed-order-invalid', index),
-            buildCoverageSnippet('attr-postfix-literal-invalid', index),
-            buildCoverageSnippet('number-invalid-underscore-leading', index),
-            buildCoverageSnippet('number-invalid-underscore-double', index),
-            buildCoverageSnippet('number-invalid-underscore-trailing', index),
-            buildCoverageSnippet('type-toggle-custom-invalid', index),
-            buildCoverageSnippet('type-transport-mismatch-invalid', index),
-            buildCoverageSnippet('type-separator-char-comma-invalid', index),
-            buildCoverageSnippet('type-separator-char-semicolon-invalid', index),
-            buildCoverageSnippet('type-separator-char-lbracket-invalid', index),
-            buildCoverageSnippet('type-separator-char-rbracket-invalid', index),
-            buildCoverageSnippet('type-separator-spec', index),
-            buildCoverageSnippet('type-multi-separator-spec', index),
-            buildCoverageSnippet('key-backtick-invalid', index),
-            buildCoverageSnippet('key-invalid-escape', index),
-        ];
-        for (const snippet of invalidSnippets) {
-            if (!snippet) continue;
-            doc.source = `${doc.source.trimEnd()}\n${snippet.text}\n`;
-            doc.features.push(snippet.featureId);
-        }
-        return;
+function appendLegacyFailures(doc, index) {
+    const invalidSnippets = [
+        buildCoverageSnippet('ref-forward-invalid', index),
+        buildCoverageSnippet('comment-unterminated-block-invalid', index),
+        buildCoverageSnippet('attr-reversed-order-invalid', index),
+        buildCoverageSnippet('attr-postfix-literal-invalid', index),
+        buildCoverageSnippet('number-invalid-underscore-leading', index),
+        buildCoverageSnippet('number-invalid-underscore-double', index),
+        buildCoverageSnippet('number-invalid-underscore-trailing', index),
+        buildCoverageSnippet('type-toggle-custom-invalid', index),
+        buildCoverageSnippet('type-transport-mismatch-invalid', index),
+        buildCoverageSnippet('type-separator-char-comma-invalid', index),
+        buildCoverageSnippet('type-separator-char-semicolon-invalid', index),
+        buildCoverageSnippet('type-separator-char-lbracket-invalid', index),
+        buildCoverageSnippet('type-separator-char-rbracket-invalid', index),
+        buildCoverageSnippet('type-separator-spec', index),
+        buildCoverageSnippet('type-multi-separator-spec', index),
+        buildCoverageSnippet('key-backtick-invalid', index),
+        buildCoverageSnippet('key-invalid-escape', index),
+    ];
+    for (const snippet of invalidSnippets) {
+        if (!snippet) continue;
+        doc.source = `${doc.source.trimEnd()}\n${snippet.text}\n`;
+        doc.features.push(snippet.featureId);
     }
+}
 
+function positiveSnippets(index) {
     const referenceFeatures = ['ref-indexed-path', 'ref-attr-selector', 'ref-quoted-attr-selector'];
     const commentFeatures = [
         'comment-doc-line',
@@ -685,22 +698,13 @@ function applyCoverageSnippets(doc, index, options = {}) {
         'type-generic-args',
     ];
 
-    const snippets = [
+    return [
         buildCoverageSnippet(referenceFeatures[index % referenceFeatures.length], index),
         buildCoverageSnippet(commentFeatures[index % commentFeatures.length], index),
         buildCoverageSnippet(attributeFeatures[index % attributeFeatures.length], index),
         buildCoverageSnippet(nodeFeatures[index % nodeFeatures.length], index),
         buildCoverageSnippet(keyFeatures[index % keyFeatures.length], index),
     ];
-
-    for (const snippet of snippets) {
-        if (!snippet) continue;
-        doc.source = `${doc.source.trimEnd()}\n${snippet.text}\n`;
-        doc.features.push(snippet.featureId);
-        if (snippet.needsCustomDatatypes) {
-            doc.needsCustomDatatypes = true;
-        }
-    }
 }
 
 function buildCoverageSnippet(featureId, index) {
@@ -834,27 +838,27 @@ function buildCoverageSnippet(featureId, index) {
         case 'node-simple':
             return {
                 featureId,
-                text: `cov_node_simple_${suffix}:node = <div("hello")>`,
+                text: `cov_node_simple_${suffix}:object = { <div:node("hello")> }`,
             };
         case 'node-nested':
             return {
                 featureId,
-                text: `cov_node_nested_${suffix}:node = <div(<span("hello")>)>`,
+                text: `cov_node_nested_${suffix}:object = { <div:node(<span("hello")>)> }`,
             };
         case 'node-with-attrs':
             return {
                 featureId,
-                text: `cov_node_attrs_${suffix}:node = <span@{id:string = "text", class:string = "dark"}("hello")>`,
+                text: `cov_node_attrs_${suffix}:object = { <span@{id:string = "text", class:string = "dark"}:node("hello")> }`,
             };
         case 'nesting-node-in-node':
             return {
                 featureId,
-                text: `cov_node_deep_${suffix}:node = <outer(<inner(<leaf("x")>)>)>`,
+                text: `cov_node_deep_${suffix}:object = { <outer:node(<inner(<leaf("x")>)>)> }`,
             };
         case 'layout-node-mixed-separators':
             return {
                 featureId,
-                text: `cov_node_layout_${suffix}:node = <box(\n  "a", "b"\n  "c"\n)>`,
+                text: `cov_node_layout_${suffix}:object = { <box:node(\n  "a", "b"\n  "c"\n)> }`,
             };
         case 'attr-trailing-comma':
             return {
@@ -1163,14 +1167,9 @@ function buildInvalidReferenceMutation(index, rng) {
     };
 }
 
-function renderInvalidMutationSource(tree, invalid) {
+function renderInvalidMutationSource(tree, invalid, target) {
     const layout = createLayout(mulberry32(hashString(invalid.source)), false);
-    const header = [
-        'aeon:header = {',
-        `${layout.indent}encoding:string = "utf-8"`,
-        `${layout.indent}mode:string = "transport"`,
-        '}',
-    ].join('\n');
+    const header = renderHeader(target, 'transport', layout.indent);
     const body = joinBindings(tree.bindings, 0, layout);
     return `${header}\n${body}\n${invalid.source}\n`;
 }

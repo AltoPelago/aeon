@@ -350,7 +350,7 @@ const containerFeatures = [
     contexts: ['top', 'object'],
     generate() {
       const k = uniqueKey('nd');
-      return { text: `${k}:node = <div("hello")>`, expectPass: true, isBinding: true, metadata: { containerType: 'NodeLiteral' } };
+      return { text: `${k}:object = { <div:node("hello")> }`, expectPass: true, isBinding: true, metadata: { containerType: 'ObjectNode' } };
     },
   },
   {
@@ -361,10 +361,10 @@ const containerFeatures = [
     generate() {
       const k = uniqueKey('nd');
       return {
-        text: `${k}:node = <div(<span("hello", <br()>, "world")>)>`,
+        text: `${k}:object = { <div:node(<span("hello", <br()>, "world")>)> }`,
         expectPass: true,
         isBinding: true,
-        metadata: { containerType: 'NodeLiteral' },
+        metadata: { containerType: 'ObjectNode' },
       };
     },
   },
@@ -376,10 +376,10 @@ const containerFeatures = [
     generate() {
       const k = uniqueKey('nd');
       return {
-        text: `${k}:node = <span@{id="text", class="dark"}:node("hello")`,
+        text: `${k}:object = { <span@{id:string = "text", class:string = "dark"}:node("hello")> }`,
         expectPass: true,
         isBinding: true,
-        metadata: { containerType: 'NodeLiteral' },
+        metadata: { containerType: 'ObjectNode' },
       };
     },
   },
@@ -1104,7 +1104,7 @@ const layoutFeatures = [
     generate() {
       const k = uniqueKey('lay');
       return {
-        text: `${k}:node = <div(\n  "hello"\n  <br()>,\n  "world"\n)>`,
+        text: `${k}:object = { <div:node(\n  "hello"\n  <br()>,\n  "world"\n)> }`,
         expectPass: true,
         isBinding: true,
         metadata: { layout: 'node-mixed-separators' },
@@ -1214,7 +1214,7 @@ const nestingFeatures = [
     generate() {
       const k = uniqueKey('nest');
       return {
-        text: `${k}:node = <ul(<li("item 1")>, <li("item 2")>)>`,
+        text: `${k}:object = { <ul:node(<li("item 1")>, <li("item 2")>)> }`,
         expectPass: true,
         isBinding: true,
         metadata: { nesting: 'node-in-node' },

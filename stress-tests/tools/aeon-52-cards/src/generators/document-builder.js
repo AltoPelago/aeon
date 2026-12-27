@@ -2,18 +2,31 @@
  * AEON 52-Cards Document Builder
  *
  * Assembles complete AEON documents from feature fragments.
- * Adds the standard aeon:header preamble and manages key uniqueness.
+ * Selects the header for the requested reader.
  */
 
 import { resetKeyCounter } from '../model/features.js';
 import { requiredSeparatorDepth } from '../model/constraints.js';
+
+export function renderHeader(target, mode, indent = '  ', encodingEquals = ' = ', modeEquals = ' = ') {
+    if (target === 'header-prose') {
+        return `:aeon = {\n${indent}mode:symbol${modeEquals}|${mode}|\n}`;
+    }
+    return [
+        'aeon:header = {',
+        `${indent}encoding:string${encodingEquals}"utf-8"`,
+        `${indent}mode:string${modeEquals}"${mode}"`,
+        '}',
+    ].join('\n');
+}
 
 /**
  * Build a strict-mode AEON document from one or more feature fragments.
  *
  * @param {import('../model/features.js').FeatureFragment[]} fragments
  * @param {Object} [options]
- * @param {string} [options.mode='strict'] — 'strict' or 'transport'
+ * @param {string} [options.target] — 'header-prose' selects the revised reader
+ * @param {string} [options.mode='strict'] — 'strict', 'custom' or 'transport'
  * @returns {{ source: string, expectPass: boolean, features: string[] }}
  */
 export function buildDocument(fragments, options = {}) {
@@ -26,13 +39,7 @@ export function buildDocument(fragments, options = {}) {
         if (d > maxSepDepth) maxSepDepth = d;
     }
 
-    const header = [
-        'aeon:header = {',
-        `  encoding:string = "utf-8"`,
-        `  mode:string = "${mode}"`,
-        '}',
-    ].join('\n');
-
+    const header = renderHeader(options.target, mode);
     const body = fragments.map((f) => f.text).join('\n');
 
     // Document passes only if ALL fragments expect to pass
@@ -51,7 +58,7 @@ export function buildDocument(fragments, options = {}) {
  * Build a document from a pair of features, resetting the key counter
  * so generated keys are predictable.
  */
-export function buildPairDocument(featureA, featureB, seed = 0) {
+export function buildPairDocument(featureA, featureB, seed = 0, options = {}) {
     resetKeyCounter();
 
     const fragA = featureA.generate({});
@@ -64,7 +71,9 @@ export function buildPairDocument(featureA, featureB, seed = 0) {
     const needsCustomDatatypes = featureA.needsCustomDatatypes || featureB.needsCustomDatatypes;
 
     const doc = buildDocument([fragA, fragB], {
-        mode: needsTransport ? 'transport' : 'strict',
+        target: options.target,
+        mode: needsTransport ? 'transport'
+            : options.target === 'header-prose' && needsCustomDatatypes ? 'custom' : 'strict',
     });
     doc.needsCustomDatatypes = needsCustomDatatypes;
     doc.needsTransport = needsTransport;
@@ -78,6 +87,10 @@ export function buildSingleDocument(feature, options = {}) {
     resetKeyCounter();
     const frag = feature.generate({});
     frag.metadata = { ...frag.metadata, featureId: feature.id };
+    if (options.target === 'header-prose' && !options.mode) {
+        const mode = feature.needsTransport ? 'transport' : feature.needsCustomDatatypes ? 'custom' : 'strict';
+        return buildDocument([frag], { ...options, mode });
+    }
     return buildDocument([frag], options);
 }
 

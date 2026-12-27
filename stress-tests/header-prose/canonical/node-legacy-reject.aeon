@@ -1,0 +1,11 @@
+:aeon = {
+  mode:symbol = |strict|
+}
+
+content:html = div < (
+  span@{id="text", class="dark"}:node < (
+    "hello",
+    br < (),
+    "world"
+  )
+)

@@ -1,5 +1,7 @@
 # Stress Tests
 
+See the [header and prose stress and CLI inputs](header-prose/) for the opt-in migration.
+
 Manual AEON stress fixtures and tooling for smoke validation.
 Last verified: 2026-03-10.
 

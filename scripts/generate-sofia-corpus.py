@@ -26,6 +26,10 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Emit a machine-readable inventory after generation.",
     )
+    parser.add_argument(
+        "--header-prose", action="store_true",
+        help="Generate the M1 corpus in a fresh directory. Leave the Sofia baseline untouched.",
+    )
     return parser.parse_args()
 
 
@@ -93,11 +97,34 @@ def fixtures() -> dict[str, str]:
     return generated
 
 
+def revised_source(name: str, source: str) -> str:
+    """Keep the baseline generator and its pinned hashes intact."""
+    if not source:
+        return source
+    for mode in ("transport", "strict"):
+        prefix = HEADER.replace('"transport"', f'"{mode}"')
+        if not source.startswith(prefix):
+            continue
+        body = source[len(prefix):]
+        if name == "wide-node-20000.aeon":
+            # The node tag is the revised binding key. Keep the children verbatim.
+            original = "root:node = <row("
+            if not body.startswith(original):
+                raise ValueError("Unrecognized Sofia wide-node declaration")
+            body = "<row:node(" + body[len(original):]
+        return ":aeon = {\n  mode:symbol = |" + mode + "|\n}\n\n" + body
+    raise ValueError("Unrecognized generated Sofia header")
+
+
 def main() -> int:
     args = parse_args()
+    if args.header_prose and args.output.exists() and any(args.output.iterdir()):
+        raise SystemExit("Use an empty directory for header-prose output")
     args.output.mkdir(parents=True, exist_ok=True)
     inventory: list[dict[str, object]] = []
     for name, source in fixtures().items():
+        if args.header_prose:
+            source = revised_source(name, source)
         data = source.encode("utf-8")
         path = args.output / name
         path.write_bytes(data)
@@ -112,7 +139,9 @@ def main() -> int:
     if args.json:
         json.dump(
             {
-                "schema": "aeon.sofia.generated-corpus.v1",
+                "schema": ("aeon.sofia.header-prose-rehearsal.v1" if args.header_prose
+                           else "aeon.sofia.generated-corpus.v1"),
+                **({"held": {}} if args.header_prose else {}),
                 "generator_version": 1,
                 "output": str(args.output.resolve()),
                 "fixtures": inventory,

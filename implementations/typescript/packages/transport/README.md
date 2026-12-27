@@ -1,5 +1,8 @@
 # @altopelago/aeon-transport
 
+For revised AEON 1.0, see [writing a revised document](../../../../docs/implementations/header-prose-consumers.md#writing-a-revised-document).
+Examples using `aeon:` directives describe the historical reader.
+
 Transport framing helpers for AEON document units.
 
 This package implements **u32 big-endian length-prefix framing** and

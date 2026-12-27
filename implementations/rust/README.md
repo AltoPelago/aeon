@@ -1,5 +1,8 @@
 # AEON Rust Implementation
 
+For revised AEON 1.0, see [writing a revised document](../../docs/implementations/header-prose-consumers.md#writing-a-revised-document).
+Examples using `aeon:` directives describe the historical reader.
+
 Rust workspace for the AEON implementation effort.
 
 Current crate/workspace line: `0.21.0`.
