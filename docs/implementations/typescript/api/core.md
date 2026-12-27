@@ -1,5 +1,8 @@
 # Core API
 
+For revised AEON 1.0, see [writing a revised document](../../header-prose-consumers.md#writing-a-revised-document).
+Examples using `aeon:` directives describe the historical reader.
+
 Informative status: implementation documentation for `@altopelago/aeon-core`.
 
 ## Package

@@ -1,5 +1,8 @@
 # AEON Python Implementation
 
+For revised AEON 1.0, see [writing a revised document](../../docs/implementations/header-prose-consumers.md#writing-a-revised-document).
+Examples using `aeon:` directives describe the historical reader.
+
 Dependency-free Python implementation of the AEON Core v1 parser surface.
 
 Current package line: `0.21.0`.

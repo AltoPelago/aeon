@@ -2,6 +2,56 @@
 
 These APIs select the revised AEON 1.0 grammar. Match all implementation packages from the same candidate build. A published package with the same development version does not establish this capability.
 
+## Writing a revised document
+
+Select `header-prose` before parsing. Move metadata to the start of the document.
+The outer `:aeon` namespace has no datatype. In a full header, declare the fields
+required by the document's mode. Here the version belongs to AEON and the
+payload is an ordinary string.
+
+```aeon
+:aeon = {
+  mode:symbol = |strict|
+  version:kadot = ^1.0
+}
+
+greeting:string = "Hello"
+```
+
+For a small transport header, standard shorthand can supply a declaration.
+This example expands to `profile:string = "core"` inside `:aeon`.
+
+```aeon
+:profile = "core"
+```
+
+In a full header the following field has no declared datatype. The profile
+constraint still applies. Canonical output preserves the omission.
+
+```aeon
+:aeon = {
+  profile = "core"
+}
+```
+
+Use prose for text whose common indentation should be removed. Use ordinary
+backticks for exact whitespace. Here `summary` has the prose value
+`"First\n  Second"` in the header, while `exact` has the string value
+`"  First\n    Second"` in the body. Both declarations are omitted.
+
+```aeon
+:summary = >`  First
+    Second`
+
+exact = `  First
+    Second`
+```
+
+A successful parse alone cannot verify a migration. For example, the old
+`aeon:header = { … }` spelling can become a body binding with datatype `header`.
+Check the header plane, values, declarations and claim outcome before using
+the result. A quoted key such as `"aeon:mode"` keeps its entire name.
+
 ## Validation boundaries
 
 | Input | TypeScript | Rust (aeon_aeos) | Python (aeon) |

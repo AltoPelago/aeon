@@ -672,16 +672,8 @@ fn validate_mode(
         if mode == BehaviorMode::Transport || location.datatype.is_some() || location.intrinsic {
             continue;
         }
-        if location.key.is_some() && location.literal_token != TokenKind::LeftAngle {
-            errors.push(
-                Diagnostic::new(
-                    "UNTYPED_VALUE_IN_STRICT_MODE",
-                    "Typed mode requires a declaration",
-                )
-                .at_path(path)
-                .with_span(location.binding),
-            );
-        } else if mode == BehaviorMode::Strict
+        // A named strict toggle also lacks a declaration. Report the specific failure first.
+        if mode == BehaviorMode::Strict
             && matches!(
                 location.literal_token,
                 TokenKind::Yes | TokenKind::No | TokenKind::On | TokenKind::Off
@@ -691,6 +683,15 @@ fn validate_mode(
                 Diagnostic::new(
                     "UNTYPED_TOGGLE_LITERAL",
                     "Strict mode requires ':toggle' on toggle literals",
+                )
+                .at_path(path)
+                .with_span(location.binding),
+            );
+        } else if location.key.is_some() && location.literal_token != TokenKind::LeftAngle {
+            errors.push(
+                Diagnostic::new(
+                    "UNTYPED_VALUE_IN_STRICT_MODE",
+                    "Typed mode requires a declaration",
                 )
                 .at_path(path)
                 .with_span(location.binding),

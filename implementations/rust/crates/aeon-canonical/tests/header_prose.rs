@@ -185,3 +185,151 @@ fn descriptor_controls_round_trip_through_projected_records() {
         );
     }
 }
+
+#[test]
+fn strict_div_layouts_share_one_canonical_representation() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../stress-tests/header-prose");
+    let expected = r#":aeon = {
+  mode:symbol = |strict|
+}
+
+<div:node(
+  <span@{class:string = "dark", id:string = "text"}:node(
+    "hello",
+    <br>,
+    "world"
+  )>
+)>
+"#;
+    for name in [
+        "node-introducer-multiline",
+        "node-introducer-singleline",
+        "node-mixed-separators",
+        "node-trailing-separator",
+    ] {
+        let path = fixtures.join(format!("canonical/{name}.aeon"));
+        let source = std::fs::read_to_string(path).expect(name);
+        let document = inspect(&source, Default::default());
+        assert_eq!(document.claim, "verified", "{name}");
+        assert_eq!(
+            canonical_bytes(&document).expect(name),
+            expected.as_bytes(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn migrated_negative_fixtures_keep_their_failure_codes() {
+    let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../stress-tests/header-prose");
+    for (name, code) in [
+        ("canonical/node-legacy-reject.aeon", "SYNTAX_ERROR"),
+        ("cli/header-conflict.aeon", "HEADER_CONFLICT"),
+        (
+            "edge/comment-stress-unterminated.aeon",
+            "UNTERMINATED_BLOCK_COMMENT",
+        ),
+    ] {
+        let source = std::fs::read_to_string(fixtures.join(name)).expect(name);
+        let document = inspect(&source, Default::default());
+        let failure = canonical_bytes(&document).expect_err(name);
+        assert_eq!(failure.diagnostic.code, code, "{name}");
+    }
+}
+
+#[test]
+fn mixed_list_preserves_custom_dimensions() {
+    let source = include_str!(
+        "../../../../../stress-tests/header-prose/domain/literals/heterogeneous-inline-nesting.aeon"
+    );
+    let doc = inspect(source, Default::default());
+    assert_eq!(doc.claim, "verified");
+    let output = String::from_utf8(canonical_bytes(&doc).unwrap()).unwrap();
+    assert!(output.contains("mode:symbol = |custom|"));
+    assert!(output.contains(r#"b:dim["."] = ^2.2"#));
+    assert!(output.contains(r#"c:dim["|"] = ^3|4"#));
+
+    let strict = source.replace("|custom|", "|strict|");
+    let failure = canonical_bytes(&inspect(&strict, Default::default())).unwrap_err();
+    assert_eq!(failure.diagnostic.code, "CUSTOM_DATATYPE_NOT_ALLOWED");
+}
+
+#[test]
+fn typed_tag_keeps_both_sansa_address_children() {
+    let source = include_str!(
+        "../../../../../stress-tests/header-prose/domain/literals/sansa-address-literals.aeon"
+    );
+    let document = inspect(source, Default::default());
+    let canonical = String::from_utf8(canonical_bytes(&document).unwrap()).unwrap();
+    assert!(
+        canonical
+            .lines()
+            .any(|line| line == r#"<tag:node($.name, $.items.*#text%stringLiteral.("item?*"))>"#)
+    );
+}
+
+#[test]
+fn trailing_text_is_rejected_after_a_valid_node() {
+    let source = include_str!(
+        "../../../../../stress-tests/header-prose/edge/trailing-garbage-after-node.aeon"
+    );
+    let document = inspect(source, Default::default());
+    let error = canonical_bytes(&document).unwrap_err().diagnostic;
+    assert_eq!(error.code, "SYNTAX_ERROR");
+    let span = error.span.expect("offending token");
+    assert_eq!(&source[span.start.offset..span.end.offset], "tail");
+    let prefix = inspect(&source[..span.start.offset], Default::default());
+    assert!(canonical_bytes(&prefix).is_ok());
+}
+
+#[test]
+fn contained_scenarios_keep_all_explicit_node_types() {
+    let source = include_str!("../../../../../stress-tests/header-prose/full/scenarios.aeon");
+    let document = inspect(source, Default::default());
+    assert_eq!(document.claim, "verified");
+    let body: Vec<_> = document
+        .events
+        .iter()
+        .filter(|event| event.source_plane == aeon_core::SourcePlane::Body)
+        .collect();
+    assert_eq!(body.len(), 473);
+    let mut count = 0;
+    for pair in body.windows(2) {
+        let [parent, child] = pair else {
+            unreachable!()
+        };
+        if child.datatype.as_deref() == Some("node") {
+            assert_eq!(parent.datatype.as_deref(), Some("object"));
+            assert_eq!(child.path, parent.path.member(&child.key));
+            count += 1;
+        }
+    }
+    assert_eq!(count, 28);
+    let canonical = canonical_bytes(&document).unwrap();
+    let replay = inspect(std::str::from_utf8(&canonical).unwrap(), Default::default());
+    assert_eq!(canonical_bytes(&replay).unwrap(), canonical);
+}
+
+#[test]
+fn inline_separator_boundaries_keep_quoted_commas_in_the_value() {
+    let source = include_str!(
+        "../../../../../stress-tests/header-prose/domain/literals/inline-array-literals-pass.aeon"
+    );
+    let document = inspect(source, Default::default());
+    let text = String::from_utf8(canonical_bytes(&document).unwrap()).unwrap();
+    let inline: Vec<_> = text
+        .lines()
+        .filter(|line| line.starts_with("inline"))
+        .collect();
+    assert_eq!(
+        inline,
+        [
+            "inline1 = [^0, 0, 0, 1]",
+            "inline2 = [^0, 0, 0, 1]",
+            "inline3 = [^300x250]",
+            r#"inline4 = [^"0,0", 0, 1]"#,
+        ]
+    );
+}

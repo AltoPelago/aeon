@@ -1,0 +1,5 @@
+:aeon = {
+  mode:symbol = |strict|
+}
+:mode = |strict|
+a:int32 = 1

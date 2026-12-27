@@ -1,0 +1,20 @@
+:aeon = {
+  mode:symbol = |custom|
+}
+
+mixed:list = [
+  true
+  {
+    b:dim["."] = ^2.2
+  }
+  <x(#FF0000)>
+  {
+    inner:list = [
+      false
+      {
+        c:dim["|"] = ^3|4
+      }
+      <y@{kind:string="swatch"}(#00FF00, "ok")>
+    ]
+  }
+]

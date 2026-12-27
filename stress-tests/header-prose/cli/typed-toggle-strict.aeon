@@ -1,0 +1,4 @@
+:aeon = {
+  mode:symbol = |strict|
+}
+friend:toggle = yes

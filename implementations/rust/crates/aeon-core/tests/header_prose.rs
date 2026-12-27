@@ -309,6 +309,24 @@ fn metadata_collection_descriptors_apply_in_both_planes_and_claim_checks() {
 }
 
 #[test]
+fn named_strict_toggles_get_the_specific_presence_error() {
+    for (mode, value, code) in [
+        ("strict", "yes", "UNTYPED_TOGGLE_LITERAL"),
+        ("strict", "no", "UNTYPED_TOGGLE_LITERAL"),
+        ("strict", "on", "UNTYPED_TOGGLE_LITERAL"),
+        ("strict", "off", "UNTYPED_TOGGLE_LITERAL"),
+        ("strict", "1", "UNTYPED_VALUE_IN_STRICT_MODE"),
+        ("custom", "yes", "UNTYPED_VALUE_IN_STRICT_MODE"),
+    ] {
+        let source = format!(":aeon = {{ mode:symbol = |{mode}| }}\ndebug = {value}");
+        let failure = inspect(&source, Default::default()).error.expect(&source);
+        assert_eq!(failure.stage, "presence");
+        assert_eq!(failure.diagnostic.code, code);
+        assert_eq!(failure.diagnostic.path.as_deref(), Some("$.debug"));
+    }
+}
+
+#[test]
 fn strict_toggle_exceptions_survive_policy_overrides_and_nested_containers() {
     let strict = CompileOptions {
         mode: Some(BehaviorMode::Strict),
@@ -620,4 +638,45 @@ fn taking_a_diagnostic_does_not_admit_an_empty_stream() {
     );
     assert!(doc.aeos_gate().is_err());
     assert!(doc.tagged_stream(true).is_ok());
+}
+
+#[test]
+fn tagged_scenarios_keep_strict_mode_and_normalize_mixed_prose_prefixes() {
+    let source =
+        include_str!("../../../../../stress-tests/header-prose/full/scenarios-tagged-nodes.aeon");
+    let doc = inspect(source, Default::default());
+    assert!(doc.error.is_none(), "{:?}", doc.error);
+    assert_eq!(doc.format_id.as_deref(), Some("aeon.test.v1"));
+    assert_eq!(doc.declared_mode, Some(BehaviorMode::Strict));
+    assert_eq!(doc.claim, "verified");
+    assert_eq!(doc.version.as_deref(), Some("1.0"));
+    assert_eq!(doc.version_support, "supported");
+    let prose: Vec<_> = doc
+        .events
+        .iter()
+        .filter_map(|event| {
+            if let Value::ProseLiteral { value } = &event.value {
+                assert_eq!(event.datatype.as_deref(), Some("prose"));
+                Some((event.key.as_str(), value.as_str()))
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(prose.len(), 15);
+    for (key, prefix, expected) in [
+        (
+            "trimtick012",
+            "\t    ",
+            "spaces before backtick are accepted // 1 tab",
+        ),
+        (
+            "trimtick013",
+            "\t    \t",
+            "spaces before backtick are accepted // 2 tabs",
+        ),
+    ] {
+        assert!(source.contains(&format!("{key}:prose = >`\n{prefix}{expected}\n")));
+        assert!(prose.contains(&(key, expected)));
+    }
 }

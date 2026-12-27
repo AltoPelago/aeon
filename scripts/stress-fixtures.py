@@ -362,8 +362,25 @@ FIXTURES: tuple[FixtureCase, ...] = (
 )
 
 
+# Select the three revised cases together. The default suite still exercises
+# the original combined fixture against the released reader.
+SEPARATOR_CASES = (
+    FixtureCase("inline separator lists",
+                "stress-tests/header-prose/domain/literals/inline-array-literals-pass.aeon",
+                0, extra_args=("--target", "header-prose", "--json"), facets=("positive",)),
+    FixtureCase("clarifier count limit", "stress-tests/header-prose/edge/inline-clarifier-limit.aeon",
+                1, "CLARIFIER_VALUES_EXCEEDED", ("--target", "header-prose", "--json"),
+                facets=("negative", "resource-limit")),
+    FixtureCase("unquoted comma after separator", "stress-tests/header-prose/edge/raw-separator-comma.aeon",
+                1, "SYNTAX_ERROR", ("--target", "header-prose", "--json"),
+                facets=("negative", "diagnostic")),
+)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Run the shared AEON stress fixture matrix.")
+    parser.add_argument("--header-prose-separators", action="store_true",
+                        help="Only run the three revised separator fixtures.")
     parser.add_argument("--impl", choices=["typescript", "python", "rust", "all"], default="all")
     parser.add_argument(
         "--exclude-known-red",
@@ -464,7 +481,13 @@ def run_case(impl: str, case: FixtureCase, timeout_override: float | None) -> tu
         return False, f"TIMEOUT after {timeout:.1f}s\n{output}".rstrip(), 124
     output = (completed.stdout or "") + (completed.stderr or "")
     ok = completed.returncode == case.expect_exit
-    if ok and case.must_contain is not None and case.must_contain not in output:
+    if ok and case in SEPARATOR_CASES:
+        try:
+            errors = json.loads(completed.stdout)["errors"]
+            ok = [err["code"] for err in errors] == ([case.must_contain] if case.must_contain else [])
+        except (ValueError, KeyError, TypeError):
+            ok = False
+    elif ok and case.must_contain is not None and case.must_contain not in output:
         ok = False
     return ok, output, completed.returncode
 
@@ -493,7 +516,7 @@ def main() -> int:
 
     cases = tuple(
         case
-        for case in FIXTURES
+        for case in (SEPARATOR_CASES if args.header_prose_separators else FIXTURES)
         if not (args.exclude_known_red and case.known_red) and matches_filters(case, args)
     )
 
