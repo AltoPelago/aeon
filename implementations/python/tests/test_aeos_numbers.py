@@ -170,6 +170,27 @@ class NumberConstraintsTests(unittest.TestCase):
                     self.assertTrue(result["ok"], result)
                     self.assertLessEqual(calls.call_count, width * depth)
 
+    def test_rejected_attribute_probes_are_cached_only_for_the_current_owner(self):
+        from aeon import aeos
+        source = ",".join(f"n{i}@{{a=1}}=1" for i in range(128))
+        doc = aeon.compile_source(source, aeon.CompileOptions(target="header-prose"))
+        self.assertFalse(doc.errors)
+        rejected = [{"attributes": {"a": {"datatype": "string"}}} for _ in range(63)]
+        policy = {"rules": [{"selector": "$.*", "constraints": {"any_of": [*rejected, {}]}}]}
+        validate_map = aeos.validate_attribute_map
+
+        def observe(path, attrs, constraints, datatype_rules, ctx):
+            nonlocal peak
+            validate_map(path, attrs, constraints, datatype_rules, ctx)
+            peak = max(peak, len(ctx.attribute_cache))
+
+        for extra, limit in (({}, 0), ({"datatype_rules": {"number": {"integral": True}}}, len(rejected))):
+            peak = 0
+            with patch.object(aeos, "validate_attribute_map", observe):
+                result = validate_events(doc.events, {**policy, **extra})
+            self.assertTrue(result["ok"], result)
+            self.assertLessEqual(peak, limit)
+
     def test_reused_attribute_checks_preserve_coverage_and_independent_errors(self):
         doc = aeon.compile_source("n@{a@{inner:number=1.5}=1}=1",
                                   aeon.CompileOptions(target="header-prose", max_attribute_depth=2))

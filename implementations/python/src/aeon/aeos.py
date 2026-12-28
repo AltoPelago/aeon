@@ -1348,6 +1348,10 @@ def validate_attribute_map(base_path: str, attributes: object, constraints: dict
                 continue
             if not isinstance(entry, dict):
                 continue
+            ctx.checked_attributes.add((child_path, id(entry)))
+            if not datatype_rules:
+                validate_attribute_entry(child_path, entry, child_constraints, datatype_rules, ctx)
+                continue
             cache_key = (child_path, id(entry), id(child_constraints))
             result = ctx.attribute_cache.get(cache_key)
             if result is None:
@@ -1358,7 +1362,6 @@ def validate_attribute_map(base_path: str, attributes: object, constraints: dict
             errors, warnings, descendants = result
             ctx.errors.extend(error.copy() for error in errors)
             ctx.warnings.extend(warning.copy() for warning in warnings)
-            ctx.checked_attributes.add((child_path, id(entry)))
             ctx.checked_attributes.update(descendants)
 
     if constraints.get("closed_attributes") is True and isinstance(attribute_map, dict):
@@ -1546,6 +1549,9 @@ def prepare_rule_batches(
                 constraints = select_any_of_constraints(path, event, constraints, selection_ctx, datatype_rules)
             if "attributes" in constraints or constraints.get("closed_attributes"):
                 validate_attribute_map(path, event.get("attributes"), constraints, datatype_rules, attribute_ctx)
+            # Only this owner's alternatives and common constraints share
+            # cached results. Keep coverage for later implicit defaults.
+            attribute_ctx.attribute_cache.clear()
             selected[path] = {"constraints": constraints}
         check_reference_forms(schema if index == 0 else {}, original_rules, events, ctx)
         checked.append((selected, resolved))

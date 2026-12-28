@@ -908,7 +908,7 @@ fn eof_does_not_consume_an_occurrence() {
         (":aeon={p=1,", 1),
         ("x@{", 1),
         ("<x(1,", 2),
-        (":", 0),
+        (":", 1),
     ] {
         let options = CompileOptions {
             max_events: Some(count),
@@ -917,6 +917,13 @@ fn eof_does_not_consume_an_occurrence() {
         let failure = inspect(source, options).error.expect("missing delimiter");
         assert_eq!(failure.diagnostic.code, "SYNTAX_ERROR", "{source}");
     }
+    // The shorthand colon itself starts an occurrence, even before the key.
+    let exhausted = CompileOptions {
+        max_events: Some(0),
+        ..Default::default()
+    };
+    let failure = inspect(":", exhausted).error.expect("excess header");
+    assert_eq!(failure.diagnostic.code, "EVENT_COUNT_EXCEEDED");
     for (source, code) in [
         ("x@{", "SYNTAX_ERROR"),
         ("x@{a=1}=1", "MAX_PATH_DEPTH_EXCEEDED"),

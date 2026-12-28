@@ -242,9 +242,6 @@ impl TokenParser<'_> {
             }
             body = !header;
             self.skip_newlines();
-            if header && self.is_at_end() {
-                return Err(self.error_at_current("Expected a header field"));
-            }
             let trace = self.trace.as_mut().expect("revised parser trace");
             trace.depth = usize::from(header);
             trace.path = if header { HEADER_ROOT } else { "$" }.to_owned();
@@ -302,6 +299,9 @@ impl TokenParser<'_> {
                         .as_ref()
                         .expect("revised parser trace")
                         .check_event(mark)?;
+                    if self.is_at_end() {
+                        return Err(self.error_at_current("Expected a header field"));
+                    }
                 }
                 let mut binding = self.parse_binding(BindingPosition::Nested)?;
                 if header {
