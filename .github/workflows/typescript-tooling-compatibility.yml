@@ -31,7 +31,7 @@ jobs:
             header_mapping_revision: 7a38fe417835c107e5a0539062120fdccb379bff
           - lane: packed checkout
             provider: aeon
-            header_mapping_revision: 197989f5f30a7181dd57f794f4ffdb96ea02a127
+            header_mapping_revision: 08397dcbd5a77ab3357906befac4757b9c07496e
     steps:
       - name: Check out AEON
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,12 +53,12 @@ jobs:
           ref: 34d898ff6a3408ef094de61ddbe6823d86598d50
           path: inputs/aeon-tooling
           persist-credentials: false
-      - name: Check out Tooling v1 header cutover
+      - name: Check out Tooling with AEOS kind constraints
         if: matrix.provider == 'aeon'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AltoPelago/aeon-tooling
-          ref: 071c1c507eadbf8774c968ee815510fc74bac4da
+          ref: 6e80af4d1b71a338f44fad3cb12a97910b82fc5d
           path: inputs/aeon-tooling
           persist-credentials: false
       - name: Check out SANSA
