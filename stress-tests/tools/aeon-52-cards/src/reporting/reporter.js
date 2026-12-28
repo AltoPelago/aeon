@@ -387,7 +387,7 @@ export function reportDepthTreeSamples(documents, options = {}) {
             mode: doc.needsTransport ? 'transport' : 'strict',
             expect: doc.expectPass ? 'pass' : 'fail',
             attrDepth: doc.maxAttrDepth ?? 1,
-            genericDepth: doc.maxGenericDepth ?? 1,
+            genericDepth: doc.maxGenericDepth ?? 2,
             features: doc.features.join(' + '),
         })),
         [
@@ -407,7 +407,7 @@ export function reportDepthTreeSamples(documents, options = {}) {
         console.log(`Mode:          ${doc.needsTransport ? 'transport' : 'strict'}`);
         console.log(`Expect:        ${doc.expectPass ? 'pass' : 'fail'}`);
         console.log(`Attr depth:    ${doc.maxAttrDepth ?? 1}`);
-        console.log(`Generic depth: ${doc.maxGenericDepth ?? 1}`);
+        console.log(`Generic depth: ${doc.maxGenericDepth ?? 2}`);
         console.log(`Features:      ${doc.features.join(' + ')}`);
         console.log('\nSource:');
         console.log('───────────────────');

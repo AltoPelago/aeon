@@ -16,13 +16,13 @@ aeos:schema = {
       path:sansa = $.contact.name
       constraints:object = {
         required:boolean = true
-        type:string = "StringLiteral"
+        kind:string = "StringLiteral"
       }
     }
     {
       selector:sansa = $.contact.measurements.*
       constraints:object = {
-        type:string = "NumberLiteral"
+        kind:string = "NumberLiteral"
       }
     }
   ]
@@ -33,11 +33,11 @@ aeos:schema = {
         assert.deepStrictEqual(schema.rules, [
             {
                 path: '$.contact.name',
-                constraints: { required: true, type: 'StringLiteral' },
+                constraints: { required: true, kind: 'StringLiteral' },
             },
             {
                 selector: '$.contact.measurements.*',
-                constraints: { type: 'NumberLiteral' },
+                constraints: { kind: 'NumberLiteral' },
             },
         ]);
     });
@@ -93,8 +93,8 @@ aeos:schema = {
         const source = schemaToAeon({
             world: 'open',
             rules: [
-                { path: '$.contact.name', constraints: { required: true, type: 'StringLiteral' } },
-                { selector: '$.contact.measurements.*', constraints: { type: 'NumberLiteral' } },
+                { path: '$.contact.name', constraints: { required: true, kind: 'StringLiteral' } },
+                { selector: '$.contact.measurements.*', constraints: { kind: 'NumberLiteral' } },
             ],
         });
 
@@ -110,7 +110,7 @@ aeos:schema = {
                 label: 'Email address',
                 description: 'Primary address used for direct communication with the contact.',
                 selector: '$.contacts.*.email',
-                constraints: { type: 'StringLiteral', datatype: 'email' },
+                constraints: { kind: 'StringLiteral', datatype: 'email' },
             }],
         });
         assert.match(source, /label:string = "Email address"/);
@@ -120,7 +120,7 @@ aeos:schema = {
             label: 'Email address',
             description: 'Primary address used for direct communication with the contact.',
             selector: '$.contacts.*.email',
-            constraints: { type: 'StringLiteral', datatype: 'email' },
+            constraints: { kind: 'StringLiteral', datatype: 'email' },
         });
         assert.throws(() => schemaToAeon({
             rules: [{ label: ' padded ', path: '$.value', constraints: {} }],
@@ -136,7 +136,7 @@ aeos:schema = {
                 {
                     declaration_id: 'contact-display-name',
                     path: '$.contact.displayName',
-                    constraints: { type: 'StringLiteral' },
+                    constraints: { kind: 'StringLiteral' },
                 },
             ],
             evolution: [
@@ -188,13 +188,13 @@ aeos:schema = {
                     path: '$.contact.name',
                     constraints: {
                         any_of: [
-                            { type: 'StringLiteral', datatype: 'string' },
-                            { type: 'NullLiteral', null_values: ['missing', 'unknown'] },
+                            { kind: 'StringLiteral', datatype: 'string' },
+                            { kind: 'NullLiteral', null_values: ['missing', 'unknown'] },
                         ],
                         attributes: {
                             label: {
                                 required: true,
-                                type: 'StringLiteral',
+                                kind: 'StringLiteral',
                             },
                         },
                     },
@@ -204,13 +204,13 @@ aeos:schema = {
 
         assert.deepStrictEqual(parseSchemaSource(source).rules[0]?.constraints, {
             any_of: [
-                { type: 'StringLiteral', datatype: 'string' },
-                { type: 'NullLiteral', null_values: ['missing', 'unknown'] },
+                { kind: 'StringLiteral', datatype: 'string' },
+                { kind: 'NullLiteral', null_values: ['missing', 'unknown'] },
             ],
             attributes: {
                 label: {
                     required: true,
-                    type: 'StringLiteral',
+                    kind: 'StringLiteral',
                 },
             },
         });
@@ -230,7 +230,7 @@ aeos:schema = {
             rules: [{
                 path: '$.observedAt',
                 constraints: {
-                    type: 'DateTimeLiteral',
+                    kind: 'DateTimeLiteral',
                     temporal_max_second: 60,
                 },
             }],
@@ -254,7 +254,7 @@ aeos:schema = {
             rules: [{
                 path: '$.observedAt',
                 constraints: {
-                    type: 'DateTimeLiteral',
+                    kind: 'DateTimeLiteral',
                     temporal_max_second: 60,
                 },
             }],
@@ -268,7 +268,7 @@ aeos:schema = {
     {
       path:sansa = $.measurement
       constraints:object = {
-        type:string = "NumberLiteral"
+        kind:string = "NumberLiteral"
         min_value:number = -0.100_000_000_000_000_000_000_000_000_000_000_1
         max_value:number = 9_007_199_254_740_993
       }
@@ -278,7 +278,7 @@ aeos:schema = {
 `);
 
         assert.deepStrictEqual(schema.rules[0]?.constraints, {
-            type: 'NumberLiteral',
+            kind: 'NumberLiteral',
             min_value: '-0.1000000000000000000000000000000001',
             max_value: '9007199254740993',
         });
@@ -330,7 +330,7 @@ aeos:schema = {
                 declaration_id: 'contact-name',
                 lineage_id: 'contact-name',
                 path: '$.contact.name',
-                constraints: { type: 'StringLiteral' },
+                constraints: { kind: 'StringLiteral' },
             }],
         });
         assert.match(source, /declaration_id:string = "contact-name"/);
@@ -338,7 +338,7 @@ aeos:schema = {
             declaration_id: 'contact-name',
             lineage_id: 'contact-name',
             path: '$.contact.name',
-            constraints: { type: 'StringLiteral' },
+            constraints: { kind: 'StringLiteral' },
         });
     });
 

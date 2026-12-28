@@ -15,6 +15,21 @@ CONTEXTS = [lambda c: f'a=3e3 {c}b=399', lambda c: f'o={{a=3e3 {c}b=399}}',
 
 
 class CommentNewlineTests(unittest.TestCase):
+    def test_address_boundaries_and_stray_closers(self):
+        options = CompileOptions(target="header-prose")
+        for opener, closer in CHANNELS:
+            with self.subTest(closer=closer):
+                source = f"a=1 {opener}\n{closer} b=2"
+                self.assertFalse(compile_source(source, options).errors)
+                error = compile_source(f"{source} {closer}", options).errors[0]
+                self.assertEqual(error.code, "SYNTAX_ERROR")
+                self.assertEqual((error.span.start.offset, error.span.end.offset), (14, 15))
+                for address in ("?", '$.["a/b"]', '?.["a?/b"]'):
+                    result = tokenize(f"{address}{opener}text{closer}", header_prose=True)
+                    self.assertFalse(result.errors)
+                    self.assertEqual(result.tokens[0].value, address)
+                    self.assertEqual(result.tokens[1].kind, "EOF")
+
     def test_all_channels_and_separator_contexts(self):
         for opener, closer in CHANNELS:
             for render in CONTEXTS:

@@ -66,7 +66,10 @@ pub(crate) fn structured_comment_limit_diagnostic(
     limit: usize,
     span: Span,
 ) -> Diagnostic {
-    exhausted("max_structured_comment_characters", observed, limit, span)
+    let mut error = exhausted("max_structured_comment_characters", observed, limit, span);
+    // Comment budgets are independent of attachment and occurrence paths.
+    error.path = None;
+    error
 }
 
 pub(crate) fn validate_event_path_limits<P: AsRef<str>>(
@@ -142,6 +145,9 @@ fn validate_value(value: &Value, options: &CompileOptions, span: Span) -> Option
         Value::ProseLiteral { value }
         | Value::StringLiteral { value, .. }
         | Value::SymbolicLiteral { value, .. } => {
+            if value.len() <= options.max_string_codepoints {
+                return None;
+            }
             let observed = value.chars().count();
             (observed > options.max_string_codepoints).then(|| {
                 exhausted(
@@ -232,6 +238,9 @@ fn validate_value(value: &Value, options: &CompileOptions, span: Span) -> Option
 }
 
 pub(crate) fn check_key(key: &str, options: &CompileOptions, span: Span) -> Option<Diagnostic> {
+    if key.len() <= options.max_key_segment_codepoints {
+        return None;
+    }
     let observed = key.chars().count();
     (observed > options.max_key_segment_codepoints).then(|| {
         exhausted(

@@ -113,6 +113,7 @@ type NumberCheck = fn(&str, &str) -> bool;
 
 struct MaterializationTracker {
     check_number: Option<NumberCheck>,
+    check_toggle: Option<fn(&str) -> bool>,
     max_materialized_weight: Option<usize>,
     max_reference_depth: Option<usize>,
     materialized_weight: usize,
@@ -124,6 +125,7 @@ impl MaterializationTracker {
     fn new(max_materialized_weight: Option<usize>, max_reference_depth: Option<usize>) -> Self {
         Self {
             check_number: None,
+            check_toggle: None,
             max_materialized_weight,
             max_reference_depth,
             materialized_weight: 0,
@@ -192,7 +194,7 @@ pub fn from_aeon_str<T: DeserializeOwned>(
 
 #[must_use]
 pub fn finalize_json(events: &[AssignmentEvent], options: FinalizeOptions) -> FinalizeJsonResult {
-    finalize_json_inner(events, options, None)
+    finalize_json_with_literal_checks(events, options, None, None)
 }
 
 /// Check parsed number lexemes at their output paths, before JSON coercion.
@@ -203,13 +205,17 @@ pub fn finalize_json_with_number_check(
     options: FinalizeOptions,
     check_number: fn(&str, &str) -> bool,
 ) -> FinalizeJsonResult {
-    finalize_json_inner(events, options, Some(check_number))
+    finalize_json_with_literal_checks(events, options, Some(check_number), None)
 }
 
-fn finalize_json_inner(
+/// Check number lexemes and toggle admission at their receiving paths before
+/// JSON conversion erases their source representation.
+#[must_use]
+pub fn finalize_json_with_literal_checks(
     events: &[AssignmentEvent],
     options: FinalizeOptions,
     check_number: Option<NumberCheck>,
+    check_toggle: Option<fn(&str) -> bool>,
 ) -> FinalizeJsonResult {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -217,6 +223,7 @@ fn finalize_json_inner(
     let mut tracker =
         MaterializationTracker::new(options.max_materialized_weight, options.max_reference_depth);
     tracker.check_number = check_number;
+    tracker.check_toggle = check_toggle;
     let projection = Projection::new(options.materialization, options.include_paths.clone());
     let path_values = index_event_values(events);
 
@@ -414,9 +421,9 @@ pub fn value_to_ast_json(value: &Value) -> JsonValue {
             "value": raw == "true",
             "raw": raw,
         }),
-        Value::HexLiteral { raw } => json!({
+        Value::HexLiteral { value, raw } => json!({
             "type": "HexLiteral",
-            "value": raw.trim_start_matches('#'),
+            "value": value,
             "raw": raw,
         }),
         Value::SeparatorLiteral { raw } => json!({
@@ -807,10 +814,21 @@ fn value_to_json_with_active_key(
             }
         }
         Value::ToggleLiteral { raw } => {
-            JsonValue::Bool(matches!(raw.as_str(), "yes" | "on" | "true"))
+            if tracker.check_toggle.is_some_and(|check| !check(path)) {
+                errors.push(
+                    Diagnostic::new(
+                        "FINALIZE_TOGGLE_CHECK",
+                        format!("Toggle literal is not admitted at '{path}'"),
+                    )
+                    .at_path(path),
+                );
+                JsonValue::Null
+            } else {
+                JsonValue::Bool(matches!(raw.as_str(), "yes" | "on" | "true"))
+            }
         }
         Value::BooleanLiteral { raw } => JsonValue::Bool(raw == "true"),
-        Value::HexLiteral { raw } => {
+        Value::HexLiteral { raw, .. } => {
             JsonValue::String(raw.trim_start_matches('#').replace('_', ""))
         }
         Value::SeparatorLiteral { raw } => {

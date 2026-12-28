@@ -293,6 +293,12 @@ print(loaded.validation["ok"])
 PY
 ```
 
+AEOS checks the representation `kind` and declared `datatype` independently.
+Use `container_kind` to require a list or tuple.
+For a finite `NumberLiteral`, `number_form` checks the spelling family (`integer`, `decimal`, or `exponent`).
+The separate boolean `integral` checks whether the exact value is an integer.
+For example, `4.2e1` satisfies both `number_form="exponent"` and `integral=true`.
+
 On selector rules, `required: true` requires the field on every eligible selected parent.
 The candidate `find_at_least` and `find_at_most` constraints count existing matches and accept inclusive bounds from 0 through 2,147,483,647.
 Use `find_at_least: 1` to require at least one match.

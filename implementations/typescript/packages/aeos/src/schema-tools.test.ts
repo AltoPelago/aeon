@@ -39,25 +39,25 @@ contacts = [
                 declaration_id: 'rule:path:%24.contacts',
                 lineage_id: 'rule:path:%24.contacts',
                 path: '$.contacts',
-                constraints: { required: true, type: 'ListNode' },
+                constraints: { required: true, kind: 'ListNode' },
             },
             {
                 declaration_id: 'rule:path:%24.contacts%5B0%5D',
                 lineage_id: 'rule:path:%24.contacts%5B0%5D',
                 path: '$.contacts[0]',
-                constraints: { required: true, type: 'ObjectNode' },
+                constraints: { required: true, kind: 'ObjectNode' },
             },
             {
                 declaration_id: 'rule:path:%24.contacts%5B0%5D.name',
                 lineage_id: 'rule:path:%24.contacts%5B0%5D.name',
                 path: '$.contacts[0].name',
-                constraints: { required: true, type: 'StringLiteral', datatype: 'string' },
+                constraints: { required: true, kind: 'StringLiteral', datatype: 'string' },
             },
             {
                 declaration_id: 'rule:path:%24.contacts%5B0%5D.active',
                 lineage_id: 'rule:path:%24.contacts%5B0%5D.active',
                 path: '$.contacts[0].active',
-                constraints: { required: true, type: 'BooleanLiteral', datatype: 'boolean' },
+                constraints: { required: true, kind: 'BooleanLiteral', datatype: 'boolean' },
             },
         ]);
         assert.match(result.source, /world:string = "open"/);
@@ -72,10 +72,10 @@ contacts = [
         assert.deepStrictEqual(result.schema.rules[0]?.constraints.attributes, {
             label: {
                 required: true,
-                type: 'StringLiteral',
+                kind: 'StringLiteral',
                 datatype: 'string',
                 attributes: {
-                    locale: { required: true, type: 'StringLiteral', datatype: 'string' },
+                    locale: { required: true, kind: 'StringLiteral', datatype: 'string' },
                 },
             },
         });
@@ -87,10 +87,10 @@ contacts = [
 
     it('projects exact schema paths into an illustrative AEON document', () => {
         const projection = projectSchemaSourceToAeon(`schema = { rules = [
-          { path:sansa = $.inventory, constraints = { required = true, type = "ObjectNode", datatype = "object" } }
-          { path:sansa = $.inventory.keyboard, constraints = { required = true, type = "ObjectNode", datatype = "object" } }
-          { path:sansa = $.inventory.keyboard.name, constraints = { required = true, type = "StringLiteral", datatype = "string" } }
-          { path:sansa = $.inventory.keyboard.quantity, constraints = { type = "NumberLiteral", datatype = "int32" } }
+          { path:sansa = $.inventory, constraints = { required = true, kind = "ObjectNode", datatype = "object" } }
+          { path:sansa = $.inventory.keyboard, constraints = { required = true, kind = "ObjectNode", datatype = "object" } }
+          { path:sansa = $.inventory.keyboard.name, constraints = { required = true, kind = "StringLiteral", datatype = "string" } }
+          { path:sansa = $.inventory.keyboard.quantity, constraints = { kind = "NumberLiteral", datatype = "int32" } }
         ] }`);
 
         assert.strictEqual(projection.source, `inventory:object = {
@@ -105,9 +105,9 @@ contacts = [
 
     it('represents direct wildcard selectors with one illustrative member', () => {
         const projection = projectSchemaSourceToAeon(`schema = { rules = [
-          { path:sansa = $.tasks, constraints = { type = "ObjectNode", datatype = "object" } }
-          { selector:sansa = $.tasks.*, constraints = { type = "ObjectNode", datatype = "object" } }
-          { selector:sansa = $.tasks.*.title, constraints = { type = "StringLiteral", datatype = "string" } }
+          { path:sansa = $.tasks, constraints = { kind = "ObjectNode", datatype = "object" } }
+          { selector:sansa = $.tasks.*, constraints = { kind = "ObjectNode", datatype = "object" } }
+          { selector:sansa = $.tasks.*.title, constraints = { kind = "StringLiteral", datatype = "string" } }
         ] }`);
 
         assert.match(projection.source, /example:object = \{\n    title:string = "example"/);
@@ -116,7 +116,7 @@ contacts = [
 
     it('projects symbolic literal rules with the reserved datatype and pipe syntax', () => {
         const projection = projectSchemaSourceToAeon(`schema = { rules = [
-          { path:sansa = $.stage, constraints = { required = true, type = "SymbolicLiteral" } }
+          { path:sansa = $.stage, constraints = { required = true, kind = "SymbolicLiteral" } }
         ] }`);
 
         assert.strictEqual(projection.source, 'stage:symbol = |example|\n');
@@ -127,16 +127,16 @@ contacts = [
 aeos:schema = {
   world:string = "open"
   rules:list<object> = [
-    { path:sansa = $.person.name, constraints:object = { required:boolean = true, type:string = "StringLiteral" } }
-    { path:sansa = $.person.age, constraints:object = { type:string = "IntegerLiteral" } }
+    { path:sansa = $.person.name, constraints:object = { required:boolean = true, kind:string = "StringLiteral" } }
+    { path:sansa = $.person.age, constraints:object = { kind:string = "NumberLiteral", integral:boolean = true } }
   ]
 }
 `, `
 aeos:schema = {
   world:string = "closed"
   rules:list<object> = [
-    { path:sansa = $.person.displayName, constraints:object = { required:boolean = true, type:string = "StringLiteral" } }
-    { path:sansa = $.person.age, constraints:object = { required:boolean = true, type:string = "IntegerLiteral" } }
+    { path:sansa = $.person.displayName, constraints:object = { required:boolean = true, kind:string = "StringLiteral" } }
+    { path:sansa = $.person.age, constraints:object = { required:boolean = true, kind:string = "NumberLiteral", integral:boolean = true } }
   ]
 }
 `);
@@ -154,27 +154,27 @@ aeos:schema = {
 
     it('treats reordered object keys as semantically equal', () => {
         const diff = diffSchemaSources(`
-schema = { rules = [{ path:sansa = $.value, constraints = { required = true, type = "StringLiteral" } }] }
+schema = { rules = [{ path:sansa = $.value, constraints = { required = true, kind = "StringLiteral" } }] }
 `, `
-schema = { rules = [{ path:sansa = $.value, constraints = { type = "StringLiteral", required = true } }] }
+schema = { rules = [{ path:sansa = $.value, constraints = { kind = "StringLiteral", required = true } }] }
 `);
         assert.deepStrictEqual(diff, { equal: true, changes: [], possibleRuleMoves: [] });
     });
 
     it('treats declaration labels and descriptions as non-operational metadata', () => {
         const diff = diffSchemaSources(`
-schema = { rules = [{ declaration_id = "name", label = "Name", path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ declaration_id = "name", label = "Name", path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `, `
-schema = { rules = [{ declaration_id = "name", label = "Display name", description = "Shown to other users.", path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ declaration_id = "name", label = "Display name", description = "Shown to other users.", path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `);
         assert.deepStrictEqual(diff, { equal: true, changes: [], possibleRuleMoves: [] });
     });
 
     it('uses stable declaration identity as relocation evidence without admitting a rename', () => {
         const diff = diffSchemaSources(`
-schema = { rules = [{ declaration_id = "person-name", lineage_id = "person-name", path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ declaration_id = "person-name", lineage_id = "person-name", path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `, `
-schema = { rules = [{ declaration_id = "person-name", lineage_id = "person-name", path:sansa = $.person.displayName, constraints = { type = "StringLiteral", max_length = 80 } }] }
+schema = { rules = [{ declaration_id = "person-name", lineage_id = "person-name", path:sansa = $.person.displayName, constraints = { kind = "StringLiteral", max_length = 80 } }] }
 `);
 
         assert.deepStrictEqual(diff.changes, [{
@@ -182,11 +182,11 @@ schema = { rules = [{ declaration_id = "person-name", lineage_id = "person-name"
             identity: 'declaration:person-name',
             before: {
                 declaration_id: 'person-name', lineage_id: 'person-name', path: '$.person.name',
-                constraints: { type: 'StringLiteral' },
+                constraints: { kind: 'StringLiteral' },
             },
             after: {
                 declaration_id: 'person-name', lineage_id: 'person-name', path: '$.person.displayName',
-                constraints: { type: 'StringLiteral', max_length: 80 },
+                constraints: { kind: 'StringLiteral', max_length: 80 },
             },
             constraintPaths: ['constraints.max_length'],
             evidence: 'shared-declaration-id',
@@ -196,57 +196,57 @@ schema = { rules = [{ declaration_id = "person-name", lineage_id = "person-name"
 
     it('uses lineage only for an unambiguous move hint', () => {
         const unique = diffSchemaSources(`
-schema = { rules = [{ declaration_id = "old", lineage_id = "person-name", path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ declaration_id = "old", lineage_id = "person-name", path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `, `
-schema = { rules = [{ declaration_id = "new", lineage_id = "person-name", path:sansa = $.person.displayName, constraints = { type = "StringLiteral", max_length = 80 } }] }
+schema = { rules = [{ declaration_id = "new", lineage_id = "person-name", path:sansa = $.person.displayName, constraints = { kind = "StringLiteral", max_length = 80 } }] }
 `);
         assert.deepStrictEqual(unique.possibleRuleMoves, [{
             from: 'path:$.person.name', to: 'path:$.person.displayName', reason: 'shared-lineage-id',
         }]);
 
         const split = diffSchemaSources(`
-schema = { rules = [{ declaration_id = "old", lineage_id = "person-name", path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ declaration_id = "old", lineage_id = "person-name", path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `, `
 schema = { rules = [
-  { declaration_id = "first", lineage_id = "person-name", path:sansa = $.person.firstName, constraints = { type = "StringLiteral" } }
-  { declaration_id = "last", lineage_id = "person-name", path:sansa = $.person.lastName, constraints = { type = "StringLiteral" } }
+  { declaration_id = "first", lineage_id = "person-name", path:sansa = $.person.firstName, constraints = { kind = "StringLiteral" } }
+  { declaration_id = "last", lineage_id = "person-name", path:sansa = $.person.lastName, constraints = { kind = "StringLiteral" } }
 ] }
 `);
         assert.deepStrictEqual(split.possibleRuleMoves, []);
 
         const ambiguousConstraints = diffSchemaSources(`
 schema = { rules = [
-  { path:sansa = $.person.first, constraints = { type = "StringLiteral" } }
-  { path:sansa = $.person.last, constraints = { type = "StringLiteral" } }
+  { path:sansa = $.person.first, constraints = { kind = "StringLiteral" } }
+  { path:sansa = $.person.last, constraints = { kind = "StringLiteral" } }
 ] }
 `, `
-schema = { rules = [{ path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `);
         assert.deepStrictEqual(ambiguousConstraints.possibleRuleMoves, []);
     });
 
     it('supports incremental identity adoption but treats explicit identity replacement as semantic change', () => {
         const adopted = diffSchemaSources(`
-schema = { rules = [{ path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `, `
-schema = { rules = [{ declaration_id = "person-name", lineage_id = "person-name", path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ declaration_id = "person-name", lineage_id = "person-name", path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `);
         assert.deepStrictEqual(adopted.changes, [{
             kind: 'rule-changed',
             identity: 'path:$.person.name',
-            before: { path: '$.person.name', constraints: { type: 'StringLiteral' } },
+            before: { path: '$.person.name', constraints: { kind: 'StringLiteral' } },
             after: {
                 declaration_id: 'person-name', lineage_id: 'person-name', path: '$.person.name',
-                constraints: { type: 'StringLiteral' },
+                constraints: { kind: 'StringLiteral' },
             },
             constraintPaths: [],
             metadataPaths: ['declaration_id', 'lineage_id'],
         }]);
 
         const replaced = diffSchemaSources(`
-schema = { rules = [{ declaration_id = "old-meaning", path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ declaration_id = "old-meaning", path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `, `
-schema = { rules = [{ declaration_id = "new-meaning", path:sansa = $.person.name, constraints = { type = "StringLiteral" } }] }
+schema = { rules = [{ declaration_id = "new-meaning", path:sansa = $.person.name, constraints = { kind = "StringLiteral" } }] }
 `);
         assert.deepStrictEqual(replaced.changes.map((change) => change.kind), ['rule-removed', 'rule-added']);
     });
@@ -254,8 +254,8 @@ schema = { rules = [{ declaration_id = "new-meaning", path:sansa = $.person.name
     it('validates temporal rename, add, and remove intent against both schema states', () => {
         const source = `
 schema = { rules = [
-  { declaration_id = "name", path:sansa = $.contact.name, constraints = { type = "StringLiteral" } }
-  { declaration_id = "legacy", path:sansa = $.contact.legacy, constraints = { type = "StringLiteral" } }
+  { declaration_id = "name", path:sansa = $.contact.name, constraints = { kind = "StringLiteral" } }
+  { declaration_id = "legacy", path:sansa = $.contact.legacy, constraints = { kind = "StringLiteral" } }
 ] }
 `;
         const target = `
@@ -266,8 +266,8 @@ schema = {
     { change_id = "remove-legacy", kind = "remove", from_declarations = ["legacy"], to_declarations = [] }
   ]
   rules = [
-    { declaration_id = "name", path:sansa = $.contact.displayName, constraints = { type = "StringLiteral" } }
-    { declaration_id = "active", path:sansa = $.contact.active, constraints = { type = "ToggleLiteral" } }
+    { declaration_id = "name", path:sansa = $.contact.displayName, constraints = { kind = "StringLiteral" } }
+    { declaration_id = "active", path:sansa = $.contact.active, constraints = { kind = "ToggleLiteral" } }
   ]
 }
 `;
@@ -277,11 +277,11 @@ schema = {
 
     it('reports temporal intent that contradicts the schema states', () => {
         const source = `schema = { rules = [
-          { declaration_id = "name", path:sansa = $.contact.name, constraints = { type = "StringLiteral" } }
+          { declaration_id = "name", path:sansa = $.contact.name, constraints = { kind = "StringLiteral" } }
         ] }`;
         const target = `schema = {
           evolution = [{ change_id = "wrong", kind = "move", from_declarations = ["name"], to_declarations = ["name"] }]
-          rules = [{ declaration_id = "name", path:sansa = $.contact.displayName, constraints = { type = "StringLiteral" } }]
+          rules = [{ declaration_id = "name", path:sansa = $.contact.displayName, constraints = { kind = "StringLiteral" } }]
         }`;
 
         assert.deepStrictEqual(validateSchemaEvolutionSources(source, target), [{

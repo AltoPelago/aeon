@@ -33,10 +33,10 @@ class AeosTests(unittest.TestCase):
         result = validate_events(compiled.events, {"world": "closed", "rules": []})
         self.assertTrue(any(error["code"] == "unexpected_binding" for error in result["errors"]))
 
-    def test_type_mismatch(self) -> None:
+    def test_kind_mismatch(self) -> None:
         aes = [{"path": {"segments": [{"type": "root"}, {"type": "member", "key": "x"}]}, "key": "x", "value": {"type": "NumberLiteral", "raw": "1", "value": "1"}, "span": [0, 1]}]
-        result = validate(aes, {"rules": [{"path": "$.x", "constraints": {"type": "StringLiteral"}}]})
-        self.assertEqual(["type_mismatch"], [error["code"] for error in result["errors"]])
+        result = validate(aes, {"rules": [{"path": "$.x", "constraints": {"kind": "StringLiteral"}}]})
+        self.assertEqual(["kind_mismatch"], [error["code"] for error in result["errors"]])
 
     def test_temporal_field_constraints(self) -> None:
         compiled = compile_source(
@@ -119,51 +119,59 @@ class AeosTests(unittest.TestCase):
         self.assertTrue(matching["ok"])
 
         mismatched = validate(aes, {"rules": [{"path": "$.x", "constraints": {"datatype": "product-id"}}]})
-        self.assertEqual(["type_mismatch"], [error["code"] for error in mismatched["errors"]])
+        self.assertEqual(["datatype_mismatch"], [error["code"] for error in mismatched["errors"]])
 
         missing = validate([{key: value for key, value in aes[0].items() if key != "datatype"}], {"rules": [{"path": "$.x", "constraints": {"datatype": "user-id"}}]})
-        self.assertEqual(["type_mismatch"], [error["code"] for error in missing["errors"]])
+        self.assertEqual(["datatype_mismatch"], [error["code"] for error in missing["errors"]])
 
     def test_radix_constraint_for_radix_literals(self) -> None:
         aes = [{"path": {"segments": [{"type": "root"}, {"type": "member", "key": "bits"}]}, "key": "bits", "value": {"type": "RadixLiteral", "raw": "%1050", "value": "1050"}, "span": [28, 33]}]
-        result = validate(aes, {"rules": [{"path": "$.bits", "constraints": {"type": "RadixLiteral", "radix": 2}}]})
+        result = validate(aes, {"rules": [{"path": "$.bits", "constraints": {"kind": "RadixLiteral", "radix": 2}}]})
         self.assertTrue(any(error["code"] == "numeric_form_violation" and error["path"] == "$.bits" for error in result["errors"]))
+
+    def test_container_kind_and_representation_kind(self) -> None:
+        events = compile_source("items = [1, 2]").events
+        constraints = {"kind": "ListNode", "container_kind": "list"}
+        policy = {"rules": [{"path": "$.items", "constraints": constraints}]}
+        self.assertTrue(validate_events(events, policy)["ok"])
+        constraints["container_kind"] = "tuple"
+        self.assertEqual(["WRONG_CONTAINER_KIND"], [e["code"] for e in validate_events(events, policy)["errors"]])
 
     def test_multiple_null_values(self) -> None:
         aes = [{"path": {"segments": [{"type": "root"}, {"type": "member", "key": "reason"}]}, "key": "reason", "value": {"type": "NullLiteral", "raw": "!notApplicable", "value": "notApplicable"}, "span": [0, 14]}]
-        passing = validate(aes, {"rules": [{"path": "$.reason", "constraints": {"type": "StringLiteral", "nullable": True, "null_values": ["none", "notApplicable"]}}]})
+        passing = validate(aes, {"rules": [{"path": "$.reason", "constraints": {"kind": "StringLiteral", "nullable": True, "null_values": ["none", "notApplicable"]}}]})
         self.assertTrue(passing["ok"])
-        failing = validate(aes, {"rules": [{"path": "$.reason", "constraints": {"type": "StringLiteral", "nullable": True, "null_values": ["none", "tombstone"]}}]})
+        failing = validate(aes, {"rules": [{"path": "$.reason", "constraints": {"kind": "StringLiteral", "nullable": True, "null_values": ["none", "tombstone"]}}]})
         self.assertTrue(any(error["code"] == "null_value_mismatch" and error["path"] == "$.reason" for error in failing["errors"]))
 
     def test_accepts_indexed_node_child_paths(self) -> None:
         compiled = compile_source("<page:node(:int32 = 3)>")
         self.assertEqual([], compiled.errors)
-        result = validate_events(compiled.events, {"rules": [{"path": "$.page", "constraints": {"type": "NodeLiteral"}}, {"path": "$.page[0]", "constraints": {"type": "NumberLiteral"}}]})
+        result = validate_events(compiled.events, {"rules": [{"path": "$.page", "constraints": {"kind": "NodeLiteral"}}, {"path": "$.page[0]", "constraints": {"kind": "NumberLiteral"}}]})
         self.assertTrue(result["ok"])
         self.assertEqual([], result["errors"])
 
-    def test_rejects_indexed_node_child_type_mismatch(self) -> None:
+    def test_rejects_indexed_node_child_kind_mismatch(self) -> None:
         compiled = compile_source("<page:node(:int32 = 3)>")
         self.assertEqual([], compiled.errors)
-        result = validate_events(compiled.events, {"rules": [{"path": "$.page[0]", "constraints": {"type": "StringLiteral"}}]})
-        self.assertEqual(["type_mismatch"], [error["code"] for error in result["errors"]])
+        result = validate_events(compiled.events, {"rules": [{"path": "$.page[0]", "constraints": {"kind": "StringLiteral"}}]})
+        self.assertEqual(["kind_mismatch"], [error["code"] for error in result["errors"]])
 
     def test_sansa_selector_rules_apply_to_indexed_children_without_requiring_placeholder(self) -> None:
         compiled = compile_source("contact:object = { measurements:list<number> = [3, 4, 5] }")
         self.assertEqual([], compiled.errors)
-        result = validate_events(compiled.events, {"rules": [{"selector": "$.contact.measurements.*", "constraints": {"find_at_least": 1, "type": "NumberLiteral"}}]})
+        result = validate_events(compiled.events, {"rules": [{"selector": "$.contact.measurements.*", "constraints": {"find_at_least": 1, "kind": "NumberLiteral"}}]})
         self.assertTrue(result["ok"])
         self.assertEqual([], result["errors"])
 
-        failing = validate_events(compiled.events, {"rules": [{"selector": "$.contact.measurements.*", "constraints": {"find_at_least": 1, "type": "StringLiteral"}}]})
-        self.assertTrue(any(error["code"] == "type_mismatch" and error["path"] == "$.contact.measurements[0]" for error in failing["errors"]))
+        failing = validate_events(compiled.events, {"rules": [{"selector": "$.contact.measurements.*", "constraints": {"find_at_least": 1, "kind": "StringLiteral"}}]})
+        self.assertTrue(any(error["code"] == "kind_mismatch" and error["path"] == "$.contact.measurements[0]" for error in failing["errors"]))
         self.assertFalse(any(error["code"] == "missing_required_field" and error["path"] == "$.contact.measurements.*" for error in failing["errors"]))
 
     def test_legacy_bracket_wildcard_rule_address_is_rejected(self) -> None:
         compiled = compile_source("contact:object = { measurements:list<number> = [3] }")
         self.assertEqual([], compiled.errors)
-        result = validate_events(compiled.events, {"rules": [{"path": "$.contact.measurements[*]", "constraints": {"required": True, "type": "NumberLiteral"}}]})
+        result = validate_events(compiled.events, {"rules": [{"path": "$.contact.measurements[*]", "constraints": {"required": True, "kind": "NumberLiteral"}}]})
         self.assertFalse(result["ok"])
         self.assertEqual(["invalid_schema_policy"], [error["code"] for error in result["errors"]])
 
@@ -172,7 +180,7 @@ class AeosTests(unittest.TestCase):
             {"path": {"segments": [{"type": "root"}, {"type": "member", "key": "page"}, {"type": "index", "index": 0}]}, "key": "0", "value": {"type": "StringLiteral", "raw": '"Intro"', "value": "Intro"}, "span": [1, 2]},
             {"path": {"segments": [{"type": "root"}, {"type": "member", "key": "page"}, {"type": "index", "index": 1}]}, "key": "1", "value": {"type": "NodeLiteral", "tag": "section", "children": []}, "span": [3, 4]},
         ]
-        result = validate(aes, {"rules": [{"selector": "$.page.*", "constraints": {"find_at_least": 1, "any_of": [{"type": "StringLiteral"}, {"type": "NodeLiteral"}]}}]})
+        result = validate(aes, {"rules": [{"selector": "$.page.*", "constraints": {"find_at_least": 1, "any_of": [{"kind": "StringLiteral"}, {"kind": "NodeLiteral"}]}}]})
         self.assertTrue(result["ok"])
         self.assertEqual([], result["errors"])
 
@@ -188,21 +196,21 @@ class AeosTests(unittest.TestCase):
             {"path": {"segments": [{"type": "root"}, {"type": "member", "key": "group"}, {"type": "index", "index": 1}]}, "key": "1", "value": {"type": "StringLiteral", "raw": '"bad"', "value": "bad"}, "span": [11, 12]},
         ]
         result = validate(aes, {"rules": [
-            {"path": "$.numbers", "constraints": {"type": "ListNode", "datatype": "list<number>"}},
-            {"selector": "$.numbers.*", "constraints": {"type": "NumberLiteral"}},
-            {"path": "$.point", "constraints": {"type": "TupleLiteral", "datatype": "tuple<number>"}},
-            {"selector": "$.point.*", "constraints": {"type": "NumberLiteral"}},
-            {"path": "$.scores", "constraints": {"type": "ObjectNode", "datatype": "object<number>"}},
-            {"selector": "$.scores.*", "constraints": {"type": "NumberLiteral"}},
-            {"path": "$.group", "constraints": {"type": "NodeLiteral"}},
-            {"selector": "$.group.*", "constraints": {"type": "NodeLiteral"}},
+            {"path": "$.numbers", "constraints": {"kind": "ListNode", "datatype": "list<number>"}},
+            {"selector": "$.numbers.*", "constraints": {"kind": "NumberLiteral"}},
+            {"path": "$.point", "constraints": {"kind": "TupleLiteral", "datatype": "tuple<number>"}},
+            {"selector": "$.point.*", "constraints": {"kind": "NumberLiteral"}},
+            {"path": "$.scores", "constraints": {"kind": "ObjectNode", "datatype": "object<number>"}},
+            {"selector": "$.scores.*", "constraints": {"kind": "NumberLiteral"}},
+            {"path": "$.group", "constraints": {"kind": "NodeLiteral"}},
+            {"selector": "$.group.*", "constraints": {"kind": "NodeLiteral"}},
         ]})
         self.assertFalse(result["ok"])
         expected = {
-            "$.numbers[0]": {"type_mismatch"},
-            "$.point[1]": {"type_mismatch", "tuple_element_type_mismatch", "TUPLE_ELEMENT_TYPE_MISMATCH"},
-            "$.scores.bob": {"type_mismatch"},
-            "$.group[1]": {"type_mismatch"},
+            "$.numbers[0]": {"kind_mismatch"},
+            "$.point[1]": {"tuple_element_kind_mismatch"},
+            "$.scores.bob": {"kind_mismatch"},
+            "$.group[1]": {"kind_mismatch"},
         }
         for path, codes in expected.items():
             self.assertTrue(any(error["code"] in codes and error["path"] == path for error in result["errors"]))
@@ -210,14 +218,15 @@ class AeosTests(unittest.TestCase):
     def test_requires_attribute_entries_when_declared_in_schema(self) -> None:
         compiled = compile_source("value:number = 3")
         self.assertEqual([], compiled.errors)
-        result = validate_events(compiled.events, {"rules": [{"path": "$.value", "constraints": {"type": "NumberLiteral", "attributes": {"unit": {"required": True, "type": "StringLiteral", "datatype": "string"}}}}]})
+        result = validate_events(compiled.events, {"rules": [{"path": "$.value", "constraints": {"kind": "NumberLiteral", "attributes": {"unit": {"required": True, "kind": "StringLiteral", "datatype": "string"}}}}]})
         self.assertEqual(["missing_required_field"], [error["code"] for error in result["errors"]])
 
-    def test_checks_attribute_entry_type_and_datatype(self) -> None:
+    def test_checks_attribute_entry_kind_and_datatype(self) -> None:
         compiled = compile_source('value@{unit:symbol = |cm|}:number = 3')
         self.assertEqual([], compiled.errors)
-        result = validate_events(compiled.events, {"rules": [{"path": "$.value", "constraints": {"attributes": {"unit": {"type": "NumberLiteral", "datatype": "string"}}}}]})
-        self.assertTrue(any(error["code"] == "type_mismatch" and error["path"] == "$.value.@.unit" for error in result["errors"]))
+        result = validate_events(compiled.events, {"rules": [{"path": "$.value", "constraints": {"attributes": {"unit": {"kind": "NumberLiteral", "datatype": "string"}}}}]})
+        self.assertEqual([("datatype_mismatch", "$.value.@.unit"), ("kind_mismatch", "$.value.@.unit")],
+                         [(error["code"], error["path"]) for error in result["errors"]])
 
     def test_rejects_unexpected_attribute_entries_when_closed_attributes_is_true(self) -> None:
         aes = [{
@@ -231,7 +240,7 @@ class AeosTests(unittest.TestCase):
             "value": {"type": "NumberLiteral", "raw": "3", "value": "3"},
             "span": [0, 1],
         }]
-        result = validate(aes, {"rules": [{"path": "$.value", "constraints": {"attributes": {"unit": {"type": "StringLiteral"}}, "closed_attributes": True}}]})
+        result = validate(aes, {"rules": [{"path": "$.value", "constraints": {"attributes": {"unit": {"kind": "StringLiteral"}}, "closed_attributes": True}}]})
         self.assertTrue(any(error["code"] == "unexpected_attribute_entry" and error["path"] == "$.value.@.extra" for error in result["errors"]))
 
     def test_recurses_into_nested_attribute_entries(self) -> None:
@@ -250,8 +259,8 @@ class AeosTests(unittest.TestCase):
             "value": {"type": "NumberLiteral", "raw": "3", "value": "3"},
             "span": [0, 1],
         }]
-        result = validate(aes, {"rules": [{"path": "$.value", "constraints": {"attributes": {"meta": {"attributes": {"label": {"type": "StringLiteral"}}}}}}]})
-        self.assertTrue(any(error["code"] == "type_mismatch" and error["path"] == "$.value.@.meta.@.label" for error in result["errors"]))
+        result = validate(aes, {"rules": [{"path": "$.value", "constraints": {"attributes": {"meta": {"attributes": {"label": {"kind": "StringLiteral"}}}}}}]})
+        self.assertTrue(any(error["code"] == "kind_mismatch" and error["path"] == "$.value.@.meta.@.label" for error in result["errors"]))
 
     def test_applies_datatype_rules_to_attribute_entries_automatically(self) -> None:
         aes = [{
@@ -264,7 +273,7 @@ class AeosTests(unittest.TestCase):
             "value": {"type": "NumberLiteral", "raw": "3", "value": "3"},
             "span": [0, 1],
         }]
-        result = validate(aes, {"rules": [{"path": "$.value", "constraints": {"attributes": {"unit": {}}}}], "datatype_rules": {"uint": {"type": "NumberLiteral", "sign": "unsigned"}}})
+        result = validate(aes, {"rules": [{"path": "$.value", "constraints": {"attributes": {"unit": {}}}}], "datatype_rules": {"uint": {"kind": "NumberLiteral", "sign": "unsigned"}}})
         self.assertTrue(any(error["code"] == "numeric_form_violation" and error["path"] == "$.value.@.unit" for error in result["errors"]))
 
     def test_literal_widening_and_cardinality_constraints(self) -> None:
@@ -301,10 +310,10 @@ class AeosTests(unittest.TestCase):
             },
         ]
         result = validate(aes, {"rules": [
-            {"path": "$.app", "constraints": {"type": "ObjectNode", "max_children": 1}},
-            {"path": "$.name", "constraints": {"type": "StringLiteral", "nullable": True, "null_value": "none"}},
-            {"path": "$.visible", "constraints": {"type": "ToggleLiteral", "toggle_pair": "yes_no"}},
-            {"path": "$.score", "constraints": {"type": "NumberLiteral", "allow_infinity": True}},
+            {"path": "$.app", "constraints": {"kind": "ObjectNode", "max_children": 1}},
+            {"path": "$.name", "constraints": {"kind": "StringLiteral", "nullable": True, "null_value": "none"}},
+            {"path": "$.visible", "constraints": {"kind": "ToggleLiteral", "toggle_pair": "yes_no"}},
+            {"path": "$.score", "constraints": {"kind": "NumberLiteral", "allow_infinity": True}},
         ]})
         self.assertEqual([
             "container_cardinality_mismatch",
@@ -317,7 +326,7 @@ class AeosTests(unittest.TestCase):
         result = validate(aes, {"rules": [], "reference_policy": "forbid"})
         self.assertEqual(["reference_forbidden"], [error["code"] for error in result["errors"]])
 
-    def test_reference_kind_requires_matching_reference_type(self) -> None:
+    def test_reference_kind_rejects_wrong_reference(self) -> None:
         aes = [{"path": {"segments": [{"type": "root"}, {"type": "member", "key": "x"}]}, "key": "x", "value": {"type": "PointerReference"}, "span": [0, 1]}]
         result = validate(aes, {"rules": [{"path": "$.x", "constraints": {"reference": "require", "reference_kind": "clone"}}]})
         self.assertEqual(["reference_kind_mismatch"], [error["code"] for error in result["errors"]])
@@ -349,7 +358,7 @@ class AeosTests(unittest.TestCase):
     def test_pattern_rejects_non_portable_syntax(self) -> None:
         for pattern in ["^(?=ABC).+$", "^(A)\\1$", "^(A+)+$"]:
             with self.subTest(pattern=pattern):
-                result = validate([], {"rules": [{"path": "$.code", "constraints": {"type": "StringLiteral", "pattern": pattern}}]})
+                result = validate([], {"rules": [{"path": "$.code", "constraints": {"kind": "StringLiteral", "pattern": pattern}}]})
                 self.assertEqual(["unknown_constraint_key"], [error["code"] for error in result["errors"]])
 
     def test_datatype_rule_pattern_applies_to_separator_literals(self) -> None:
@@ -371,7 +380,7 @@ class AeosTests(unittest.TestCase):
         ]
         result = validate(aes, {
             "rules": [{"path": "$.ip", "constraints": {}}, {"path": "$.dimensions", "constraints": {}}],
-            "datatype_rules": {"kadot": {"type": "SeparatorLiteral", "pattern": "^[0-9.]+$"}},
+            "datatype_rules": {"kadot": {"kind": "SeparatorLiteral", "pattern": "^[0-9.]+$"}},
         })
         self.assertFalse(result["ok"])
         self.assertFalse(any(error["path"] == "$.ip" for error in result["errors"]))
@@ -386,7 +395,7 @@ class AeosTests(unittest.TestCase):
             {"path": {"segments": [{"type": "root"}, {"type": "member", "key": "source"}]}, "key": "source", "value": {"type": "NumberLiteral", "raw": "2000", "value": "2000"}, "span": [0, 4]},
             {"path": {"segments": [{"type": "root"}, {"type": "member", "key": "postcode"}]}, "key": "postcode", "value": {"type": "CloneReference", "path": ["source"]}, "span": [5, 13]},
         ]
-        result = validate(aes, {"rules": [{"path": "$.postcode", "constraints": {"type": "IntegerLiteral", "min_value": "1000", "max_value": "9999", "resolve_reference_form": True}}]})
+        result = validate(aes, {"rules": [{"path": "$.postcode", "constraints": {"kind": "NumberLiteral", "integral": True, "min_value": "1000", "max_value": "9999", "resolve_reference_form": True}}]})
         self.assertTrue(result["ok"])
 
     def test_resolve_reference_form_keeps_missing_targets_core_owned(self) -> None:
@@ -396,7 +405,7 @@ class AeosTests(unittest.TestCase):
             "value": {"type": "CloneReference", "path": ["missing"]},
             "span": [0, 9],
         }]
-        result = validate(aes, {"rules": [{"path": "$.postcode", "constraints": {"type": "IntegerLiteral", "min_value": "1000", "max_value": "9999", "resolve_reference_form": True}}]})
+        result = validate(aes, {"rules": [{"path": "$.postcode", "constraints": {"kind": "NumberLiteral", "integral": True, "min_value": "1000", "max_value": "9999", "resolve_reference_form": True}}]})
         self.assertTrue(result["ok"])
 
     def test_decimal_bounds_are_compared_exactly(self) -> None:
@@ -410,7 +419,7 @@ class AeosTests(unittest.TestCase):
             },
             "span": [0, 36],
         }]
-        result = validate(aes, {"rules": [{"path": "$.value", "constraints": {"type": "FloatLiteral", "max_value": "0.1"}}]})
+        result = validate(aes, {"rules": [{"path": "$.value", "constraints": {"kind": "NumberLiteral", "number_form": "decimal", "max_value": "0.1"}}]})
         self.assertFalse(result["ok"])
         self.assertTrue(any(error["code"] == "numeric_form_violation" for error in result["errors"]))
 

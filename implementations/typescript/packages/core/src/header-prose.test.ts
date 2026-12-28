@@ -2,12 +2,90 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
     AeonFrameReader, compile, compileToTelex, exportTelex, compileBytes, inspectAeon, checkDocumentConformance, formatPath, projectNativeEvents,
-    adaptTypeScriptAssignmentEventsToPortableAes,
+    adaptTypeScriptAssignmentEventsToPortableAes, projectPortableEvents,
 } from './index.js';
 
 const encode = (source: string) => new TextEncoder().encode(source);
 
 describe('header and prose development grammar', () => {
+    it('normalises hex payloads at parse time and retains the authored token', () => {
+        const { events, errors } = inspectAeon('a:hex = #00_Ff_0A\nb:hex = #00ff0a\nc:hex = #ff0a');
+        assert.deepEqual(errors, []);
+        const literal = events[0]!.value;
+        assert.equal(literal.type, 'HexLiteral');
+        assert.equal(literal.raw, '#00_Ff_0A');
+        assert.equal(literal.value, '00ff0a');
+        for (const rows of [projectNativeEvents(events), projectPortableEvents(events)]) {
+            assert.deepEqual(rows.map(row => row.value), ['00ff0a', '00ff0a', 'ff0a']);
+        }
+    });
+
+    it('checks attribute depth before mode and target legality', () => {
+        const head = inspectAeon('a@{b@{c=3}=2}=1').inspection.diagnostics[0];
+        assert.deepEqual(head, { stage: 'structure', code: 'ATTRIBUTE_DEPTH_EXCEEDED', path: null, span: [4, 5] });
+        for (const op of ['~', '~>']) {
+            const source = `v=${op}a.@.b.@.c`;
+            const depth = inspectAeon(source, { mode: 'strict' }).inspection.diagnostics[0];
+            assert.deepEqual(depth, {
+                stage: 'structure', code: 'ATTRIBUTE_DEPTH_EXCEEDED', path: '$.v', span: [2, source.length],
+            });
+            const missing = inspectAeon(source, { maxAttributeDepth: 2 }).inspection.diagnostics[0];
+            assert.equal(missing?.stage, 'reference');
+            assert.equal(missing?.code, 'MISSING_REFERENCE_TARGET');
+        }
+    });
+
+    it('keeps source datatype limits through projection and export, local to one compilation', () => {
+        const type = `grid<a<b<c>>${',t'.repeat(63)}>["|",">"]`;
+        const source = `:h:${type}=^1|2>3\nx:${type}=^1|2>3\ny@{z:${type}=^1|2>3}=1`;
+        const options = {
+            target: 'header-prose', maxGenericDepth: 3, maxGenericArguments: 64,
+            maxClarifierValues: 2, maxDatatypeComponents: 69,
+        } as const;
+        const { events, errors } = compile(source, options);
+        assert.deepEqual(errors, []);
+        const native = projectNativeEvents(events);
+        assert.equal(native.length, 4);
+        for (const index of [0, 1, 3]) {
+            assert.equal(native[index]?.generics?.length, 64);
+            assert.deepEqual(native[index]?.clarifiers?.map(c => c.value), ['|', '>']);
+        }
+        assert.equal(projectPortableEvents(events).length, 3);
+        const result = compileToTelex(source, { compile: options, includeHeaders: true });
+        assert.equal(result.records.length, 4);
+        assert.ok(result.telex);
+        assert.throws(() => exportTelex(events, { target: 'header-prose', maxClarifierValues: 1 }),
+            /max_clarifier_values/);
+        assert.throws(() => projectPortableEvents([...events]), /max_generic_depth/);
+    });
+
+    it('reports the first excess clarifier before parsing later entries', () => {
+        const options = { mode: 'custom', maxClarifierValues: 1 } as const;
+        for (const value of ['"|"', '123']) {
+            const source = `a:grid["|", ${value}, wrong] = ^one.two`;
+            const error = inspectAeon(source, options).inspection.diagnostics[0];
+            assert.equal(error?.code, 'CLARIFIER_VALUES_EXCEEDED');
+            assert.equal(error?.stage, 'structure');
+            assert.equal(error?.path, null);
+            assert.deepEqual(error?.span, [12, 15]);
+        }
+        const invalid = inspectAeon('a:grid["|", wrong] = ^one.two', options);
+        assert.equal(invalid.inspection.diagnostics[0]?.code, 'SYNTAX_ERROR');
+    });
+
+    it('permits layout after a reference operator and rejects it inside the address', () => {
+        const head = 'a@{lang="en"}=1\nv=';
+        for (const operator of ['~', '~>']) {
+            for (const gap of [' ', '\t', '\n', '\r\n', '/* gap */', '/*\n*/']) {
+                assert.deepEqual(inspectAeon(head + operator + gap + '$.a.@.lang').inspection.diagnostics, []);
+                const prefix = head + operator + 'a.@';
+                const error = inspectAeon(prefix + gap + '.lang').inspection.diagnostics[0];
+                assert.equal(error?.code, 'SYNTAX_ERROR');
+                assert.deepEqual(error?.span, [prefix.length, prefix.length + gap.length]);
+            }
+        }
+    });
+
     it('points to just the duplicate attribute name including a typed node', () => {
         for (const [source, start] of [[':x@{a=1,a=2}=1', 8], [':x@{a=1,<a:node>}=1', 9]] as const) {
             const diagnostic = inspectAeon(source).inspection.diagnostics[0];
@@ -156,6 +234,21 @@ describe('header and prose input readers', () => {
         assert.deepEqual(next.inspection.byteSpan(next.events[0]!.span), [0, 7]);
     });
 
+    it('reports no source location when the input budget splits a scalar', () => {
+        const source = 'x = "é"';
+        const bytes = encode(source);
+        const options = { maxInputBytes: 6 };
+        const reader = new AeonFrameReader(options);
+        reader.write(bytes.subarray(0, 6));
+        reader.write(bytes.subarray(6));
+        for (const result of [reader.endFrame(), inspectAeon(source, options), compileBytes(bytes, options)]) {
+            assert.deepEqual(result.inspection.diagnostics, [{
+                stage: 'input', code: 'INPUT_SIZE_EXCEEDED', path: null, span: null,
+            }]);
+            assert.deepEqual(result.events, []);
+        }
+    });
+
     it('rejects malformed sequences before syntax without replacing bytes or host units', () => {
         const reader = new AeonFrameReader();
         for (const hex of ['80', 'c0af', 'eda080', 'f09f8c', 'f4908080', 'f5808080', 'e08080']) {
@@ -198,10 +291,26 @@ describe('header and prose validation boundaries', () => {
         assert.equal(result.inspection.claimError?.path, '$.<"aeon">.x.@.a[0]');
     });
 
-    it('applies strict toggle requirements on metadata and anonymous values', () => {
+    it('checks generic names recursively under each effective and declared policy', () => {
+        for (const source of ['x:list<list<page>>=[]', '<chapter:node<page>>',
+            'x@{p:list<page>=[]}:n=1', 'x:list=[:list<page>=[]]']) {
+            const failure = inspectAeon(source, { mode: 'strict' }).inspection.diagnostics[0]!;
+            assert.equal(failure.code, 'CUSTOM_DATATYPE_NOT_ALLOWED');
+            const start = source.indexOf('page');
+            assert.deepEqual(failure.span, [start, start + 4]);
+            assert.deepEqual(inspectAeon(source, { mode: 'strict', datatypePolicy: 'allow_custom' }).errors, []);
+        }
+        const result = inspectAeon(':mode=|strict|,x:list<page>=[]', { mode: 'transport' });
+        assert.deepEqual(result.errors, []);
+        assert.equal(result.inspection.claimError?.code, 'CUSTOM_DATATYPE_NOT_ALLOWED');
+    });
+
+    it('keeps toggle presence separate from custom label admission', () => {
         const strict = { mode: 'strict', datatypePolicy: 'allow_custom' } as const;
         for (const source of [':x@{p:q=on}:n=1', 'x:trimtick=yes', ':x@{p:list=[:q=on]}:n=1']) {
-            assert.equal(inspectAeon(source, strict).errors[0]?.code, 'CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED', source);
+            assert.deepEqual(inspectAeon(source, strict).errors, [], source);
+            const denied = inspectAeon(source, { mode: 'transport', datatypePolicy: 'reserved_only' });
+            assert.equal(denied.errors[0]?.code, 'CUSTOM_DATATYPE_NOT_ALLOWED', source);
             assert.equal(inspectAeon(source, { mode: 'custom' }).errors.length, 0);
         }
         for (const source of ['x:list=[yes]', ':x@{p:list=[yes]}:n=1']) {
@@ -251,8 +360,8 @@ describe('header and prose validation boundaries', () => {
             const comment = result.annotations![0]!;
             assert.equal(comment.raw, '//@ a\r');
             assert.deepEqual(result.inspection.byteSpan(comment.span), [4, 10]);
-            assert.equal(inspectAeon(source, { maxStructuredCommentCharacters: 2 }).errors[0]?.code,
-                'MAX_STRUCTURED_COMMENT_CHARACTERS_EXCEEDED');
+            assert.deepEqual(inspectAeon(source, { maxStructuredCommentCharacters: 2 }).inspection.diagnostics[0],
+                { stage: 'structure', code: 'MAX_STRUCTURED_COMMENT_CHARACTERS_EXCEEDED', path: null, span: [4, 10] });
         }
     });
 

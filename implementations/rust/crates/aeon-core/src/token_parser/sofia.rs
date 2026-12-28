@@ -844,9 +844,7 @@ impl<'tokens, 'state> Parser<'tokens, 'state> {
                     raw: self.advance().text.clone(),
                 }))
             }
-            TokenKind::HexLiteral => Ok(Some(Value::HexLiteral {
-                raw: self.advance().text.clone(),
-            })),
+            TokenKind::HexLiteral => Ok(Some(Value::hex_literal(self.advance().text.clone()))),
             TokenKind::RadixLiteral => Ok(Some(Value::RadixLiteral {
                 raw: self.advance().text.clone(),
             })),
@@ -2709,7 +2707,7 @@ impl DatatypeFrame {
 
                 if parser.check(TokenKind::LeftAngle) {
                     parser.advance();
-                    if self.generic_depth > parser.max_generic_depth {
+                    if self.generic_depth + 1 > parser.max_generic_depth {
                         return Step::Failed(Diagnostic {
                             code: String::from("GENERIC_DEPTH_EXCEEDED"),
                             path: Some(String::from("$")),
@@ -2717,7 +2715,8 @@ impl DatatypeFrame {
                             phase: None,
                             message: format!(
                                 "Generic depth {} exceeds max_generic_depth {}",
-                                self.generic_depth, parser.max_generic_depth
+                                self.generic_depth + 1,
+                                parser.max_generic_depth
                             ),
                         });
                     }
@@ -4871,15 +4870,15 @@ items = [@{note:string = "first"}:number = 1]"#;
         );
         let datatype_error = assert_native_failure(
             &nested_datatype,
-            ParserLimits::new(1, 1, 8, depth - 2, 32, depth + 1),
+            ParserLimits::new(1, 1, 8, depth - 1, 32, depth + 1),
             "GENERIC_DEPTH_EXCEEDED",
         );
         assert_eq!(
             datatype_error.message,
             format!(
                 "Generic depth {} exceeds max_generic_depth {}",
-                depth - 1,
-                depth - 2
+                depth,
+                depth - 1
             )
         );
     }

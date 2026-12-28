@@ -116,7 +116,7 @@ pub(crate) fn tokenize_header_prose_with_limit(
     comment_limit: Option<usize>,
 ) -> (LexResult, Option<StructuredCommentLimitViolation>) {
     let mut lexer = LexerSession::one_shot(options);
-    lexer.lf_separators = true;
+    lexer.header_prose = true;
     lexer.max_structured_comment_characters = comment_limit;
     let result = tokenize_with_session(input, &mut lexer);
     (result, lexer.structured_comment_limit_violation())
@@ -254,7 +254,7 @@ pub(crate) struct LexerSession<'a> {
     max_retained_token_bytes: Option<usize>,
     max_structured_comment_characters: Option<usize>,
     large_token_growth_chunk: Option<usize>,
-    lf_separators: bool,
+    header_prose: bool,
     options: LexerOptions,
     offset: usize,
     line: usize,
@@ -332,7 +332,7 @@ impl<'a> LexerSession<'a> {
             max_retained_token_bytes,
             max_structured_comment_characters: None,
             large_token_growth_chunk: None,
-            lf_separators: false,
+            header_prose: false,
             options,
             offset: 0,
             line: 1,
@@ -644,6 +644,15 @@ impl<'a> LexerSession<'a> {
             .quoted_string
             .expect("quoted string scanner requires active state");
         while !self.is_at_end() {
+            // Leave a raw line break for layout scanning. The diagnostic ends
+            // at the same position as it would at end of input.
+            if (state.symbolic || (self.header_prose && state.quote != '`'))
+                && matches!(self.peek(), '\n' | '\r')
+                && !state.escaped
+            {
+                self.finish_quoted_string();
+                return true;
+            }
             let ch = self.advance();
             if state.escaped {
                 state.escaped = false;
@@ -652,18 +661,6 @@ impl<'a> LexerSession<'a> {
             if ch == '\\' {
                 state.escaped = true;
                 continue;
-            }
-            if state.symbolic && matches!(ch, '\n' | '\r') {
-                self.push_error(LexError {
-                    code: String::from("UNTERMINATED_SYMBOLIC_LITERAL"),
-                    message: String::from("Unterminated symbolic literal"),
-                    span: Span {
-                        start: state.start,
-                        end: self.current_position(),
-                    },
-                });
-                self.quoted_string = None;
-                return true;
             }
             if ch == state.quote {
                 let text = self.slice_from(state.start.offset);
@@ -1364,7 +1361,7 @@ impl<'a> LexerSession<'a> {
 
     fn ends_line(&self) -> bool {
         self.peek() == '\n'
-            || (self.peek() == '\r' && (!self.lf_separators || self.peek_next() == '\n'))
+            || (self.peek() == '\r' && (!self.header_prose || self.peek_next() == '\n'))
     }
 
     fn scan_shebang(&mut self, final_input: bool) -> bool {
@@ -1393,7 +1390,7 @@ impl<'a> LexerSession<'a> {
 
         let text = if self.match_char('\n') { "\r\n" } else { "\r" };
         self.carriage_return = None;
-        if self.options.include_newlines && (!self.lf_separators || text != "\r") {
+        if self.options.include_newlines && (!self.header_prose || text != "\r") {
             self.push_token(TokenKind::Newline, text, state.start, None, None);
         }
         true
@@ -1670,10 +1667,17 @@ impl<'a> LexerSession<'a> {
     }
 
     fn previous_token_is_reference_marker(&self) -> bool {
-        matches!(
-            self.previous_token_kind,
-            Some(TokenKind::Tilde | TokenKind::TildeArrow)
-        )
+        let previous = if self.header_prose && self.previous_token_kind == Some(TokenKind::Newline)
+        {
+            self.tokens
+                .iter()
+                .rev()
+                .find(|t| t.kind != TokenKind::Newline)
+                .map(|t| t.kind)
+        } else {
+            self.previous_token_kind
+        };
+        matches!(previous, Some(TokenKind::Tilde | TokenKind::TildeArrow))
     }
 
     fn push_error(&mut self, error: LexError) {
@@ -1869,7 +1873,9 @@ fn is_identifier_continue(ch: char) -> bool {
 }
 
 fn is_encoding_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '=' | '-' | '_')
+    // Keep invalid '.', '+' and '/' in the candidate so validation reports
+    // the whole literal, including any payload after the offending character.
+    ch.is_ascii_alphanumeric() || matches!(ch, '+' | '/' | '=' | '-' | '_' | '.')
 }
 
 fn is_encoding_start_char(ch: char) -> bool {
@@ -2376,6 +2382,29 @@ mod tests {
         assert!(final_result.errors.is_empty());
         assert_eq!(final_result.tokens.len(), 1);
         assert_eq!(final_result.tokens[0].kind, TokenKind::Eof);
+    }
+
+    #[test]
+    fn header_prose_unterminated_literals_stop_before_raw_line_breaks() {
+        for quote in ['|', '\'', '"'] {
+            for newline in ["\n", "\r", "\r\n", ""] {
+                let prefix = format!("v = {quote}café");
+                let source = format!("{prefix}{newline}");
+                let result = super::tokenize_header_prose(&source, LexerOptions::default());
+                let error = &result.errors[0];
+                assert_eq!(error.span.start.offset, 4);
+                assert_eq!(error.span.end.offset, prefix.len());
+                assert_eq!(error.span.end.line, 1);
+                assert_eq!(
+                    error.code,
+                    if quote == '|' {
+                        "UNTERMINATED_SYMBOLIC_LITERAL"
+                    } else {
+                        "UNTERMINATED_STRING"
+                    }
+                );
+            }
+        }
     }
 
     #[test]
@@ -3351,8 +3380,25 @@ context = ?.name next"#;
     }
 
     #[test]
+    fn dotted_encodings_report_the_whole_literal_across_chunks() {
+        for literal in ["&abc.", "&.abc", "&abc-._==", "&QmF.zZTY0IQ=="] {
+            let source = format!("e = {literal}, next = 1");
+            let expected = tokenize(&source, LexerOptions::default());
+            assert_eq!(expected.errors.len(), 1);
+            let error = &expected.errors[0];
+            assert_eq!(error.code, "SYNTAX_ERROR");
+            assert_eq!(error.span.start.offset, 4);
+            assert_eq!(error.span.end.offset, 4 + literal.len());
+            for split in 0..=source.len() {
+                let actual = tokenize_chunks([&source[..split], &source[split..]]);
+                assert_eq!(actual, expected, "{literal} split at byte {split}");
+            }
+        }
+    }
+
+    #[test]
     fn encoding_literals_terminate_at_non_encoding_boundary_characters() {
-        let result = tokenize("value = &abc.", LexerOptions::default());
+        let result = tokenize("value = &abc,", LexerOptions::default());
         assert!(result.errors.is_empty());
         let token = result
             .tokens

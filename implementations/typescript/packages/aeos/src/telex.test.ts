@@ -4,7 +4,7 @@ import type { SchemaV1 } from './types/schema.js';
 import { validateTelex } from './telex.js';
 
 const numberSchema: SchemaV1 = {
-    rules: [{ path: '$.answer', constraints: { required: true, type: 'NumberLiteral' } }],
+    rules: [{ path: '$.answer', constraints: { required: true, kind: 'NumberLiteral' } }],
 };
 
 describe('AEOS Telex validation', () => {
@@ -31,13 +31,13 @@ describe('AEOS Telex validation', () => {
             rules: [{
                 path: '$.value',
                 constraints: {
-                    type: 'NumberLiteral',
+                    kind: 'NumberLiteral',
                     attributes: {
                         settings: {
                             required: true,
-                            type: 'StringLiteral',
+                            kind: 'StringLiteral',
                             attributes: {
-                                unit: { required: true, type: 'StringLiteral' },
+                                unit: { required: true, kind: 'StringLiteral' },
                             },
                             closed_attributes: true,
                         },
@@ -59,8 +59,8 @@ describe('AEOS Telex validation', () => {
             'telex.aes=1\n\npath=$.items\nkind=ListNode\ndatatype=list<int>\n\npath=$.items[0]\nkind=NumberLiteral\ndatatype=int\nvalue=2\n',
             {
                 rules: [
-                    { path: '$.items', constraints: { type: 'ListNode', datatype: 'list<int>' } },
-                    { path: '$.items[0]', constraints: { type: 'NumberLiteral', datatype: 'int' } },
+                    { path: '$.items', constraints: { kind: 'ListNode', datatype: 'list<int>' } },
+                    { path: '$.items[0]', constraints: { kind: 'NumberLiteral', datatype: 'int' } },
                 ],
             },
         );
@@ -70,12 +70,12 @@ describe('AEOS Telex validation', () => {
     it('counts direct node children', () => {
         const wire = 'telex.aes=1\n\npath=$.node\nkind=NodeLiteral\ntag=node\n\npath=$.node[0]\nkind=StringLiteral\nvalue=one\n\npath=$.node[1]\nkind=StringLiteral\nvalue=two\n';
         const passing = validateTelex(wire, {
-            rules: [{ path: '$.node', constraints: { type: 'NodeLiteral', min_children: 2, max_children: 2 } }],
+            rules: [{ path: '$.node', constraints: { kind: 'NodeLiteral', min_children: 2, max_children: 2 } }],
         });
         assert.equal(passing.ok, true, JSON.stringify(passing.errors));
 
         const failing = validateTelex(wire, {
-            rules: [{ path: '$.node', constraints: { type: 'NodeLiteral', max_children: 1 } }],
+            rules: [{ path: '$.node', constraints: { kind: 'NodeLiteral', max_children: 1 } }],
         });
         assert.equal(failing.ok, false);
         assert.ok(failing.errors.some((error) => error.code === 'container_cardinality_mismatch'));

@@ -27,31 +27,6 @@ fn rejected_historical_node_records(records: &[TelexRecord]) -> bool {
     true
 }
 
-fn tagged_item_fixture(records: Vec<TelexRecord>) -> Vec<TelexRecord> {
-    records
-        .into_iter()
-        .filter_map(|record| {
-            if record.get("kind") == Some("NodeHead") {
-                return None;
-            }
-            let mut fields = record.fields().to_vec();
-            match record.get("path") {
-                Some("$.items[0]") => fields.push(("tag".to_owned(), "book".to_owned())),
-                Some("$.items[1]") => fields.push(("tag".to_owned(), "chapter".to_owned())),
-                Some("$.items[0][0][0]" | "$.items[1][0][0]") => {
-                    let path = fields
-                        .iter_mut()
-                        .find(|(name, _)| name == "path")
-                        .expect("path");
-                    path.1.truncate(path.1.len() - 3);
-                }
-                _ => {}
-            }
-            Some(TelexRecord::new(fields))
-        })
-        .collect()
-}
-
 #[test]
 fn shared_portable_property_vectors() {
     let suite: JsonValue = serde_json::from_str(include_str!(
@@ -82,7 +57,7 @@ fn shared_portable_property_vectors() {
                 .expect("range/attribute cases"),
         )
     {
-        let mut records: Vec<TelexRecord> = case["records"]
+        let records: Vec<TelexRecord> = case["records"]
             .as_array()
             .expect("records")
             .iter()
@@ -102,51 +77,15 @@ fn shared_portable_property_vectors() {
                 )
             })
             .collect();
-        let mut schema_data = case["schema"].clone();
-        let mut expected = case["expected"].clone();
-        if records.iter().any(|record| {
-            record.get("path") == Some("$.items[0][0]") && record.get("kind") == Some("NodeHead")
-        }) {
-            records = tagged_item_fixture(records);
-            let id = case["id"].as_str().expect("case ID");
-            let revised_limit = match id {
-                "tag-needs-container-and-head" => Some(0),
-                "tag-exact-budget"
-                | "repeated-predicate-shares-budget"
-                | "distinct-rules-budget-3"
-                | "identical-rule-cache"
-                | "stop-property-work-after-expansion-failure"
-                | "closed-world-reuses-resolution" => Some(1),
-                "repeated-predicate-exact-budget" | "distinct-rules-budget-4" => Some(2),
-                _ => None,
-            };
-            if let Some(limit) = revised_limit {
-                schema_data["resource_policy"]["max_property_inspections"] = json!(limit);
-            }
-            if let Some(selector) = schema_data["rules"]
-                .as_array()
-                .expect("rules")
-                .iter()
-                .filter_map(|rule| rule["selector"].as_str())
-                .find(|selector| {
-                    sansa_runtime::address::parse_address(selector).is_err_and(|diagnostic| {
-                        diagnostic.code == "SANSA_UNKNOWN_PROPERTY_SELECTOR"
-                    })
-                })
-            {
-                expected =
-                    json!({"ok":false,"errors":[{"code":"invalid_schema_policy","path":selector}]});
-            } else if id == "head-tag-is-not-key" {
-                schema_data["rules"] = json!([{"selector":"$.items[0]&key(\"book\")","constraints":{"type":"NumberLiteral"}}]);
-            }
-        } else if rejected_historical_node_records(&records) {
+        let expected = &case["expected"];
+        if rejected_historical_node_records(&records) {
             continue;
         }
         let before = records
             .iter()
             .map(|record| record.fields().to_vec())
             .collect::<Vec<_>>();
-        let schema: Schema = serde_json::from_value(schema_data).expect("schema");
+        let schema: Schema = serde_json::from_value(case["schema"].clone()).expect("schema");
         let options: ValidationOptions = serde_json::from_value(
             case.get("options")
                 .cloned()
@@ -340,7 +279,7 @@ fn mixed_selector_contracts_share_property_checks_without_losing_sparse_matches(
     let selector = r#"$.items.*&key("parent").email"#;
     let marked = json!({"selector": selector, "constraints": {"required": true}});
     let legacy =
-        json!({"selector": selector, "constraints": {"type": "StringLiteral", "find_at_least": 1}});
+        json!({"selector": selector, "constraints": {"kind": "StringLiteral", "find_at_least": 1}});
     for rules in [[marked.clone(), legacy.clone()], [legacy, marked]] {
         let schema = serde_json::from_value(json!({
             "world": "closed", "resource_policy": {"max_property_inspections": 1},
@@ -349,7 +288,7 @@ fn mixed_selector_contracts_share_property_checks_without_losing_sparse_matches(
         .expect("schema");
         let result = validate_telex_records(&records, Some(schema), ValidationOptions::default());
         assert_eq!(result.errors.len(), 1, "{result:?}");
-        assert_eq!(result.errors[0].code, "type_mismatch");
+        assert_eq!(result.errors[0].code, "kind_mismatch");
         assert_eq!(
             result.errors[0].path.as_deref(),
             Some("$.items.parent.email")
@@ -408,7 +347,7 @@ fn a_missing_field_does_not_skip_independent_property_rules_in_closed_world() {
     ];
     let marked =
         json!({"selector": r#"$.items.*&key("alice").email"#, "constraints": {"required": true}});
-    let ordinary = json!({"selector": r#"$.items.*&key("bob").email"#, "constraints": {"type": "StringLiteral"}});
+    let ordinary = json!({"selector": r#"$.items.*&key("bob").email"#, "constraints": {"kind": "StringLiteral"}});
     for rules in [[marked.clone(), ordinary.clone()], [ordinary, marked]] {
         let schema = serde_json::from_value(json!({
             "world": "closed",
@@ -430,7 +369,7 @@ fn a_missing_field_does_not_skip_independent_property_rules_in_closed_world() {
             found,
             BTreeSet::from([
                 ("missing_required_field", Some("$.items.alice.email")),
-                ("type_mismatch", Some("$.items.bob.email")),
+                ("kind_mismatch", Some("$.items.bob.email")),
             ])
         );
     }
@@ -452,13 +391,13 @@ fn marked_rule_checks_and_counts_existing_leaf_below_a_scaffold() {
     let schema = serde_json::from_value(json!({"rules": [
         {"selector": "$.contacts.*.email", "constraints": {
             "required": true,
-            "type": "StringLiteral", "find_at_least": 1,
+            "kind": "StringLiteral", "find_at_least": 1,
         }},
     ]}))
     .expect("schema");
     let result = validate_telex_records(&records, Some(schema), ValidationOptions::default());
     assert_eq!(result.errors.len(), 1, "{result:?}");
-    assert_eq!(result.errors[0].code, "type_mismatch");
+    assert_eq!(result.errors[0].code, "kind_mismatch");
     assert_eq!(
         result.errors[0].path.as_deref(),
         Some("$.contacts[2].email")

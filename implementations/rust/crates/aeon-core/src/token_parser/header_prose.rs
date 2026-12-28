@@ -13,19 +13,49 @@ pub(super) struct Trace<'a> {
 }
 
 impl Trace<'_> {
+    // Budget failure identifies the cursor before the next occurrence.
+    // Its key, selector and literal are outside the admitted prefix.
+    pub(super) fn check_event(&self, span: Span) -> Result<(), Diagnostic> {
+        if let Some(max) = self.options.max_events
+            && self.locations.len() >= max
+        {
+            let start = span.start;
+            let mut error = crate::event_count_exceeded_error(self.locations.len() + 1, max);
+            error.path = None;
+            return Err(error.with_span(Span { start, end: start }));
+        }
+        if self.depth >= self.options.max_path_depth {
+            let start = span.start;
+            let mut error = exhausted(
+                "max_path_depth",
+                self.depth + 1,
+                self.options.max_path_depth,
+                Span { start, end: start },
+            );
+            error.path = None;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    pub(super) fn check_key(&self, key: &str, span: Span) -> Result<(), Diagnostic> {
+        if let Some(mut error) = check_key(key, self.options, span) {
+            error.path = None;
+            return Err(error);
+        }
+        Ok(())
+    }
+
     pub(super) fn enter(
         &mut self,
         key: &str,
         key_span: Span,
         attribute: bool,
     ) -> Result<(), Diagnostic> {
-        if let Some(error) = check_key(key, self.options, key_span) {
-            return Err(error);
-        }
-        if attribute {
-            self.path.push_str(".@");
-        }
-        self.path.push_str(&render_member_segment(key));
+        self.check_key(key, key_span)?;
+        let member = render_member_segment(key);
+        let prefix = if attribute { ".@" } else { "" };
+        self.admit(prefix, &member, key_span)?;
         if self.locations.contains_key(&self.path) {
             return Err(
                 Diagnostic::new("DUPLICATE_KEY", format!("Duplicate member {key}"))
@@ -33,7 +63,6 @@ impl Trace<'_> {
                     .with_span(key_span),
             );
         }
-        self.admit(key_span)?;
         self.locations.insert(
             self.path.clone(),
             SourceLocation {
@@ -49,6 +78,7 @@ impl Trace<'_> {
         container: TokenKind,
         span: Span,
     ) -> Result<(), Diagnostic> {
+        self.check_event(span)?;
         let bound = match container {
             TokenKind::LeftBracket => Some(("max_list_items", self.options.max_list_items)),
             TokenKind::LeftParen => Some(("max_tuple_items", self.options.max_tuple_items)),
@@ -57,10 +87,13 @@ impl Trace<'_> {
         if let Some((counter, limit)) = bound
             && index >= limit
         {
-            return Err(exhausted(counter, index + 1, limit, span));
+            let start = span.start;
+            let mut error = exhausted(counter, index + 1, limit, Span { start, end: start });
+            error.path = None;
+            return Err(error);
         }
-        self.path.push_str(&format!("[{index}]"));
-        self.admit(span)?;
+        let start = span.start;
+        self.admit("", &format!("[{index}]"), Span { start, end: start })?;
         self.locations
             .insert(self.path.clone(), SourceLocation::default());
         Ok(())
@@ -68,31 +101,45 @@ impl Trace<'_> {
 
     // Reserve one native AES occurrence before parsing its annotations or
     // descendants. An attribute selector is a single address step.
-    fn admit(&mut self, span: Span) -> Result<(), Diagnostic> {
+    fn admit(&mut self, prefix: &str, segment: &str, span: Span) -> Result<(), Diagnostic> {
+        let limit = self.options.max_path_characters;
+        // UTF-8 bytes give a cheap upper bound. Count scalars when necessary,
+        // before constructing a path that might exceed the limit.
+        if self.path.len() + prefix.len() + segment.len() > limit {
+            let length = self.path.chars().count() + prefix.len() + segment.chars().count();
+            if length > limit {
+                let mut error = exhausted("max_path_characters", length, limit, span);
+                error.path = None;
+                return Err(error);
+            }
+        }
+        self.path.push_str(prefix);
+        self.path.push_str(segment);
         self.depth += 1;
-        if self.depth > self.options.max_path_depth {
-            return Err(exhausted(
-                "max_path_depth",
-                self.depth,
-                self.options.max_path_depth,
-                span,
-            ));
+        Ok(())
+    }
+
+    pub(super) fn check_number(&self, raw: &str, span: Span) -> Result<(), Diagnostic> {
+        // Valid numeric spellings are ASCII, including separators and exponent signs.
+        let limit = self.options.max_numeric_literal_characters;
+        if raw.len() > limit {
+            let mut error = exhausted("max_numeric_literal_characters", raw.len(), limit, span);
+            error.path = None;
+            return Err(error);
         }
-        let length = self.path.chars().count();
-        if length > self.options.max_path_characters {
-            return Err(exhausted(
-                "max_path_characters",
-                length,
-                self.options.max_path_characters,
-                span,
-            ));
-        }
-        if let Some(max) = self.options.max_events
-            && self.locations.len() >= max
-        {
-            return Err(
-                crate::event_count_exceeded_error(self.locations.len() + 1, max).with_span(span),
-            );
+        Ok(())
+    }
+
+    // The decoded text determines the budget. Retain the entire authored literal.
+    pub(super) fn check_string(&self, text: &str, span: Span) -> Result<(), Diagnostic> {
+        let limit = self.options.max_string_codepoints;
+        if text.len() > limit {
+            let observed = text.chars().count();
+            if observed > limit {
+                let mut error = exhausted("max_string_codepoints", observed, limit, span);
+                error.path = None;
+                return Err(error);
+            }
         }
         Ok(())
     }
@@ -148,24 +195,6 @@ pub(crate) fn parse(tokens: &[Token], options: &CompileOptions) -> Result<Parsed
         {
             error.span = Some(escape_span(token));
         }
-        if error.code == "UNTERMINATED_STRING"
-            && let Some(span) = error.span
-            && let Some(token) = tokens.iter().find(|token| token.span == span)
-            && let Some(offset) = token.text.find(['\n', '\r'])
-        {
-            let mut start = token.span.start;
-            start.offset += offset;
-            start.column += token.text[..offset].chars().count();
-            let mut end = start;
-            end.offset += 1;
-            if token.text.as_bytes()[offset] == b'\n' {
-                end.column = 1;
-                end.line += 1;
-            } else {
-                end.column += 1;
-            }
-            error.span = Some(Span { start, end });
-        }
         if error.code == "SYNTAX_ERROR"
             && parser.is_at_end()
             && let Some(token) = tokens
@@ -179,10 +208,15 @@ pub(crate) fn parse(tokens: &[Token], options: &CompileOptions) -> Result<Parsed
         {
             error.span = Some(token.span);
         }
-        if matches!(
-            error.code.as_str(),
-            "SYNTAX_ERROR" | "INVALID_ESCAPE" | "UNTERMINATED_STRING"
-        ) {
+        if crate::header_prose::is_descriptor_limit(&error.code)
+            || matches!(
+                error.code.as_str(),
+                "SYNTAX_ERROR"
+                    | "INVALID_ESCAPE"
+                    | "UNTERMINATED_STRING"
+                    | "ATTRIBUTE_DEPTH_EXCEEDED"
+            )
+        {
             error.path = None;
         } else if error.path.as_deref() == Some("$") {
             error.path = parser
@@ -259,6 +293,13 @@ impl TokenParser<'_> {
                     end,
                 });
             } else {
+                // Shorthand starts at the colon, before the ordinary binding head.
+                if header {
+                    self.trace
+                        .as_ref()
+                        .expect("revised parser trace")
+                        .check_event(mark)?;
+                }
                 let mut binding = self.parse_binding(BindingPosition::Nested)?;
                 if header {
                     binding.is_header = true;

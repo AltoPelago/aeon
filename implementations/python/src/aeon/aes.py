@@ -9,7 +9,7 @@ from .core import HEADER_ROOT, CompileResult
 from .inspection import Inspection
 from .portable import apply_source_provenance, create_source_context, project_portable_events
 from .prose import is_valid_prose, normalize_prose
-from .telex import AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, PARTIAL_AES_PROFILE, _validate_aes_records
+from .telex import AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, PARTIAL_AES_PROFILE, _validate_aes_records, normalize_telex_limits
 
 
 class AesError(ValueError):
@@ -96,8 +96,11 @@ def _checked_source(result: CompileResult) -> Inspection:
     return result.inspection
 
 
-def _records(events, *, with_spans=False):
-    records = project_portable_events(events, header_mapping="native", with_literal_spans=with_spans)
+def _records(result: CompileResult, events, *, with_spans=False):
+    records = project_portable_events(
+        events, header_mapping="native", with_literal_spans=with_spans,
+        datatype_limits=normalize_telex_limits(result._datatype_limits),
+    )
     for record in records:
         if record["kind"] == "ProseLiteral" and not is_valid_prose(record.get("value")):
             raise AesError("AES_INVALID_VALUE", "Invalid established prose", record["path"])
@@ -108,7 +111,7 @@ def native_aes(result: CompileResult, *, with_spans: bool = False) -> list[dict[
     """Emit authored-order native records with optional original byte ranges."""
     info = _checked_source(result)
     events = result.internal_events or []
-    records = _records(events, with_spans=with_spans)
+    records = _records(result, events, with_spans=with_spans)
     for record in records:
         binding = record.pop("span", None)
         if with_spans:
@@ -126,7 +129,7 @@ def project_aes(
     context = create_source_context(info.source.encode("utf-8")) if source_provenance else None
     events = result.internal_events if include_headers else result.events
     output = []
-    for record in _records(events or []):
+    for record in _records(result, events or []):
         output.append(apply_source_provenance(_portable_address(record), context))
     return output
 

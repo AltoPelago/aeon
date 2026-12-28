@@ -66,6 +66,7 @@ type JsonContext = {
     projection: ProjectionState;
     projectedArrayIndices?: WeakMap<JsonValue[], ReadonlyMap<number, number>>;
     activeClonePaths: string[];
+    observeValueKind?: FinalizeOptions['observeValueKind'];
     observeNumberLiteral?: FinalizeOptions['observeNumberLiteral'];
 };
 
@@ -139,6 +140,7 @@ function finalizeJsonInternal(
         ...(projection.projected && referenceStrategy === 'link-pointers'
             ? { projectedArrayIndices: new WeakMap<JsonValue[], ReadonlyMap<number, number>>() } : {}),
         activeClonePaths: [],
+        ...(options.observeValueKind ? { observeValueKind: options.observeValueKind } : {}),
         ...(options.observeNumberLiteral ? { observeNumberLiteral: options.observeNumberLiteral } : {}),
     };
     const payload = payloadToJson(aes, ctx, projection, scope, options.header);
@@ -254,6 +256,9 @@ function valueToJson(
     projection: ProjectionState,
     datatype?: string
 ): JsonValue {
+    if (ctx.observeValueKind && value.type !== 'TypedValue' && value.type !== 'CloneReference') {
+        ctx.observeValueKind(path, value.type);
+    }
     switch (value.type) {
         case 'TypedValue':
             return valueToJson(
@@ -348,7 +353,8 @@ function valueToJson(
         case 'ToggleLiteral':
             return value.value === 'yes' || value.value === 'on';
         case 'HexLiteral':
-            return value.value.replace(/_/g, '');
+            // Source JSON retains authored hex case even though AES normalises it.
+            return value.raw.slice(1).replace(/_/g, '');
         case 'RadixLiteral': {
             const normalized = value.value.replace(/_/g, '');
             const resolved = resolveAeonRadixBaseFromDatatype(datatype ?? datatypeForPath(path, ctx));

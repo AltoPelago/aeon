@@ -124,8 +124,8 @@ function schemaContractAeonText(schemaId: string = 'aeon.gp.schema.v1'): string 
         `schema_id = "${schemaId}"`,
         'schema_version = "1.0.0"',
         'rules = [',
-        '  { path = "$.app.name", constraints = { type = "StringLiteral", required = true } }',
-        '  { path = "$.app.port", constraints = { type = "NumberLiteral", required = true } }',
+        '  { path = "$.app.name", constraints = { kind = "StringLiteral", required = true } }',
+        '  { path = "$.app.port", constraints = { kind = "NumberLiteral", required = true } }',
         ']',
     ].join('\n');
 }
@@ -136,7 +136,8 @@ function schemaContractWithGpDatatypeRulesAeonText(schemaId: string = 'aeon.gp.s
         'schema_version = "1.0.0"',
         'rules = []',
         'datatype_rules = {',
-        '  uint = { type = "IntegerLiteral", sign = "unsigned" }',
+        '  uint = { kind = "NumberLiteral", integral = true, sign = "unsigned" }',
+        '  uint64 = { kind = "NumberLiteral", integral = true, min_value = 0, max_value = 18446744073709551615 }',
         '}',
     ].join('\n');
 }
@@ -1447,14 +1448,14 @@ describe('AEON CLI output contract', () => {
                 '      path:sansa = $.app.name',
                 '      constraints:object = {',
                 '        required:boolean = true',
-                '        type:string = "StringLiteral"',
+                '        kind:string = "StringLiteral"',
                 '      }',
                 '    }',
                 '    {',
                 '      selector:sansa = $.app.port',
                 '      constraints:object = {',
                 '        find_at_least:int = 1',
-                '        type:string = "IntegerLiteral"',
+                '        kind:string = "NumberLiteral", integral:boolean = true',
                 '      }',
                 '    }',
                 '  ]',
@@ -1464,8 +1465,8 @@ describe('AEON CLI output contract', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { path: '$.app.name', constraints: { required: true, type: 'StringLiteral' } },
-                    { selector: '$.app.port', constraints: { find_at_least: 1, type: 'IntegerLiteral' } },
+                    { path: '$.app.name', constraints: { required: true, kind: 'StringLiteral' } },
+                    { selector: '$.app.port', constraints: { find_at_least: 1, kind: 'NumberLiteral', integral: true } },
                 ],
             };
             const expected = runTypedRuntime<unknown>(input, { schema, mode: 'strict' });
@@ -1501,8 +1502,8 @@ describe('AEON CLI output contract', () => {
                 schema_id: 'aeon.test.schema.v1',
                 schema_version: '1.0.0',
                 rules: [
-                    { path: '$.name', constraints: { type: 'StringLiteral', required: true } },
-                    { path: '$.port', constraints: { type: 'NumberLiteral', required: true } },
+                    { path: '$.name', constraints: { kind: 'StringLiteral', required: true } },
+                    { path: '$.port', constraints: { kind: 'NumberLiteral', required: true } },
                 ],
             } as SchemaV1;
             const input = 'aeon:mode = "strict"\nname:string = "AEON"\nport:number = 8080\n';
@@ -1547,8 +1548,8 @@ describe('AEON CLI output contract', () => {
                 schema_id: 'aeon.test.schema.v1',
                 schema_version: '1.0.0',
                 rules: [
-                    { path: '$.app.name', constraints: { type: 'StringLiteral', required: true } },
-                    { path: '$.app.port', constraints: { type: 'NumberLiteral', required: true } },
+                    { path: '$.app.name', constraints: { kind: 'StringLiteral', required: true } },
+                    { path: '$.app.port', constraints: { kind: 'NumberLiteral', required: true } },
                 ],
             } as SchemaV1;
             const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-bind-projected-'));
@@ -1604,7 +1605,7 @@ describe('AEON CLI output contract', () => {
                 schema_version: '1.0.0',
                 world: 'closed',
                 rules: [
-                    { path: '$.app.name', constraints: { type: 'StringLiteral', required: true } },
+                    { path: '$.app.name', constraints: { kind: 'StringLiteral', required: true } },
                 ],
             } as SchemaV1;
             const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-bind-closed-'));
@@ -2101,8 +2102,8 @@ describe('AEON CLI output contract', () => {
                 schema_id: 'altopelago.applied.schema.v1',
                 schema_version: '1.0.0',
                 rules: [
-                    { path: '$.app.name', constraints: { type: 'StringLiteral', required: true } },
-                    { path: '$.app.port', constraints: { type: 'NumberLiteral', required: true } },
+                    { path: '$.app.name', constraints: { kind: 'StringLiteral', required: true } },
+                    { path: '$.app.port', constraints: { kind: 'NumberLiteral', required: true } },
                 ],
             }, null, 2), 'utf-8');
 

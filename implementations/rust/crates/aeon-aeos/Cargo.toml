@@ -12,6 +12,7 @@ categories = ["config", "parser-implementations"]
 include = ["src/**", "tests/fixtures/**", "README.md", "LICENSE"]
 
 [dependencies]
+indexmap = "2.13"
 aes-telex.workspace = true
 aeon-core.workspace = true
 sansa-runtime.workspace = true

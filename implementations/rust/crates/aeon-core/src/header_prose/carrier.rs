@@ -17,10 +17,11 @@ impl Inspection {
                 .map(|row| Record::from_projection(SourcePlane::Body, row))
                 .collect()
         };
-        validate_records(&rows, false).map_err(|diagnostic| Failure {
-            stage: "aes",
-            diagnostic,
-        })?;
+        super::records::validate_records_with_limits(&rows, false, &self.descriptor_limits)
+            .map_err(|diagnostic| Failure {
+                stage: "aes",
+                diagnostic,
+            })?;
         let records = rows
             .into_iter()
             .map(|record| {

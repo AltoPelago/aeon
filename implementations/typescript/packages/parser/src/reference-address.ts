@@ -32,7 +32,7 @@ export class ReferenceReader implements SansaSelectorCursor {
     protected context: 'initial' | 'member' | 'attribute' | 'bracket' = 'initial';
     private virtualClose = false;
     protected output!: ReferencePathSegment[];
-    constructor(protected readonly tokens: ReferenceTokenCursor) {}
+    constructor(protected readonly tokens: ReferenceTokenCursor, private readonly contiguous = false) {}
     error(message: string, expected: string, token = this.tokens.peek()): never {
         throw new SyntaxError(message, token.span, expected, token.value);
     }
@@ -149,7 +149,12 @@ export class ReferenceReader implements SansaSelectorCursor {
         this.readInitial();
         for (;;) {
             const type = this.tokens.peek().type;
-            if (type === TokenType.LeftBracket) this.bracket();
+            if (type === TokenType.LeftBracket) {
+                // A newline after a complete reference can introduce a separate list value.
+                const previous = this.contiguous && this.tokens.peekAhead?.(-1);
+                if (previous && this.tokens.peek().span.start.line > previous.span.end.line) break;
+                this.bracket();
+            }
             else if (type === TokenType.Dot) { this.context = 'member'; this.emit(parseDotSelectorFromCursor(this, projectMember)); }
             else break;
         }

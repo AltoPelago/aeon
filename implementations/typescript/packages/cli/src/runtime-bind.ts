@@ -183,7 +183,7 @@ function runRuntime(input: string, options: Omit<TypedRuntimeOptions<unknown>, '
   const maxInputBytes = options.maxInputBytes;
   const maxAttributeDepth = options.maxAttributeDepth ?? 1;
   const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1;
-  const maxGenericDepth = options.maxGenericDepth ?? 1;
+  const maxGenericDepth = options.maxGenericDepth ?? 2;
   const maxGenericArguments = options.maxGenericArguments ?? 32;
   const maxDatatypeComponents = options.maxDatatypeComponents ?? 64;
 

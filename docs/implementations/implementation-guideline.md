@@ -356,11 +356,11 @@ Example:
     {
       "path": "$.values[0]",
       "constraints": {
-        "type": "NumberLiteral",
+        "kind": "NumberLiteral",
         "attributes": {
           "unit": {
             "required": true,
-            "type": "StringLiteral",
+            "kind": "StringLiteral",
             "datatype": "string"
           }
         },

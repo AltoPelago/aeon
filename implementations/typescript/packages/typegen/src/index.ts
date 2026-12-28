@@ -133,6 +133,13 @@ function readQuotedSegment(
     return { ok: false, reason: 'Unterminated quoted segment' };
 }
 
+function constrainedKind(c: ConstraintsV1 | undefined): string | undefined {
+    if (c?.kind !== undefined) return c.kind;
+    if (c?.number_form !== undefined || c?.integral !== undefined) return 'NumberLiteral';
+    if (c?.container_kind) return c.container_kind === 'tuple' ? 'TupleLiteral' : 'ListNode';
+    return undefined;
+}
+
 function resolveScalarType(
     path: string,
     constraints: ConstraintsV1 | undefined,
@@ -146,29 +153,29 @@ function resolveScalarType(
     if (constraints?.any_of?.length) {
         const types = new Set<string>();
         const seen = new WeakMap<ConstraintsV1, Set<string>>();
-        function visit(node: ConstraintsV1, parentType?: string, parentDatatype?: string): void {
-            const type = parentType ?? node.type;
+        function visit(node: ConstraintsV1, parentKind?: string, parentDatatype?: string): void {
+            const kind = parentKind ?? constrainedKind(node);
             const datatype = parentDatatype ?? node.datatype;
-            const signature = JSON.stringify([type, datatype]);
+            const signature = JSON.stringify([kind, datatype]);
             const visited = seen.get(node) ?? new Set<string>();
             if (visited.has(signature)) return;
             visited.add(signature);
             seen.set(node, visited);
             if (node.any_of?.length) {
-                for (const branch of node.any_of) visit(branch, type, datatype);
+                for (const branch of node.any_of) visit(branch, kind, datatype);
             } else {
                 types.add(resolveScalarType(path, {
-                    ...(type !== undefined && { type }), ...(datatype !== undefined && { datatype }),
+                    ...(kind !== undefined && { kind }), ...(datatype !== undefined && { datatype }),
                 }, diagnostics, options));
             }
         }
         visit(constraints);
         return [...types].join(' | ') || 'unknown';
     }
-    const type = constraints?.type;
-    if (!type) return 'unknown';
+    const kind = constrainedKind(constraints);
+    if (!kind) return 'unknown';
 
-    switch (type) {
+    switch (kind) {
         case 'ProseLiteral':
         case 'StringLiteral':
         case 'DateLiteral':
@@ -183,8 +190,6 @@ function resolveScalarType(
         case 'PointerReference':
             return 'string';
         case 'NumberLiteral':
-        case 'IntegerLiteral':
-        case 'FloatLiteral':
             return 'number';
         case 'InfinityLiteral':
             return "'Infinity' | '-Infinity'";
@@ -194,6 +199,8 @@ function resolveScalarType(
             return 'null | string';
         case 'BooleanLiteral':
             return 'boolean';
+        case 'TupleLiteral':
+        case 'ListLiteral':
         case 'ListNode':
             return 'unknown[]';
         case 'ObjectNode':
@@ -201,8 +208,8 @@ function resolveScalarType(
         default:
             diagnostics.push({
                 level: 'warning',
-                code: 'UNKNOWN_CONSTRAINT_TYPE',
-                message: `Unknown AEOS type '${type}' at '${path}', using unknown`,
+                code: 'UNKNOWN_CONSTRAINT_KIND',
+                message: `Unknown AEOS kind '${kind}' at '${path}', using unknown`,
                 path,
             });
             return 'unknown';
@@ -222,11 +229,11 @@ function renderNodeType(
         return resolveScalarType(path, node.constraints, diagnostics, options);
     }
 
-    if (node.constraints?.type && node.constraints.type !== 'ObjectNode') {
+    if (node.constraints?.kind && node.constraints.kind !== 'ObjectNode') {
         diagnostics.push({
             level: 'warning',
             code: 'PATH_TYPE_CONFLICT',
-            message: `Path '${path}' has nested fields and scalar type '${node.constraints.type}'. Using object shape.`,
+            message: `Path '${path}' has nested fields and scalar kind '${node.constraints.kind}'. Using object shape.`,
             path,
         });
     }

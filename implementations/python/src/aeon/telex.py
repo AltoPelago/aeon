@@ -61,7 +61,7 @@ class TelexLimits:
     max_key_segment_codepoints: int = 1_024
     max_list_items: int = 65_536
     max_tuple_items: int = 65_536
-    max_generic_depth: int = 1
+    max_generic_depth: int = 2
     max_generic_arguments: int = 32
     max_clarifier_values: int = 1
     max_datatype_components: int = 64
@@ -202,8 +202,8 @@ class _DatatypeParser:
         datatype = match.group(0)
         self.cursor += len(datatype)
         self.skip_space()
-        if self.peek() == "<" and depth > self.limits.max_generic_depth:
-            self.fail_limit("max_generic_depth", depth, self.limits.max_generic_depth)
+        if self.peek() == "<" and depth + 1 > self.limits.max_generic_depth:
+            self.fail_limit("max_generic_depth", depth + 1, self.limits.max_generic_depth)
         generics = self.parse_generics(depth) if self.peek() == "<" else []
         self.skip_space()
         clarifiers = self.parse_clarifiers() if self.peek() == "[" else []
@@ -349,8 +349,8 @@ def _assert_datatype_descriptor(
         raise DatatypeError(_limit_message("max_generic_arguments", len(generics), limits.max_generic_arguments), "AES_DATATYPE_LIMIT")
     if len(clarifiers) > limits.max_clarifier_values:
         raise DatatypeError(_limit_message("max_clarifier_values", len(clarifiers), limits.max_clarifier_values), "AES_DATATYPE_LIMIT")
-    if generics and depth > limits.max_generic_depth:
-        raise DatatypeError(_limit_message("max_generic_depth", depth, limits.max_generic_depth), "AES_DATATYPE_DEPTH")
+    if generics and depth + 1 > limits.max_generic_depth:
+        raise DatatypeError(_limit_message("max_generic_depth", depth + 1, limits.max_generic_depth), "AES_DATATYPE_DEPTH")
     for item in generics:
         if isinstance(item, Mapping) and "datatype" in item:
             _assert_datatype_descriptor(item, limits, state, depth + 1)

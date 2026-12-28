@@ -7,6 +7,7 @@ import { formatReferenceTargetPath } from './reference-target.js';
 import { sha256Hex } from './sha256.js';
 import {
     parseDatatypeDescriptor,
+    type TelexLimits,
     type AesDatatypeDescriptor,
     type AesNumberLiteral,
     type AesStringLiteral,
@@ -95,6 +96,21 @@ export interface PortableAesCompatibilityResultV1 {
     readonly report: PortableAesConversionReportV1;
 }
 
+type DescriptorLimits = Pick<TelexLimits,
+    'maxGenericDepth' | 'maxGenericArguments' | 'maxClarifierValues' | 'maxDatatypeComponents'>;
+
+// Only the original in-process compilation carries its policy. Copies and
+// deserialized assignment events start with the independent reader defaults.
+const sourceLimits = new WeakMap<readonly AssignmentEvent[], DescriptorLimits>();
+
+export function retainSourceDatatypeLimits(events: readonly AssignmentEvent[], limits: DescriptorLimits): void {
+    sourceLimits.set(events, Object.freeze({ ...limits }));
+}
+
+export function sourceDatatypeLimits(events: readonly AssignmentEvent[]): DescriptorLimits | undefined {
+    return sourceLimits.get(events);
+}
+
 export interface PortableAesCompatibilityOptions {
     readonly includeHeaders?: boolean;
     /** Select the v1 header address mapping. The named adapter keeps its legacy default. */
@@ -151,11 +167,12 @@ export function adaptTypeScriptAssignmentEventsToPortableAes(
         throw new TypeError('maxProjectedEvents must be a non-negative safe integer');
     }
     const provenance = options.sourceBytes === undefined ? null : createPortableSourceContext(options.sourceBytes);
-    const bodyLocal = projectPortableEventsWithLocalSpans(body, false, maxProjectedEvents);
+    const limits = sourceDatatypeLimits(events);
+    const bodyLocal = projectPortableEventsWithLocalSpans(body, limits, false, maxProjectedEvents);
     const bodyEvents = bodyLocal
         .map((event) => applyPortableProvenance(event, provenance));
     const remaining = maxProjectedEvents === undefined ? undefined : maxProjectedEvents - bodyLocal.length;
-    const headerEvents = projectPortableEventsWithLocalSpans(headers, true, remaining, headerMapping).map((local): PortableAesCompatibilityEvent => {
+    const headerEvents = projectPortableEventsWithLocalSpans(headers, limits, true, remaining, headerMapping).map((local): PortableAesCompatibilityEvent => {
         const event = applyPortableProvenance(local, provenance);
         const { path, span: _span, ...rest } = event;
         if (path === undefined) {
@@ -216,6 +233,7 @@ export function projectPortableEvents(
         : new Set(options.headerFieldNames);
     return projectPortableEventsWithLocalSpans(
         events.filter((event) => !isLegacyHeaderEvent(event, headerFieldNames)),
+        sourceDatatypeLimits(events),
     )
         .map((projected) => projected.event);
 }
@@ -226,30 +244,33 @@ interface PortableEventWithLocalSpan {
     readonly literalSpan: Span;
 }
 
-const PROJECTED_EVENT_LIMIT = Symbol('projected-event-limit');
-type ProjectedEventBuffer = PortableEventWithLocalSpan[] & { [PROJECTED_EVENT_LIMIT]?: number };
+interface ProjectedEventBuffer {
+    readonly items: PortableEventWithLocalSpan[];
+    readonly limit: number | undefined;
+    readonly datatypeLimits: DescriptorLimits | undefined;
+}
 
 function projectPortableEventsWithLocalSpans(
     events: readonly AssignmentEvent[],
+    datatypeLimits: DescriptorLimits | undefined,
     header = false,
     maxProjectedEvents?: number,
     headerMapping: 'legacy' | 'revised' = 'legacy',
 ): readonly PortableEventWithLocalSpan[] {
-    const projected: ProjectedEventBuffer = [];
-    if (maxProjectedEvents !== undefined) projected[PROJECTED_EVENT_LIMIT] = maxProjectedEvents;
+    const projected: ProjectedEventBuffer = { items: [], limit: maxProjectedEvents, datatypeLimits };
     for (const event of events) {
         const path = header
             ? (headerMapping === 'revised' ? formatRevisedHeaderPath(event.path) : formatLegacyAssignmentPath(event.path))
             : formatPath(event.path);
         const value = unwrapTypedValue(event.value);
-        pushProjected(projected, projectEvent(event, path, value), event.span, value.span);
+        pushProjected(projected, projectEvent(event, path, value, datatypeLimits), event.span, value.span);
         if (event.annotations !== undefined) {
             projectMappedAttributes(event.annotations, path, projected);
         } else if (value.type === 'NodeLiteral') {
             projectParserAttributes(value.attributes, path, projected);
         }
     }
-    return projected;
+    return projected.items;
 }
 
 function formatRevisedHeaderPath(path: AssignmentEvent['path']): string {
@@ -276,7 +297,7 @@ export const projectPortableNodeEvents = projectPortableEvents;
 function projectMappedAttributes(
     attributes: ReadonlyMap<string, AttributeEntry> | undefined,
     ownerPath: string,
-    projected: PortableEventWithLocalSpan[],
+    projected: ProjectedEventBuffer,
 ): void {
     if (!attributes) return;
     for (const [key, entry] of attributes) {
@@ -297,7 +318,7 @@ function projectMappedAttributes(
 function projectParserAttributes(
     attributes: readonly Attribute[],
     ownerPath: string,
-    projected: PortableEventWithLocalSpan[],
+    projected: ProjectedEventBuffer,
 ): void {
     for (const attribute of attributes) {
         for (const [key, entry] of attribute.entries) {
@@ -328,14 +349,14 @@ function projectValueTree(
     path: string,
     rawValue: Value,
     metadata: ValueTreeMetadata,
-    projected: PortableEventWithLocalSpan[],
+    projected: ProjectedEventBuffer,
 ): void {
     const value = unwrapTypedValue(rawValue);
     const portableValue = projectValue(value);
     pushProjected(projected, {
         path,
         ...portableValue,
-        ...projectNodeMetadata(value, metadata.identity, metadata.datatype),
+        ...projectNodeMetadata(value, projected.datatypeLimits, metadata.identity, metadata.datatype),
     }, metadata.sourceSpan ?? rawValue.span, value.span);
     projectMappedAttributes(metadata.mappedAttributes, path, projected);
     if (value.type === 'NodeLiteral' && metadata.mappedAttributes === undefined) {
@@ -369,7 +390,7 @@ function projectValueTree(
 function projectBindingTree(
     path: string,
     binding: Binding,
-    projected: PortableEventWithLocalSpan[],
+    projected: ProjectedEventBuffer,
 ): void {
     projectValueTree(
         path,
@@ -387,7 +408,7 @@ function projectBindingTree(
 function projectAnonymousTree(
     path: string,
     rawValue: Value,
-    projected: PortableEventWithLocalSpan[],
+    projected: ProjectedEventBuffer,
 ): void {
     if (rawValue.type !== 'TypedValue') {
         projectValueTree(path, rawValue, { sourceSpan: rawValue.span }, projected);
@@ -421,7 +442,7 @@ export interface NativeAesBinding extends PortableAesEvent {
 
 /** Native authored-order events, including attributes, indexed children and both source extents. */
 export function projectNativeEvents(events: readonly AssignmentEvent[]): readonly NativeAesBinding[] {
-    return projectPortableEventsWithLocalSpans(events).map(({ event, sourceSpan, literalSpan }) =>
+    return projectPortableEventsWithLocalSpans(events, sourceDatatypeLimits(events)).map(({ event, sourceSpan, literalSpan }) =>
         ({ ...event, bindingSpan: sourceSpan, literalSpan }));
 }
 
@@ -429,26 +450,27 @@ function projectEvent(
     event: AssignmentEvent,
     path: string,
     value: Value,
+    limits: DescriptorLimits | undefined,
 ): PortableAesEvent {
     const projectedValue = projectValue(value);
     return {
         path,
         ...projectedValue,
-        ...projectNodeMetadata(value, event.structuralId ?? undefined, event.datatype),
+        ...projectNodeMetadata(value, limits, event.structuralId ?? undefined, event.datatype),
     };
 }
 
-function projectNodeMetadata(value: Value, identity?: string, datatype?: string): Partial<PortableAesEvent> {
+function projectNodeMetadata(value: Value, limits: DescriptorLimits | undefined, identity?: string, datatype?: string): Partial<PortableAesEvent> {
     if (value.type === 'NodeLiteral') {
         identity = value.structuralId ?? undefined;
         datatype = value.datatype ? formatDatatypeAnnotation(value.datatype) : undefined;
     }
-    return { ...(identity !== undefined ? { identity } : {}), ...projectDatatype(datatype) };
+    return { ...(identity !== undefined ? { identity } : {}), ...projectDatatype(datatype, limits) };
 }
 
-function projectDatatype(datatype: string | undefined): Partial<PortableAesEvent> {
+function projectDatatype(datatype: string | undefined, limits: DescriptorLimits | undefined): Partial<PortableAesEvent> {
     if (datatype === undefined) return {};
-    const descriptor = parseDatatypeDescriptor(datatype);
+    const descriptor = parseDatatypeDescriptor(datatype, limits);
     return {
         datatype: descriptor.datatype,
         generics: descriptor.generics,
@@ -693,17 +715,17 @@ function applyPortableProvenance(
 }
 
 function pushProjected(
-    projected: PortableEventWithLocalSpan[],
+    projected: ProjectedEventBuffer,
     event: PortableAesEvent,
     sourceSpan: Span,
     literalSpan: Span,
 ): void {
-    const limit = (projected as ProjectedEventBuffer)[PROJECTED_EVENT_LIMIT];
-    if (limit !== undefined && projected.length >= limit) {
+    const { limit } = projected;
+    if (limit !== undefined && projected.items.length >= limit) {
         throw new PortableAesSourceError('AES_LIMIT_EXCEEDED',
             'Projected AES record count exceeds maxProjectedEvents.');
     }
-    projected.push({ event, sourceSpan, literalSpan });
+    projected.items.push({ event, sourceSpan, literalSpan });
 }
 
 function unwrapTypedValue(value: Value): Value {

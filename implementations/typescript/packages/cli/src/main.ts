@@ -86,7 +86,7 @@ import { tokenize } from '@altopelago/aeon-lexer';
 import { parse, type Binding, type Value } from '@altopelago/aeon-parser';
 import { inspectHeader } from '@altopelago/aeon-transport';
 import { runTypedRuntime } from './runtime-bind.js';
-import type { SchemaRule, SchemaV1 } from '@altopelago/aeos-core';
+import { finalizeSchemaDocument, type SchemaRule, type SchemaV1 } from '@altopelago/aeos-core';
 
 const GP_SECURITY_CONVENTIONS = [
     'aeon.gp.security.v1',
@@ -2402,19 +2402,15 @@ function readSchemaContractAeonFile(file: string, expectedSchemaId?: string): Lo
         process.exit(2);
     }
 
-    const finalized = finalizeJson(compiled.events, {
-        mode: 'strict',
-        ...(compiled.header ? { header: compiled.header } : {}),
-    });
-    if ((finalized.meta?.errors?.length ?? 0) > 0) {
+    let document: Record<string, unknown>;
+    try {
+        document = finalizeSchemaDocument(compiled.events, compiled.header ? { header: compiled.header } : {});
+    } catch (error) {
         console.error(`Error: Schema contract AEON file failed to finalize: ${file}`);
-        for (const error of finalized.meta?.errors ?? []) {
-            console.error(`  - ${error.message}`);
-        }
+        console.error(error instanceof Error ? error.message : String(error));
         process.exit(2);
     }
 
-    const document = finalized.document as Record<string, unknown>;
     const rootEvent = findAeosSchemaRootEvent(compiled.events);
     if (!rootEvent) {
         return normalizeLegacySchemaContractDoc(document, file, expectedSchemaId);

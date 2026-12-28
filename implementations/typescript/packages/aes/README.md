@@ -43,8 +43,8 @@ Film syntax inspection and incremental progress remain provisional and can
 expose historical physical numeric generic tags. Their `FilmSyntaxStream` and
 `FilmSyntaxRecord` types do not imply valid AES. Only `decodeFilm()` or an
 incremental result with `status === 'complete'` returns validated type-only
-records. Film shares AES logical generic-depth accounting: `list<int>` fits a
-maximum of zero; leaf descriptors and clarifiers add no generic-bearing level.
+records. Film and AES count `list<int>` as one level. The default maximum is
+two. Leaf descriptors and clarifiers add no generic-bearing level.
 Over-limit generic-bearing descriptors fail before generic allocation or descent.
 Independent byte, count, component and malformed-input guards still apply.
 `validateTelexRecords()` accepts untrusted/provisional records for diagnostics;

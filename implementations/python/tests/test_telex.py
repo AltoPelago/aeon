@@ -47,6 +47,16 @@ AES_ROOT = Path(
 
 
 class TelexConformanceTests(unittest.TestCase):
+    def test_telex_generic_depth(self) -> None:
+        limits = {"max_generic_depth": 0}
+        self.assertEqual(format_datatype_descriptor(parse_datatype_descriptor("int", limits), limits), "int")
+        with self.assertRaises(ValueError):
+            parse_datatype_descriptor("list<int>", limits)
+        descriptor = parse_datatype_descriptor("list<list<int>>")
+        self.assertEqual(format_datatype_descriptor(descriptor), "list<list<int>>")
+        with self.assertRaises(ValueError):
+            format_datatype_descriptor(descriptor, {"max_generic_depth": 1})
+
     def test_transport_generic_boundaries(self) -> None:
         fixtures = json.loads((ROOT.parents[1] / "test-fixtures/transport-generic-arguments.json").read_text())
         for datatype in fixtures["invalid_datatypes"]:
@@ -200,9 +210,9 @@ class TelexConformanceTests(unittest.TestCase):
                 {
                     "path": "$.a",
                     "constraints": {
-                        "type": "NumberLiteral",
+                        "kind": "NumberLiteral",
                         "datatype": "number",
-                        "attributes": {"unit": {"required": True, "type": "StringLiteral"}},
+                        "attributes": {"unit": {"required": True, "kind": "StringLiteral"}},
                     },
                 }
             ]
@@ -221,8 +231,8 @@ class TelexConformanceTests(unittest.TestCase):
         )
         schema = {
             "rules": [
-                {"path": "$.items", "constraints": {"type": "ListNode", "datatype": "list<int>"}},
-                {"path": "$.items[0]", "constraints": {"type": "NumberLiteral", "datatype": "int"}},
+                {"path": "$.items", "constraints": {"kind": "ListNode", "datatype": "list<int>"}},
+                {"path": "$.items[0]", "constraints": {"kind": "NumberLiteral", "datatype": "int"}},
             ]
         }
         result = validate_aeos_telex(wire, schema)
@@ -236,12 +246,12 @@ class TelexConformanceTests(unittest.TestCase):
             "path=$.node[1]\nkind=StringLiteral\nvalue=two\n"
         )
         passing = validate_aeos_telex(wire, {
-            "rules": [{"path": "$.node", "constraints": {"type": "NodeLiteral", "min_children": 2, "max_children": 2}}]
+            "rules": [{"path": "$.node", "constraints": {"kind": "NodeLiteral", "min_children": 2, "max_children": 2}}]
         })
         self.assertTrue(passing["ok"], passing["errors"])
 
         failing = validate_aeos_telex(wire, {
-            "rules": [{"path": "$.node", "constraints": {"type": "NodeLiteral", "max_children": 1}}]
+            "rules": [{"path": "$.node", "constraints": {"kind": "NodeLiteral", "max_children": 1}}]
         })
         self.assertFalse(failing["ok"])
         self.assertIn("container_cardinality_mismatch", [error["code"] for error in failing["errors"]])
@@ -249,7 +259,7 @@ class TelexConformanceTests(unittest.TestCase):
     def test_aeos_telex_preserves_wtc_kind_and_checks_lowercase_local(self) -> None:
         valid = validate_aeos_telex(
             "telex.aes=1\n\npath=$.when\nkind=WTCDateTimeLiteral\ndatatype=wtc\nvalue=2025-01-01T09:30&local\n",
-            {"rules": [{"path": "$.when", "constraints": {"type": "WTCDateTimeLiteral", "datatype": "wtc"}}]},
+            {"rules": [{"path": "$.when", "constraints": {"kind": "WTCDateTimeLiteral", "datatype": "wtc"}}]},
         )
         self.assertTrue(valid["ok"], valid["errors"])
 
@@ -386,7 +396,7 @@ class TelexConformanceTests(unittest.TestCase):
                     continue
                 observed += 1
                 with self.subTest(vector=vector["id"]):
-                    self.assert_vector(vector)
+                    self.assert_vector(vector, legacy_depth=True)
         self.assertEqual(61, observed)
 
     def test_tagged_node_carrier_cts(self) -> None:
@@ -417,21 +427,29 @@ class TelexConformanceTests(unittest.TestCase):
         suite_ref = next(item for item in manifest["suites"] if item["id"] == "resource-limits")
         suite_path = AES_ROOT / "conformance" / "telex" / "v1" / "suites" / "03-resource-limits.json"
         suite = json.loads(suite_path.read_text(encoding="utf-8"))
+        # The draft provider checkout can still use the old depth scale.
+        boundary = next(row for row in suite["tests"] if row["id"] == "telex-limit-015-generic-depth-at-limit")
+        depth = boundary["input"]["limits"]["max_generic_depth"]
+        self.assertIn(depth, (1, 2))
         observed = 0
         for vector in suite["tests"]:
             if vector["id"] in suite_ref.get("exclude_tests", []):
                 continue
             observed += 1
             with self.subTest(vector=vector["id"]):
-                self.assert_vector(vector)
+                self.assert_vector(vector, legacy_depth=depth == 1)
         self.assertEqual(32, observed)
 
-    def assert_vector(self, vector: dict[str, object]) -> None:
+    def assert_vector(self, vector: dict[str, object], *, legacy_depth: bool = False) -> None:
         payload = vector["input"]
         expected = vector["expected"]
         assert isinstance(payload, dict) and isinstance(expected, dict)
         source = payload["telex"]
         limits = payload.get("limits")
+        # Frozen Telex 0.2 numbered the outer list zero. Translate only the
+        # explicit budgets in historical vectors and leave the inputs intact.
+        if legacy_depth and isinstance(limits, dict) and "max_generic_depth" in limits:
+            limits = {**limits, "max_generic_depth": limits["max_generic_depth"] + 1}
         operation = vector["operation"]
         if expected.get("ok") is False:
             with self.assertRaises(TelexSyntaxError) as raised:

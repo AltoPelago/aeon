@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Iterator
 
 from ._compat import dataclass
 from ._radix import radix_digit_value, resolve_radix_base_from_datatype
@@ -15,7 +16,9 @@ KNOWN_CONSTRAINT_KEYS = {
     "required",
     "find_at_least",
     "find_at_most",
-    "type",
+    "kind",
+    "number_form",
+    "integral",
     "any_of",
     "nullable",
     "allow_infinity",
@@ -27,7 +30,7 @@ KNOWN_CONSTRAINT_KEYS = {
     "reference_kind",
     "reference_target_pattern",
     "resolve_reference_form",
-    "type_is",
+    "container_kind",
     "length_exact",
     "min_children",
     "max_children",
@@ -196,24 +199,6 @@ def _portable_pattern_problem(pattern: str) -> str | None:
     return None
 
 
-TYPE_ALIASES = {
-    "NumberLiteral": {"NumberLiteral", "IntegerLiteral", "FloatLiteral"},
-    "StringLiteral": {"StringLiteral"},
-    "ProseLiteral": {"ProseLiteral"},
-    "SymbolicLiteral": {"SymbolicLiteral"},
-    "BooleanLiteral": {"BooleanLiteral"},
-    "NullLiteral": {"NullLiteral"},
-    "ToggleLiteral": {"ToggleLiteral"},
-    "InfinityLiteral": {"InfinityLiteral"},
-    "NaNLiteral": {"NaNLiteral"},
-    "ObjectNode": {"ObjectNode"},
-    "ListNode": {"ListNode"},
-    "ListLiteral": {"ListNode", "ListLiteral"},
-    "TupleLiteral": {"TupleLiteral"},
-    "CloneReference": {"CloneReference"},
-    "PointerReference": {"PointerReference"},
-}
-
 ERROR_CODES = {
     "duplicate_binding": "duplicate_binding",
     "rule_missing_path": "rule_missing_path",
@@ -223,14 +208,15 @@ ERROR_CODES = {
     "invalid_schema_policy": "invalid_schema_policy",
     "invalid_reference_constraint": "invalid_reference_constraint",
     "missing_required_field": "missing_required_field",
-    "type_mismatch": "type_mismatch",
+    "kind_mismatch": "kind_mismatch",
+    "datatype_mismatch": "datatype_mismatch",
     "reference_required": "reference_required",
     "reference_forbidden": "reference_forbidden",
     "reference_kind_mismatch": "reference_kind_mismatch",
     "reference_target_mismatch": "reference_target_mismatch",
     "wrong_container_kind": "WRONG_CONTAINER_KIND",
     "tuple_arity_mismatch": "TUPLE_ARITY_MISMATCH",
-    "tuple_element_type_mismatch": "TUPLE_ELEMENT_TYPE_MISMATCH",
+    "tuple_element_kind_mismatch": "tuple_element_kind_mismatch",
     "container_cardinality_mismatch": "container_cardinality_mismatch",
     "null_value_mismatch": "null_value_mismatch",
     "toggle_pair_mismatch": "toggle_pair_mismatch",
@@ -358,7 +344,7 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
                       "property_topology": property_topology,
                       "original_paths": frozenset(record["path"] for record in portable_records if isinstance(record.get("path"), str)) if portable_records is not None else None, "property_limit": resource_policy["max_property_inspections"],
                       "property_counter": {"inspections": 0}, "property_namespace": None,
-                      "property_selectors": set(), "selector_rule_batches": [], "selector_rule_counts": {},
+                      "property_selectors": set(), "rule_batches": [{}],
                       "selector_check_errors": 0}
     expansion_budget = {"count": 0}
     planned_matches = {}
@@ -367,14 +353,42 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
         return {"ok": False, "errors": ctx.errors, "warnings": ctx.warnings, "guarantees": {}}
     effective_rule_index = merge_datatype_rules(expanded_rule_index, schema.get("datatype_rules"), events_by_path)
     check_presence(effective_rule_index, bound_paths, ctx)
-    batches = [effective_rule_index] + [merge_datatype_rules(batch, schema.get("datatype_rules"), events_by_path, selected_only=True)
-                                       for batch in identity_state["selector_rule_batches"]]
-    for batch_index, batch in enumerate(batches):
-        check_reference_forms(schema if batch_index == 0 else {**schema, "reference_policy": "allow"}, batch, events_by_path, ctx)
-        effective_events_by_path = resolve_reference_form_events(batch, events_by_path, resource_policy, ctx, selected_only=batch_index > 0)
-        selected_rule_index = select_any_of_rules(batch, effective_events_by_path, ctx, schema.get("datatype_rules"))
-        check_types(selected_rule_index, effective_events_by_path, ctx, effective_events_by_path if batch_index == 0 else events_by_path)
+    batches = [merge_datatype_rules(batch, schema.get("datatype_rules"), events_by_path, primary_rules=expanded_rule_index)
+               for batch in identity_state.pop("rule_batches")]
+    # Nested attribute constraints already merge datatype defaults. Do not
+    # schedule another implicit validation of the same flattened AES path.
+    nested = set()
+    if schema.get("datatype_rules"):
+        for batch in batches:
+            for path, rule in batch.items():
+                nested.update(_nested_attribute_paths(path, rule["constraints"]))
+    implicit = {path: rule for path, rule in effective_rule_index.items()
+                if path not in expanded_rule_index and path not in nested}
+    if implicit:
+        batches.append(implicit)
+    for index, batch in enumerate(batches):
+        check_reference_forms(schema if index == 0 else {**schema, "reference_policy": "allow"}, batch, events_by_path, ctx)
+    resolved = [resolve_reference_form_events(batch, events_by_path, resource_policy, ctx, selected_only=index > 0)
+                for index, batch in enumerate(batches)]
+    checked_batches = [(select_any_of_rules(batch, events, ctx, schema.get("datatype_rules")), events)
+                       for batch, events in zip(batches, resolved)]
+    for rules, events in checked_batches:
+        check_datatypes(rules, events, ctx)
+    for rules, events in checked_batches:
+        check_kinds(rules, events, ctx, resolved[0])
 
+    # Complete each phase across overlapping rules before advancing.
+    for selected_rule_index, effective_events_by_path in checked_batches:
+        for path, rule in selected_rule_index.items():
+            constraints = rule.get("constraints", {})
+            event = effective_events_by_path.get(path)
+            expected_container = constraints.get("container_kind")
+            if expected_container is not None and event is not None:
+                actual_kind = event.get("type")
+                ok = expected_container == "list" and actual_kind in {"ListLiteral", "ListNode"} or expected_container == "tuple" and actual_kind == "TupleLiteral"
+                if not ok:
+                    emit_error(ctx, create_diag(path, event.get("span"), f"Container kind mismatch: expected {expected_container}, got {actual_kind}", ERROR_CODES["wrong_container_kind"]))
+    for selected_rule_index, _ in checked_batches:
         for path, rule in selected_rule_index.items():
             constraints = rule.get("constraints", {})
             expected_length = constraints.get("length_exact") if isinstance(constraints, dict) else None
@@ -388,10 +402,15 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
             if isinstance(max_children, int) and actual_length is not None and actual_length > max_children:
                 emit_error(ctx, create_diag(path, events_by_path.get(path, {}).get("span"), f"Container cardinality mismatch: expected at most {max_children}, got {actual_length}", ERROR_CODES["container_cardinality_mismatch"]))
 
+    for selected_rule_index, effective_events_by_path in checked_batches:
         check_literal_lexical_constraints(selected_rule_index, effective_events_by_path, ctx)
+    for selected_rule_index, effective_events_by_path in checked_batches:
         check_numeric_form(selected_rule_index, effective_events_by_path, ctx)
+    for selected_rule_index, effective_events_by_path in checked_batches:
         check_string_form(selected_rule_index, effective_events_by_path, ctx)
+    for selected_rule_index, effective_events_by_path in checked_batches:
         check_patterns(selected_rule_index, effective_events_by_path, ctx)
+    for selected_rule_index, effective_events_by_path in checked_batches:
         check_attribute_constraints(selected_rule_index, effective_events_by_path, schema.get("datatype_rules"), ctx)
     check_world_policy(schema, aes, bound_paths, events_by_path, ctx, identity_state, planned_matches)
 
@@ -842,6 +861,17 @@ def validate_constraint_tree(schema: dict[str, object], path: str, constraints: 
     if any(key not in KNOWN_CONSTRAINT_KEYS for key in constraints.keys()):
         emit_error(ctx, create_diag(path, None, f"Unknown constraint key in rule for path: {path}", ERROR_CODES["unknown_constraint_key"]))
         return False
+    kind = constraints.get("kind")
+    if "kind" in constraints and (not isinstance(kind, str) or not kind or kind in ("IntegerLiteral", "FloatLiteral")):
+        emit_error(ctx, create_diag(path, None, f"Invalid representation kind for path {path}", ERROR_CODES["invalid_schema_policy"]))
+        return False
+    for key, allowed in (("container_kind", ("list", "tuple")), ("number_form", ("integer", "decimal", "exponent"))):
+        if key in constraints and constraints[key] not in allowed:
+            emit_error(ctx, create_diag(path, None, f"Invalid {key} for path {path}", ERROR_CODES["invalid_schema_policy"]))
+            return False
+    if "integral" in constraints and not isinstance(constraints["integral"], bool):
+        emit_error(ctx, create_diag(path, None, f"integral must be boolean for path {path}", ERROR_CODES["invalid_schema_policy"]))
+        return False
     if not validate_reference_constraints(schema, path, constraints, ctx):
         return False
     pattern = constraints.get("pattern")
@@ -862,7 +892,7 @@ def validate_constraint_tree(schema: dict[str, object], path: str, constraints: 
         if value is not None and not isinstance(value, bool):
             emit_error(ctx, create_diag(path, None, f"{key} must be boolean for path {path}", ERROR_CODES["unknown_constraint_key"]))
             return False
-    for key in ("type", "null_value", "sign", "datatype", "temporal_context_policy"):
+    for key in ("null_value", "sign", "datatype", "temporal_context_policy"):
         value = constraints.get(key)
         if value is not None and not isinstance(value, str):
             emit_error(ctx, create_diag(path, None, f"{key} must be string for path {path}", ERROR_CODES["unknown_constraint_key"]))
@@ -941,7 +971,7 @@ def validate_reference_constraints(
     reference_kind = constraints.get("reference_kind")
     reference_target_pattern = constraints.get("reference_target_pattern")
     resolve_reference_form = constraints.get("resolve_reference_form")
-    expected_type = constraints.get("type")
+    expected_kind = constraints.get("kind")
     schema_reference_policy = schema.get("reference_policy")
 
     if reference is not None and reference not in {"allow", "forbid", "require"}:
@@ -972,23 +1002,23 @@ def validate_reference_constraints(
         emit_error(ctx, create_diag(path, None, f"resolve_reference_form must be boolean for path {path}", ERROR_CODES["invalid_reference_constraint"]))
         return False
 
-    if reference == "forbid" and is_reference_type(expected_type):
-        emit_error(ctx, create_diag(path, None, f"reference='forbid' conflicts with type='{expected_type}' for path {path}", ERROR_CODES["invalid_reference_constraint"]))
+    if reference == "forbid" and is_reference_kind(expected_kind):
+        emit_error(ctx, create_diag(path, None, f"reference='forbid' conflicts with kind='{expected_kind}' for path {path}", ERROR_CODES["invalid_reference_constraint"]))
         return False
 
-    if reference == "require" and isinstance(expected_type, str) and not is_reference_type(expected_type):
-        emit_error(ctx, create_diag(path, None, f"reference='require' conflicts with non-reference type='{expected_type}' for path {path}", ERROR_CODES["invalid_reference_constraint"]))
+    if reference == "require" and isinstance(expected_kind, str) and not is_reference_kind(expected_kind):
+        emit_error(ctx, create_diag(path, None, f"reference='require' conflicts with non-reference kind='{expected_kind}' for path {path}", ERROR_CODES["invalid_reference_constraint"]))
         return False
 
-    if reference_kind == "clone" and expected_type == "PointerReference":
-        emit_error(ctx, create_diag(path, None, f"reference_kind='clone' conflicts with type='PointerReference' for path {path}", ERROR_CODES["invalid_reference_constraint"]))
+    if reference_kind == "clone" and expected_kind == "PointerReference":
+        emit_error(ctx, create_diag(path, None, f"reference_kind='clone' conflicts with kind='PointerReference' for path {path}", ERROR_CODES["invalid_reference_constraint"]))
         return False
 
-    if reference_kind == "pointer" and expected_type == "CloneReference":
-        emit_error(ctx, create_diag(path, None, f"reference_kind='pointer' conflicts with type='CloneReference' for path {path}", ERROR_CODES["invalid_reference_constraint"]))
+    if reference_kind == "pointer" and expected_kind == "CloneReference":
+        emit_error(ctx, create_diag(path, None, f"reference_kind='pointer' conflicts with kind='CloneReference' for path {path}", ERROR_CODES["invalid_reference_constraint"]))
         return False
 
-    if schema_reference_policy == "forbid" and (reference == "require" or is_reference_type(expected_type)):
+    if schema_reference_policy == "forbid" and (reference == "require" or is_reference_kind(expected_kind)):
         emit_error(ctx, create_diag(path, None, f"schema reference_policy='forbid' conflicts with rule for path {path}", ERROR_CODES["invalid_reference_constraint"]))
         return False
 
@@ -1002,44 +1032,46 @@ def check_presence(rule_index: dict[str, dict[str, object]], bound_paths: set[st
             emit_error(ctx, create_diag(path, None, f"Missing required field: {path}", ERROR_CODES["missing_required_field"]))
 
 
-def check_types(rule_index: dict[str, dict[str, object]], events: dict[str, dict[str, object]], ctx: DiagContext, parent_context=None) -> None:
+def check_datatypes(rule_index: dict[str, dict[str, object]], events: dict[str, dict[str, object]], ctx: DiagContext) -> None:
+    for path, rule in rule_index.items():
+        expected_datatype = rule.get("constraints", {}).get("datatype")
+        event = events.get(path)
+        if event is None:
+            continue
+        if isinstance(expected_datatype, str) and event.get("datatype") != expected_datatype:
+            actual_datatype = event.get("datatype")
+            emit_error(ctx, create_diag(path, event.get("span"), f"Datatype mismatch: expected {expected_datatype}, got {actual_datatype if isinstance(actual_datatype, str) else 'none'}", ERROR_CODES["datatype_mismatch"]))
+
+
+def check_kinds(rule_index: dict[str, dict[str, object]], events: dict[str, dict[str, object]], ctx: DiagContext, parent_context=None) -> None:
     parent_context = events if parent_context is None else parent_context
     for path, rule in rule_index.items():
         constraints = rule.get("constraints")
         if not isinstance(constraints, dict):
             continue
-        expected_type = constraints.get("type")
-        expected_datatype = constraints.get("datatype")
-        expected_container = constraints.get("type_is")
-        if expected_type is None and expected_datatype is None and expected_container is None:
+        expected_kind = constraints.get("kind")
+        if expected_kind is None:
             continue
         event = events.get(path)
         if event is None:
             continue
-        actual_type = event.get("type")
-        if not isinstance(actual_type, str):
+        actual_kind = event.get("type")
+        if not isinstance(actual_kind, str):
             continue
-        if expected_container is not None:
-            ok = expected_container == "list" and actual_type in {"ListLiteral", "ListNode"} or expected_container == "tuple" and actual_type == "TupleLiteral"
-            if not ok:
-                emit_error(ctx, create_diag(path, event.get("span"), f"Container kind mismatch: expected {expected_container}, got {actual_type}", ERROR_CODES["wrong_container_kind"]))
-        if isinstance(expected_datatype, str) and event.get("datatype") != expected_datatype:
-            actual_datatype = event.get("datatype")
-            emit_error(ctx, create_diag(path, event.get("span"), f"Datatype mismatch: expected {expected_datatype}, got {actual_datatype if isinstance(actual_datatype, str) else 'none'}", ERROR_CODES["type_mismatch"]))
-        if isinstance(expected_type, str):
-            if not type_matches(expected_type, actual_type, constraints):
-                code = ERROR_CODES["tuple_element_type_mismatch"] if is_tuple_element_path(path, parent_context) else ERROR_CODES["type_mismatch"]
-                emit_error(ctx, create_diag(path, event.get("span"), f"Type mismatch: expected {expected_type}, got {actual_type}", code))
+        if isinstance(expected_kind, str):
+            if not kind_matches(expected_kind, actual_kind, constraints):
+                code = ERROR_CODES["tuple_element_kind_mismatch"] if is_tuple_element_path(path, parent_context) else ERROR_CODES["kind_mismatch"]
+                emit_error(ctx, create_diag(path, event.get("span"), f"Kind mismatch: expected {expected_kind}, got {actual_kind}", code))
 
 
-def type_matches(expected_type: str, actual_type: str, constraints: dict[str, object]) -> bool:
-    if constraints.get("nullable") is True and actual_type == "NullLiteral":
+def kind_matches(expected_kind: str, actual_kind: str, constraints: dict[str, object]) -> bool:
+    if constraints.get("nullable") is True and actual_kind == "NullLiteral":
         return True
-    if constraints.get("allow_infinity") is True and actual_type == "InfinityLiteral" and expected_type in {"NumberLiteral", "IntegerLiteral", "FloatLiteral"}:
+    if constraints.get("allow_infinity") is True and actual_kind == "InfinityLiteral" and expected_kind == "NumberLiteral":
         return True
-    if constraints.get("allow_nan") is True and actual_type == "NaNLiteral" and expected_type in {"NumberLiteral", "IntegerLiteral", "FloatLiteral"}:
+    if constraints.get("allow_nan") is True and actual_kind == "NaNLiteral" and expected_kind == "NumberLiteral":
         return True
-    return expected_type in TYPE_ALIASES.get(actual_type, {actual_type})
+    return expected_kind == actual_kind or (expected_kind == "ListNode" and actual_kind == "ListLiteral")
 
 
 def is_tuple_element_path(path: str, events: dict[str, dict[str, object]]) -> bool:
@@ -1058,7 +1090,7 @@ def check_reference_forms(
 ) -> None:
     if schema.get("reference_policy", "allow") == "forbid":
         for path, event in events.items():
-            if not is_reference_type(event.get("type")):
+            if not is_reference_kind(event.get("type")):
                 continue
             emit_error(ctx, create_diag(path, event.get("span"), f"References are forbidden by schema reference_policy, got {event.get('type')}", ERROR_CODES["reference_forbidden"]))
 
@@ -1071,29 +1103,63 @@ def check_reference_forms(
         event = events.get(path)
         if event is None:
             continue
-        actual_type = event.get("type")
+        actual_kind = event.get("type")
 
         if reference == "forbid":
-            if is_reference_type(actual_type):
-                emit_error(ctx, create_diag(path, event.get("span"), f"Reference not allowed at {path}, got {actual_type}", ERROR_CODES["reference_forbidden"]))
+            if is_reference_kind(actual_kind):
+                emit_error(ctx, create_diag(path, event.get("span"), f"Reference not allowed at {path}, got {actual_kind}", ERROR_CODES["reference_forbidden"]))
             continue
 
         if reference == "require":
-            if not is_reference_type(actual_type):
-                emit_error(ctx, create_diag(path, event.get("span"), f"Reference required at {path}, got {actual_type}", ERROR_CODES["reference_required"]))
+            if not is_reference_kind(actual_kind):
+                emit_error(ctx, create_diag(path, event.get("span"), f"Reference required at {path}, got {actual_kind}", ERROR_CODES["reference_required"]))
                 continue
 
             if reference_kind not in {None, "either"}:
-                expected_type = "CloneReference" if reference_kind == "clone" else "PointerReference"
-                if actual_type != expected_type:
-                    emit_error(ctx, create_diag(path, event.get("span"), f"Reference kind mismatch at {path}: expected {expected_type}, got {actual_type}", ERROR_CODES["reference_kind_mismatch"]))
+                expected_kind = "CloneReference" if reference_kind == "clone" else "PointerReference"
+                if actual_kind != expected_kind:
+                    emit_error(ctx, create_diag(path, event.get("span"), f"Reference kind mismatch at {path}: expected {expected_kind}, got {actual_kind}", ERROR_CODES["reference_kind_mismatch"]))
                     continue
 
         target_pattern = constraints.get("reference_target_pattern")
-        if isinstance(target_pattern, str) and is_reference_type(actual_type):
+        if isinstance(target_pattern, str) and is_reference_kind(actual_kind):
             reference_path = event.get("reference_path")
             if isinstance(reference_path, list) and not matches_portable_pattern(target_pattern, format_reference_target_path(reference_path)):
                 emit_error(ctx, create_diag(path, event.get("span"), f"Reference target path does not satisfy reference_target_pattern at {path}", ERROR_CODES["reference_target_mismatch"]))
+
+
+def _number_properties(event: dict[str, object]) -> tuple[str, bool]:
+    """Classify an established finite NumberLiteral without expanding the exponent."""
+    text = str(event.get("raw") or event.get("value") or "").replace("_", "").lstrip("+-")
+    mantissa, marker, exponent = text.replace("E", "e").partition("e")
+    whole, point, fraction = mantissa.partition(".")
+    form = "exponent" if marker else "decimal" if point else "integer"
+    coefficient = whole + fraction
+    significant = coefficient.rstrip("0")
+    if not significant:
+        return form, bool(coefficient)
+
+    # Moving the decimal point must remove every fractional nonzero digit.
+    # Compare as signed digit strings, including exponents too large for int().
+    required = len(fraction) - (len(coefficient) - len(significant))
+    power = _parse_signed_decimal(exponent if marker else "0")
+    return form, power is not None and _compare_signed_decimal(power, (required < 0, str(abs(required)))) >= 0
+
+
+def _number_violations(event: dict[str, object], constraints: dict[str, object]) -> Iterator[tuple[str, str]]:
+    if "number_form" not in constraints and "integral" not in constraints:
+        return
+    kind = event.get("type")
+    if kind != "NumberLiteral":
+        expected = constraints.get("kind")
+        if not isinstance(expected, str) or kind_matches(expected, str(kind), constraints):
+            yield "constraint_inapplicable", f"Finite number constraint is inapplicable to {kind}"
+        return
+    form, integral = _number_properties(event)
+    if "number_form" in constraints and constraints["number_form"] != form:
+        yield "numeric_form_violation", f"Expected number_form {constraints['number_form']}, got {form}"
+    if "integral" in constraints and constraints["integral"] != integral:
+        yield "numeric_form_violation", f"Expected integral={constraints['integral']}, got {integral}"
 
 
 def check_numeric_form(rule_index: dict[str, dict[str, object]], events: dict[str, dict[str, object]], ctx: DiagContext) -> None:
@@ -1101,6 +1167,11 @@ def check_numeric_form(rule_index: dict[str, dict[str, object]], events: dict[st
         constraints = rule.get("constraints")
         if not isinstance(constraints, dict):
             continue
+        event = events.get(path)
+        if event is None:
+            continue
+        for code, message in _number_violations(event, constraints):
+            emit_error(ctx, create_diag(path, event.get("span"), message, ERROR_CODES[code]))
         sign = constraints.get("sign")
         min_digits = constraints.get("min_digits")
         max_digits = constraints.get("max_digits")
@@ -1109,12 +1180,11 @@ def check_numeric_form(rule_index: dict[str, dict[str, object]], events: dict[st
         max_value = constraints.get("max_value")
         if sign is None and min_digits is None and max_digits is None and radix is None and min_value is None and max_value is None:
             continue
-        event = events.get(path)
-        if event is None or not is_digit_form_literal(str(event.get("type", ""))):
+        if not is_digit_form_literal(str(event.get("type", ""))):
             continue
         raw = str(event.get("raw", ""))
         event_type = str(event.get("type", ""))
-        if sign == "unsigned" and event_type in {"NumberLiteral", "IntegerLiteral", "FloatLiteral", "RadixLiteral"} and is_form_negative(raw):
+        if sign == "unsigned" and event_type in {"NumberLiteral", "RadixLiteral"} and is_form_negative(raw):
             emit_error(ctx, create_diag(path, event.get("span"), "Numeric form violation: expected unsigned, got negative", ERROR_CODES["numeric_form_violation"]))
             continue
         digit_count = count_form_digits(event_type, raw)
@@ -1157,10 +1227,10 @@ def check_literal_lexical_constraints(rule_index: dict[str, dict[str, object]], 
         event = events.get(path)
         if event is None:
             continue
-        actual_type = event.get("type")
-        if actual_type == "NullLiteral" and not null_value_matches(str(event.get("value", "")), constraints):
+        actual_kind = event.get("type")
+        if actual_kind == "NullLiteral" and not null_value_matches(str(event.get("value", "")), constraints):
             emit_error(ctx, create_diag(path, event.get("span"), f"Null value mismatch: expected {format_expected_null_values(constraints)}, got {event.get('value')}", ERROR_CODES["null_value_mismatch"]))
-        if actual_type == "ToggleLiteral" and isinstance(constraints.get("toggle_pair"), str) and constraints.get("toggle_pair") != "any":
+        if actual_kind == "ToggleLiteral" and isinstance(constraints.get("toggle_pair"), str) and constraints.get("toggle_pair") != "any":
             raw = str(event.get("raw", "")).lower()
             pair = constraints.get("toggle_pair")
             allowed = raw in {"yes", "no"} if pair == "yes_no" else raw in {"on", "off"} if pair == "on_off" else True
@@ -1179,16 +1249,16 @@ def check_temporal_field_constraints(path: str, event: dict[str, object], constr
     if event.get("type") == "NullLiteral" and constraints.get("nullable") is True:
         return
 
-    actual_type = str(event.get("type", ""))
-    carries_seconds = actual_type in {"TimeLiteral", "DateTimeLiteral", "WTCDateTimeLiteral"}
-    carries_year = actual_type in {"DateLiteral", "DateTimeLiteral", "WTCDateTimeLiteral"}
+    actual_kind = str(event.get("type", ""))
+    carries_seconds = actual_kind in {"TimeLiteral", "DateTimeLiteral", "WTCDateTimeLiteral"}
+    carries_year = actual_kind in {"DateLiteral", "DateTimeLiteral", "WTCDateTimeLiteral"}
     if (has_second_constraint or has_fraction_constraint) and not carries_seconds or has_year_constraint and not carries_year:
-        emit_error(ctx, create_diag(path, event.get("span"), f"Temporal field constraint is inapplicable to {actual_type}", ERROR_CODES["constraint_inapplicable"]))
+        emit_error(ctx, create_diag(path, event.get("span"), f"Temporal field constraint is inapplicable to {actual_kind}", ERROR_CODES["constraint_inapplicable"]))
         return
 
     value = str(event.get("value", "")).removeprefix("@")
     if has_second_constraint or has_fraction_constraint:
-        clock = value if actual_type == "TimeLiteral" else value.partition("T")[2]
+        clock = value if actual_kind == "TimeLiteral" else value.partition("T")[2]
         match = re.match(r"^\d{2}:\d{2}:(\d{2})(?:\.(\d+))?", clock)
         if match is not None:
             second = int(match.group(1))
@@ -1219,9 +1289,9 @@ def check_temporal_context_policy(path: str, event: dict[str, object], constrain
         return
     if event.get("type") == "NullLiteral" and constraints.get("nullable") is True:
         return
-    actual_type = str(event.get("type", ""))
-    if actual_type != "WTCDateTimeLiteral":
-        emit_error(ctx, create_diag(path, event.get("span"), f"Temporal context policy is inapplicable to {actual_type}", ERROR_CODES["constraint_inapplicable"]))
+    actual_kind = str(event.get("type", ""))
+    if actual_kind != "WTCDateTimeLiteral":
+        emit_error(ctx, create_diag(path, event.get("span"), f"Temporal context policy is inapplicable to {actual_kind}", ERROR_CODES["constraint_inapplicable"]))
         return
     value = str(event.get("value", "")).removeprefix("@")
     temporal, separator, context = value.rpartition("&")
@@ -1287,7 +1357,7 @@ def validate_attribute_map(base_path: str, attributes: object, constraints: dict
     nested_rules = constraints.get("attributes")
     if isinstance(nested_rules, dict):
         for key, child_constraints in nested_rules.items():
-            child_path = f"{base_path}.@.{key}"
+            child_path = format_attribute_path(base_path, key)
             if not isinstance(child_constraints, dict):
                 continue
             entry = attribute_map.get(key) if isinstance(attribute_map, dict) else None
@@ -1304,49 +1374,54 @@ def validate_attribute_map(base_path: str, attributes: object, constraints: dict
             if key in allowed:
                 continue
             span = entry.get("span") if isinstance(entry, dict) else None
-            child_path = f"{base_path}.@.{key}"
+            child_path = format_attribute_path(base_path, key)
             emit_error(ctx, create_diag(child_path, span, f"Unexpected attribute entry: {child_path}", ERROR_CODES["unexpected_attribute_entry"]))
 
 
 def validate_attribute_entry(path: str, entry: dict[str, object], constraints: dict[str, object], datatype_rules: object, ctx: DiagContext) -> None:
     effective_constraints = merge_datatype_rule_constraints(constraints, entry.get("datatype"), datatype_rules)
-    actual_type = entry.get("type")
+    if "any_of" in effective_constraints:
+        selected = select_any_of_rules({path: {"constraints": effective_constraints}}, {path: entry}, ctx, datatype_rules)
+        effective_constraints = selected[path]["constraints"]
+    actual_kind = entry.get("type")
     span = entry.get("span")
     raw = entry.get("raw", "") if isinstance(entry.get("raw", ""), str) else ""
     value = entry.get("value", "") if isinstance(entry.get("value", ""), str) else ""
     datatype = entry.get("datatype") if isinstance(entry.get("datatype"), str) else None
 
-    expected_container = effective_constraints.get("type_is")
-    if expected_container is not None and isinstance(actual_type, str):
-        ok = expected_container == "list" and actual_type in {"ListLiteral", "ListNode"} or expected_container == "tuple" and actual_type == "TupleLiteral"
-        if not ok:
-            emit_error(ctx, create_diag(path, span, f"Container kind mismatch: expected {expected_container}, got {actual_type}", ERROR_CODES["wrong_container_kind"]))
-
-    expected_type = effective_constraints.get("type")
-    if isinstance(expected_type, str) and isinstance(actual_type, str) and not type_matches(expected_type, actual_type, effective_constraints):
-        emit_error(ctx, create_diag(path, span, f"Type mismatch: expected {expected_type}, got {actual_type}", ERROR_CODES["type_mismatch"]))
-
     expected_datatype = effective_constraints.get("datatype")
     if isinstance(expected_datatype, str) and datatype != expected_datatype:
-        emit_error(ctx, create_diag(path, span, f"Datatype mismatch: expected {expected_datatype}, got {datatype}", ERROR_CODES["type_mismatch"]))
+        emit_error(ctx, create_diag(path, span, f"Datatype mismatch: expected {expected_datatype}, got {datatype}", ERROR_CODES["datatype_mismatch"]))
+
+    expected_kind = effective_constraints.get("kind")
+    if isinstance(expected_kind, str) and isinstance(actual_kind, str) and not kind_matches(expected_kind, actual_kind, effective_constraints):
+        emit_error(ctx, create_diag(path, span, f"Kind mismatch: expected {expected_kind}, got {actual_kind}", ERROR_CODES["kind_mismatch"]))
+
+    expected_container = effective_constraints.get("container_kind")
+    if expected_container is not None and isinstance(actual_kind, str):
+        ok = expected_container == "list" and actual_kind in {"ListLiteral", "ListNode"} or expected_container == "tuple" and actual_kind == "TupleLiteral"
+        if not ok:
+            emit_error(ctx, create_diag(path, span, f"Container kind mismatch: expected {expected_container}, got {actual_kind}", ERROR_CODES["wrong_container_kind"]))
 
     check_attribute_lexical_constraints(path, entry, effective_constraints, ctx)
 
     reference = effective_constraints.get("reference")
-    if reference == "forbid" and is_reference_type(actual_type):
-        emit_error(ctx, create_diag(path, span, f"Reference not allowed at {path}, got {actual_type}", ERROR_CODES["reference_forbidden"]))
-    if reference == "require" and not is_reference_type(actual_type):
-        emit_error(ctx, create_diag(path, span, f"Reference required at {path}, got {actual_type}", ERROR_CODES["reference_required"]))
+    if reference == "forbid" and is_reference_kind(actual_kind):
+        emit_error(ctx, create_diag(path, span, f"Reference not allowed at {path}, got {actual_kind}", ERROR_CODES["reference_forbidden"]))
+    if reference == "require" and not is_reference_kind(actual_kind):
+        emit_error(ctx, create_diag(path, span, f"Reference required at {path}, got {actual_kind}", ERROR_CODES["reference_required"]))
 
     if reference == "require":
         reference_kind = effective_constraints.get("reference_kind")
-        expected_reference_type = "CloneReference" if reference_kind == "clone" else "PointerReference" if reference_kind == "pointer" else None
-        if expected_reference_type is not None and actual_type != expected_reference_type:
-            emit_error(ctx, create_diag(path, span, f"Reference kind mismatch at {path}: expected {expected_reference_type}, got {actual_type}", ERROR_CODES["reference_kind_mismatch"]))
+        expected_reference_kind = "CloneReference" if reference_kind == "clone" else "PointerReference" if reference_kind == "pointer" else None
+        if expected_reference_kind is not None and actual_kind != expected_reference_kind:
+            emit_error(ctx, create_diag(path, span, f"Reference kind mismatch at {path}: expected {expected_reference_kind}, got {actual_kind}", ERROR_CODES["reference_kind_mismatch"]))
 
-    if is_digit_form_literal(actual_type):
-        digit_count = count_form_digits(actual_type, raw)
-        if effective_constraints.get("sign") == "unsigned" and actual_type in {"NumberLiteral", "IntegerLiteral", "FloatLiteral", "RadixLiteral"} and is_form_negative(raw):
+    for code, message in _number_violations(entry, effective_constraints):
+        emit_error(ctx, create_diag(path, span, message, ERROR_CODES[code]))
+    if is_digit_form_literal(actual_kind):
+        digit_count = count_form_digits(actual_kind, raw)
+        if effective_constraints.get("sign") == "unsigned" and actual_kind in {"NumberLiteral", "RadixLiteral"} and is_form_negative(raw):
             emit_error(ctx, create_diag(path, span, "Numeric form violation: expected unsigned, got negative", ERROR_CODES["numeric_form_violation"]))
         min_digits = effective_constraints.get("min_digits")
         max_digits = effective_constraints.get("max_digits")
@@ -1357,7 +1432,7 @@ def validate_attribute_entry(path: str, entry: dict[str, object], constraints: d
             emit_error(ctx, create_diag(path, span, f"Numeric form violation: expected min {min_digits} digits, got {digit_count}", ERROR_CODES["numeric_form_violation"]))
         if isinstance(max_digits, int) and digit_count > max_digits:
             emit_error(ctx, create_diag(path, span, f"Numeric form violation: expected max {max_digits} digits, got {digit_count}", ERROR_CODES["numeric_form_violation"]))
-        if actual_type == "RadixLiteral" and isinstance(radix, int):
+        if actual_kind == "RadixLiteral" and isinstance(radix, int):
             resolved_radix = resolve_radix_base_from_datatype(datatype if isinstance(datatype, str) else None)
             declared_radix = resolved_radix.base
             if resolved_radix.invalid or (declared_radix is None and effective_constraints.get("allow_unspecified_radix") is not True):
@@ -1377,7 +1452,7 @@ def validate_attribute_entry(path: str, entry: dict[str, object], constraints: d
                 if isinstance(max_value, str) and compare_decimal_literals(normalized, max_value) == 1:
                     emit_error(ctx, create_diag(path, span, f"Numeric form violation: expected value <= {max_value}, got {normalized}", ERROR_CODES["numeric_form_violation"]))
 
-    if is_string_like_literal(str(actual_type)):
+    if is_string_like_literal(str(actual_kind)):
         min_length = effective_constraints.get("min_length")
         max_length = effective_constraints.get("max_length")
         pattern = effective_constraints.get("pattern")
@@ -1400,10 +1475,10 @@ def validate_attribute_entry(path: str, entry: dict[str, object], constraints: d
 
 
 def check_attribute_lexical_constraints(path: str, entry: dict[str, object], constraints: dict[str, object], ctx: DiagContext) -> None:
-    actual_type = entry.get("type")
-    if actual_type == "NullLiteral" and not null_value_matches(str(entry.get("value", "")), constraints):
+    actual_kind = entry.get("type")
+    if actual_kind == "NullLiteral" and not null_value_matches(str(entry.get("value", "")), constraints):
         emit_error(ctx, create_diag(path, entry.get("span"), f"Null value mismatch: expected {format_expected_null_values(constraints)}, got {entry.get('value')}", ERROR_CODES["null_value_mismatch"]))
-    if actual_type == "ToggleLiteral" and isinstance(constraints.get("toggle_pair"), str) and constraints.get("toggle_pair") != "any":
+    if actual_kind == "ToggleLiteral" and isinstance(constraints.get("toggle_pair"), str) and constraints.get("toggle_pair") != "any":
         raw = str(entry.get("raw", "")).lower()
         pair = constraints.get("toggle_pair")
         allowed = raw in {"yes", "no"} if pair == "yes_no" else raw in {"on", "off"} if pair == "on_off" else True
@@ -1420,7 +1495,22 @@ def merge_datatype_rule_constraints(constraints: dict[str, object], datatype: ob
     return {**rule, **constraints}
 
 
-def merge_datatype_rules(rule_index: dict[str, dict[str, object]], datatype_rules: object, events: dict[str, dict[str, object]], selected_only=False) -> dict[str, dict[str, object]]:
+def _nested_attribute_paths(path: str, constraints: dict[str, object]) -> Iterator[str]:
+    attributes = constraints.get("attributes")
+    if isinstance(attributes, dict):
+        for key, child in attributes.items():
+            child_path = format_attribute_path(path, key)
+            yield child_path
+            yield from _nested_attribute_paths(child_path, child)
+
+
+def merge_datatype_rules(
+    rule_index: dict[str, dict[str, object]],
+    datatype_rules: object,
+    events: dict[str, dict[str, object]],
+    *,
+    primary_rules: dict[str, dict[str, object]] | None = None,
+) -> dict[str, dict[str, object]]:
     if not isinstance(datatype_rules, dict):
         return rule_index
     merged = {
@@ -1428,13 +1518,19 @@ def merge_datatype_rules(rule_index: dict[str, dict[str, object]], datatype_rule
         for path, rule in rule_index.items()
         if isinstance(rule, dict)
     }
-    for path, event in (((path, events[path]) for path in rule_index if path in events) if selected_only else events.items()):
+    entries = events.items() if primary_rules is None else ((path, events[path]) for path in rule_index if path in events)
+    for path, event in entries:
         datatype = event.get("datatype")
         if not isinstance(datatype, str):
             continue
         datatype_rule = datatype_rules.get(datatype_base(datatype).lower())
         if not isinstance(datatype_rule, dict):
             continue
+        # A supplemental selector must not reapply defaults explicitly
+        # overridden by the primary rule for this path.
+        if primary_rules is not None and primary_rules.get(path) is not rule_index[path]:
+            primary = primary_rules[path]["constraints"]
+            datatype_rule = {key: value for key, value in datatype_rule.items() if key not in primary}
         existing = merged.get(path, {"path": path, "constraints": {}})
         constraints = existing.get("constraints", {})
         if not isinstance(constraints, dict):
@@ -1450,7 +1546,7 @@ def check_world_policy(
     events_by_path: dict[str, dict[str, object]],
     ctx: DiagContext,
     identity_state: dict,
-    planned_matches: dict[int, set[str]],
+    planned_matches: dict[int, dict[str, None]],
 ) -> None:
     if str(schema.get("world", "open")) != "closed":
         return
@@ -1515,13 +1611,12 @@ def build_guarantees(bound_paths: set[str], events: dict[str, dict[str, object]]
         add(path, "present")
     for path, info in events.items():
         typ = info.get("type")
-        raw = str(info.get("raw", ""))
         value = str(info.get("value", ""))
         if typ == "NumberLiteral":
-            if int_re.match(raw):
+            _, integral = _number_properties(info)
+            if integral:
                 add(path, "integer-representable")
-            if float_re.match(raw):
-                add(path, "float-representable")
+            add(path, "float-representable")
         elif typ in {"StringLiteral", "ProseLiteral"}:
             if int_re.match(value):
                 add(path, "integer-representable")
@@ -1543,7 +1638,7 @@ def resolve_reference_form_events(rule_index: dict[str, dict[str, object]], even
         if not isinstance(constraints, dict) or constraints.get("resolve_reference_form") is not True:
             continue
         event = events.get(path)
-        if not isinstance(event, dict) or not is_reference_type(event.get("type")):
+        if not isinstance(event, dict) or not is_reference_kind(event.get("type")):
             continue
         state = {"exhausted": False}
         terminal = resolve_terminal_reference_event(event, events, set(), resource_policy["max_reference_resolution_steps"], state)
@@ -1564,7 +1659,7 @@ def expand_selector_rules(
     resource_policy: dict[str, int],
     expansion_budget: dict[str, int],
     identity_state: dict,
-    planned_matches: dict[int, set[str]],
+    planned_matches: dict[int, dict[str, None]],
 ) -> dict[str, dict[str, object]]:
     expanded = dict(rule_index)
     rules = schema.get("rules")
@@ -1585,20 +1680,23 @@ def expand_selector_rules(
     candidate_reads = {}
     primary_candidates = set()
 
-    def add_batch(path: str, rule: dict[str, object]) -> None:
-        counts = identity_state["selector_rule_counts"]
-        layer = counts.get(path, 0)
-        counts[path] = layer + 1
-        batches = identity_state["selector_rule_batches"]
-        if layer == len(batches):
+    def schedule(path: str, rule: dict[str, object]) -> None:
+        # Only split at a repeated target. Restarting at the first batch
+        # for later targets would reorder an overlapping selector.
+        batches = identity_state["rule_batches"]
+        if path in batches[-1]:
             batches.append({})
-        batches[layer][path] = rule
+        batches[-1][path] = rule
 
     for index, rule in enumerate(rules):
         if not isinstance(rule, dict):
             continue
         selector = rule.get("selector")
-        if not isinstance(selector, str) or not selector or rule.get("path"):
+        if rule.get("path"):
+            path = rule["path"]
+            schedule(path, rule_index[path])
+            continue
+        if not isinstance(selector, str) or not selector:
             continue
         constraints = rule.get("constraints", {})
         each = is_per_parent_rule(constraints)
@@ -1621,7 +1719,7 @@ def expand_selector_rules(
                 prefixes[selection] = resolved_paths
             elif candidate:
                 candidate_reads[selection] = resolved_paths
-        fields = cached_fields if cached_fields is not None else set()
+        fields = cached_fields if cached_fields is not None else {}
         if parts or candidate:
             planned_matches[index] = fields
         if resolved_paths is None:
@@ -1650,18 +1748,18 @@ def expand_selector_rules(
                 continue
             count += 1
             if (parts or candidate) and cached_fields is None:
-                fields.add(actual_path)
+                fields[actual_path] = None
             actual_rule = {**rule, "path": actual_path}
             if actual_path not in expanded:
                 expanded[actual_path] = actual_rule
                 if candidate:
                     primary_candidates.add(actual_path)
             elif not candidate and actual_path in primary_candidates:
-                add_batch(actual_path, expanded[actual_path])
                 expanded[actual_path] = actual_rule
                 primary_candidates.remove(actual_path)
-            elif candidate or property_selector:
-                add_batch(actual_path, actual_rule)
+            elif not (candidate or property_selector):
+                continue
+            schedule(actual_path, actual_rule)
         if parts and not each:
             ordinary_matches[(selector, candidate)] = fields
         if counted:
@@ -1680,7 +1778,7 @@ def is_per_parent_rule(constraints: dict[str, object]) -> bool:
 def resolve_sansa_selector_path_set(
     selector: str, events: dict[str, dict[str, object]], ctx: DiagContext, identity_state: dict,
     *, diagnostic_path: str | None = None, include_scaffolds: bool = False,
-) -> set[str] | tuple[str, ...] | None:
+) -> tuple[str, ...] | None:
     diagnostic_path = diagnostic_path if diagnostic_path is not None else selector
     parsed = parse_sansa_address(selector) if "\\" in selector or "&" in selector else {}
     has_property = parsed.get("ok") and any(s.get("type") == "propertyFilter" for s in parsed["address"]["selectors"])
@@ -1722,7 +1820,7 @@ def resolve_sansa_selector_path_set(
         return None
     bindings = result.get("bindings")
     if not isinstance(bindings, list):
-        return set()
+        return ()
     paths = dict.fromkeys(
         path
         for binding in bindings
@@ -1731,9 +1829,8 @@ def resolve_sansa_selector_path_set(
         if isinstance(path, str)
     )
 
-    actual = set(paths).intersection(events)
-    if has_property:
-        actual.intersection_update(identity_state["original_paths"])
+    actual = tuple(path for path in paths if path in events
+                   and (not has_property or path in identity_state["original_paths"]))
     # Presence checks charge candidates in resolver order, including misses.
     scaffolds = tuple(paths) if cached or include_scaffolds else ()
     if cached:
@@ -1822,7 +1919,8 @@ def create_aeos_sansa_resolve_namespace(events: dict[str, dict[str, object]], id
 
 def build_aeos_sansa_resolve_tree(events: dict[str, dict[str, object]], portable=False, original_paths=None) -> dict[str, object]:
     root: dict[str, object] = {"path": "$", "children": []}
-    for path, info in sorted(events.items(), key=lambda item: len(item[0])):
+    # First encounter fixes sibling order even if an ancestor arrives later.
+    for path, info in events.items():
         if original_paths is None or path in original_paths:
             insert_aeos_sansa_resolve_path(root, path, info, portable)
     return root
@@ -1924,7 +2022,7 @@ def select_any_of_rules(rule_index: dict[str, dict[str, object]], events: dict[s
 
         branch = next((candidate for candidate in constraints["any_of"] if matches(candidate)), None)
         if branch is None:
-            emit_error(ctx, create_diag(path, event.get("span"), f"Value does not match any allowed constraint branch at {path}", ERROR_CODES["type_mismatch"]))
+            emit_error(ctx, create_diag(path, event.get("span"), f"Value does not match any allowed constraint branch at {path}", ERROR_CODES["kind_mismatch"]))
             selected[path] = {**rule, "constraints": outer}
             continue
         selected[path] = {**rule, "constraints": {**branch, **outer}}
@@ -1932,28 +2030,28 @@ def select_any_of_rules(rule_index: dict[str, dict[str, object]], events: dict[s
 
 
 def constraint_branch_matches_event(constraints: dict[str, object], event: dict[str, object]) -> bool:
-    actual_type = event.get("type")
-    if not isinstance(actual_type, str):
+    actual_kind = event.get("type")
+    if not isinstance(actual_kind, str):
         return False
-    expected_container = constraints.get("type_is")
+    expected_container = constraints.get("container_kind")
     if expected_container is not None:
-        ok = expected_container == "list" and actual_type in {"ListLiteral", "ListNode"} or expected_container == "tuple" and actual_type == "TupleLiteral"
+        ok = expected_container == "list" and actual_kind in {"ListLiteral", "ListNode"} or expected_container == "tuple" and actual_kind == "TupleLiteral"
         if not ok:
             return False
-    expected_type = constraints.get("type")
-    if isinstance(expected_type, str) and not type_matches(expected_type, actual_type, constraints):
+    expected_kind = constraints.get("kind")
+    if isinstance(expected_kind, str) and not kind_matches(expected_kind, actual_kind, constraints):
         return False
     expected_datatype = constraints.get("datatype")
     if isinstance(expected_datatype, str) and event.get("datatype") != expected_datatype:
         return False
-    if actual_type == "NullLiteral" and not null_value_matches(str(event.get("value", "")), constraints):
+    if actual_kind == "NullLiteral" and not null_value_matches(str(event.get("value", "")), constraints):
         return False
-    if actual_type == "ToggleLiteral" and isinstance(constraints.get("toggle_pair"), str) and constraints.get("toggle_pair") != "any":
+    if actual_kind == "ToggleLiteral" and isinstance(constraints.get("toggle_pair"), str) and constraints.get("toggle_pair") != "any":
         raw = str(event.get("raw", "")).lower()
         pair = constraints.get("toggle_pair")
         if not (raw in {"yes", "no"} if pair == "yes_no" else raw in {"on", "off"} if pair == "on_off" else True):
             return False
-    if is_string_like_literal(str(actual_type)):
+    if is_string_like_literal(str(actual_kind)):
         value = str(event.get("value", ""))
         length = len(value.encode("utf-16-le")) // 2
         if isinstance(constraints.get("min_length"), int) and length < constraints["min_length"]:
@@ -1962,9 +2060,11 @@ def constraint_branch_matches_event(constraints: dict[str, object], event: dict[
             return False
         if isinstance(constraints.get("pattern"), str) and re.search(str(constraints["pattern"]), value) is None:
             return False
-    if has_digit_form_constraints(constraints) and is_digit_form_literal(actual_type):
+    if any(_number_violations(event, constraints)):
+        return False
+    if has_digit_form_constraints(constraints) and is_digit_form_literal(actual_kind):
         raw = str(event.get("raw", ""))
-        digit_count = count_form_digits(actual_type, raw)
+        digit_count = count_form_digits(actual_kind, raw)
         if constraints.get("sign") == "unsigned" and is_form_negative(raw):
             return False
         if isinstance(constraints.get("min_digits"), int) and digit_count < constraints["min_digits"]:
@@ -1972,7 +2072,7 @@ def constraint_branch_matches_event(constraints: dict[str, object], event: dict[
         if isinstance(constraints.get("max_digits"), int) and digit_count > constraints["max_digits"]:
             return False
         radix = constraints.get("radix")
-        if actual_type == "RadixLiteral" and isinstance(radix, int):
+        if actual_kind == "RadixLiteral" and isinstance(radix, int):
             resolved_radix = resolve_radix_base_from_datatype(event.get("datatype") if isinstance(event.get("datatype"), str) else None)
             declared_radix = resolved_radix.base
             if resolved_radix.invalid or (declared_radix is None and constraints.get("allow_unspecified_radix") is not True):
@@ -1995,7 +2095,7 @@ def constraint_branch_matches_event(constraints: dict[str, object], event: dict[
 
 
 def resolve_terminal_reference_event(event: dict[str, object], events: dict[str, dict[str, object]], active_paths: set[str], remaining_steps: int, state: dict[str, bool]) -> dict[str, object] | None:
-    if not is_reference_type(event.get("type")):
+    if not is_reference_kind(event.get("type")):
         return event
     if remaining_steps <= 0:
         state["exhausted"] = True
@@ -2010,7 +2110,7 @@ def resolve_terminal_reference_event(event: dict[str, object], events: dict[str,
     if not isinstance(target, dict):
         return None
     active_paths.add(target_path)
-    resolved = resolve_terminal_reference_event(target, events, active_paths, remaining_steps - 1, state) if is_reference_type(target.get("type")) else target
+    resolved = resolve_terminal_reference_event(target, events, active_paths, remaining_steps - 1, state) if is_reference_kind(target.get("type")) else target
     active_paths.discard(target_path)
     return resolved
 
@@ -2093,7 +2193,7 @@ def format_attribute_path(owner_path: str, key: str) -> str:
     return f'{owner_path}.@.["{escaped_key}"]'
 
 
-def is_reference_type(value_type: object) -> bool:
+def is_reference_kind(value_type: object) -> bool:
     return value_type in {"CloneReference", "PointerReference"}
 
 
@@ -2380,7 +2480,7 @@ def count_integer_digits(raw: str) -> int:
 
 
 def is_digit_form_literal(value_type: str) -> bool:
-    return value_type in {"NumberLiteral", "IntegerLiteral", "FloatLiteral", "HexLiteral", "RadixLiteral"}
+    return value_type in {"NumberLiteral", "HexLiteral", "RadixLiteral"}
 
 
 def is_string_like_literal(value_type: str) -> bool:
@@ -2419,7 +2519,7 @@ def has_digit_form_constraints(constraints: dict[str, object]) -> bool:
 
 
 def count_form_digits(value_type: str, raw: str) -> int:
-    if value_type in {"NumberLiteral", "IntegerLiteral", "FloatLiteral"}:
+    if value_type == "NumberLiteral":
         return count_integer_digits(raw)
     body = raw.lstrip("#%^").lstrip("+-").replace("_", "")
     return sum(1 for char in body if char.isdigit() or char.isalpha() or char in {"&", "!"})

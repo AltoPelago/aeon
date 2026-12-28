@@ -29,6 +29,7 @@ export type { ValidateOptions } from './validate.js';
 export { validateTelex, validateTelexRecords } from './telex.js';
 export type { ValidateTelexOptions } from './telex.js';
 export {
+    finalizeSchemaDocument,
     normalizeSchemaObject,
     parseSchemaSource,
     schemaToAeon,

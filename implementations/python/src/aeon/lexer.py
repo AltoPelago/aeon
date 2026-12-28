@@ -131,9 +131,12 @@ class Lexer:
             ";": "SEMICOLON",
         }
         if char in {"$", "?"}:
-            if char == "$" and self.tokens and self.tokens[-1].kind in {"TILDE", "TILDE_ARROW"}:
-                self.add_token("DOLLAR", char, start)
-                return
+            if char == "$":
+                previous = next((t for t in reversed(self.tokens)
+                                 if not self.header_prose or t.kind != "NEWLINE"), None)
+                if previous and previous.kind in {"TILDE", "TILDE_ARROW"}:
+                    self.add_token("DOLLAR", char, start)
+                    return
             self.scan_sansa_address_literal(start)
             return
 
@@ -264,7 +267,9 @@ class Lexer:
             if not depth_stack and char in {",", " ", "\t", "\n", "\r", "]", ")", "}"}:
                 break
 
-            if not depth_stack and char == "/" and self.peek_next() in {"/", "*"}:
+            # At top level a slash ends the address, including before a
+            # structured comment. Quoted selector contents are handled above.
+            if not depth_stack and char == "/" and (self.header_prose or self.peek_next() in {"/", "*"}):
                 break
 
             if char == '"':
@@ -305,9 +310,6 @@ class Lexer:
                 if symbolic:
                     self.errors.append(InvalidSymbolicLiteralError("Unterminated symbolic literal", self.make_span(start), "UNTERMINATED_SYMBOLIC_LITERAL"))
                 else:
-                    if self.header_prose:
-                        start = self.current_position()
-                        self.advance()
                     self.errors.append(UnterminatedStringError(delimiter, self.make_span(start)))
                 return
             if char == "\\":
@@ -640,6 +642,22 @@ class Lexer:
             return
         self.errors.append(InvalidTimeError(value, self.make_span(start)))
 
+    def reject_datetime_tail(self, start: Position, *, in_context: bool) -> bool:
+        if not self.header_prose:
+            return False
+        tail = self.offset
+        while not self.is_at_end() and self.peek() not in " \t\r\n,])}":
+            # Slash can start a comment before '&', but belongs to a WTC context after it.
+            if self.peek() == "/" and not in_context:
+                break
+            if self.peek() == "&":
+                in_context = True
+            self.advance()
+        if self.offset == tail:
+            return False
+        self.errors.append(SyntaxError("Invalid datetime literal", self.make_span(start)))
+        return True
+
     def scan_date_or_datetime(self, start: Position, year: str) -> None:
         value = year
         value += self.advance()
@@ -652,6 +670,8 @@ class Lexer:
                 if self.peek().isdigit():
                     value += self.advance()
 
+        if self.peek() == "t" and self.reject_datetime_tail(start, in_context=False):
+            return
         if self.peek() == "T":
             value += self.advance()
             while self.peek().isdigit() or self.peek() in {":", "."}:
@@ -662,10 +682,14 @@ class Lexer:
                 value += self.advance()
                 while self.peek().isdigit() or self.peek() == ":":
                     value += self.advance()
+            if self.peek() == "z" and self.reject_datetime_tail(start, in_context=False):
+                return
             if self.peek() == "&":
                 value += self.advance()
                 while self.peek().isalnum() or self.peek() in {"/", "_", "-", "+", "."}:
                     value += self.advance()
+                if self.reject_datetime_tail(start, in_context=True):
+                    return
             if self.is_valid_datetime_literal(value):
                 self.add_token("DATETIME", value, start)
             else:

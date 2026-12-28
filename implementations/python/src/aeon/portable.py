@@ -6,7 +6,7 @@ from typing import Iterable
 
 from ._numbers import normalize_number_literal, format_clarifier
 from .core import HEADER_ROOT
-from .telex import AEON_DOCUMENT_PROJECTION, encode_telex, parse_datatype_descriptor
+from .telex import AEON_DOCUMENT_PROJECTION, TelexLimits, encode_telex, parse_datatype_descriptor
 
 
 PortableEvent = dict[str, object]
@@ -109,6 +109,7 @@ def adapt_python_assignment_events_to_portable_aes(
 
 def project_portable_events(
     events: Iterable[dict[str, object]], *, header_mapping: str = "legacy", with_literal_spans: bool = False,
+    datatype_limits: TelexLimits | None = None,
 ) -> list[PortableEvent]:
     """Flatten assignments and their metadata, retaining native paths on request."""
 
@@ -123,7 +124,7 @@ def project_portable_events(
             value,
             identity=optional_string(event.get("structuralId")),
             datatype=optional_string(event.get("datatype")),
-            span=event.get("span"),
+            span=event.get("span"), datatype_limits=datatype_limits,
         )
         if header_mapping == "native":
             record["span"] = event.get("span")
@@ -132,9 +133,9 @@ def project_portable_events(
             if segments and isinstance(segments[-1], str) and segments[-1] != "@":
                 record["tag"] = segments[-1]
         projected.append(record)
-        project_mapped_attributes(event.get("annotations"), path, projected)
+        project_mapped_attributes(event.get("annotations"), path, projected, datatype_limits)
         if value_type(value) == "NodeLiteral" and isinstance(value, dict):
-            project_parser_attributes(value.get("attributes"), path, projected)
+            project_parser_attributes(value.get("attributes"), path, projected, datatype_limits)
 
     if not with_literal_spans:
         for record in projected:
@@ -149,6 +150,7 @@ def make_event(
     identity: str | None,
     datatype: str | None,
     span: object,
+    datatype_limits: TelexLimits | None = None,
 ) -> PortableEvent:
     kind, value = project_value(raw_value)
     tag = None
@@ -164,7 +166,7 @@ def make_event(
         identity=identity,
         datatype=datatype,
         value=value,
-        span=span,
+        span=span, datatype_limits=datatype_limits,
     )
     if isinstance(raw_value, dict) and raw_value.get("span"):
         record["literalSpan"] = raw_value["span"]
@@ -180,6 +182,7 @@ def compact_event(
     datatype: str | None = None,
     value: str | None = None,
     span: object = None,
+    datatype_limits: TelexLimits | None = None,
 ) -> PortableEvent:
     event: PortableEvent = {"path": path, "kind": kind}
     if tag is not None:
@@ -187,7 +190,7 @@ def compact_event(
     if identity is not None:
         event["identity"] = identity
     if datatype is not None:
-        event.update(parse_datatype_descriptor(datatype))
+        event.update(parse_datatype_descriptor(datatype, datatype_limits))
     if value is not None:
         event["value"] = value
     if span is not None:
@@ -199,6 +202,7 @@ def project_mapped_attributes(
     attributes: object,
     owner_path: str,
     projected: list[PortableEvent],
+    datatype_limits: TelexLimits | None = None,
 ) -> None:
     if not isinstance(attributes, dict):
         return
@@ -213,7 +217,7 @@ def project_mapped_attributes(
             mapped_attributes=raw_entry.get("annotations"),
             parser_attributes=None,
             span=raw_entry.get("span"),
-            projected=projected,
+            projected=projected, datatype_limits=datatype_limits,
         )
 
 
@@ -221,6 +225,7 @@ def project_parser_attributes(
     attributes: object,
     owner_path: str,
     projected: list[PortableEvent],
+    datatype_limits: TelexLimits | None = None,
 ) -> None:
     if not isinstance(attributes, list):
         return
@@ -241,7 +246,7 @@ def project_parser_attributes(
                 mapped_attributes=None,
                 parser_attributes=raw_entry.get("attributes"),
                 span=raw_entry.get("span"),
-                projected=projected,
+                projected=projected, datatype_limits=datatype_limits,
             )
 
 
@@ -255,6 +260,7 @@ def project_value_tree(
     parser_attributes: object,
     span: object,
     projected: list[PortableEvent],
+    datatype_limits: TelexLimits | None = None,
 ) -> None:
     value = unwrap_typed_value(raw_value)
     projected.append(
@@ -263,7 +269,7 @@ def project_value_tree(
             value,
             identity=identity,
             datatype=datatype,
-            span=span,
+            span=span, datatype_limits=datatype_limits,
         )
     )
     # Attribute bodies can alternate with objects at every permitted value
@@ -279,6 +285,7 @@ def project_value_tree(
         projected.append(make_event(
             child_path, child, identity=optional_string(entry.get("structuralId")),
             datatype=format_datatype(entry.get("datatype")), span=entry.get("span"),
+            datatype_limits=datatype_limits,
         ))
         pending.append(_project_children(child_path, child, entry.get("annotations"), entry.get("attributes")))
 

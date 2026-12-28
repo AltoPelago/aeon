@@ -14,9 +14,9 @@ import { spanToTuple } from './types/spans.js';
 import { buildRuleIndex, type RuleIndex } from './rules/schemaIndex.js';
 import { admitsRequiredChild, requiredSelectorParts, SELECTOR_COUNT_MAX } from './rules/selectorRequired.js';
 import { checkPresence } from './rules/presence.js';
-import { checkTypes } from './rules/typeCheck.js';
+import { checkContainerKinds, checkDatatypes, checkKinds, kindMatches } from './rules/typeCheck.js';
 import { checkReferenceForms } from './rules/referenceForm.js';
-import { checkNumericForm } from './rules/numericForm.js';
+import { checkNumericForm, checkNumberPredicates, classifyNumber } from './rules/numericForm.js';
 import { checkStringForm, checkPatterns, matchesPortablePattern } from './rules/stringForm.js';
 import { datatypeBase, declaredRadixFromDatatype, invalidDeclaredRadix, parseClarifierValues } from './util/datatypes.js';
 import { compareNumericValues } from './util/numericBounds.js';
@@ -35,34 +35,6 @@ import {
     type AesStringLiteral,
     type TelexRecord,
 } from '@altopelago/aeon-aes';
-
-const TYPE_ALIASES: Record<string, readonly string[]> = {
-    NumberLiteral: ['NumberLiteral'],
-    StringLiteral: ['StringLiteral'],
-    ProseLiteral: ['ProseLiteral'],
-    BooleanLiteral: ['BooleanLiteral'],
-    NullLiteral: ['NullLiteral'],
-    ObjectNode: ['ObjectNode'],
-    ListNode: ['ListNode'],
-    ListLiteral: ['ListNode', 'ListLiteral'],
-    TupleLiteral: ['TupleLiteral'],
-    ToggleLiteral: ['ToggleLiteral'],
-    InfinityLiteral: ['InfinityLiteral'],
-    NaNLiteral: ['NaNLiteral'],
-    HexLiteral: ['HexLiteral'],
-    RadixLiteral: ['RadixLiteral'],
-    EncodingLiteral: ['EncodingLiteral'],
-    SeparatorLiteral: ['SeparatorLiteral'],
-    SymbolicLiteral: ['SymbolicLiteral'],
-    SansaAddressLiteral: ['SansaAddressLiteral'],
-    DateLiteral: ['DateLiteral'],
-    TimeLiteral: ['TimeLiteral'],
-    DateTimeLiteral: ['DateTimeLiteral'],
-    WTCDateTimeLiteral: ['WTCDateTimeLiteral'],
-    CloneReference: ['CloneReference'],
-    PointerReference: ['PointerReference'],
-    NodeLiteral: ['NodeLiteral'],
-};
 
 type AttributeInfo = {
     identity?: string;
@@ -113,8 +85,7 @@ type IdentitySelectorState = {
     propertyLimit: number;
     propertyInspections: number;
     propertySelectors: Set<string>;
-    selectorRuleBatches: Map<string, SchemaRule>[];
-    selectorRuleCounts: Map<string, number>;
+    ruleBatches: Map<string, SchemaRule>[];
     selectorCheckErrors: number;
 };
 
@@ -346,11 +317,6 @@ function validateBody(
     const trailingSeparatorPolicy = options.trailingSeparatorDelimiterPolicy ?? 'off';
     // Phase 0 guardrail: inputs are readonly, we never mutate
     // TypeScript enforces this at compile time via readonly types
-
-    // TODO: Phase 7 - String form constraints
-    // Phase 8a: schema-side datatype label allowlist during rule indexing
-    // Phase 8b: datatype-wide semantic rules via schema.datatype_rules
-    // TODO: Phase 9 - Guarantees
 
     // Phase 1: Envelope plumbing
     const ctx = createDiagContext();
@@ -621,7 +587,7 @@ function validateBody(
     if (ctx.errors.length > errorCountBeforeSchemaIndex) {
         return createFailingEnvelope(ctx.errors, ctx.warnings, {});
     }
-    const identityState: IdentitySelectorState = {limit: resourcePolicy.max_identity_inspections, inspections: 0, cache: new Map(), propertyTopology, originalPaths: propertyTopology ? new Set(aes.flatMap(event => typeof event.path === 'string' ? [event.path] : [])) : undefined, propertyLimit: resourcePolicy.max_property_inspections, propertyInspections: 0, propertySelectors: new Set(), selectorRuleBatches: [], selectorRuleCounts: new Map(), selectorCheckErrors: 0};
+    const identityState: IdentitySelectorState = {limit: resourcePolicy.max_identity_inspections, inspections: 0, cache: new Map(), propertyTopology, originalPaths: propertyTopology ? new Set(aes.flatMap(event => typeof event.path === 'string' ? [event.path] : [])) : undefined, propertyLimit: resourcePolicy.max_property_inspections, propertyInspections: 0, propertySelectors: new Set(), ruleBatches: [new Map()], selectorCheckErrors: 0};
     const selectorExpansionBudget = { count: 0, incompleteCandidate: false };
     const plannedSelectorMatches = new Map<SchemaRule, ReadonlySet<string>>();
     const expandedRuleIndex = expandSelectorRules(
@@ -632,26 +598,40 @@ function validateBody(
     }
     const effectiveRuleIndex = mergeDatatypeRules(expandedRuleIndex, schema.datatype_rules, eventsByPath);
 
-    // Phase 4: Presence checks (required fields)
+    // Presence checks (required fields)
     const boundPaths = new Set(eventsByPath.keys());
     checkPresence(effectiveRuleIndex, boundPaths, ctx);
-    checkWorldPolicy(
-        schema, aes as readonly { key?: string; path?: unknown; span?: unknown }[],
-        boundPaths, eventsByPath, ctx, identityState, plannedSelectorMatches,
-    );
+    const ruleBatches = identityState.ruleBatches.map(batch =>
+        mergeDatatypeRules(batch, schema.datatype_rules, eventsByPath, expandedRuleIndex));
+    // Append defaults for events with no explicit rule in event order.
+    const implicit = new Map<string, SchemaRule>();
+    // Nested attribute rules already merge their own datatype defaults. Their
+    // flattened AES paths must not also acquire a second implicit rule.
+    const nestedAttributes = schema.datatype_rules
+        ? new Set(ruleBatches.flatMap(batch => collectAllowedAttributePaths(batch)))
+        : undefined;
+    for (const [path, rule] of effectiveRuleIndex) {
+        if (!expandedRuleIndex.has(path) && !nestedAttributes?.has(path)) implicit.set(path, rule);
+    }
+    if (implicit.size) ruleBatches.push(implicit);
 
-    const ruleBatches = [effectiveRuleIndex, ...identityState.selectorRuleBatches.map(batch =>
-        mergeDatatypeRules(batch, schema.datatype_rules, eventsByPath, expandedRuleIndex))];
-    const checkedBatches: {rules: RuleIndex; events: ReadonlyMap<string, EventInfo>}[] = [];
-    for (const [batchIndex, batch] of ruleBatches.entries()) {
-        // Phase 5: Type checks (literal kind)
-        checkReferenceForms(batchIndex === 0 ? schema : {...schema, reference_policy: 'allow'}, batch, eventsByPath, ctx);
+    for (const [index, batch] of ruleBatches.entries()) {
+        checkReferenceForms(index === 0 ? schema : {...schema, reference_policy: 'allow'}, batch, eventsByPath, ctx);
+    }
+    const resolved = ruleBatches.map((batch, index) =>
+        resolveReferenceFormEvents(batch, eventsByPath, resourcePolicy, ctx, index > 0));
+    const checkedBatches = ruleBatches.map((batch, index) => {
+        const events = resolved[index]!;
+        return {rules: selectAnyOfRules(batch, events, ctx, schema.datatype_rules), events};
+    });
+    const primaryEvents = resolved[0]!;
+    for (const {rules, events} of checkedBatches) checkDatatypes(rules, events, ctx);
+    for (const {rules, events} of checkedBatches) checkKinds(rules, events, ctx, primaryEvents);
 
-        const effectiveEventsByPath = resolveReferenceFormEvents(batch, eventsByPath, resourcePolicy, ctx, batchIndex > 0);
-        const selectedRuleIndex = selectAnyOfRules(batch, effectiveEventsByPath, ctx, schema.datatype_rules);
-        checkTypes(selectedRuleIndex, effectiveEventsByPath, ctx, batchIndex === 0 ? effectiveEventsByPath : eventsByPath);
-
-        // Phase 5b: core v1 arity/cardinality checks for tuple/list/node containers
+    // Overlapping rules have separate batches, but share one phase order.
+    for (const {rules, events} of checkedBatches) checkContainerKinds(rules, events, ctx);
+    for (const {rules: selectedRuleIndex} of checkedBatches) {
+        // Arity/cardinality checks for tuple/list/node containers
         for (const [path, rule] of selectedRuleIndex) {
             const { length_exact, min_children, max_children } = rule.constraints;
             if (length_exact === undefined && min_children === undefined && max_children === undefined) continue;
@@ -684,46 +664,21 @@ function validateBody(
             }
         }
 
-        checkLexicalLiteralConstraints(selectedRuleIndex, effectiveEventsByPath, ctx);
-
-        // Phase 5c: constraints that widen NumberLiteral type acceptance to infinity/NaN
-        for (const [path, rule] of selectedRuleIndex) {
-            const event = effectiveEventsByPath.get(path);
-            if (!event) continue;
-            if (event.type === 'InfinityLiteral' && rule.constraints.allow_infinity !== true) {
-                continue;
-            }
-            if (event.type === 'NaNLiteral' && rule.constraints.allow_nan !== true) {
-                continue;
-            }
-            if ((event.type === 'InfinityLiteral' || event.type === 'NaNLiteral')
-                && rule.constraints.type !== undefined
-                && !isNumericExpectedType(rule.constraints.type)) {
-                const span = eventsByPath.get(path)?.span ?? null;
-                emitError(ctx, createDiag(
-                    path,
-                    span,
-                    `Type mismatch: expected ${rule.constraints.type}, got ${event.type}`,
-                    ErrorCodes.TYPE_MISMATCH
-                ));
-            }
-        }
-
-        // Phase 6: Numeric form constraints (sign, digit count)
-        checkNumericForm(selectedRuleIndex, effectiveEventsByPath, ctx);
-
-        // Phase 7: String form constraints (length, pattern)
-        checkStringForm(selectedRuleIndex, effectiveEventsByPath, ctx);
-        checkPatterns(selectedRuleIndex, effectiveEventsByPath, ctx);
-        checkedBatches.push({rules: selectedRuleIndex, events: effectiveEventsByPath});
     }
+    for (const {rules, events} of checkedBatches) checkLexicalLiteralConstraints(rules, events, ctx);
+    for (const {rules, events} of checkedBatches) checkNumericForm(rules, events, ctx);
+    for (const {rules, events} of checkedBatches) checkStringForm(rules, events, ctx);
+    for (const {rules, events} of checkedBatches) checkPatterns(rules, events, ctx);
+
     function* selectedRuleEntries(): Generator<[string, SchemaRule]> {
         for (const batch of checkedBatches) yield* batch.rules;
     }
-    const primaryEvents = checkedBatches[0]!.events;
-    checkAttributePolicy(schema, selectedRuleEntries(), primaryEvents, ctx);
     for (const batch of checkedBatches) checkAttributeConstraints(batch.rules, batch.events, schema.datatype_rules, ctx);
-    checkDatatypeRules(schema.datatype_rules, primaryEvents, ctx);
+    checkWorldPolicy(
+        schema, aes as readonly { key?: string; path?: unknown; span?: unknown }[],
+        boundPaths, eventsByPath, ctx, identityState, plannedSelectorMatches,
+    );
+    checkAttributePolicy(schema, selectedRuleEntries(), primaryEvents, ctx);
 
     if (ctx.errors.length > 0) {
         return createFailingEnvelope(ctx.errors, ctx.warnings, {});
@@ -755,8 +710,8 @@ function validateBody(
         const val = typeof info.value === 'string' ? info.value : '';
 
         if (t === 'NumberLiteral') {
-            if (intRe.test(raw)) addGuarantee(path, 'integer-representable');
-            if (floatRe.test(raw)) addGuarantee(path, 'float-representable');
+            if (classifyNumber(raw || val).integral) addGuarantee(path, 'integer-representable');
+            addGuarantee(path, 'float-representable');
         } else if (t === 'StringLiteral' || t === 'ProseLiteral') {
             if (intRe.test(val)) addGuarantee(path, 'integer-representable');
             if (floatRe.test(val)) addGuarantee(path, 'float-representable');
@@ -870,9 +825,19 @@ function expandSelectorRules(
     const ordinaryMatches = new Map<string, ReadonlySet<string>>();
     const countedMatches = new Map<string, ReadonlySet<string>>();
     const primaryCandidates = new Set<string>();
+    // Split the ordered stream only when a path repeats. Later matches
+    // stay in the new batch even if they have no earlier rule.
+    const batches = identityState.ruleBatches;
+    function schedule(path: string, rule: SchemaRule): void {
+        if (batches[batches.length - 1]!.has(path)) batches.push(new Map());
+        batches[batches.length - 1]!.set(path, rule);
+    }
     for (const rule of schema.rules) {
+        if (rule.path) {
+            schedule(rule.path, ruleIndex.get(rule.path)!);
+            continue;
+        }
         if (typeof rule.selector !== 'string' || rule.selector.length === 0) continue;
-        if (typeof rule.path === 'string' && rule.path.length > 0) continue;
         const { required, find_at_least, find_at_most } = rule.constraints;
         const each = required === true;
         const counted = find_at_least !== undefined || find_at_most !== undefined;
@@ -916,22 +881,12 @@ function expandSelectorRules(
             if (!existing) {
                 expanded.set(actualPath, matchedRule);
                 if (candidate) primaryCandidates.add(actualPath);
-                continue;
-            }
-
-            let additional: SchemaRule;
-            if (!candidate && primaryCandidates.delete(actualPath)) {
-                // Let the first ordinary rule keep precedence over later ordinary rules.
+            } else if (!candidate && primaryCandidates.delete(actualPath)) {
                 expanded.set(actualPath, matchedRule);
-                additional = existing;
-            } else if (candidate || propertySelector) {
-                additional = matchedRule;
-            } else {
+            } else if (!candidate && !propertySelector) {
                 continue;
             }
-            const layer = identityState.selectorRuleCounts.get(actualPath) ?? 0;
-            identityState.selectorRuleCounts.set(actualPath, layer + 1);
-            (identityState.selectorRuleBatches[layer] ??= new Map()).set(actualPath, additional);
+            schedule(actualPath, matchedRule);
         }
         if (parts && !each && fields) matchCache.set(rule.selector, fields);
         if (counted &&
@@ -956,32 +911,33 @@ function selectAnyOfRules(
         if (!Array.isArray(rule.constraints.any_of)) continue;
         const event = eventsByPath.get(path);
         if (!event) continue;
-        const outer = withoutAnyOf(rule.constraints);
-        // Evaluate each candidate's attribute map independently. A shallow
-        // merge with a shared map would drop one side of the conjunction.
-        function match(candidate: ConstraintsV1): boolean {
-            if (!constraintBranchMatchesEvent(candidate, event!)) return false;
-            if (candidate.attributes || candidate.closed_attributes) {
-                const probe = createDiagContext();
-                validateAttributeMap(path, event!.attributes, candidate, datatypeRules, probe);
-                if (probe.errors.length) return false;
-            }
-            return !candidate.any_of || candidate.any_of.some(match);
-        }
-        const branch = rule.constraints.any_of.find(match);
-        if (!branch) {
-            emitError(ctx, createDiag(
-                path,
-                event.span,
-                `Value does not match any allowed constraint branch at ${path}`,
-                ErrorCodes.TYPE_MISMATCH
-            ));
-            selected.set(path, { ...rule, constraints: outer });
-            continue;
-        }
-        selected.set(path, { ...rule, constraints: { ...branch, ...outer } });
+        selected.set(path, { ...rule, constraints: selectAlternative(path, event, rule.constraints, datatypeRules, ctx) });
     }
     return selected;
+}
+
+function selectAlternative(
+    path: string, event: EventInfo, constraints: ConstraintsV1,
+    datatypeRules: SchemaV1['datatype_rules'], ctx: ReturnType<typeof createDiagContext>,
+): ConstraintsV1 {
+    if (!constraints.any_of) return constraints;
+    // Evaluate each candidate's attribute map independently. A shallow
+    // merge with a shared map would drop one side of the conjunction.
+    const match = (candidate: ConstraintsV1): boolean => {
+        if (!constraintBranchMatchesEvent(candidate, event)) return false;
+        if (candidate.attributes || candidate.closed_attributes) {
+            const probe = createDiagContext();
+            validateAttributeMap(path, event.attributes, candidate, datatypeRules, probe);
+            if (probe.errors.length) return false;
+        }
+        return !candidate.any_of || candidate.any_of.some(match);
+    };
+    const branch = constraints.any_of.find(match);
+    if (!branch) {
+        emitError(ctx, createDiag(path, event.span,
+            `Value does not match any allowed constraint branch at ${path}`, ErrorCodes.KIND_MISMATCH));
+    }
+    return { ...branch, ...withoutAnyOf(constraints) };
 }
 
 function withoutAnyOf(constraints: ConstraintsV1): ConstraintsV1 {
@@ -997,13 +953,13 @@ function constraintBranchMatchesEvent(
     constraints: ConstraintsV1,
     event: EventInfo,
 ): boolean {
-    if (constraints.type_is !== undefined) {
-        const containerOk = constraints.type_is === 'list'
+    if (constraints.container_kind !== undefined) {
+        const containerOk = constraints.container_kind === 'list'
             ? (event.type === 'ListLiteral' || event.type === 'ListNode')
             : event.type === 'TupleLiteral';
         if (!containerOk) return false;
     }
-    if (constraints.type !== undefined && !constraintTypeMatches(event.type, constraints.type, event.raw, constraints)) {
+    if (constraints.kind !== undefined && !kindMatches(event.type, constraints.kind, event.raw, constraints)) {
         return false;
     }
     if (constraints.datatype !== undefined && event.datatype !== constraints.datatype) {
@@ -1027,6 +983,7 @@ function constraintBranchMatchesEvent(
         if (constraints.max_length !== undefined && valueLength > constraints.max_length) return false;
         if (!patternMatches(constraints.pattern, event.value)) return false;
     }
+    if (!checkNumberPredicates('', event, constraints)) return false;
     if (hasDigitFormConstraints(constraints) && isDigitFormLiteral(event.type)) {
         const digitCount = countFormDigits(event.type, event.raw);
         if (constraints.sign === 'unsigned' && isFormNegative(event.raw)) return false;
@@ -1146,15 +1103,14 @@ function resolveSansaSelectorPathSet(
     }
 
     const actual = new Set<string>();
-    const scaffolds: string[] = [];
+    // Keep inferred parents in their original position for suffix expansion.
+    const withScaffolds = cached || includeScaffolds ? new Set<string>() : actual;
     for (const { path } of result.bindings) {
+        if (withScaffolds !== actual) withScaffolds.add(path);
         if (eventsByPath.has(path) && (!hasProperty || identityState.originalPaths?.has(path) === true)) {
             actual.add(path);
-        } else if (cached || includeScaffolds) {
-            scaffolds.push(path);
         }
     }
-    const withScaffolds = scaffolds.length > 0 ? new Set([...actual, ...scaffolds]) : actual;
     if (cached) identityState.cache.set(selector, { actual, withScaffolds });
     return includeScaffolds ? withScaffolds : actual;
 }
@@ -1214,7 +1170,8 @@ function createAeosSansaResolveNamespace(
 
 function buildAeosSansaResolveTree(eventsByPath: ReadonlyMap<string, EventInfo>, portable = false, originalPaths?: ReadonlySet<string>): AeosSansaResolveBinding {
     const root: AeosSansaResolveBinding = { path: '$', children: [] };
-    for (const [path, info] of [...eventsByPath.entries()].sort((a, b) => a[0].length - b[0].length)) {
+    // Insertion creates missing ancestors in place. First encounter fixes sibling order.
+    for (const [path, info] of eventsByPath) {
         if (originalPaths === undefined || originalPaths.has(path)) insertAeosSansaResolvePath(root, path, info, portable);
     }
     return root;
@@ -1333,102 +1290,7 @@ function checkAttributePolicy(
     }
 }
 
-function checkDatatypeRules(
-    datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
-    eventsByPath: ReadonlyMap<string, {
-        type: string;
-        raw: string;
-        value: string;
-        datatype?: string;
-        span: [number, number] | null;
-    }>,
-    ctx: ReturnType<typeof createDiagContext>,
-): void {
-    if (!datatypeRules) return;
-
-    for (const [path, event] of eventsByPath.entries()) {
-        if (!event.datatype) continue;
-        const constraints = datatypeRules[datatypeBase(event.datatype).toLowerCase()];
-        if (!constraints) continue;
-
-        if (constraints.type && !datatypeTypeMatches(event.type, constraints.type, event.raw)) {
-            emitError(ctx, createDiag(
-                path,
-                event.span,
-                `Datatype rule mismatch for ':${event.datatype}': expected ${constraints.type}, got ${event.type}`,
-                ErrorCodes.TYPE_MISMATCH
-            ));
-            continue;
-        }
-
-        if (event.type !== 'NumberLiteral') continue;
-
-        const raw = event.raw;
-        const digitCount = countIntegerDigits(raw);
-
-        if (constraints.sign === 'unsigned' && isNegative(raw)) {
-            emitError(ctx, createDiag(
-                path,
-                event.span,
-                `Datatype rule violation for ':${event.datatype}': expected unsigned numeric form`,
-                ErrorCodes.NUMERIC_FORM_VIOLATION
-            ));
-            continue;
-        }
-
-        if (constraints.min_digits !== undefined && digitCount < constraints.min_digits) {
-            emitError(ctx, createDiag(
-                path,
-                event.span,
-                `Datatype rule violation for ':${event.datatype}': expected min ${constraints.min_digits} digits, got ${digitCount}`,
-                ErrorCodes.NUMERIC_FORM_VIOLATION
-            ));
-            continue;
-        }
-
-        if (constraints.max_digits !== undefined && digitCount > constraints.max_digits) {
-            emitError(ctx, createDiag(
-                path,
-                event.span,
-                `Datatype rule violation for ':${event.datatype}': expected max ${constraints.max_digits} digits, got ${digitCount}`,
-                ErrorCodes.NUMERIC_FORM_VIOLATION
-            ));
-            continue;
-        }
-
-        if (constraints.min_value !== undefined || constraints.max_value !== undefined) {
-            const normalized = normalizeRangeLiteral(event.type, raw);
-            if (!normalized) {
-                emitError(ctx, createDiag(
-                    path,
-                    event.span,
-                    `Datatype rule violation for ':${event.datatype}': range constraints require numeric literal form`,
-                    ErrorCodes.NUMERIC_FORM_VIOLATION
-                ));
-                continue;
-            }
-
-            if (constraints.min_value !== undefined && compareNumericValues(normalized, constraints.min_value) === -1) {
-                emitError(ctx, createDiag(
-                    path,
-                    event.span,
-                    `Datatype rule violation for ':${event.datatype}': expected value >= ${constraints.min_value}, got ${normalized}`,
-                    ErrorCodes.NUMERIC_FORM_VIOLATION
-                ));
-                continue;
-            }
-            if (constraints.max_value !== undefined && compareNumericValues(normalized, constraints.max_value) === 1) {
-                emitError(ctx, createDiag(
-                    path,
-                    event.span,
-                    `Datatype rule violation for ':${event.datatype}': expected value <= ${constraints.max_value}, got ${normalized}`,
-                    ErrorCodes.NUMERIC_FORM_VIOLATION
-                ));
-            }
-        }
-    }
-}
-
+// Defaults are checked by the same passes as explicit rules, exactly once.
 function mergeDatatypeRules(
     ruleIndex: RuleIndex,
     datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
@@ -1447,7 +1309,8 @@ function mergeDatatypeRules(
         if (!datatypeRule) continue;
         const existing = merged.get(path);
         const constraints = existing?.constraints ?? {};
-        const primaryConstraints = primaryRules?.get(path)?.constraints;
+        const primary = primaryRules?.get(path);
+        const primaryConstraints = primary === ruleIndex.get(path) ? undefined : primary?.constraints;
         // A supplemental rule must not reinstate a default overridden by the primary rule.
         const defaults = primaryConstraints
             ? Object.fromEntries(Object.entries(datatypeRule).filter(([key]) => !Object.hasOwn(primaryConstraints, key)))
@@ -1520,40 +1383,41 @@ function validateAttributeEntry(
     datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
     ctx: ReturnType<typeof createDiagContext>,
 ): void {
-    const effectiveConstraints = mergeDatatypeRuleConstraints(constraints, entry.datatype, datatypeRules);
-    if (effectiveConstraints.type_is !== undefined) {
-        const containerOk = effectiveConstraints.type_is === 'list'
+    const merged = mergeDatatypeRuleConstraints(constraints, entry.datatype, datatypeRules);
+    const effectiveConstraints = selectAlternative(path, entry, merged, datatypeRules, ctx);
+    if (effectiveConstraints.datatype !== undefined && entry.datatype !== effectiveConstraints.datatype) {
+        emitError(ctx, createDiag(
+            path,
+            entry.span,
+            `Datatype mismatch: expected ${effectiveConstraints.datatype}, got ${entry.datatype ?? '<none>'}`,
+            ErrorCodes.DATATYPE_MISMATCH
+        ));
+    }
+
+    if (effectiveConstraints.kind !== undefined && !kindMatches(entry.type, effectiveConstraints.kind, entry.raw, effectiveConstraints)) {
+        emitError(ctx, createDiag(
+            path,
+            entry.span,
+            `Kind mismatch: expected ${effectiveConstraints.kind}, got ${entry.type}`,
+            ErrorCodes.KIND_MISMATCH
+        ));
+    }
+
+    if (effectiveConstraints.container_kind !== undefined) {
+        const containerOk = effectiveConstraints.container_kind === 'list'
             ? (entry.type === 'ListLiteral' || entry.type === 'ListNode')
             : entry.type === 'TupleLiteral';
         if (!containerOk) {
             emitError(ctx, createDiag(
                 path,
                 entry.span,
-                `Container kind mismatch: expected ${effectiveConstraints.type_is}, got ${entry.type}`,
+                `Container kind mismatch: expected ${effectiveConstraints.container_kind}, got ${entry.type}`,
                 ErrorCodes.WRONG_CONTAINER_KIND
             ));
         }
     }
 
-    if (effectiveConstraints.type !== undefined && !constraintTypeMatches(entry.type, effectiveConstraints.type, entry.raw, effectiveConstraints)) {
-        emitError(ctx, createDiag(
-            path,
-            entry.span,
-            `Type mismatch: expected ${effectiveConstraints.type}, got ${entry.type}`,
-            ErrorCodes.TYPE_MISMATCH
-        ));
-    }
-
     checkLexicalLiteralConstraint(path, entry, effectiveConstraints, ctx);
-
-    if (effectiveConstraints.datatype !== undefined && entry.datatype !== effectiveConstraints.datatype) {
-        emitError(ctx, createDiag(
-            path,
-            entry.span,
-            `Datatype mismatch: expected ${effectiveConstraints.datatype}, got ${entry.datatype ?? '<none>'}`,
-            ErrorCodes.TYPE_MISMATCH
-        ));
-    }
 
     if (effectiveConstraints.reference === 'require' && !isReferenceType(entry.type)) {
         emitError(ctx, createDiag(
@@ -1583,6 +1447,7 @@ function validateAttributeEntry(
         }
     }
 
+    checkNumberPredicates(path, entry, effectiveConstraints, ctx);
     if (hasDigitFormConstraints(effectiveConstraints) && isDigitFormLiteral(entry.type)) {
         const digitCount = countFormDigits(entry.type, entry.raw);
         if ((entry.type === 'NumberLiteral' || entry.type === 'RadixLiteral') && effectiveConstraints.sign === 'unsigned' && isFormNegative(entry.raw)) {
@@ -1705,24 +1570,6 @@ function mergeDatatypeRuleConstraints(
     const datatypeRule = datatypeRules[datatypeBase(datatype).toLowerCase()];
     if (!datatypeRule) return constraints;
     return { ...datatypeRule, ...constraints };
-}
-
-function constraintTypeMatches(actualType: string, expectedType: string, raw: string, constraints?: ConstraintsV1): boolean {
-    if (constraints?.nullable === true && actualType === 'NullLiteral') return true;
-    if (constraints?.allow_infinity === true && actualType === 'InfinityLiteral' && isNumericExpectedType(expectedType)) return true;
-    if (constraints?.allow_nan === true && actualType === 'NaNLiteral' && isNumericExpectedType(expectedType)) return true;
-    if (actualType === expectedType) return true;
-    if (actualType === 'DateTimeLiteral' && expectedType === 'WTCDateTimeLiteral' && raw.includes('&')) return true;
-    if (actualType === 'NumberLiteral') {
-        if (expectedType === 'IntegerLiteral') return /^[+-]?\d[\d_]*$/.test(raw);
-        if (expectedType === 'FloatLiteral') return /^[+-]?(?:\d[\d_]*\.\d[\d_]*|\d[\d_]*\.|\.\d[\d_]*|\d[\d_]*[eE][+-]?\d[\d_]*)$/.test(raw);
-    }
-    const satisfies = TYPE_ALIASES[actualType];
-    return Boolean(satisfies?.includes(expectedType));
-}
-
-function isNumericExpectedType(expectedType: string): boolean {
-    return expectedType === 'NumberLiteral' || expectedType === 'IntegerLiteral' || expectedType === 'FloatLiteral';
 }
 
 function checkLexicalLiteralConstraints(
@@ -1909,24 +1756,9 @@ function isReferenceType(type: string): boolean {
     return type === 'CloneReference' || type === 'PointerReference';
 }
 
-function datatypeTypeMatches(actualType: string, expectedType: string, raw: string): boolean {
-    if (actualType === expectedType) return true;
-    if (actualType === 'DateTimeLiteral' && expectedType === 'WTCDateTimeLiteral' && raw.includes('&')) return true;
-    if (actualType === 'NumberLiteral') {
-        if (expectedType === 'IntegerLiteral') {
-            return /^[+-]?\d[\d_]*$/.test(raw);
-        }
-        if (expectedType === 'FloatLiteral') {
-            return /^[+-]?(?:\d[\d_]*\.\d[\d_]*|\d[\d_]*\.|\.\d[\d_]*|\d[\d_]*[eE][+-]?\d[\d_]*)$/.test(raw);
-        }
-    }
-    if (actualType === 'NumberLiteral' && expectedType === 'NumberLiteral') return true;
-    return false;
-}
-
 function normalizeRangeLiteral(type: string, raw: string): string | null {
     const normalized = raw.replace(/_/g, '');
-    if (type !== 'FloatLiteral' && type !== 'NumberLiteral' && type !== 'IntegerLiteral') return null;
+    if (type !== 'NumberLiteral') return null;
     return compareNumericValues(normalized, normalized) === null ? null : normalized;
 }
 
@@ -1991,10 +1823,6 @@ function firstInvalidRadixDigit(raw: string, radix: number): string | null {
         if (value !== null && value >= radix) return char;
     }
     return null;
-}
-
-function isNegative(raw: string): boolean {
-    return raw.startsWith('-');
 }
 
 function isFormNegative(raw: string): boolean {

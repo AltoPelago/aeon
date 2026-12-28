@@ -2829,7 +2829,7 @@ fn serialize_canonical_value(value: &Value) -> String {
         | Value::TimeLiteral { raw } => raw.clone(),
         Value::SymbolicLiteral { raw, .. } => raw.clone(),
         Value::SansaAddressLiteral { canonical, .. } => canonical.clone(),
-        Value::HexLiteral { raw } => format!("\"{}\"", escape_json(raw)),
+        Value::HexLiteral { raw, .. } => format!("\"{}\"", escape_json(raw)),
         Value::CloneReference { segments, .. } => {
             format!("\"~{}\"", render_reference_path(segments))
         }
@@ -2962,7 +2962,7 @@ fn envelope_literal_value(value: &Value) -> Option<String> {
         Value::NumberLiteral { raw }
         | Value::ToggleLiteral { raw }
         | Value::BooleanLiteral { raw }
-        | Value::HexLiteral { raw }
+        | Value::HexLiteral { raw, .. }
         | Value::SeparatorLiteral { raw }
         | Value::EncodingLiteral { raw }
         | Value::RadixLiteral { raw }
@@ -3568,9 +3568,9 @@ fn render_value_json_string(value: &Value) -> String {
             if raw == "true" { "true" } else { "false" },
             escape_json(raw)
         ),
-        Value::HexLiteral { raw } => format!(
+        Value::HexLiteral { value, raw } => format!(
             "{{\"type\":\"HexLiteral\",\"value\":\"{}\",\"raw\":\"{}\"}}",
-            escape_json(raw.trim_start_matches('#')),
+            escape_json(value),
             escape_json(raw)
         ),
         Value::SeparatorLiteral { raw } => format!(
@@ -3734,7 +3734,7 @@ fn render_human_value(value: &Value) -> String {
         Value::NumberLiteral { raw }
         | Value::BooleanLiteral { raw }
         | Value::ToggleLiteral { raw }
-        | Value::HexLiteral { raw }
+        | Value::HexLiteral { raw, .. }
         | Value::SeparatorLiteral { raw }
         | Value::EncodingLiteral { raw }
         | Value::RadixLiteral { raw }
@@ -4084,7 +4084,7 @@ fn header_field_value(header: Option<&aeon_core::HeaderFields>, key: &str) -> Op
         Value::NumberLiteral { raw }
         | Value::BooleanLiteral { raw }
         | Value::ToggleLiteral { raw }
-        | Value::HexLiteral { raw }
+        | Value::HexLiteral { raw, .. }
         | Value::SeparatorLiteral { raw }
         | Value::EncodingLiteral { raw }
         | Value::RadixLiteral { raw }
@@ -4106,7 +4106,7 @@ fn header_schema_contexts(header: Option<&aeon_core::HeaderFields>) -> BTreeMap<
             Value::NumberLiteral { raw }
             | Value::BooleanLiteral { raw }
             | Value::ToggleLiteral { raw }
-            | Value::HexLiteral { raw }
+            | Value::HexLiteral { raw, .. }
             | Value::SeparatorLiteral { raw }
             | Value::EncodingLiteral { raw }
             | Value::RadixLiteral { raw }
@@ -4254,11 +4254,11 @@ fn core_value_to_aeos(value: &Value) -> EventValue {
             elements: Vec::new(),
             bindings: Vec::new(),
         },
-        Value::HexLiteral { raw } => EventValue {
+        Value::HexLiteral { value, raw } => EventValue {
             structural_id: None,
             value_type: String::from("HexLiteral"),
             raw: Some(raw.clone()),
-            value: Some(JsonValue::String(raw.clone())),
+            value: Some(JsonValue::String(value.clone())),
             path: None,
             elements: Vec::new(),
             bindings: Vec::new(),
@@ -4998,13 +4998,23 @@ fn read_schema_contract_aeon_file(
     // Schema bounds are exact decimal claims and may intentionally exceed the
     // JSON safe-integer range. Loose finalization preserves those lexemes as
     // strings for AEOS validation instead of rejecting the contract document.
-    let finalized = finalize_json(
+    let finalized = aeon_finalize::finalize_json_with_literal_checks(
         &compiled.events,
         FinalizeOptions {
             mode: FinalizeMode::Loose,
             ..FinalizeOptions::default()
         },
+        None,
+        Some(aeon_aeos::schema_allows_toggle),
     );
+    if finalized
+        .meta
+        .errors
+        .iter()
+        .any(|e| e.code == "FINALIZE_TOGGLE_CHECK")
+    {
+        return Err(format!("Schema integral must be boolean: {file}"));
+    }
     if !finalized.meta.errors.is_empty() {
         return Err(format!(
             "Schema contract AEON file failed to finalize: {file}"
@@ -5268,8 +5278,8 @@ mod tests {
             format!("schema_id = \"{schema_id}\""),
             String::from("schema_version = \"1.0.0\""),
             String::from("rules = ["),
-            String::from("  { path = \"$.app.name\", constraints = { type = \"StringLiteral\", required = true } },"),
-            String::from("  { path = \"$.app.port\", constraints = { type = \"NumberLiteral\", required = true } }"),
+            String::from("  { path = \"$.app.name\", constraints = { kind = \"StringLiteral\", required = true } },"),
+            String::from("  { path = \"$.app.port\", constraints = { kind = \"NumberLiteral\", required = true } }"),
             String::from("]"),
         ]
         .join("\n")
@@ -6665,7 +6675,7 @@ mod tests {
         let input = dir.join("input.aeon");
         fs::write(
             &schema,
-            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"type":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"type":"NumberLiteral","required":true}}]}"#,
+            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"kind":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"kind":"NumberLiteral","required":true}}]}"#,
         )
         .expect("schema");
         fs::write(&input, "app = {\n  name = \"AEON\"\n  port = 8080\n}\n").expect("input");
@@ -6736,7 +6746,7 @@ mod tests {
         let input = dir.join("input.aeon");
         fs::write(
             &schema,
-            r#"{"schema_id":"aeon.test.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.name","constraints":{"type":"StringLiteral","required":true}},{"path":"$.port","constraints":{"type":"NumberLiteral","required":true}}]}"#,
+            r#"{"schema_id":"aeon.test.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.name","constraints":{"kind":"StringLiteral","required":true}},{"path":"$.port","constraints":{"kind":"NumberLiteral","required":true}}]}"#,
         )
         .expect("schema");
         fs::write(
@@ -6786,7 +6796,7 @@ mod tests {
         let input = dir.join("input.aeon");
         fs::write(
             &schema,
-            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"type":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"type":"NumberLiteral","required":true}}]}"#,
+            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"kind":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"kind":"NumberLiteral","required":true}}]}"#,
         )
         .expect("schema");
         fs::write(&input, "app = {\n  name = \"AEON\"\n}\n").expect("input");
@@ -6814,7 +6824,7 @@ mod tests {
         let input = dir.join("input.aeon");
         fs::write(
             &schema,
-            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"type":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"type":"NumberLiteral","required":true}}]}"#,
+            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"kind":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"kind":"NumberLiteral","required":true}}]}"#,
         )
         .expect("schema");
         fs::write(
@@ -6882,7 +6892,7 @@ mod tests {
         let input = dir.join("input.aeon");
         fs::write(
             &schema,
-            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"type":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"type":"NumberLiteral","required":true}}]}"#,
+            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"kind":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"kind":"NumberLiteral","required":true}}]}"#,
         )
         .expect("schema");
         fs::write(
@@ -6995,7 +7005,7 @@ mod tests {
         let input = dir.join("input.aeon");
         fs::write(
             &schema,
-            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"type":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"type":"NumberLiteral","required":true}}]}"#,
+            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"kind":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"kind":"NumberLiteral","required":true}}]}"#,
         )
         .expect("schema");
         fs::write(
@@ -7034,7 +7044,7 @@ mod tests {
         let input = dir.join("input.aeon");
         fs::write(
             &schema,
-            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"type":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"type":"NumberLiteral","required":true}}]}"#,
+            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"kind":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"kind":"NumberLiteral","required":true}}]}"#,
         )
         .expect("schema");
         fs::write(&input, "app = {\n  name = \"AEON\"\n}\n").expect("input");
@@ -7458,7 +7468,7 @@ mod tests {
         .expect("input");
         fs::write(
             &schema,
-            r#"{"schema_id":"altopelago.applied.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"type":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"type":"NumberLiteral","required":true}}]}"#,
+            r#"{"schema_id":"altopelago.applied.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"kind":"StringLiteral","required":true}},{"path":"$.app.port","constraints":{"kind":"NumberLiteral","required":true}}]}"#,
         )
         .expect("schema");
 
@@ -7765,7 +7775,7 @@ mod tests {
         let input = dir.join("input.aeon");
         fs::write(
             &schema,
-            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"type":"StringLiteral","required":true}}]}"#,
+            r#"{"schema_id":"aeon.gp.schema.v1","schema_version":"1.0.0","rules":[{"path":"$.app.name","constraints":{"kind":"StringLiteral","required":true}}]}"#,
         )
         .expect("schema");
         fs::write(&input, "app = {\n  name = \"AEON\"\n}\n").expect("input");

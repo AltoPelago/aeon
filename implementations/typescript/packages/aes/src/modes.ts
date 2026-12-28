@@ -143,7 +143,7 @@ export class DatatypeLiteralMismatchError extends ModeEnforcementError {
 export class CustomDatatypeNotAllowedError extends ModeEnforcementError {
     constructor(span: Span, path: string, datatype: string) {
         super(
-            `Custom datatype not allowed in typed mode at '${path}': ':${datatype}' requires --datatype-policy allow_custom`,
+            `Custom datatype not allowed under reserved_only at '${path}': ':${datatype}' requires --datatype-policy allow_custom`,
             span,
             'CUSTOM_DATATYPE_NOT_ALLOWED',
             path
@@ -262,7 +262,7 @@ function checkStandardField(event: AssignmentEvent, path: string): ModeEnforceme
  * - Every binding must have an explicit type annotation
  *
  * In strict mode only:
- * - Untyped toggle literals (yes/no/on/off) require :toggle type
+ * - Toggle literals require a declaration. The revised grammar applies the ordinary datatype policy.
  *
  * In transport mode:
  * - Untyped values are allowed (stay raw, no semantic interpretation)
@@ -280,7 +280,7 @@ export function enforceMode(
     const mode = options.mode ?? declared ?? 'transport';
     const datatypePolicy = options.datatypePolicy ?? defaultDatatypePolicyForMode(mode);
     const { customDatatypeKinds } = options;
-    const allowCustom = mode === 'transport' || datatypePolicy === 'allow_custom';
+    const allowCustom = datatypePolicy === 'allow_custom' || (!revised && mode === 'transport');
     const errors: ModeEnforcementError[] = [];
     const bodyIndex = new Map<string, number>();
     const noTargets = new Map<string, number>();
@@ -323,8 +323,24 @@ export function enforceMode(
                 errors.push(fieldError);
                 continue;
             }
+            if (!allowCustom) {
+                const denied = deniedGeneric(owner, event.datatype, event.genericNames);
+                if (denied) {
+                    errors.push(denied);
+                    continue;
+                }
+            }
         }
-        validateMetadataDatatypes(event, owner, (value, path, span, datatype, validation) => {
+        validateMetadataDatatypes(event, owner, (value, path, span, datatype, validation, genericNames) => {
+            if (revised && !allowCustom) {
+                const denied = value.type === 'NodeLiteral'
+                    ? deniedGeneric(path, value.datatype?.name, value.datatype?.genericNames)
+                    : deniedGeneric(path, datatype, genericNames);
+                if (denied) {
+                    errors.push(denied);
+                    return;
+                }
+            }
             if (value.type === 'NodeLiteral') {
                 const error = validateNodeDatatype(value, path, span, mode, allowCustom, customDatatypeKinds, revised);
                 if (error) errors.push(error);
@@ -398,8 +414,8 @@ export function enforceMode(
 
         const expectedKinds = expectedKindsForReservedDatatype(event.datatype, revised);
         const kinds = expectedKinds ?? customDatatypeKinds?.(event.datatype);
-        const isSwitch = datatypeBase(event.datatype) === 'switch';
-        const actualKind = kinds || isSwitch || mode === 'strict'
+        const isSwitch = !revised && datatypeBase(event.datatype) === 'switch';
+        const actualKind = kinds || isSwitch || (!revised && mode === 'strict')
             ? resolveDatatypeCheckKind(event.value, events, pathToIndex, event.datatype, referenceCache)
             : undefined;
         if (isSwitch && actualKind === 'ToggleLiteral') {
@@ -410,7 +426,7 @@ export function enforceMode(
             errors.push(new CustomDatatypeNotAllowedError(event.datatypeSpan ?? event.span, owner, event.datatype));
             continue;
         }
-        if (mode === 'strict' && !expectedKinds && actualKind === 'ToggleLiteral') {
+        if (!revised && mode === 'strict' && !expectedKinds && actualKind === 'ToggleLiteral') {
             errors.push(new CustomToggleAliasNotAllowedError(event.span, owner, event.datatype));
             continue;
         }
@@ -626,13 +642,13 @@ function validateAnonymousDatatype(
 ): ModeEnforcementError | undefined {
     const expectedKinds = expectedKindsForReservedDatatype(datatype, referenceCache.revised);
     const actualKind = resolveDatatypeCheckKind(value, events, pathToIndex, datatype, referenceCache);
-    if (datatypeBase(datatype) === 'switch' && actualKind === 'ToggleLiteral') {
+    if (!referenceCache.revised && datatypeBase(datatype) === 'switch' && actualKind === 'ToggleLiteral') {
         return new CustomToggleAliasNotAllowedError(span, path, datatype);
     }
-    if ((mode === 'strict' || mode === 'custom') && !expectedKinds && datatypePolicy === 'reserved_only') {
+    if ((referenceCache.revised || mode !== 'transport') && !expectedKinds && datatypePolicy === 'reserved_only') {
         return new CustomDatatypeNotAllowedError(span, path, datatype);
     }
-    if (mode === 'strict' && !expectedKinds && actualKind === 'ToggleLiteral') {
+    if (!referenceCache.revised && mode === 'strict' && !expectedKinds && actualKind === 'ToggleLiteral') {
         return new CustomToggleAliasNotAllowedError(span, path, datatype);
     }
     if (expectedKinds && !expectedKinds.includes(actualKind)) {
@@ -723,6 +739,14 @@ function base64UrlSextet(char: string): number {
     return char === '-' ? 62 : 63;
 }
 
+function deniedGeneric(
+    path: string, datatype: string | null | undefined, names: AssignmentEvent['genericNames'],
+): ModeEnforcementError | undefined {
+    if (!names || !datatype || !expectedKindsForReservedDatatype(datatype, true)) return undefined;
+    const denied = names.find(token => !expectedKindsForReservedDatatype(token.name, true));
+    return denied && new CustomDatatypeNotAllowedError(denied.span, path, denied.name);
+}
+
 function validateNodeDatatype(
     node: Extract<Value, { type: 'NodeLiteral' }>,
     path: string,
@@ -734,11 +758,11 @@ function validateNodeDatatype(
 ): ModeEnforcementError | undefined {
     if (!node.datatype) return undefined;
     const datatype = formatDatatypeAnnotation(node.datatype);
-    if (mode === 'strict' && datatypeBase(datatype) !== 'node') {
+    if (!revised && mode === 'strict' && datatypeBase(datatype) !== 'node') {
         return new InvalidNodeDatatypeError(span, path, datatype);
     }
     const reserved = expectedKindsForReservedDatatype(datatype, revised);
-    if (!allowCustom && !reserved) return new CustomDatatypeNotAllowedError(span, path, datatype);
+    if (!allowCustom && !reserved) return new CustomDatatypeNotAllowedError(revised ? node.datatype.span : span, path, datatype);
     const kinds = reserved ?? customKinds?.(datatype);
     if (kinds && !kinds.includes('NodeLiteral')) {
         return new DatatypeLiteralMismatchError(span, path, datatype, 'NodeLiteral', kinds);
@@ -749,7 +773,7 @@ function validateNodeDatatype(
 function validateMetadataDatatypes(
     event: AssignmentEvent,
     owner: string,
-    check: (value: Value, path: string, span: Span, datatype: string | null | undefined, validation?: 'node-attribute' | 'node-child' | 'node-member') => void,
+    check: (value: Value, path: string, span: Span, datatype: string | null | undefined, validation?: 'node-attribute' | 'node-child' | 'node-member', genericNames?: AssignmentEvent['genericNames']) => void,
     revised: boolean,
 ): void {
     interface Claim {
@@ -757,6 +781,7 @@ function validateMetadataDatatypes(
         readonly path: string;
         readonly datatype?: string | null;
         readonly span: Span;
+        readonly genericNames?: AssignmentEvent['genericNames'];
         readonly projectedNodeAttributes?: boolean;
         readonly validation?: 'node-attribute' | 'node-child' | 'node-member';
         readonly nodePayload?: boolean;
@@ -771,6 +796,7 @@ function validateMetadataDatatypes(
                 tasks.push({
                     value: entry.value, path, span: entry.span ?? entry.value.span,
                     datatype: entry.datatype && formatDatatypeAnnotation(entry.datatype),
+                    genericNames: entry.datatype?.genericNames,
                     ...(revised || isNodeAttribute ? { validation: 'node-attribute', nodePayload: revised } : {}),
                 });
             }
@@ -782,7 +808,7 @@ function validateMetadataDatatypes(
             projected(entry.annotations, path, inNode || entry.value.type === 'NodeLiteral');
             tasks.push({
                 value: entry.value, path, span: entry.span ?? entry.value.span,
-                datatype: entry.datatype ?? null, projectedNodeAttributes: entry.annotations !== undefined,
+                genericNames: entry.genericNames, datatype: entry.datatype ?? null, projectedNodeAttributes: entry.annotations !== undefined,
                 ...(revised || inNode ? { validation: 'node-attribute', nodePayload: revised } : {}),
             });
         }
@@ -799,14 +825,15 @@ function validateMetadataDatatypes(
     projected(event.annotations, owner, root.type === 'NodeLiteral');
 
     while (tasks.length > 0) {
-        const { value, path, datatype, span, projectedNodeAttributes, validation, nodePayload } = tasks.pop()!;
-        check(value, path, span, datatype, validation);
+        const { value, path, datatype, span, projectedNodeAttributes, validation, nodePayload, genericNames } = tasks.pop()!;
+        check(value, path, span, datatype, validation, genericNames);
 
         switch (value.type) {
             case 'TypedValue':
                 tasks.push({
                     value: value.value, path, span: value.span,
                     datatype: value.datatype && formatDatatypeAnnotation(value.datatype),
+                    genericNames: value.datatype?.genericNames,
                     ...(nodePayload ? { nodePayload, validation: 'node-child' } : {}),
                 });
                 attributes(value.attributes, path);
@@ -817,6 +844,7 @@ function validateMetadataDatatypes(
                     tasks.push({
                         value: binding.value, path: child, span: binding.span,
                         datatype: binding.datatype && formatDatatypeAnnotation(binding.datatype),
+                        genericNames: binding.datatype?.genericNames,
                         ...(nodePayload ? { nodePayload, validation: 'node-member' } : {}),
                     });
                     attributes(binding.attributes, child, nodePayload);

@@ -14,7 +14,7 @@ const FILM_SCALAR = Uint8Array.from(
 test('runs Film -> portable AES -> schema -> JSON materialization', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.message', constraints: { type: 'StringLiteral', required: true } },
+            { path: '$.message', constraints: { kind: 'StringLiteral', required: true } },
         ],
     };
     const result = runFilmRuntime(FILM_SCALAR, { schema });
@@ -60,7 +60,7 @@ test('keeps Film byte policy separate from shared AES limits', () => {
 test('runs compile -> schema -> resolve -> finalize in strict mode', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.copy', constraints: { type: 'CloneReference' } },
+            { path: '$.copy', constraints: { kind: 'CloneReference' } },
         ],
     };
 
@@ -165,8 +165,8 @@ test('runs Telex -> portable AES -> schema -> JSON materialization', () => {
     assert.ok(wire);
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.name', constraints: { type: 'StringLiteral', required: true } },
-            { path: '$.values', constraints: { type: 'ListNode', required: true } },
+            { path: '$.name', constraints: { kind: 'StringLiteral', required: true } },
+            { path: '$.values', constraints: { kind: 'ListNode', required: true } },
         ],
     };
 
@@ -284,7 +284,7 @@ test('runtime supports linked-json pointer aliases as live getters and setters',
 test('skips in-profile processors to preserve phase ordering', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.copy', constraints: { type: 'CloneReference' } },
+            { path: '$.copy', constraints: { kind: 'CloneReference' } },
         ],
     };
 
@@ -308,8 +308,8 @@ test('typed runtime returns typed document', () => {
 
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.name', constraints: { type: 'StringLiteral', required: true } },
-            { path: '$.port', constraints: { type: 'NumberLiteral', required: true } },
+            { path: '$.name', constraints: { kind: 'StringLiteral', required: true } },
+            { path: '$.port', constraints: { kind: 'NumberLiteral', required: true } },
         ],
     };
 
@@ -327,7 +327,7 @@ test('typed runtime guard fails closed in strict mode', () => {
 
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.enabled', constraints: { type: 'BooleanLiteral', required: true } },
+            { path: '$.enabled', constraints: { kind: 'BooleanLiteral', required: true } },
         ],
     };
 
@@ -351,7 +351,7 @@ test('typed runtime guard warns in loose mode and keeps output', () => {
 
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.enabled', constraints: { type: 'BooleanLiteral', required: true } },
+            { path: '$.enabled', constraints: { kind: 'BooleanLiteral', required: true } },
         ],
     };
 
@@ -375,7 +375,7 @@ test('typed runtime binder reuses schema', () => {
 
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.name', constraints: { type: 'StringLiteral', required: true } },
+            { path: '$.name', constraints: { kind: 'StringLiteral', required: true } },
         ],
     };
 
@@ -389,8 +389,8 @@ test('typed runtime binder reuses schema', () => {
 test('runtime supports projected materialization without rejecting extra fields', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.app.name', constraints: { type: 'StringLiteral', required: true } },
-            { path: '$.app.port', constraints: { type: 'NumberLiteral', required: true } },
+            { path: '$.app.name', constraints: { kind: 'StringLiteral', required: true } },
+            { path: '$.app.port', constraints: { kind: 'NumberLiteral', required: true } },
         ],
     };
 
@@ -415,7 +415,7 @@ test('runtime rejects extra fields when schema world is closed', () => {
     const schema: SchemaV1 = {
         world: 'closed',
         rules: [
-            { path: '$.app.name', constraints: { type: 'StringLiteral', required: true } },
+            { path: '$.app.name', constraints: { kind: 'StringLiteral', required: true } },
         ],
     };
 

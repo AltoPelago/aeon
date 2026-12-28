@@ -6,7 +6,7 @@
 
 import type { SchemaV1, SchemaRule } from '../types/schema.js';
 import { requiredSelectorParts, SELECTOR_COUNT_MAX } from './selectorRequired.js';
-import { hasUnknownConstraintKeys } from '../types/schema.js';
+import { hasUnknownConstraintKeys, invalidKindOrNumberPolicy } from '../types/schema.js';
 import type { DiagContext } from '../diag/emit.js';
 import { createDiag, emitError } from '../diag/emit.js';
 import { ErrorCodes } from '../diag/codes.js';
@@ -195,7 +195,7 @@ function validateReferenceConstraints(
     const referenceKind = constraints.reference_kind;
     const referenceTargetPattern = constraints.reference_target_pattern;
     const resolveReferenceForm = constraints.resolve_reference_form;
-    const expectedType = typeof constraints.type === 'string' ? constraints.type : undefined;
+    const expectedKind = typeof constraints.kind === 'string' ? constraints.kind : undefined;
     const schemaReferencePolicy = schema.reference_policy;
 
     if (reference !== undefined && (typeof reference !== 'string' || !['allow', 'forbid', 'require'].includes(reference))) {
@@ -269,47 +269,47 @@ function validateReferenceConstraints(
         return false;
     }
 
-    if (reference === 'forbid' && expectedType !== undefined && isReferenceType(expectedType)) {
+    if (reference === 'forbid' && expectedKind !== undefined && isReferenceType(expectedKind)) {
         emitError(ctx, createDiag(
             rulePath,
             null,
-            `reference='forbid' conflicts with type='${expectedType}' for path ${rulePath}`,
+            `reference='forbid' conflicts with kind='${expectedKind}' for path ${rulePath}`,
             ErrorCodes.INVALID_REFERENCE_CONSTRAINT
         ));
         return false;
     }
 
-    if (reference === 'require' && expectedType !== undefined && !isReferenceType(expectedType)) {
+    if (reference === 'require' && expectedKind !== undefined && !isReferenceType(expectedKind)) {
         emitError(ctx, createDiag(
             rulePath,
             null,
-            `reference='require' conflicts with non-reference type='${expectedType}' for path ${rulePath}`,
+            `reference='require' conflicts with non-reference kind='${expectedKind}' for path ${rulePath}`,
             ErrorCodes.INVALID_REFERENCE_CONSTRAINT
         ));
         return false;
     }
 
-    if (referenceKind === 'clone' && expectedType === 'PointerReference') {
+    if (referenceKind === 'clone' && expectedKind === 'PointerReference') {
         emitError(ctx, createDiag(
             rulePath,
             null,
-            `reference_kind='clone' conflicts with type='PointerReference' for path ${rulePath}`,
+            `reference_kind='clone' conflicts with kind='PointerReference' for path ${rulePath}`,
             ErrorCodes.INVALID_REFERENCE_CONSTRAINT
         ));
         return false;
     }
 
-    if (referenceKind === 'pointer' && expectedType === 'CloneReference') {
+    if (referenceKind === 'pointer' && expectedKind === 'CloneReference') {
         emitError(ctx, createDiag(
             rulePath,
             null,
-            `reference_kind='pointer' conflicts with type='CloneReference' for path ${rulePath}`,
+            `reference_kind='pointer' conflicts with kind='CloneReference' for path ${rulePath}`,
             ErrorCodes.INVALID_REFERENCE_CONSTRAINT
         ));
         return false;
     }
 
-    if (schemaReferencePolicy === 'forbid' && (reference === 'require' || (expectedType !== undefined && isReferenceType(expectedType)))) {
+    if (schemaReferencePolicy === 'forbid' && (reference === 'require' || (expectedKind !== undefined && isReferenceType(expectedKind)))) {
         emitError(ctx, createDiag(
             rulePath,
             null,
@@ -378,6 +378,12 @@ function validateConstraintTree(
         return false;
     }
 
+    const invalid = invalidKindOrNumberPolicy(constraints);
+    if (invalid) {
+        emitError(ctx, createDiag(rulePath, null, `Invalid ${invalid} constraint for path ${rulePath}`, ErrorCodes.INVALID_SCHEMA_POLICY));
+        return false;
+    }
+
     if (!validateReferenceConstraints(schema, rulePath, constraints, ctx)) {
         return false;
     }
@@ -399,7 +405,7 @@ function validateConstraintTree(
         }
     }
 
-    for (const key of ['type', 'null_value', 'sign', 'datatype', 'temporal_context_policy'] as const) {
+    for (const key of ['null_value', 'sign', 'datatype', 'temporal_context_policy'] as const) {
         const value = constraints[key];
         if (value !== undefined && typeof value !== 'string') {
             emitError(ctx, createDiag(

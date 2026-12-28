@@ -231,7 +231,7 @@ class SansaDocumentTests(unittest.TestCase):
 
     def test_indexed_fallback_preserves_only_declared_element_identity(self):
         events={}
-        aeos.hydrate_indexed_fallback('$.a',{'structuralId':'owner','elements':[{'type':'IntegerLiteral','value':'1','structuralId':'item'},{'type':'IntegerLiteral','value':'2'}]},None,events)
+        aeos.hydrate_indexed_fallback('$.a',{'structuralId':'owner','elements':[{'type':'NumberLiteral','value':'1','structuralId':'item'},{'type':'NumberLiteral','value':'2'}]},None,events)
         self.assertEqual('item',events['$.a[0]']['structuralId'])
         self.assertIsNone(events['$.a[1]']['structuralId'])
 

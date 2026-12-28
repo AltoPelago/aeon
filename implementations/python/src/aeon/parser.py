@@ -46,6 +46,8 @@ from .ast import (
 from .errors import (
     AeonError,
     AttributeDepthExceededError,
+    EventCountExceededError,
+    ResourceLimitExceededError,
     DuplicateStructuralIdentityError,
     DatatypeComponentsExceededError,
     GenericArgumentsExceededError,
@@ -89,7 +91,7 @@ class Parser:
         source: str,
         tokens: list[Token],
         max_clarifier_values: int = 1,
-        max_generic_depth: int = 1,
+        max_generic_depth: int = 2,
         max_generic_arguments: int = 32,
         max_datatype_components: int = 64,
         max_attribute_depth: int = 1,
@@ -97,9 +99,27 @@ class Parser:
         *,
         allow_literal_word_headers: bool = True,
         header_prose: bool = False,
+        max_events: int | None = None,
+        max_path_depth: int = 1024,
+        max_path_characters: int = 8192,
+        max_string_codepoints: int = 1_048_576,
+        max_numeric_literal_characters: int = 1024,
+        max_key_segment_codepoints: int = 1024,
+        max_list_items: int = 65_536,
+        max_tuple_items: int = 65_536,
         track_non_lf_strings: bool = False,
     ) -> None:
         self.header_prose = header_prose
+        self.max_events = max_events if header_prose else None
+        self.max_path_depth = max_path_depth
+        self.max_path_characters = max_path_characters
+        self.path_lengths: list[int] = []
+        self.max_string_codepoints = max_string_codepoints
+        self.max_numeric_literal_characters = max_numeric_literal_characters
+        self.max_key_segment_codepoints = max_key_segment_codepoints
+        self.max_list_items = max_list_items
+        self.max_tuple_items = max_tuple_items
+        self.event_count = 0
         self.in_header = False
         self.selectors: list[ReferencePathSegment] = []
         self.source = source
@@ -267,8 +287,7 @@ class Parser:
                 if not bindings:
                     raise SyntaxError("The header must contain a field", self.previous().span)
             else:
-                binding = self.parse_binding()
-                binding.span = Span(marker.span.start, binding.span.end)
+                binding = self.parse_binding(header_start=marker.span.start)
                 if binding.key in STANDARD_FIELDS and binding.datatype is None and not isinstance(binding.value, NodeLiteral):
                     binding.datatype = TypeAnnotation(
                         STANDARD_FIELDS[binding.key], [], [], token.span, intrinsic=True,
@@ -358,25 +377,62 @@ class Parser:
             for parser in reversed(stack):
                 parser.close()
             self.selectors.clear()
+            self.path_lengths.clear()
+
+    def enter_node_key(self, token: Token, *, attribute: bool = False) -> None:
+        if self.header_prose:
+            if not self.is_key_token(token):
+                return  # The node parser diagnoses a missing or malformed tag.
+            self.key_from_token(token)
+        self.enter_selector(AttributePathSegment(key=token.value) if attribute else token.value, token.span)
+
+    def enter_selector(self, segment: ReferencePathSegment, span: Span) -> None:
+        if self.header_prose:
+            from .core import HEADER_ROOT, format_reference_target_path
+            parent = self.path_lengths[-1] if self.path_lengths else len(HEADER_ROOT if self.in_header else "$")
+            length = parent + len(format_reference_target_path([segment])) - 1
+            if length > self.max_path_characters:
+                raise ResourceLimitExceededError("max_path_characters", length, self.max_path_characters, span)
+            self.path_lengths.append(length)
+        self.selectors.append(segment)
+
+    def leave_selector(self) -> None:
+        self.selectors.pop()
+        if self.header_prose:
+            self.path_lengths.pop()
+
+    def admit_event(self, start: Position) -> None:
+        """Reserve the occurrence before reading its key, attributes or value."""
+        if not self.header_prose:
+            return
+        if self.max_events is not None and self.event_count >= self.max_events:
+            raise EventCountExceededError(self.event_count + 1, self.max_events, Span(start, start))
+        depth = int(self.in_header) + len(self.selectors) + 1
+        if depth > self.max_path_depth:
+            raise ResourceLimitExceededError("max_path_depth", depth, self.max_path_depth, Span(start, start))
+        self.event_count += 1
 
     def parse_binding(self, *, header_key: str | None = None, header_start: Position | None = None) -> Binding:
         return self.parse_tree(self.binding(header_key=header_key, header_start=header_start))
 
     def binding(self, *, header_key: str | None = None, header_start: Position | None = None) -> Generator[Generator, object, Binding]:
+        self.admit_event(header_start or self.peek().span.start)
         key_index = self.skip_layout_index(self.current + 1) if self.check("LANGLE") else self.current
         name = self.tokens[key_index]
         key_span = name.span if self.header_prose else None
-        self.selectors.append(name.value)
         start = header_start or self.peek().span.start
         if header_key is None:
             if self.check("LANGLE"):
+                self.enter_node_key(name)
                 node = cast(NodeLiteral, (yield self.parse_value()))
-                self.selectors.pop()
-                return Binding(key=node.tag, value=node, datatype=None, attributes=[], span=cast(Span, node.span), key_span=key_span)
+                self.leave_selector()
+                return Binding(key=node.tag, value=node, datatype=None, attributes=[],
+                               span=Span(start, cast(Span, node.span).end), key_span=key_span)
             key = self.key_from_token(self.consume_key_token("Expected binding key"))
         else:
             key = header_key
             self.skip_separators()
+        self.enter_selector(key, name.span)
         if header_key is None:
             self.skip_layout()
         structural_id = self.parse_optional_structural_identity()
@@ -406,7 +462,7 @@ class Parser:
         end = self.previous().span.end
         if self.check("AT"):
             raise SyntaxError("Postfix literal attributes are not valid Core v1 syntax", self.peek().span)
-        self.selectors.pop()
+        self.leave_selector()
         return Binding(key=key, value=value, datatype=datatype, attributes=attributes, span=Span(start=start, end=end), structural_id=structural_id, key_span=key_span)
 
     def parse_attribute(self, depth: int) -> Generator[Generator, object, Attribute]:
@@ -419,23 +475,24 @@ class Parser:
         entries: dict[str, AttributeEntry] = {}
         self.skip_layout()
         while not self.check("RBRACE"):
+            self.admit_event(self.peek().span.start)
             if self.check("LANGLE"):
                 name = self.tokens[self.skip_layout_index(self.current + 1)]
-                self.selectors.append(AttributePathSegment(key=name.value))
+                self.enter_node_key(name, attribute=True)
                 node = cast(NodeLiteral, (yield self.parse_value(node_attribute_depth=depth + 1)))
                 span = cast(Span, node.head_span)
                 if node.tag in RESERVED_ATTRIBUTE_KEYS:
                     raise SyntaxError(f"Reserved attribute key: {node.tag}", span)
                 if node.tag in entries:
                     raise AeonError(message=f"Duplicate key: '{node.tag}'", span=name.span if self.header_prose else span, code="DUPLICATE_KEY")
-                self.selectors.pop()
+                self.leave_selector()
                 entries[node.tag] = AttributeEntry(value=node, datatype=None, span=node.span)
                 self.consume_member_delimiter("RBRACE", "Expected attribute delimiter")
                 continue
             key_token = self.consume_key_token("Expected attribute key")
-            self.selectors.append(AttributePathSegment(key=key_token.value))
             entry_start = key_token.span.start
             key = self.key_from_token(key_token)
+            self.enter_selector(AttributePathSegment(key=key), key_token.span)
             if key in RESERVED_ATTRIBUTE_KEYS:
                 raise SyntaxError(f"Reserved attribute key: {key}", key_token.span)
             if key in entries:
@@ -458,7 +515,7 @@ class Parser:
             self.consume("EQUALS", "Expected '=' in attribute")
             self.skip_value_layout()
             value = yield self.parse_value(allow_node=False)
-            self.selectors.pop()
+            self.leave_selector()
             entries[key] = AttributeEntry(
                 value=value,
                 datatype=datatype,
@@ -474,7 +531,10 @@ class Parser:
         self,
         generic_depth: int = 0,
         components: list[int] | None = None,
+        generic_names: list[tuple[str, Span]] | None = None,
     ) -> TypeAnnotation:
+        if generic_names is None:
+            generic_names = []
         if components is None:
             components = [0]
         self.count_datatype_component(components, self.peek().span)
@@ -484,22 +544,24 @@ class Parser:
             raise SyntaxError("Expected type name", name_token.span)
         self.advance()
         name = name_token.value
+        if self.header_prose and generic_depth:
+            generic_names.append((name, name_token.span))
         end = name_token.span.end
         generic_args: list[str] = []
         clarifiers: list[str | int | float | NumberLiteral] = []
         self.skip_layout()
         if self.check("LANGLE"):
-            if generic_depth > self.max_generic_depth:
-                raise GenericDepthExceededError(generic_depth, self.max_generic_depth, self.peek().span)
+            if generic_depth + 1 > self.max_generic_depth:
+                raise GenericDepthExceededError(generic_depth + 1, self.max_generic_depth, self.peek().span)
             self.advance()
             self.skip_layout()
-            generic_args.append(self.parse_generic_argument(generic_depth, components))
+            generic_args.append(self.parse_generic_argument(generic_depth, components, generic_names))
             self.enforce_generic_argument_count(len(generic_args))
             self.skip_layout()
             while self.check("COMMA"):
                 self.advance()
                 self.skip_layout()
-                generic_args.append(self.parse_generic_argument(generic_depth, components))
+                generic_args.append(self.parse_generic_argument(generic_depth, components, generic_names))
                 self.enforce_generic_argument_count(len(generic_args))
                 self.skip_layout()
             end = self.consume("RANGLE", "Expected '>' to close generic arguments").span.end
@@ -513,19 +575,18 @@ class Parser:
                     if not clarifiers:
                         raise SyntaxError("Datatype clarifier must contain at least one string or number", token.span)
                     break
-                if token.kind == "STRING":
-                    clarifiers.append(token.value)
-                    self.advance()
-                elif token.kind == "NUMBER":
-                    clarifiers.append(NumberLiteral(value=normalize_number_literal(token.value), raw=token.value, span=token.span))
-                    self.advance()
-                else:
+                if token.kind not in {"STRING", "NUMBER"}:
                     raise SyntaxError("Expected clarifier value", token.span)
-                if len(clarifiers) > self.max_clarifier_values:
-                    raise ClarifierValuesExceededError(len(clarifiers), self.max_clarifier_values, token.span)
+                self.advance()
+                if len(clarifiers) >= self.max_clarifier_values:
+                    raise ClarifierValuesExceededError(len(clarifiers) + 1, self.max_clarifier_values, token.span)
                 self.count_datatype_component(components, token.span)
                 if token.kind == "STRING":
+                    self.check_string_limit(token.value, token.span)
                     self.observe_string(token.value, token.span)
+                    clarifiers.append(token.value)
+                else:
+                    clarifiers.append(self.number_literal(token))
                 self.skip_layout()
                 if self.check("RBRACKET"):
                     break
@@ -539,14 +600,17 @@ class Parser:
             name=name,
             generic_args=generic_args,
             clarifiers=clarifiers,
+            generic_names=tuple(generic_names) if not generic_depth else (),
             span=Span(start=start, end=end),
         )
 
-    def parse_generic_argument(self, generic_depth: int, components: list[int]) -> str:
+    def parse_generic_argument(
+        self, generic_depth: int, components: list[int], generic_names: list[tuple[str, Span]],
+    ) -> str:
         token = self.peek()
         if token.kind not in DATATYPE_NAME_TOKEN_KINDS:
             raise SyntaxError("Expected generic argument", token.span)
-        nested = self.parse_type_annotation(generic_depth + 1, components)
+        nested = self.parse_type_annotation(generic_depth + 1, components, generic_names)
         return self.format_type_annotation(nested)
 
     def enforce_generic_argument_count(self, observed: int) -> None:
@@ -655,6 +719,18 @@ class Parser:
     def is_allowed_separator_spec_char(value: str) -> bool:
         return bool(re.fullmatch(r"[A-Za-z0-9!#$%&*+\-.:;=?@^_|~<>]", value))
 
+    def number_literal(self, token: Token) -> NumberLiteral:
+        raw = token.value
+        if self.header_prose and len(raw) > self.max_numeric_literal_characters:
+            raise ResourceLimitExceededError(
+                "max_numeric_literal_characters", len(raw), self.max_numeric_literal_characters, token.span
+            )
+        return NumberLiteral(value=normalize_number_literal(raw), raw=raw, span=token.span)
+
+    def check_string_limit(self, value: str, span: Span) -> None:
+        if self.header_prose and len(value) > self.max_string_codepoints:
+            raise ResourceLimitExceededError("max_string_codepoints", len(value), self.max_string_codepoints, span)
+
     def parse_value(self, node_attribute_depth: int = 1, *, allow_node: bool = True) -> Generator[Generator, object, Value]:
         if not allow_node and self.check("LANGLE"):
             raise SyntaxError("A node declaration carries its own tag and metadata", self.peek().span)
@@ -669,7 +745,11 @@ class Parser:
             if self.check("LANGLE"):
                 return (yield self.parse_node(node_attribute_depth))
             if self.check("RANGLE"):
-                return self.parse_prose() if self.header_prose else self.parse_trimtick_string()
+                if not self.header_prose:
+                    return self.parse_trimtick_string()
+                prose = self.parse_prose()
+                self.check_string_limit(prose.value, prose.span)
+                return prose
             if self.check("IDENT") and self.check_next("LANGLE"):
                 self.record_legacy_node_followup_error()
                 raise SyntaxError("Node values must use the '<tag>' or '<tag(...)>' forms", self.peek().span)
@@ -683,7 +763,10 @@ class Parser:
                 return self.parse_pointer_reference()
             if self.check("TILDE"):
                 return self.parse_clone_reference()
-            return self.parse_literal()
+            literal = self.parse_literal()
+            if isinstance(literal, (StringLiteral, SymbolicLiteral)):
+                self.check_string_limit(literal.value, literal.span)
+            return literal
         finally:
             if counts_toward_nesting:
                 self.current_nesting_depth -= 1
@@ -768,9 +851,11 @@ class Parser:
         self.consume("LPAREN", "Expected '(' or '>' after node tag")
         self.skip_layout()
         while not self.check("RPAREN"):
-            self.selectors.append(len(children))
+            child_start = self.peek().span.start
+            self.admit_event(child_start)
+            self.enter_selector(len(children), Span(child_start, child_start))
             children.append((yield self.parse_anonymous_value()))
-            self.selectors.pop()
+            self.leave_selector()
             self.consume_member_delimiter("RPAREN", "Expected node child delimiter")
         self.consume("RPAREN", "Expected ')' to close node children")
         self.skip_layout()
@@ -799,14 +884,21 @@ class Parser:
         end = self.consume("RBRACE", "Expected '}' to close object").span.end
         return ObjectNode(bindings=bindings, attributes=[], span=Span(start=start, end=end))
 
+    def admit_item(self, index: int, counter: str, limit: int) -> None:
+        start = self.peek().span.start
+        self.admit_event(start)
+        if self.header_prose and index >= limit:
+            raise ResourceLimitExceededError(counter, index + 1, limit, Span(start, start))
+        self.enter_selector(index, Span(start, start))
+
     def parse_list(self) -> Generator[Generator, object, ListNode]:
         start = self.consume("LBRACKET", "Expected '['").span.start
         elements: list[Value] = []
         self.skip_layout()
-        while not self.check("RBRACKET"):
-            self.selectors.append(len(elements))
+        while not self.check("RBRACKET") and not (self.header_prose and self.check("EOF")):
+            self.admit_item(len(elements), "max_list_items", self.max_list_items)
             elements.append((yield self.parse_anonymous_value()))
-            self.selectors.pop()
+            self.leave_selector()
             self.consume_member_delimiter("RBRACKET", "Expected list delimiter")
         end = self.consume("RBRACKET", "Expected ']' to close list").span.end
         return ListNode(elements=elements, attributes=[], span=Span(start=start, end=end))
@@ -815,10 +907,10 @@ class Parser:
         start = self.consume("LPAREN", "Expected '('").span.start
         elements: list[Value] = []
         self.skip_layout()
-        while not self.check("RPAREN"):
-            self.selectors.append(len(elements))
+        while not self.check("RPAREN") and not (self.header_prose and self.check("EOF")):
+            self.admit_item(len(elements), "max_tuple_items", self.max_tuple_items)
             elements.append((yield self.parse_anonymous_value()))
-            self.selectors.pop()
+            self.leave_selector()
             if self.check("COMMA"):
                 self.advance()
                 self.skip_layout()
@@ -847,7 +939,30 @@ class Parser:
         return PointerReference(path=path, span=Span(start=start, end=self.previous().span.end))
 
     def parse_path(self) -> list[ReferencePathSegment]:
-        return ReferenceCursor(self).read_path()
+        reader = ReferenceCursor(self)
+        if not self.header_prose:
+            return reader.read_path()
+        self.skip_layout()  # The operator is separate from the address.
+        first = self.current
+        try:
+            path = reader.read_path()
+        except SyntaxError:
+            # Include the unexpected token to locate layout in an incomplete path.
+            stop = self.next_non_newline_index(self.current)
+            self.check_path_gaps(first, len(self.tokens) if stop is None else stop + 1)
+            raise
+        self.check_path_gaps(first, self.current)
+        return path
+
+    def check_path_gaps(self, first: int, stop: int) -> None:
+        end = None
+        for index in range(first, stop):
+            token = self.tokens[index]
+            if token.kind == "NEWLINE":
+                continue
+            if end is not None and end.offset != token.span.start.offset:
+                raise SyntaxError("Reference addresses must be contiguous", Span(end, token.span.start))
+            end = token.span.end
 
     def observe_string(self, value: str, span: Span) -> None:
         if (
@@ -883,7 +998,7 @@ class Parser:
             return StringLiteral(value=token.value, raw=token.value, delimiter=cast(str, token.quote), span=token.span)
         if token.kind == "NUMBER":
             self.advance()
-            return NumberLiteral(value=normalize_number_literal(token.value), raw=token.value, span=token.span)
+            return self.number_literal(token)
         if token.kind in {"TRUE", "FALSE"}:
             self.advance()
             return BooleanLiteral(value=token.value == "true", raw=token.value, span=token.span)
@@ -892,7 +1007,7 @@ class Parser:
             return ToggleLiteral(value=cast(str, token.value), raw=token.value, span=token.span)
         if token.kind == "HEX":
             self.advance()
-            return HexLiteral(value=token.value[1:], raw=token.value, span=token.span)
+            return HexLiteral(value=token.value[1:].replace("_", "").lower(), raw=token.value, span=token.span)
         if token.kind == "RADIX":
             self.advance()
             return RadixLiteral(value=token.value[1:], raw=token.value, span=token.span)
@@ -1012,6 +1127,10 @@ class Parser:
     def key_from_token(self, token: Token) -> str:
         if token.kind == "STRING" and token.quote == "`":
             raise SyntaxError("Backtick-quoted keys are not supported", token.span)
+        if self.header_prose and len(token.value) > self.max_key_segment_codepoints:
+            raise ResourceLimitExceededError(
+                "max_key_segment_codepoints", len(token.value), self.max_key_segment_codepoints, token.span
+            )
         return token.value
 
     def skip_value_layout(self) -> None:
@@ -1088,7 +1207,7 @@ def parse_tokens(
     source: str,
     tokens: list[Token],
     max_clarifier_values: int | None = None,
-    max_generic_depth: int = 1,
+    max_generic_depth: int = 2,
     max_generic_arguments: int = 32,
     max_datatype_components: int = 64,
     max_attribute_depth: int = 1,
@@ -1098,6 +1217,14 @@ def parse_tokens(
     *,
     allow_literal_word_headers: bool = True,
     header_prose: bool = False,
+    max_events: int | None = None,
+    max_path_depth: int = 1024,
+    max_path_characters: int = 8192,
+    max_string_codepoints: int = 1_048_576,
+    max_numeric_literal_characters: int = 1024,
+    max_key_segment_codepoints: int = 1024,
+    max_list_items: int = 65_536,
+    max_tuple_items: int = 65_536,
     track_non_lf_strings: bool = False,
 ) -> ParseResult:
     effective_clarifier_values = max_separator_depth if max_clarifier_values is None else max_clarifier_values
@@ -1124,6 +1251,14 @@ def parse_tokens(
         max_value_nesting_depth=effective_value_nesting_depth,
         allow_literal_word_headers=allow_literal_word_headers,
         header_prose=header_prose,
+        max_events=max_events,
+        max_path_depth=max_path_depth,
+        max_path_characters=max_path_characters,
+        max_string_codepoints=max_string_codepoints,
+        max_numeric_literal_characters=max_numeric_literal_characters,
+        max_key_segment_codepoints=max_key_segment_codepoints,
+        max_list_items=max_list_items,
+        max_tuple_items=max_tuple_items,
         track_non_lf_strings=track_non_lf_strings,
     ).parse()
 

@@ -7,6 +7,8 @@
 import type { DiagContext } from '../diag/emit.js';
 import { createDiag, emitError } from '../diag/emit.js';
 import { ErrorCodes } from '../diag/codes.js';
+import { kindMatches } from './typeCheck.js';
+import type { ConstraintsV1 } from '../types/schema.js';
 import type { Span } from '../types/spans.js';
 import type { RuleIndex } from './schemaIndex.js';
 import { countIntegerDigits, isNegative } from '../util/digits.js';
@@ -20,20 +22,70 @@ import { aeonRadixDigitValue } from '@altopelago/aeon-aes';
 interface NumericValue {
     type: string;
     raw: string;
+    value?: string;
     datatype?: string;
     span: Span;
 }
 
 /**
- * Check numeric form constraints for events matching schema rules.
- *
- * For each event with numeric form constraints (sign, min_digits, max_digits),
- * verify the literal's lexical representation satisfies the constraints.
- *
- * @param ruleIndex - Schema rule index (path → rule)
- * @param events - Map of path → numeric value info
- * @param ctx - Diagnostic context
+ * Classify an established finite number lexeme without conversion to a host
+ * number. A nonzero coefficient is integral exactly when its trailing zeros
+ * cancel the decimal scale. Larger exponent magnitudes cannot change the
+ * result beyond this bound, even for arbitrarily long exponents.
  */
+export function classifyNumber(text: string) {
+    let decimal = false;
+    let fraction = 0;
+    let trailingZeros = 0;
+    let nonzero = false;
+    let i = 0;
+    for (; i < text.length; i++) {
+        const ch = text[i];
+        if (ch === 'e' || ch === 'E') break;
+        if (ch === '.') {
+            decimal = true;
+        } else if (ch !== '_' && ch !== '+' && ch !== '-') {
+            if (decimal) fraction++;
+            if (ch === '0') trailingZeros++;
+            else {
+                nonzero = true;
+                trailingZeros = 0;
+            }
+        }
+    }
+    const form = i < text.length ? 'exponent' : decimal ? 'decimal' : 'integer';
+    let exponent = 0;
+    const negative = text[i + 1] === '-';
+    for (i++; i < text.length; i++) {
+        if (text[i] === '_' || text[i] === '+' || text[i] === '-') continue;
+        exponent = Math.min(text.length + 1, exponent * 10 + text.charCodeAt(i) - 48);
+    }
+    const integral = !nonzero || trailingZeros + (negative ? -exponent : exponent) >= fraction;
+    return { form, integral };
+}
+
+/** Probe alternatives and validate direct rules with the same numeric predicates. */
+export function checkNumberPredicates(
+    path: string, event: NumericValue, constraints: ConstraintsV1, ctx?: DiagContext,
+): boolean {
+    if (constraints.number_form === undefined && constraints.integral === undefined) return true;
+    if (event.type !== 'NumberLiteral') {
+        if (ctx && (constraints.kind === undefined || kindMatches(event.type, constraints.kind, event.raw, constraints))) {
+            emitError(ctx, createDiag(path, event.span, `Finite number constraints are inapplicable to ${event.type}`,
+                ErrorCodes.CONSTRAINT_INAPPLICABLE));
+        }
+        return false;
+    }
+    const { form, integral } = classifyNumber(event.raw || event.value || '');
+    const wrongForm = constraints.number_form !== undefined && constraints.number_form !== form;
+    const wrongValue = constraints.integral !== undefined && constraints.integral !== integral;
+    if (ctx && wrongForm) emitError(ctx, createDiag(path, event.span,
+        `Expected number_form=${constraints.number_form}, got ${form}`, ErrorCodes.NUMERIC_FORM_VIOLATION));
+    if (ctx && wrongValue) emitError(ctx, createDiag(path, event.span,
+        `Expected integral=${constraints.integral}, got ${integral}`, ErrorCodes.NUMERIC_FORM_VIOLATION));
+    return !wrongForm && !wrongValue;
+}
+
 export function checkNumericForm(
     ruleIndex: RuleIndex,
     events: ReadonlyMap<string, NumericValue>,
@@ -42,15 +94,15 @@ export function checkNumericForm(
     for (const [path, rule] of ruleIndex) {
         const { sign, min_digits, max_digits, min_value, max_value, radix } = rule.constraints;
 
-        // Skip if no numeric form constraints
+        const event = events.get(path);
+        if (!event) continue; // Missing path handled by presence check
+        checkNumberPredicates(path, event, rule.constraints, ctx);
+
+        // Remaining digit-form constraints also apply to radix literals.
         if (sign === undefined && min_digits === undefined && max_digits === undefined && min_value === undefined && max_value === undefined && radix === undefined) {
             continue;
         }
 
-        const event = events.get(path);
-        if (!event) continue; // Missing path handled by presence check
-
-        // Only apply to numeric and radix-like symbolic literal forms.
         if (!isDigitFormLiteral(event.type)) {
             continue;
         }
@@ -58,7 +110,7 @@ export function checkNumericForm(
         const raw = event.raw;
 
         // Sign constraint
-        if (sign !== undefined && (event.type === 'NumberLiteral' || event.type === 'IntegerLiteral' || event.type === 'FloatLiteral' || event.type === 'RadixLiteral')) {
+        if (sign !== undefined && (event.type === 'NumberLiteral' || event.type === 'RadixLiteral')) {
             if (sign === 'unsigned' && isFormNegative(raw)) {
                 emitError(ctx, createDiag(
                     path,
@@ -161,11 +213,11 @@ export function checkNumericForm(
 }
 
 function isDigitFormLiteral(type: string): boolean {
-    return type === 'NumberLiteral' || type === 'IntegerLiteral' || type === 'FloatLiteral' || type === 'HexLiteral' || type === 'RadixLiteral';
+    return type === 'NumberLiteral' || type === 'HexLiteral' || type === 'RadixLiteral';
 }
 
 function countFormDigits(type: string, raw: string): number {
-    if (type === 'NumberLiteral' || type === 'IntegerLiteral' || type === 'FloatLiteral') return countIntegerDigits(raw);
+    if (type === 'NumberLiteral') return countIntegerDigits(raw);
     const body = raw
         .replace(/^[#%^]/, '')
         .replace(/^[+-]/, '')
@@ -194,6 +246,6 @@ function firstInvalidRadixDigit(raw: string, radix: number): string | null {
 
 function normalizeRangeLiteral(type: string, raw: string): string | null {
     const normalized = raw.replace(/_/g, '');
-    if (type !== 'FloatLiteral' && type !== 'NumberLiteral' && type !== 'IntegerLiteral') return null;
+    if (type !== 'NumberLiteral') return null;
     return compareNumericValues(normalized, normalized) === null ? null : normalized;
 }

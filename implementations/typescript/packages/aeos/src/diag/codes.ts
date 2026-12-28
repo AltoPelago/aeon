@@ -31,15 +31,16 @@ export const ErrorCodes = {
     UNEXPECTED_BINDING: 'unexpected_binding',
     UNEXPECTED_ATTRIBUTE_ENTRY: 'unexpected_attribute_entry',
 
-    // Type checks (Phase 5)
-    TYPE_MISMATCH: 'type_mismatch',
+    // Kind and datatype checks (Phase 5)
+    KIND_MISMATCH: 'kind_mismatch',
+    DATATYPE_MISMATCH: 'datatype_mismatch',
     REFERENCE_REQUIRED: 'reference_required',
     REFERENCE_FORBIDDEN: 'reference_forbidden',
     REFERENCE_KIND_MISMATCH: 'reference_kind_mismatch',
     REFERENCE_TARGET_MISMATCH: 'reference_target_mismatch',
     WRONG_CONTAINER_KIND: 'WRONG_CONTAINER_KIND',
     TUPLE_ARITY_MISMATCH: 'TUPLE_ARITY_MISMATCH',
-    TUPLE_ELEMENT_TYPE_MISMATCH: 'TUPLE_ELEMENT_TYPE_MISMATCH',
+    TUPLE_ELEMENT_KIND_MISMATCH: 'tuple_element_kind_mismatch',
     CONTAINER_CARDINALITY_MISMATCH: 'container_cardinality_mismatch',
     NULL_VALUE_MISMATCH: 'null_value_mismatch',
     TOGGLE_PAIR_MISMATCH: 'toggle_pair_mismatch',

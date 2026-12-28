@@ -107,7 +107,7 @@ def aeon_compile_limits(limits: AeonicLimitsV1) -> dict[str, int | None]:
     return {
         "max_attribute_depth": _bounded(limits.structure["max_attribute_depth"], 1, 64, "max_attribute_depth"),
         "max_clarifier_values": _bounded(limits.structure["max_clarifier_values"], 1, 4_096, "max_clarifier_values"),
-        "max_generic_depth": _bounded(limits.structure["max_generic_depth"], 1, 64, "max_generic_depth"),
+        "max_generic_depth": _bounded(limits.structure["max_generic_depth"], 2, 64, "max_generic_depth"),
         "max_generic_arguments": _bounded(limits.structure["max_generic_arguments"], 32, 4_096, "max_generic_arguments"),
         "max_datatype_components": _bounded(limits.structure["max_datatype_components"], 64, 4_096, "max_datatype_components"),
         "max_value_nesting_depth": _bounded(limits.structure["max_value_nesting_depth"], 256, 512, "max_value_nesting_depth"),
@@ -153,7 +153,7 @@ def telex_limits(limits: AeonicLimitsV1) -> dict[str, int]:
         "max_key_segment_codepoints": _bounded(limits.structure["max_key_segment_codepoints"], 1_024, 65_536, "max_key_segment_codepoints"),
         "max_list_items": _bounded(limits.structure["max_list_items"], 65_536, 1_000_000, "max_list_items"),
         "max_tuple_items": _bounded(limits.structure["max_tuple_items"], 65_536, 1_000_000, "max_tuple_items"),
-        "max_generic_depth": _bounded(limits.structure["max_generic_depth"], 1, 64, "max_generic_depth"),
+        "max_generic_depth": _bounded(limits.structure["max_generic_depth"], 2, 64, "max_generic_depth"),
         "max_generic_arguments": _bounded(limits.structure["max_generic_arguments"], 32, 4_096, "max_generic_arguments"),
         "max_clarifier_values": _bounded(limits.structure["max_clarifier_values"], 1, 4_096, "max_clarifier_values"),
         "max_datatype_components": _bounded(limits.structure["max_datatype_components"], 64, 4_096, "max_datatype_components"),

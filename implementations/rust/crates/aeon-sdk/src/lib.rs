@@ -17,7 +17,7 @@ use aeon_core::{
 };
 use aeon_finalize::{
     FinalizeOptions, FinalizePortableJsonOptions, MaterializeError, finalize_into,
-    finalize_json_with_number_check, finalize_portable_json,
+    finalize_json_with_literal_checks, finalize_portable_json,
 };
 use aes_telex::{
     encode_telex_with_projection_and_limits, parse_telex_with_limits,
@@ -458,8 +458,23 @@ fn load_schema_str_with_label(
     } else {
         check_legacy_schema_number
     };
-    let finalized =
-        finalize_json_with_number_check(&compiled.events, FinalizeOptions::default(), check);
+    let finalized = finalize_json_with_literal_checks(
+        &compiled.events,
+        FinalizeOptions::default(),
+        Some(check),
+        Some(aeon_aeos::schema_allows_toggle),
+    );
+    if let Some(error) = finalized
+        .meta
+        .errors
+        .iter()
+        .find(|e| e.code == "FINALIZE_TOGGLE_CHECK")
+    {
+        return Err(AeonLoadError::SchemaLoad(format!(
+            "integral must be boolean: {label}: {}",
+            error.message
+        )));
+    }
     if let Some(error) = finalized
         .meta
         .errors
@@ -965,11 +980,9 @@ fn core_value_to_aeos(value: &Value) -> EventValue {
         Value::ToggleLiteral { raw } => {
             scalar_value("ToggleLiteral", raw.clone(), JsonValue::String(raw.clone()))
         }
-        Value::HexLiteral { raw } => scalar_value(
-            "HexLiteral",
-            raw.clone(),
-            JsonValue::String(raw.trim_start_matches('#').to_string()),
-        ),
+        Value::HexLiteral { value, raw } => {
+            scalar_value("HexLiteral", raw.clone(), JsonValue::String(value.clone()))
+        }
         Value::SeparatorLiteral { raw } => scalar_value(
             "SeparatorLiteral",
             raw.clone(),
@@ -1302,7 +1315,7 @@ mod tests {
     }
 
     #[test]
-    fn surfaced_hex_values_keep_raw_and_drop_sigil_from_value() {
+    fn surfaced_hex_values_preserve_raw_and_normalize_value() {
         let loaded =
             load_str::<BTreeMap<String, JsonValue>>("color = #Ff_00_Aa\n", LoadOptions::default())
                 .expect("load success");
@@ -1316,7 +1329,7 @@ mod tests {
         assert_eq!(by_key["color"].raw, Some(String::from("#Ff_00_Aa")));
         assert_eq!(
             by_key["color"].value,
-            Some(JsonValue::String(String::from("Ff_00_Aa")))
+            Some(JsonValue::String(String::from("ff00aa")))
         );
     }
 
@@ -1411,7 +1424,7 @@ mod tests {
     #[test]
     fn loads_schema_from_aeos_document() {
         let schema = load_schema_str(
-            "aeos:schema = {\n  id = \"com.example.person\"\n  version = \"1\"\n  world = \"closed\"\n  rules:list<object> = [\n    {\n      selector:sansa = $.ages.*\n      constraints:object = {\n        type:string = \"IntegerLiteral\"\n        reference_target_pattern:string = \"^\\\\$\\\\.people\\\\[\\\\d+\\\\]\\\\.age$\"\n      }\n    }\n  ]\n}\n",
+            "aeos:schema = {\n  id = \"com.example.person\"\n  version = \"1\"\n  world = \"closed\"\n  rules:list<object> = [\n    {\n      selector:sansa = $.ages.*\n      constraints:object = {\n        kind:string = \"NumberLiteral\"\n        integral:boolean = true\n        reference_target_pattern:string = \"^\\\\$\\\\.people\\\\[\\\\d+\\\\]\\\\.age$\"\n      }\n    }\n  ]\n}\n",
         )
         .expect("schema load success");
         assert_eq!(schema.world, "closed");
@@ -1423,6 +1436,32 @@ mod tests {
                 .and_then(JsonValue::as_str),
             Some(r"^\$\.people\[\d+\]\.age$")
         );
+    }
+
+    #[test]
+    fn integral_requires_a_boolean_even_through_clones() {
+        for literal in ["on", "off", "yes", "no", "true", "false"] {
+            for field in [literal, "~flag"] {
+                let source = format!(
+                    r#"
+                    flag = {literal}
+                    aeos:schema = {{
+                        id = "example.numbers"
+                        version = "1"
+                        rules = [{{path = "$.n", constraints = {{any_of = [{{integral = {field}}}]}}}}]
+                    }}"#
+                );
+                let result = load_schema_str(&source);
+                if matches!(literal, "true" | "false") {
+                    assert!(result.is_ok(), "{source} {result:?}");
+                } else {
+                    assert!(
+                        matches!(result, Err(AeonLoadError::SchemaLoad(ref msg)) if msg.contains("integral must be boolean")),
+                        "{source} {result:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
@@ -1507,7 +1546,7 @@ mod tests {
         let compiled = compile("contacts = [{email = 12}]", CompileOptions::default());
         assert!(compiled.errors.is_empty());
         let marked = json!({"selector": "$.contacts.*.email", "constraints": {
-            "required": true, "type": "StringLiteral",
+            "required": true, "kind": "StringLiteral",
         }});
         let exact = json!({"path": "$.contacts[0].email", "constraints": {}});
         let legacy = json!({"selector": "$.contacts.*.email", "constraints": {"required": true}});
@@ -1523,7 +1562,7 @@ mod tests {
                 options: ValidationOptions::default(),
             });
             assert_eq!(result.errors.len(), 1, "{result:?}");
-            assert_eq!(result.errors[0].code, "type_mismatch");
+            assert_eq!(result.errors[0].code, "kind_mismatch");
             assert_eq!(
                 result.errors[0].path.as_deref(),
                 Some("$.contacts[0].email")
@@ -1554,7 +1593,7 @@ mod tests {
         ));
         fs::write(
             &schema_path,
-            "aeos:schema = {\n  id = \"com.example.port\"\n  version = \"1\"\n  rules = {\n    \"$.port\" = { required = true, type = \"IntegerLiteral\" }\n  }\n}\n",
+            "aeos:schema = {\n  id = \"com.example.port\"\n  version = \"1\"\n  rules = {\n    \"$.port\" = { required = true, kind = \"NumberLiteral\", integral = true }\n  }\n}\n",
         )
         .expect("write schema");
 
@@ -1734,7 +1773,7 @@ mod tests {
                 schema: Some(Schema {
                     rules: vec![rule(
                         "$.port",
-                        json!({"required": true, "type": "NumberLiteral"}),
+                        json!({"required": true, "kind": "NumberLiteral"}),
                     )],
                     datatype_rules: BTreeMap::new(),
                     datatype_allowlist: Vec::new(),
@@ -1752,26 +1791,26 @@ mod tests {
     fn build_schema() -> Schema {
         Schema {
             rules: vec![
-                rule("$.sun", json!({"required": true, "type": "ObjectNode"})),
+                rule("$.sun", json!({"required": true, "kind": "ObjectNode"})),
                 rule(
                     "$.sun.version",
-                    json!({"required": true, "type": "SeparatorLiteral"}),
+                    json!({"required": true, "kind": "SeparatorLiteral"}),
                 ),
                 rule(
                     "$.sun.daytime",
-                    json!({"required": true, "type": "StringLiteral"}),
+                    json!({"required": true, "kind": "StringLiteral"}),
                 ),
                 rule(
                     "$.sun.farewell",
-                    json!({"required": true, "type": "StringLiteral"}),
+                    json!({"required": true, "kind": "StringLiteral"}),
                 ),
                 rule(
                     "$.sun.sunsetHour",
-                    json!({"required": true, "type": "NumberLiteral", "sign": "unsigned", "min_digits": 1, "max_digits": 2}),
+                    json!({"required": true, "kind": "NumberLiteral", "sign": "unsigned", "min_digits": 1, "max_digits": 2}),
                 ),
                 rule(
                     "$.sun.cooldownHours",
-                    json!({"required": true, "type": "NumberLiteral", "sign": "unsigned", "min_digits": 1, "max_digits": 1}),
+                    json!({"required": true, "kind": "NumberLiteral", "sign": "unsigned", "min_digits": 1, "max_digits": 1}),
                 ),
             ],
             datatype_rules: BTreeMap::new(),

@@ -19,7 +19,7 @@
           {
             "selector": "$.o&key(\"o\")[0..]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -28,7 +28,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.o.a"
           }
         ]
@@ -53,7 +53,7 @@
           {
             "selector": "$.o&key(\"o\")[1..]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -82,7 +82,7 @@
           {
             "selector": "$.o&key(\"o\")[3..]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -111,7 +111,7 @@
           {
             "selector": "$.o&key(\"o\")[..0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -120,7 +120,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.o.a"
           }
         ]
@@ -145,7 +145,7 @@
           {
             "selector": "$.o&key(\"o\")[1..4]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -174,7 +174,7 @@
           {
             "selector": "$.o&key(\"o\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -203,7 +203,7 @@
           {
             "selector": "$.o&key(\"o\")[1]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -232,7 +232,7 @@
           {
             "selector": "$.o[1..]&key(\"b\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -266,7 +266,7 @@
           {
             "selector": "$.o&key(\"o\")[0..]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -275,11 +275,11 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.o.a"
           },
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.o.b"
           }
         ]
@@ -309,7 +309,7 @@
           {
             "selector": "$.o&key(\"o\")[1..]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -318,7 +318,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.o.b"
           }
         ]
@@ -348,7 +348,7 @@
           {
             "selector": "$.o&key(\"o\")[3..]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -382,7 +382,7 @@
           {
             "selector": "$.o&key(\"o\")[..0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -391,7 +391,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.o.a"
           }
         ]
@@ -421,7 +421,7 @@
           {
             "selector": "$.o&key(\"o\")[1..4]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -430,7 +430,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.o.b"
           }
         ]
@@ -460,7 +460,7 @@
           {
             "selector": "$.o&key(\"o\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -494,7 +494,7 @@
           {
             "selector": "$.o&key(\"o\")[1]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -528,7 +528,7 @@
           {
             "selector": "$.o[1..]&key(\"b\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -537,7 +537,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.o.b"
           }
         ]
@@ -562,7 +562,7 @@
           {
             "selector": "$.xs&key(\"xs\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -592,7 +592,7 @@
           {
             "selector": "$.xs&key(\"xs\")[4]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -601,7 +601,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.xs[4]"
           }
         ]
@@ -627,7 +627,7 @@
           {
             "selector": "$.xs&key(\"xs\")[1..]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -636,7 +636,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.xs[4]"
           }
         ]
@@ -662,7 +662,7 @@
           {
             "selector": "$.xs&key(\"xs\")[5..]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -692,7 +692,7 @@
           {
             "selector": "$.xs&key(\"xs\")[..3]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -722,7 +722,7 @@
           {
             "selector": "$.xs&key(\"xs\")[..4]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -731,7 +731,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.xs[4]"
           }
         ]
@@ -754,7 +754,7 @@
           {
             "selector": "$.v.@.*&key(\"a\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -763,7 +763,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.a"
           }
         ]
@@ -786,7 +786,7 @@
           {
             "selector": "$.v.@.*&key(\"a\")",
             "constraints": {
-              "type": "NumberLiteral",
+              "kind": "NumberLiteral",
               "find_at_least": 1
             }
           }
@@ -796,7 +796,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.a"
           }
         ]
@@ -824,7 +824,7 @@
           {
             "selector": "$.v.@.*&key(\"a\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -833,7 +833,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.a"
           }
         ]
@@ -855,7 +855,7 @@
           {
             "selector": "$.v.@.\\attr1\\&key(\"a\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -864,7 +864,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.a"
           }
         ]
@@ -887,7 +887,7 @@
           {
             "selector": "$.v.@.*&key(\"\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -896,7 +896,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"\"]"
           }
         ]
@@ -919,7 +919,7 @@
           {
             "selector": "$.v.@.*&key(\"\")",
             "constraints": {
-              "type": "NumberLiteral",
+              "kind": "NumberLiteral",
               "find_at_least": 1
             }
           }
@@ -929,7 +929,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"\"]"
           }
         ]
@@ -957,7 +957,7 @@
           {
             "selector": "$.v.@.*&key(\"\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -966,7 +966,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"\"]"
           }
         ]
@@ -988,7 +988,7 @@
           {
             "selector": "$.v.@.\\attr1\\&key(\"\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -997,7 +997,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"\"]"
           }
         ]
@@ -1020,7 +1020,7 @@
           {
             "selector": "$.v.@.*&key(\"é\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1029,7 +1029,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"é\"]"
           }
         ]
@@ -1052,7 +1052,7 @@
           {
             "selector": "$.v.@.*&key(\"é\")",
             "constraints": {
-              "type": "NumberLiteral",
+              "kind": "NumberLiteral",
               "find_at_least": 1
             }
           }
@@ -1062,7 +1062,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"é\"]"
           }
         ]
@@ -1090,7 +1090,7 @@
           {
             "selector": "$.v.@.*&key(\"é\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1099,7 +1099,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"é\"]"
           }
         ]
@@ -1121,7 +1121,7 @@
           {
             "selector": "$.v.@.\\attr1\\&key(\"é\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1130,7 +1130,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"é\"]"
           }
         ]
@@ -1153,7 +1153,7 @@
           {
             "selector": "$.v.@.*&key(\"a\\nb\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1162,7 +1162,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"a\\nb\"]"
           }
         ]
@@ -1185,7 +1185,7 @@
           {
             "selector": "$.v.@.*&key(\"a\\nb\")",
             "constraints": {
-              "type": "NumberLiteral",
+              "kind": "NumberLiteral",
               "find_at_least": 1
             }
           }
@@ -1195,7 +1195,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"a\\nb\"]"
           }
         ]
@@ -1223,7 +1223,7 @@
           {
             "selector": "$.v.@.*&key(\"a\\nb\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1232,7 +1232,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"a\\nb\"]"
           }
         ]
@@ -1254,7 +1254,7 @@
           {
             "selector": "$.v.@.\\attr1\\&key(\"a\\nb\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1263,7 +1263,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.[\"a\\nb\"]"
           }
         ]
@@ -1285,7 +1285,7 @@
           {
             "selector": "$.v.@.*&key(\"a\")",
             "constraints": {
-              "type": "StringLiteral",
+              "kind": "StringLiteral",
               "find_at_least": 1
             }
           }
@@ -1312,7 +1312,7 @@
           {
             "selector": "$.v.@.*&key(\"missing\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1338,7 +1338,7 @@
           {
             "selector": "$.v.@.*&key(\"missing\")",
             "constraints": {
-              "type": "NumberLiteral",
+              "kind": "NumberLiteral",
               "find_at_least": 1
             }
           }
@@ -1370,7 +1370,7 @@
           {
             "selector": "$.v.@.a",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1379,7 +1379,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.a"
           }
         ]
@@ -1401,7 +1401,7 @@
           {
             "selector": "$.v.@.*&key(\"a\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -1435,7 +1435,7 @@
           {
             "selector": "$.items[2].@.*&key(\"a\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1444,7 +1444,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.items[2].@.a"
           }
         ]
@@ -1466,7 +1466,7 @@
           {
             "selector": "$.[\"é\"].@.*&key(\"a\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1475,7 +1475,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.[\"é\"].@.a"
           }
         ]
@@ -1497,7 +1497,7 @@
           {
             "selector": "$.v.@.*&headTag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1506,7 +1506,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.h"
           }
         ]
@@ -1528,7 +1528,7 @@
           {
             "selector": "$.v.@.*&key(\"h\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1554,7 +1554,7 @@
           {
             "selector": "$.v.@.*&key(\"h\")",
             "constraints": {
-              "type": "NumberLiteral",
+              "kind": "NumberLiteral",
               "find_at_least": 1
             }
           }
@@ -1590,7 +1590,7 @@
           {
             "selector": "$.v.@.*&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1599,7 +1599,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.n"
           }
         ]
@@ -1625,7 +1625,7 @@
           {
             "selector": "$.v.@.n[0]&headTag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1634,7 +1634,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.v.@.n[0]"
           }
         ]

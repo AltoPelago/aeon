@@ -1007,7 +1007,7 @@ class CoreCompileTests(unittest.TestCase):
     def test_generic_depth_allows_nested_generics_at_limit(self) -> None:
         result = compile_source(
             't:tuple<tuple<n, n>, tuple<n, n>> = ((1,2),(1,2))',
-            CompileOptions(max_generic_depth=1),
+            CompileOptions(max_generic_depth=2),
         )
         self.assertEqual([], result.errors)
         paths = [event["path"] for event in result.events]

@@ -2,8 +2,10 @@
 use aeon_aeos::{
     ResultEnvelope, Schema, add_alternative, validate_document, validate_schema_stream,
 };
-use aeon_core::{BehaviorMode, CompileOptions, header_prose::inspect};
-use aeon_finalize::{FinalizeOptions, FinalizeScope, Materialization, finalize_json, finalize_map};
+use aeon_core::{BehaviorMode, CompileOptions, DatatypePolicy, header_prose::inspect};
+use aeon_finalize::{
+    FinalizeMode, FinalizeOptions, FinalizeScope, Materialization, finalize_json, finalize_map,
+};
 use serde_json::{Value, json};
 
 fn response(result: Value, code: Option<String>) -> Value {
@@ -52,6 +54,24 @@ fn schema_code(stream: &Value, schema: &Schema) -> Option<String> {
 }
 fn aeos(op: &str, f: &Value) -> Value {
     match op {
+        "constraints" | "guarantees" => {
+            let mut input = f.clone();
+            input["schema"] = serde_json::from_str(f["schema_json"].as_str().expect("schema JSON"))
+                .expect("schema");
+            input
+                .as_object_mut()
+                .expect("schema fixture")
+                .remove("schema_json");
+            let payload =
+                aeon_aeos::validate_cts_payload(&input.to_string()).expect("schema payload");
+            let result: ResultEnvelope = serde_json::from_str(&payload).expect("schema validation");
+            let output = if op == "guarantees" || !result.ok {
+                json!({"guarantees":result.guarantees})
+            } else {
+                json!({})
+            };
+            json!({"ok":result.ok,"errors":result.errors,"warnings":result.warnings,"result":output})
+        }
         "compose" => {
             let constraints =
                 add_alternative(&f["initial"], &f["alternative"]).expect("constraints");
@@ -153,8 +173,32 @@ fn run(lane: &str, op: &str, f: &Value) -> Value {
     if lane == "aeos" {
         return aeos(op, f);
     }
-    let doc = inspect(f["source"].as_str().expect("source"), options(f));
+    let mut settings = options(f);
+    if lane == "profile" && op == "admission" {
+        // The harness selects this policy independently of any document declaration.
+        let policy = aeon_sdk::profiles::load_profile_contract(
+            f["profile_contract"].as_str().expect("GP artifact"),
+        )
+        .unwrap_or_else(|error| {
+            eprintln!("Cannot load selected GP profile: {error}");
+            std::process::exit(2);
+        });
+        assert_eq!(policy.id, "aeon.gp.profile.v1");
+        settings.profile = Some(policy.id.clone());
+        settings.profile_datatype_rules =
+            Some(std::sync::Arc::new(policy.datatype_rules().clone()));
+    }
+    settings.datatype_policy = match f["datatype_policy"].as_str() {
+        Some("allow_custom") => Some(DatatypePolicy::AllowCustom),
+        Some("reserved_only") => Some(DatatypePolicy::ReservedOnly),
+        _ => settings.datatype_policy,
+    };
+    let doc = inspect(f["source"].as_str().expect("source"), settings);
     if let Err(error) = doc.aeos_gate() {
+        if lane == "profile" && op == "admission" {
+            return json!({"ok":false, "errors":[{"code":error.diagnostic.code, "path":error.diagnostic.path}],
+                "warnings":[], "result":null});
+        }
         let code = match error.diagnostic.code.as_str() {
             "MAX_STRING_CODEPOINTS_EXCEEDED" => "max_string_codepoints",
             other => other,
@@ -163,6 +207,10 @@ fn run(lane: &str, op: &str, f: &Value) -> Value {
     }
     let events = aeon_cli::projection(&doc, true).expect("projection");
     let result = match lane {
+        "inspect" if op == "modes" => json!({"events":events,
+            "declared_mode":doc.declared_mode.map(|m|format!("{m:?}").to_lowercase()),
+            "effective_mode":doc.effective_mode.map(|m|format!("{m:?}").to_lowercase())}),
+        "profile" if op == "admission" => json!({"events":events}),
         "inspect" => {
             json!({"events":events,"declared_mode":doc.declared_mode.map(|m|format!("{m:?}").to_lowercase())})
         }
@@ -182,6 +230,11 @@ fn run(lane: &str, op: &str, f: &Value) -> Value {
             assert_eq!(opts["scope"], "payload");
             assert_eq!(opts["materialization"], "projected");
             let options = FinalizeOptions {
+                mode: if opts["mode"] == "loose" {
+                    FinalizeMode::Loose
+                } else {
+                    FinalizeMode::Strict
+                },
                 scope: FinalizeScope::Payload,
                 materialization: Materialization::Projected,
                 include_paths: serde_json::from_value(opts["include_paths"].clone())
@@ -190,6 +243,16 @@ fn run(lane: &str, op: &str, f: &Value) -> Value {
             };
             if lane == "finalize" {
                 let output = finalize_json(&doc.events, options);
+                if op == "materialize" {
+                    let issues = |items: &[aeon_core::Diagnostic]| {
+                        items
+                            .iter()
+                            .map(|e| json!({"code":e.code,"path":e.path}))
+                            .collect::<Vec<_>>()
+                    };
+                    return json!({"ok":output.meta.errors.is_empty(),"errors":issues(&output.meta.errors),
+                        "warnings":issues(&output.meta.warnings),"result":{"document":output.document}});
+                }
                 assert!(output.meta.errors.is_empty());
                 json!({"document":output.document})
             } else {

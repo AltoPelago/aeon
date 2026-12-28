@@ -304,7 +304,7 @@ class CompileTests(unittest.TestCase):
                 "rules": [
                     {
                         "path": "$.count",
-                        "constraints": {"type": "StringLiteral"},
+                        "constraints": {"kind": "StringLiteral"},
                     }
                 ]
             }
@@ -338,15 +338,15 @@ class CompileTests(unittest.TestCase):
     def test_aeos_child_identity_selectors_preserve_source_and_telex_targets(self) -> None:
         source = 'items=[\\first\\={name\\label\\="hello"}, \\second\\={name="world"}]'
         selector = '$.items.\\first\\.\\label\\'
-        schema = {"schema_id":"com.example.identity","schema_version":"1","rules":[{"selector":selector,"constraints":{"find_at_least":1,"type":"StringLiteral"}}]}
+        schema = {"schema_id":"com.example.identity","schema_version":"1","rules":[{"selector":selector,"constraints":{"find_at_least":1,"kind":"StringLiteral"}}]}
         text = json.dumps(schema)
         for load in (lambda: aeon.load_text(source,schema=text),
                      lambda: aeon.load_telex_text(aeon.compile_to_telex(source).decode(),schema=text)):
             self.assertTrue(load().ok)
-        schema["rules"][0]["constraints"]["type"] = "NumberLiteral"
+        schema["rules"][0]["constraints"]["kind"] = "NumberLiteral"
         bad = aeon.load_text(source,schema=json.dumps(schema))
         self.assertFalse(bad.ok)
-        self.assertTrue(any(e["path"] == "$.items[0].name" and e["code"] == "type_mismatch" for e in bad.validation_errors))
+        self.assertTrue(any(e["path"] == "$.items[0].name" and e["code"] == "kind_mismatch" for e in bad.validation_errors))
 
     def test_source_and_telex_validation_preserve_attributes(self) -> None:
         source = 'value@{unit:string = "cm"}:number = 3\n'
@@ -358,11 +358,11 @@ class CompileTests(unittest.TestCase):
                     {
                         "path": "$.value",
                         "constraints": {
-                            "type": "NumberLiteral",
+                            "kind": "NumberLiteral",
                             "attributes": {
                                 "unit": {
                                     "required": True,
-                                    "type": "StringLiteral",
+                                    "kind": "StringLiteral",
                                     "datatype": "string",
                                 }
                             },

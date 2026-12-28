@@ -12,8 +12,8 @@ import { generateTypes } from '@altopelago/aeon-typegen';
 
 const schema = {
   rules: [
-    { path: '$.name', constraints: { type: 'StringLiteral', required: true } },
-    { path: '$.port', constraints: { type: 'NumberLiteral' } },
+    { path: '$.name', constraints: { kind: 'StringLiteral', required: true } },
+    { path: '$.port', constraints: { kind: 'NumberLiteral' } },
   ],
 };
 

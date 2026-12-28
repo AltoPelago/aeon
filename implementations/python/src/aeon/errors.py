@@ -10,7 +10,7 @@ from .spans import Position, Span
 @dataclass(slots=True)
 class AeonError(Exception):
     message: str
-    span: Span
+    span: Span | None
     code: str
     path: str | None = None
     stage: str | None = None
@@ -41,8 +41,8 @@ class AeonError(Exception):
     def to_json(self) -> dict[str, object]:
         payload = {
             "code": self.code,
-            "path": self.path or "$",
-            "span": self.span.to_json(),
+            "path": self.path if self.span is None else self.path or "$",
+            "span": self.span.to_json() if self.span is not None else None,
             "message": self.message,
         }
         phase_label = infer_phase_label_from_code(self.code)
@@ -394,7 +394,7 @@ class CustomDatatypeNotAllowedError(AeonError):
     def __init__(self, path: str, datatype: str, span: Span) -> None:
         super().__init__(
             message=(
-                f"Custom datatype not allowed in strict mode at '{path}': "
+                f"Custom datatype not allowed under reserved_only at '{path}': "
                 f"':{datatype}' requires --datatype-policy allow_custom"
             ),
             span=span,
@@ -465,7 +465,7 @@ class UnterminatedBlockCommentError(AeonError):
 
 
 class InputSizeExceededError(AeonError):
-    def __init__(self, actual_bytes: int, max_bytes: int, span: Span) -> None:
+    def __init__(self, actual_bytes: int, max_bytes: int, span: Span | None = None) -> None:
         super().__init__(
             message=f"Input size {actual_bytes} bytes exceeds configured limit of {max_bytes} bytes",
             span=span,

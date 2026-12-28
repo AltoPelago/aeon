@@ -1,8 +1,9 @@
 /** Protocol v2 adapter. Always inspect the current source, even with prior evidence. */
 import { readFileSync } from 'node:fs';
-import { compile as compileProfile } from '../packages/profiles/dist/index.js';
+import { pathToFileURL } from 'node:url';
+import { compile as compileProfile, createProfile, loadProfileContract } from '../packages/profiles/dist/index.js';
 import { inspectAeon, checkDocumentConformance } from '../packages/core/dist/index.js';
-import { addAlternative, validateDocument, validateSchemaStream } from '../packages/aeos/dist/index.js';
+import { validate, addAlternative, validateDocument, validateSchemaStream } from '../packages/aeos/dist/index.js';
 import { adaptTypeScriptAssignmentEventsToPortableAes as project } from '../packages/aes/dist/index.js';
 import { convertProse, validateAesEvents } from '../packages/aes/dist/index.js';
 import { reconstructHeaderProse } from '../packages/canonical/dist/index.js';
@@ -19,7 +20,7 @@ function schema(stream, rules) {
         return error.code;
     }
 }
-function run({lane, operation, fixture: f}) {
+export function run({lane, operation, fixture: f}) {
     if (lane === 'value-semantics') {
         if (operation === 'equal') {
             const {left,right} = f;
@@ -41,6 +42,13 @@ function run({lane, operation, fixture: f}) {
         return response({event:project(doc.events,{headerMapping:'revised'}).events[0]});
     }
     if (lane === 'aeos') {
+        if (operation === 'constraints' || operation === 'guarantees') {
+            const r = validate(f.aes, JSON.parse(f.schema_json), f.options);
+            const diagnostics = items => items.map(({code, phase, path, span}) =>
+                ({code, phase, path:path ?? null, span:span ?? null}));
+            return {ok:r.ok, errors:diagnostics(r.errors), warnings:diagnostics(r.warnings),
+                result:operation === 'guarantees' || !r.ok ? {guarantees:r.guarantees} : {}};
+        }
         if (operation === 'compose') {
             const rule = addAlternative({path: f.path, constraints: f.initial}, f.alternative);
             return response({rule, accepted: f.samples.map(sample => !schema(sample, [rule]))});
@@ -55,25 +63,47 @@ function run({lane, operation, fixture: f}) {
             : response({schema_checked:false, path:result.diagnostic.path}, result.diagnostic.code);
     }
     if (lane === 'profile') {
-        const result = compileProfile(f.source, {profile:'aeon.gp.profile.v1', target:'header-prose', effectiveMode:f.mode});
-        if (result.meta?.errors?.length) return response(null, result.meta.errors[0].code);
+        const profile = operation === 'admission'
+            ? createProfile(loadProfileContract(f.profile_contract, {target:'header-prose'}))
+            : 'aeon.gp.profile.v1';
+        if (operation === 'admission' && profile.id !== 'aeon.gp.profile.v1') throw new Error('Expected GP profile');
+        const result = compileProfile(f.source, {profile, target:'header-prose', effectiveMode:f.mode,
+            datatypePolicy:f.datatype_policy});
+        const error = result.meta?.errors?.[0];
+        if (operation === 'admission') {
+            if (error) return {ok:false, errors:[{code:error.code, path:error.path ?? null}], warnings:[], result:null};
+            return response({events:project(result.aes, {includeHeaders:true, headerMapping:'revised'}).events});
+        }
+        if (error) return response(null, error.code);
         return response({bindings:project(result.aes).events.map(({path,datatype}) => ({path,datatype,kind:'binding'}))});
     }
-    const doc = inspectAeon(f.source, {mode:f.mode, maxStringCodepoints:f.max_string_codepoints});
+    const doc = inspectAeon(f.source, {mode:f.mode, maxStringCodepoints:f.max_string_codepoints,
+        datatypePolicy:f.datatype_policy});
     const error = checkDocumentConformance(doc);
     if (error) return response(null, doc.errors[0]?.counter ?? error.code);
     const events = project(doc.events, {includeHeaders:true, headerMapping:'revised'}).events;
+    if (lane === 'inspect' && operation === 'modes') {
+        return response({events, declared_mode:doc.inspection.declaredMode, effective_mode:doc.inspection.effectiveMode});
+    }
     if (lane === 'limits') return response({events});
     if (lane === 'inspect') return response({events, declared_mode:doc.inspection.declaredMode});
     if (!['finalize', 'finalize-map'].includes(lane)) throw new Error('Unknown consumer');
     const finalize = lane === 'finalize' ? finalizeJson : finalizeMap;
     const output = finalize(doc.events, {scope:f.options.scope, materialization:f.options.materialization,
-        includePaths:f.options.include_paths, header:doc.header});
+        includePaths:f.options.include_paths, header:doc.header, mode:f.options.mode});
+    if (lane === 'finalize' && operation === 'materialize') {
+        const issues = items => (items ?? []).map(({code,path}) => ({code, path:path ?? null}));
+        const errors = issues(output.meta?.errors);
+        return {ok:errors.length === 0, result:{document:output.document}, errors, warnings:issues(output.meta?.warnings)};
+    }
     if (output.meta?.errors?.length) return response(null,output.meta.errors[0].code);
     return response(lane === 'finalize' ? {document:output.document}
         : {entries:[...output.document.entries.values()].map(({path}) => ({path}))});
 }
-const request = JSON.parse(readFileSync(0,'utf8'));
-const {protocol, case_id, capability} = request;
-if (protocol !== 'cts.protocol.v2') throw new Error('Expected cts.protocol.v2');
-process.stdout.write(JSON.stringify({protocol, case_id, capability, ...run(request)}));
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const request = JSON.parse(readFileSync(0,'utf8'));
+    const {protocol, case_id, capability} = request;
+    if (protocol !== 'cts.protocol.v2') throw new Error('Expected cts.protocol.v2');
+    process.stdout.write(JSON.stringify({protocol, case_id, capability, ...run(request)}));
+}

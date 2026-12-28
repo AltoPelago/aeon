@@ -15,10 +15,9 @@
  */
 
 import { tokenize, TokenType, type LexerError } from '@altopelago/aeon-lexer';
-import { parse, SyntaxError as ParserSyntaxError, type ParserError, type Document, type Value, type Binding, type ReferencePathSegment } from '@altopelago/aeon-parser';
+import { parse, ParserLimitExceededError, SyntaxError as ParserSyntaxError, type ParserError, type Document, type Value, type Binding } from '@altopelago/aeon-parser';
 import {
     resolvePaths,
-    createHeaderRootPath,
     formatReferenceTargetPath,
     emitEvents,
     validateReferences,
@@ -27,7 +26,7 @@ import {
     EventEmissionError,
     AEON_DOCUMENT_PROJECTION,
     adaptTypeScriptAssignmentEventsToPortableAes,
-    encodeTelex, encodeTelex2,
+    encodeTelex, encodeTelex2, retainSourceDatatypeLimits, sourceDatatypeLimits,
     type AssignmentEvent,
     type PortableAesEvent,
     type TelexEncodeOptions,
@@ -121,7 +120,7 @@ export class ResourceLimitExceededError extends Error {
     readonly limit: number;
     readonly span: Document['span'];
 
-    constructor(counter: string, observed: number, limit: number) {
+    constructor(counter: string, observed: number, limit: number, span?: Document['span']) {
         super(`${counter} observed value ${observed} exceeds configured limit ${limit}`);
         this.name = 'ResourceLimitExceededError';
         this.code = `${counter.replaceAll(/([a-z])([A-Z])/g, '$1_$2').toUpperCase()}_EXCEEDED`;
@@ -129,7 +128,7 @@ export class ResourceLimitExceededError extends Error {
         this.observed = observed;
         this.limit = limit;
         const position = { line: 1, column: 1, offset: 0 };
-        this.span = { start: position, end: position };
+        this.span = span ?? { start: position, end: position };
     }
 }
 
@@ -298,7 +297,7 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
     const recovery = !state && options.recovery === true;
     const maxAttributeDepth = options.maxAttributeDepth ?? 1;
     const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1;
-    const maxGenericDepth = options.maxGenericDepth ?? 1;
+    const maxGenericDepth = options.maxGenericDepth ?? 2;
     const maxGenericArguments = options.maxGenericArguments ?? 32;
     const maxDatatypeComponents = options.maxDatatypeComponents ?? 64;
     const maxValueNestingDepth = options.maxValueNestingDepth ?? options.maxNestingDepth ?? 256;
@@ -335,6 +334,14 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
     // Phase 2: Parsing
     const parseResult = parse(lexResult.tokens, {
         ...grammar,
+        ...(maxEvents !== undefined && { maxEvents }),
+        maxPathDepth,
+        maxPathCharacters,
+        maxStringCodepoints,
+        maxNumericLiteralCharacters,
+        maxKeySegmentCodepoints,
+        maxListItems,
+        maxTupleItems,
         maxAttributeDepth,
         maxClarifierValues,
         maxGenericDepth,
@@ -342,7 +349,17 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
         maxDatatypeComponents,
         maxValueNestingDepth,
     });
-    allErrors.push(...parseResult.errors);
+    for (const error of parseResult.errors) {
+        if (error.code === 'EVENT_COUNT_EXCEEDED' && maxEvents !== undefined) {
+            allErrors.push(Object.assign(new EventCountExceededError(maxEvents + 1, maxEvents), { span: error.span }));
+        } else if (error instanceof ParserLimitExceededError) {
+            allErrors.push(new ResourceLimitExceededError(error.counter, error.observed, error.limit, error.span));
+        } else if (error.code === 'MAX_PATH_DEPTH_EXCEEDED') {
+            allErrors.push(new ResourceLimitExceededError('max_path_depth', maxPathDepth + 1, maxPathDepth, error.span));
+        } else {
+            allErrors.push(error);
+        }
+    }
     if (parseResult.errors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };
     }
@@ -352,7 +369,6 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
 
     const structureError = validateSourceStructure(parseResult.document, {
         revised: !!state,
-        maxEvents,
         maxStringCodepoints,
         maxKeySegmentCodepoints,
         maxListItems,
@@ -409,13 +425,16 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
         return { events: [], errors: allErrors, warnings };
     }
 
+    // Check selector depth before mode or reference legality.
+    const refResult = validateReferences(emitResult.events, { recovery, maxAttributeDepth });
     if (state) {
+        const depth = refResult.errors.find(error => error.code === 'ATTRIBUTE_DEPTH_EXCEEDED');
+        if (depth) return { events: [], errors: [depth], warnings };
         const error = state.resolve(parseResult.document.header, options);
         if (error) return { events: [], errors: [error], warnings };
     }
 
     // Phase 5: Reference Validation
-    const refResult = validateReferences(emitResult.events, { recovery, maxAttributeDepth });
     if (!state) allErrors.push(...refResult.errors);
     if (!state && refResult.errors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };
@@ -448,6 +467,11 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
     }
 
     if (state && !allErrors.length) state.verify(modeResult.events, parseResult.document.header);
+    if (state && !allErrors.length) {
+        retainSourceDatatypeLimits(modeResult.events, {
+            maxGenericDepth, maxGenericArguments, maxClarifierValues, maxDatatypeComponents,
+        });
+    }
     const result: CompileResult = {
         ...(state ? { document: parseResult.document } : {}),
         events: modeResult.events,
@@ -511,7 +535,7 @@ export function compileToTelex(
         compile: compileResult,
         records,
         telex: options.compile?.target === 'header-prose'
-            ? exportTelex2Records(records, telexOptions)
+            ? exportTelex2Records(records, telexOptions, compileResult.events)
             : encodeTelex(records, telexOptions),
     };
 }
@@ -523,12 +547,25 @@ function checkTelex2Projection(includeHeaders?: boolean, projection?: string): v
 }
 
 // Core's native node projection carries tags on the owning event.
-function exportTelex2Records(records: readonly (TelexRecord | PortableAesEvent)[], options: TelexEncodeOptions): string {
+function exportTelex2Records(
+    records: readonly (TelexRecord | PortableAesEvent)[], options: TelexEncodeOptions,
+    events: readonly AssignmentEvent[],
+): string {
     const { profile, projection, ...limits } = options;
+    const defaults = sourceDatatypeLimits(events);
+    const explicit = options.datatypeLimits;
     const bytes = encodeTelex2({
         context: { ...(profile !== undefined ? { profile } : {}), ...(projection !== undefined ? { projection } : {}) },
         events: records.map(record => ({ ...record })),
-    }, { ...limits, nodes: 'tagged' });
+    }, {
+        ...limits, nodes: 'tagged',
+        datatypeLimits: {
+            ...defaults,
+            ...(explicit?.maxDepth !== undefined ? { maxGenericDepth: explicit.maxDepth } : {}),
+            ...(explicit?.maxItems !== undefined ? { maxDatatypeComponents: explicit.maxItems } : {}),
+            ...explicit,
+        },
+    });
     return new TextDecoder().decode(bytes);
 }
 
@@ -540,10 +577,9 @@ export function exportTelex(
     const includeHeaders = options.includeHeaders ?? false;
     const { includeHeaders: _includeHeaders, headerFieldNames, sourceBytes, target, ...encodeOptions } = options;
     if (target === 'header-prose') checkTelex2Projection(includeHeaders, encodeOptions.projection);
-    const encode = target === 'header-prose' ? exportTelex2Records : encodeTelex;
-    return encode(projectAssignmentEventsToTelex(events, includeHeaders, sourceBytes, headerFieldNames), includeHeaders
-        ? { ...encodeOptions, projection: AEON_DOCUMENT_PROJECTION }
-        : encodeOptions);
+    const records = projectAssignmentEventsToTelex(events, includeHeaders, sourceBytes, headerFieldNames);
+    const settings = includeHeaders ? { ...encodeOptions, projection: AEON_DOCUMENT_PROJECTION } : encodeOptions;
+    return target === 'header-prose' ? exportTelex2Records(records, settings, events) : encodeTelex(records, settings);
 }
 
 function projectAssignmentEventsToTelex(
@@ -612,7 +648,6 @@ function warnIfAbove(
 
 interface SourceStructureLimits {
     readonly revised: boolean;
-    readonly maxEvents: number | undefined;
     readonly maxStringCodepoints: number;
     readonly maxKeySegmentCodepoints: number;
     readonly maxListItems: number;
@@ -622,24 +657,17 @@ interface SourceStructureLimits {
     readonly maxPathCharacters: number;
 }
 
-function validateSourceStructure(document: Document, limits: SourceStructureLimits): ResourceLimitExceededError | EventCountExceededError | null {
-    // A compact assignment owns all its metadata. Charge every projected occurrence
-    // while walking the AST, retaining only prefix lengths, never a second stream.
-    type PathSize = { depth: number; characters: number } | undefined;
-    let events = 0;
-    const extend = (parent: PathSize, segment: ReferencePathSegment): PathSize => {
-        if (!parent) return undefined;
-        const rendered = formatReferenceTargetPath([segment]);
-        return { depth: parent.depth + 1, characters: parent.characters + [...rendered].length - 1 };
-    };
+function validateSourceStructure(document: Document, limits: SourceStructureLimits): ResourceLimitExceededError | null {
+    // Occurrence paths are checked during parsing. Reference targets have their own path.
     const checkKey = (key: string): ResourceLimitExceededError | null => {
+        if (limits.revised) return null; // Checked before constructing the occurrence path.
         const observed = [...key].length;
         return observed > limits.maxKeySegmentCodepoints
             ? new ResourceLimitExceededError('max_key_segment_codepoints', observed, limits.maxKeySegmentCodepoints)
             : null;
     };
     const checkDatatype = (datatype: Binding['datatype']): ResourceLimitExceededError | null => {
-        if (!datatype) return null;
+        if (!datatype || limits.revised) return null;
         for (const clarifier of datatype.clarifiers) {
             if (typeof clarifier === 'string') {
                 const observed = [...clarifier].length;
@@ -650,12 +678,11 @@ function validateSourceStructure(document: Document, limits: SourceStructureLimi
         }
         return null;
     };
-    const checkAttributes = (attributes: Binding['attributes'], owner: PathSize): ResourceLimitExceededError | null => {
+    const checkAttributes = (attributes: Binding['attributes']): ResourceLimitExceededError | null => {
         for (const attribute of attributes) {
             for (const [key, entry] of attribute.entries) {
-                const path = extend(owner, { type: 'attr', key });
-                const error = checkKey(key) ?? checkDatatype(entry.datatype) ?? checkAttributes(entry.attributes, path)
-                    ?? checkValue(entry.value, path);
+                const error = checkKey(key) ?? checkDatatype(entry.datatype) ?? checkAttributes(entry.attributes)
+                    ?? checkValue(entry.value);
                 if (error) return error;
             }
         }
@@ -670,43 +697,40 @@ function validateSourceStructure(document: Document, limits: SourceStructureLimi
             ? new ResourceLimitExceededError('max_path_characters', characters, limits.maxPathCharacters)
             : null;
     };
-    const checkValue = (value: Value, path: PathSize): ResourceLimitExceededError | null => {
-        if (path && value.type !== 'TypedValue') {
-            events++;
-            if (path.depth > limits.maxPathDepth) return new ResourceLimitExceededError('max_path_depth', path.depth, limits.maxPathDepth);
-            if (path.characters > limits.maxPathCharacters) return new ResourceLimitExceededError('max_path_characters', path.characters, limits.maxPathCharacters);
-        }
+    const checkValue = (value: Value): ResourceLimitExceededError | null => {
         switch (value.type) {
             case 'ProseLiteral':
             case 'StringLiteral':
             case 'SymbolicLiteral': {
+                if (limits.revised) return null; // Already checked with the original token span.
                 const observed = [...value.value].length;
                 return observed > limits.maxStringCodepoints
                     ? new ResourceLimitExceededError('max_string_codepoints', observed, limits.maxStringCodepoints)
                     : null;
             }
             case 'NumberLiteral': {
+                if (limits.revised) return null; // Checked before numeric normalisation.
                 const observed = [...value.raw].length;
                 return observed > limits.maxNumericLiteralCharacters
                     ? new ResourceLimitExceededError('max_numeric_literal_characters', observed, limits.maxNumericLiteralCharacters)
                     : null;
             }
             case 'ListNode':
-                if (value.elements.length > limits.maxListItems) return new ResourceLimitExceededError('max_list_items', value.elements.length, limits.maxListItems);
-                return checkItems(value.elements, path) ?? checkAttributes(value.attributes, path);
+                if (!limits.revised && value.elements.length > limits.maxListItems) return new ResourceLimitExceededError('max_list_items', value.elements.length, limits.maxListItems);
+                return checkItems(value.elements) ?? checkAttributes(value.attributes);
             case 'TupleLiteral':
-                if (value.elements.length > limits.maxTupleItems) return new ResourceLimitExceededError('max_tuple_items', value.elements.length, limits.maxTupleItems);
-                return checkItems(value.elements, path) ?? checkAttributes(value.attributes, path);
+                if (!limits.revised && value.elements.length > limits.maxTupleItems) return new ResourceLimitExceededError('max_tuple_items', value.elements.length, limits.maxTupleItems);
+                return checkItems(value.elements) ?? checkAttributes(value.attributes);
             case 'ObjectNode':
-                for (const binding of value.bindings) { const error = checkBinding(binding, path); if (error) return error; }
-                return checkAttributes(value.attributes, path);
+                for (const binding of value.bindings) { const error = checkBinding(binding); if (error) return error; }
+                return checkAttributes(value.attributes);
             case 'NodeLiteral': {
                 const tagError = checkKey(value.tag);
                 if (tagError) return tagError;
-                return checkItems(value.children, path) ?? checkDatatype(value.datatype) ?? checkAttributes(value.attributes, path);
+                return checkItems(value.children) ?? checkDatatype(value.datatype) ?? checkAttributes(value.attributes);
             }
             case 'TypedValue':
-                return checkDatatype(value.datatype) ?? checkAttributes(value.attributes, path) ?? checkValue(value.value, path);
+                return checkDatatype(value.datatype) ?? checkAttributes(value.attributes) ?? checkValue(value.value);
             case 'CloneReference':
             case 'PointerReference':
                 return checkReference(value);
@@ -714,27 +738,23 @@ function validateSourceStructure(document: Document, limits: SourceStructureLimi
                 return null;
         }
     };
-    const checkItems = (items: readonly Value[], parent: PathSize): ResourceLimitExceededError | null => {
-        for (const [index, item] of items.entries()) {
-            const error = checkValue(item, extend(parent, index));
+    const checkItems = (items: readonly Value[]): ResourceLimitExceededError | null => {
+        for (const item of items) {
+            const error = checkValue(item);
             if (error) return error;
         }
         return null;
     };
-    const checkBinding = (binding: Binding, parent: PathSize): ResourceLimitExceededError | null => {
-        const path = extend(parent, binding.key);
-        return checkKey(binding.key) ?? checkDatatype(binding.datatype) ?? checkAttributes(binding.attributes, path)
-            ?? checkValue(binding.value, path);
+    const checkBinding = (binding: Binding): ResourceLimitExceededError | null => {
+        return checkKey(binding.key) ?? checkDatatype(binding.datatype) ?? checkAttributes(binding.attributes)
+            ?? checkValue(binding.value);
     };
 
     if (document.header) {
-        const header = limits.revised ? { depth: 1, characters: formatPath(createHeaderRootPath()).length } : undefined;
-        for (const binding of document.header.bindings) { const error = checkBinding(binding, header); if (error) return error; }
+        for (const binding of document.header.bindings) { const error = checkBinding(binding); if (error) return error; }
     }
-    const body = limits.revised ? { depth: 0, characters: 1 } : undefined;
-    for (const binding of document.bindings) { const error = checkBinding(binding, body); if (error) return error; }
-    return limits.revised && limits.maxEvents !== undefined && events > limits.maxEvents
-        ? new EventCountExceededError(events, limits.maxEvents) : null;
+    for (const binding of document.bindings) { const error = checkBinding(binding); if (error) return error; }
+    return null;
 }
 
 function validateStructuredComments(tokens: ReturnType<typeof tokenize>['tokens'], limit: number): ResourceLimitExceededError | null {
@@ -744,7 +764,7 @@ function validateStructuredComments(tokens: ReturnType<typeof tokenize>['tokens'
         if (!marker || !'#@?!{[('.includes(marker)) continue;
         const payload = token.type === TokenType.LineComment ? token.value.slice(3) : token.value.slice(2, -2);
         const observed = [...payload].length;
-        if (observed > limit) return new ResourceLimitExceededError('max_structured_comment_characters', observed, limit);
+        if (observed > limit) return new ResourceLimitExceededError('max_structured_comment_characters', observed, limit, token.span);
     }
     return null;
 }

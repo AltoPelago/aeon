@@ -61,8 +61,8 @@ test('validates against a trusted registry schema and surfaces schema errors', (
         schema_id: 'aeon.demo.schema.v1',
         schema_version: '1.0.0',
         rules: [
-            { path: '$.app.name', constraints: { type: 'StringLiteral', required: true } },
-            { path: '$.app.port', constraints: { type: 'NumberLiteral', required: true } },
+            { path: '$.app.name', constraints: { kind: 'StringLiteral', required: true } },
+            { path: '$.app.port', constraints: { kind: 'NumberLiteral', required: true } },
         ],
     }, null, 2));
     const registryPath = writeFile(dir, 'registry.json', JSON.stringify({
@@ -95,7 +95,9 @@ test('validates required fields per parent in trusted native aeos schemas', t =>
         '    {',
         '      selector:sansa = $.apps.*.port',
         '      constraints:object = {',
-        '        type:string = "NumberLiteral"',
+        '        kind:string = "NumberLiteral"',
+        '        integral:boolean = true',
+        '        max_value:number = 18446744073709551615',
         '        required:boolean = true',
         '      }',
         '    }',
@@ -121,6 +123,9 @@ test('validates required fields per parent in trusted native aeos schemas', t =>
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0]!.code, 'missing_required_field');
     assert.equal(diagnostics[0]!.message, 'Missing required field: $.apps[1].port');
+    assert.deepEqual(getConfiguredDiagnostics('apps = [{ port = 4.43e2 }]', null, config), []);
+    assert.deepEqual(getConfiguredDiagnostics('apps = [{ port = 4.43 }]', null, config).map(d => d.code),
+        ['numeric_form_violation']);
 });
 
 test('accepts datatype_rules in schema contracts and enforces gp-style numeric semantics', () => {
@@ -130,7 +135,7 @@ test('accepts datatype_rules in schema contracts and enforces gp-style numeric s
         schema_version: '1.0.0',
         rules: [],
         datatype_rules: {
-            uint: { type: 'IntegerLiteral', sign: 'unsigned' },
+            uint: { kind: 'NumberLiteral', integral: true, sign: 'unsigned' },
         },
     }, null, 2));
     const registryPath = writeFile(dir, 'registry.json', JSON.stringify({
@@ -159,8 +164,8 @@ test('accepts closed-world schema contracts and rejects unexpected bindings', ()
         schema_version: '1.0.0',
         world: 'closed',
         rules: [
-            { path: '$.app', constraints: { type: 'ObjectNode' } },
-            { path: '$.app.name', constraints: { type: 'StringLiteral', required: true } },
+            { path: '$.app', constraints: { kind: 'ObjectNode' } },
+            { path: '$.app.name', constraints: { kind: 'StringLiteral', required: true } },
         ],
     }, null, 2));
     const registryPath = writeFile(dir, 'registry.json', JSON.stringify({
@@ -233,8 +238,8 @@ test('trusted schema identity selectors retain source diagnostic targets and pat
     const selector = '$.items.\\item1\\.\\name1\\';
     const schemaPath = writeFile(dir, 'identity.json', '{}');
     const registryPath = path.join(dir, 'registry.json');
-    const check = (field: 'selector' | 'path', type: string) => {
-        const constraints = field === 'selector' ? {type, find_at_least: 1} : {type, required: true};
+    const check = (field: 'selector' | 'path', kind: string) => {
+        const constraints = field === 'selector' ? {kind, find_at_least: 1} : {kind, required: true};
         fs.writeFileSync(schemaPath, JSON.stringify({schema_id: 'identity', schema_version: '1',
             rules: [{[field]: selector, constraints}]}));
         fs.writeFileSync(registryPath, JSON.stringify({contracts: [{id: 'identity', kind: 'schema', version: '1',
@@ -244,7 +249,7 @@ test('trusted schema identity selectors retain source diagnostic targets and pat
     assert.deepEqual(check('selector', 'StringLiteral'), []);
     const failed = check('selector', 'NumberLiteral');
     assert.equal(failed.length, 1);
-    assert.equal(failed[0]!.code, 'type_mismatch');
+    assert.equal(failed[0]!.code, 'kind_mismatch');
     assert.equal(source.slice(failed[0]!.range.start.character, failed[0]!.range.end.character), 'name\\name1\\ = "Widget"');
     assert.equal(failed[0]!.range.start.line, 0);
     assert.ok(failed[0]!.range.start.character > 10);

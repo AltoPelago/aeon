@@ -270,7 +270,7 @@ pub fn aeon_compile_limits(limits: &AeonicLimitsV1) -> Result<AeonCompileLimits,
         )?,
         max_generic_depth: bounded(
             limits.structure.max_generic_depth,
-            1,
+            2,
             64,
             "max_generic_depth",
         )?,
@@ -435,7 +435,7 @@ pub fn telex_limits(limits: &AeonicLimitsV1) -> Result<TelexLimits, LimitsDiagno
         )?,
         max_generic_depth: bounded(
             limits.structure.max_generic_depth,
-            1,
+            2,
             64,
             "max_generic_depth",
         )?,

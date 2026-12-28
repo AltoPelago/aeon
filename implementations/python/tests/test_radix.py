@@ -202,7 +202,7 @@ class ExactRadixTests(unittest.TestCase):
 
     def test_attributes_and_any_of(self):
         for literal in ("2.00", "2e0", "2.0000000000000001"):
-            constraints = {"type": "RadixLiteral", "radix": 2, "allow_unspecified_radix": True}
+            constraints = {"kind": "RadixLiteral", "radix": 2, "allow_unspecified_radix": True}
             for source, schema in (
                 (f"x@{{mask:radix[{literal}]=%1}}=0", {"rules": [{"path": "$.x", "constraints": {"attributes": {"mask": constraints}}}]}),
                 (f"mask:radix[{literal}]=%1", {"rules": [{"path": "$.mask", "constraints": {"any_of": [constraints]}}]}),

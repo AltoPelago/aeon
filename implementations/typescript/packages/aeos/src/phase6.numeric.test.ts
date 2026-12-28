@@ -1,10 +1,3 @@
-/**
- * @altopelago/aeos-core - Phase 6 Numeric Form Tests (draft)
- *
- * These tests mirror the CTS Phase 6 cases and are intended to be
- * enabled once Phase 6 numeric-form validation is implemented.
- */
-
 import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import { validate } from './validate.js';
@@ -12,7 +5,7 @@ import { ErrorCodes } from './diag/codes.js';
 import type { AES } from './types/aes.js';
 import type { SchemaV1 } from './types/schema.js';
 
-describe('Phase 6: Numeric Form (draft tests)', () => {
+describe('Phase 6: Numeric Form', () => {
     it('unsigned sign violation (negative value for unsigned)', () => {
         const aes: AES = [
             {
@@ -23,7 +16,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
             },
         ] as unknown as AES;
 
-        const schema: SchemaV1 = { rules: [{ path: '$.n', constraints: { type: 'IntegerLiteral', sign: 'unsigned' } }] };
+        const schema: SchemaV1 = { rules: [{ path: '$.n', constraints: { kind: 'NumberLiteral', integral: true, sign: 'unsigned' } }] };
 
         const result = validate(aes, schema);
 
@@ -41,7 +34,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
             },
         ] as unknown as AES;
 
-        const schema: SchemaV1 = { rules: [{ path: '$.p', constraints: { type: 'IntegerLiteral', min_digits: 3 } }] };
+        const schema: SchemaV1 = { rules: [{ path: '$.p', constraints: { kind: 'NumberLiteral', integral: true, min_digits: 3 } }] };
 
         const result = validate(aes, schema);
 
@@ -59,7 +52,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
             },
         ] as unknown as AES;
 
-        const schema: SchemaV1 = { rules: [{ path: '$.q', constraints: { type: 'IntegerLiteral', max_digits: 2 } }] };
+        const schema: SchemaV1 = { rules: [{ path: '$.q', constraints: { kind: 'NumberLiteral', integral: true, max_digits: 2 } }] };
 
         const result = validate(aes, schema);
 
@@ -77,7 +70,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
             },
         ] as unknown as AES;
 
-        const schema: SchemaV1 = { rules: [{ path: '$.r', constraints: { type: 'IntegerLiteral', sign: 'unsigned', min_digits: 1, max_digits: 5 } }] };
+        const schema: SchemaV1 = { rules: [{ path: '$.r', constraints: { kind: 'NumberLiteral', integral: true, sign: 'unsigned', min_digits: 1, max_digits: 5 } }] };
 
         const result = validate(aes, schema);
 
@@ -96,7 +89,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
         ] as unknown as AES;
 
         const schema: SchemaV1 = {
-            rules: [{ path: '$.f', constraints: { type: 'FloatLiteral', min_value: '-3.4028234663852886e38', max_value: '3.4028234663852886e38' } }],
+            rules: [{ path: '$.f', constraints: { kind: 'NumberLiteral', min_value: '-3.4028234663852886e38', max_value: '3.4028234663852886e38' } }],
         };
 
         const result = validate(aes, schema);
@@ -121,7 +114,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
         ] as unknown as AES;
 
         const schema: SchemaV1 = {
-            rules: [{ path: '$.f', constraints: { type: 'FloatLiteral', max_value: '0.1' } }],
+            rules: [{ path: '$.f', constraints: { kind: 'NumberLiteral', max_value: '0.1' } }],
         };
 
         const result = validate(aes, schema);
@@ -143,7 +136,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
         const schema: SchemaV1 = {
             rules: [],
             datatype_rules: {
-                uint: { type: 'IntegerLiteral', sign: 'unsigned' },
+                uint: { kind: 'NumberLiteral', integral: true, sign: 'unsigned' },
             },
         };
 
@@ -168,7 +161,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
             rules: [],
             datatype_rules: {
                 int32: {
-                    type: 'IntegerLiteral',
+                    kind: 'NumberLiteral', integral: true,
                     min_value: '-2147483648',
                     max_value: '2147483647',
                 },
@@ -181,7 +174,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
         assert.ok(result.errors.some(e => e.code === ErrorCodes.NUMERIC_FORM_VIOLATION || e.code === 'numeric_form_violation'));
     });
 
-    it('datatype_rules distinguish integer and float forms', () => {
+    it('datatype_rules distinguish integer and decimal forms', () => {
         const aes: AES = [
             {
                 path: { segments: [{ type: 'root' }, { type: 'member', key: 'n' }] },
@@ -195,14 +188,14 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
         const schema: SchemaV1 = {
             rules: [],
             datatype_rules: {
-                float32: { type: 'FloatLiteral' },
+                float32: { kind: 'NumberLiteral', number_form: 'decimal' },
             },
         };
 
         const result = validate(aes, schema);
 
         assert.strictEqual(result.ok, false);
-        assert.ok(result.errors.some(e => e.code === ErrorCodes.TYPE_MISMATCH || e.code === 'type_mismatch'));
+        assert.deepEqual(result.errors.map(e => e.code), [ErrorCodes.NUMERIC_FORM_VIOLATION]);
     });
 
     it('datatype_rules validate float range constraints', () => {
@@ -219,7 +212,7 @@ describe('Phase 6: Numeric Form (draft tests)', () => {
         const schema: SchemaV1 = {
             rules: [],
             datatype_rules: {
-                float32: { type: 'FloatLiteral', min_value: '-3.4028234663852886e38', max_value: '3.4028234663852886e38' },
+                float32: { kind: 'NumberLiteral', min_value: '-3.4028234663852886e38', max_value: '3.4028234663852886e38' },
             },
         };
 

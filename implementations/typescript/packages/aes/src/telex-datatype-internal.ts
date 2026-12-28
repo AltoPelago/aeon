@@ -100,12 +100,12 @@ function assertDatatypeDescriptorAtDepth(descriptor, limits, state, depth) {
       limits.maxClarifierValues,
     );
   }
-  if (descriptor.generics.length > 0 && depth > limits.maxGenericDepth) {
+  if (descriptor.generics.length > 0 && depth + 1 > limits.maxGenericDepth) {
     throw datatypeValidationError(
-      limitMessage('max_generic_depth', depth, limits.maxGenericDepth),
+      limitMessage('max_generic_depth', depth + 1, limits.maxGenericDepth),
       'AES_DATATYPE_DEPTH',
       'max_generic_depth',
-      depth,
+      depth + 1,
       limits.maxGenericDepth,
     );
   }
@@ -178,8 +178,8 @@ class DatatypeParser {
     this.skipWhitespace();
     const datatype = this.parseName();
     this.skipWhitespace();
-    if (this.peek() === '<' && depth > this.maxGenericDepth) {
-      this.failLimit('max_generic_depth', depth, this.maxGenericDepth);
+    if (this.peek() === '<' && depth + 1 > this.maxGenericDepth) {
+      this.failLimit('max_generic_depth', depth + 1, this.maxGenericDepth);
     }
     const generics = this.peek() === '<' ? this.parseGenerics(depth) : [];
     this.skipWhitespace();

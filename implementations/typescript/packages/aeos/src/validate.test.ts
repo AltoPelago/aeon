@@ -144,8 +144,8 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { path: '$.a', constraints: { type: 'StringLiteral' } },
-                    { path: '$.a', constraints: { type: 'StringLiteral' } },
+                    { path: '$.a', constraints: { kind: 'StringLiteral' } },
+                    { path: '$.a', constraints: { kind: 'StringLiteral' } },
                 ],
             };
 
@@ -424,7 +424,7 @@ describe('validate()', () => {
             ] as unknown as AES;
 
             const schema: SchemaV1 = {
-                rules: [{ path: '$.a', constraints: { required: true, type: 'StringLiteral' } }],
+                rules: [{ path: '$.a', constraints: { required: true, kind: 'StringLiteral' } }],
             };
 
             const result = validate(aes, schema);
@@ -432,7 +432,7 @@ describe('validate()', () => {
             assert.strictEqual(result.errors.length, 0);
         });
 
-        it('accepts temporal literal type constraints', () => {
+        it('accepts temporal literal kind constraints', () => {
             const aes: AES = [
                 {
                     path: { segments: [{ type: 'root' }, { type: 'member', key: 'date' }] },
@@ -462,10 +462,10 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { path: '$.date', constraints: { type: 'DateLiteral' } },
-                    { path: '$.time', constraints: { type: 'TimeLiteral' } },
-                    { path: '$.datetime', constraints: { type: 'DateTimeLiteral' } },
-                    { path: '$.wtc', constraints: { type: 'WTCDateTimeLiteral' } },
+                    { path: '$.date', constraints: { kind: 'DateLiteral' } },
+                    { path: '$.time', constraints: { kind: 'TimeLiteral' } },
+                    { path: '$.datetime', constraints: { kind: 'DateTimeLiteral' } },
+                    { path: '$.wtc', constraints: { kind: 'WTCDateTimeLiteral' } },
                 ],
             };
 
@@ -514,7 +514,7 @@ describe('validate()', () => {
             );
         });
 
-        it('enforces schema-wide temporal precision on untyped literals selected by source type', () => {
+        it('enforces schema-wide temporal precision on untyped literals selected by source kind', () => {
             const values = [
                 '23:55:59.999999999',
                 '23:55:59.1234567890',
@@ -615,7 +615,7 @@ describe('validate()', () => {
             const schema: SchemaV1 = {
                 datatype_rules: {
                     wtc: {
-                        type: 'WTCDateTimeLiteral',
+                        kind: 'WTCDateTimeLiteral',
                         temporal_max_second: 59,
                         temporal_min_year: 1,
                         temporal_max_year: 9999,
@@ -652,7 +652,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 world: 'closed',
-                rules: [{ path: '$.a', constraints: { required: true, type: 'StringLiteral' } }],
+                rules: [{ path: '$.a', constraints: { required: true, kind: 'StringLiteral' } }],
             };
 
             const result = validate(aes, schema);
@@ -699,8 +699,8 @@ describe('validate()', () => {
             const schema: SchemaV1 = {
                 world: 'closed',
                 rules: [
-                    { path: '$.config', constraints: { type: 'ObjectNode' } },
-                    { path: '$.config.host', constraints: { type: 'StringLiteral' } },
+                    { path: '$.config', constraints: { kind: 'ObjectNode' } },
+                    { path: '$.config.host', constraints: { kind: 'StringLiteral' } },
                 ],
             };
 
@@ -803,11 +803,11 @@ describe('validate()', () => {
             const schema: SchemaV1 = {
                 world: 'closed',
                 rules: [
-                    { path: '$.message', constraints: { type: 'ObjectNode' } },
-                    { path: '$.message.points', constraints: { type: 'ListNode' } },
-                    { selector: '$.message.points.*', constraints: { type: 'ObjectNode' } },
-                    { selector: '$.message.points.*.x', constraints: { type: 'NumberLiteral' } },
-                    { selector: '$.message.points.*.y', constraints: { type: 'NumberLiteral' } },
+                    { path: '$.message', constraints: { kind: 'ObjectNode' } },
+                    { path: '$.message.points', constraints: { kind: 'ListNode' } },
+                    { selector: '$.message.points.*', constraints: { kind: 'ObjectNode' } },
+                    { selector: '$.message.points.*.x', constraints: { kind: 'NumberLiteral' } },
+                    { selector: '$.message.points.*.y', constraints: { kind: 'NumberLiteral' } },
                 ],
             };
 
@@ -840,7 +840,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.contact.measurements.*', constraints: { find_at_least: 1, type: 'NumberLiteral' } },
+                    { selector: '$.contact.measurements.*', constraints: { find_at_least: 1, kind: 'NumberLiteral' } },
                 ],
             };
 
@@ -867,13 +867,13 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.contact.measurements.*', constraints: { find_at_least: 1, type: 'NumberLiteral' } },
+                    { selector: '$.contact.measurements.*', constraints: { find_at_least: 1, kind: 'NumberLiteral' } },
                 ],
             };
 
             const result = validate(aes, schema);
             assert.strictEqual(result.ok, false);
-            assert.ok(result.errors.some((error) => error.code === ErrorCodes.TYPE_MISMATCH && error.path === '$.contact.measurements[0]'));
+            assert.ok(result.errors.some((error) => error.code === ErrorCodes.KIND_MISMATCH && error.path === '$.contact.measurements[0]'));
             assert.ok(!result.errors.some((error) => error.code === ErrorCodes.MISSING_REQUIRED_FIELD && error.path === '$.contact.measurements.*'));
         });
 
@@ -903,13 +903,13 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.title.*', constraints: { type: 'StringLiteral' } },
+                    { selector: '$.title.*', constraints: { kind: 'StringLiteral' } },
                 ],
             };
 
             const result = validate(aes, schema);
             assert.strictEqual(result.ok, false);
-            assert.ok(result.errors.some((error) => error.code === ErrorCodes.TYPE_MISMATCH && error.path === '$.title[0]'));
+            assert.ok(result.errors.some((error) => error.code === ErrorCodes.KIND_MISMATCH && error.path === '$.title[0]'));
         });
 
         it('allows SANSA selector paths to accept any matching constraint branch', () => {
@@ -935,8 +935,8 @@ describe('validate()', () => {
                         constraints: {
                             find_at_least: 1,
                             any_of: [
-                                { type: 'StringLiteral' },
-                                { type: 'NodeLiteral' },
+                                { kind: 'StringLiteral' },
+                                { kind: 'NodeLiteral' },
                             ],
                         },
                     },
@@ -966,7 +966,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.*.contact', constraints: { find_at_least: 1, type: 'ObjectNode' } },
+                    { selector: '$.*.contact', constraints: { find_at_least: 1, kind: 'ObjectNode' } },
                 ],
             };
 
@@ -1002,14 +1002,14 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { path: '$.scores', constraints: { type: 'ObjectNode', datatype: 'object<number>' } },
-                    { selector: '$.scores.*', constraints: { type: 'NumberLiteral' } },
+                    { path: '$.scores', constraints: { kind: 'ObjectNode', datatype: 'object<number>' } },
+                    { selector: '$.scores.*', constraints: { kind: 'NumberLiteral' } },
                 ],
             };
 
             const result = validate(aes, schema);
             assert.strictEqual(result.ok, false);
-            assert.ok(result.errors.some((error) => error.code === ErrorCodes.TYPE_MISMATCH && error.path === '$.scores.bob'));
+            assert.ok(result.errors.some((error) => error.code === ErrorCodes.KIND_MISMATCH && error.path === '$.scores.bob'));
         });
 
         it('expresses generic container content claims for list, tuple, object, and node', () => {
@@ -1073,24 +1073,24 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { path: '$.numbers', constraints: { type: 'ListNode', datatype: 'list<number>' } },
-                    { selector: '$.numbers.*', constraints: { type: 'NumberLiteral' } },
-                    { path: '$.point', constraints: { type: 'TupleLiteral', datatype: 'tuple<number>' } },
-                    { selector: '$.point.*', constraints: { type: 'NumberLiteral' } },
-                    { path: '$.scores', constraints: { type: 'ObjectNode', datatype: 'object<number>' } },
-                    { selector: '$.scores.*', constraints: { type: 'NumberLiteral' } },
-                    { path: '$.group', constraints: { type: 'NodeLiteral' } },
-                    { selector: '$.group.*', constraints: { type: 'NodeLiteral' } },
+                    { path: '$.numbers', constraints: { kind: 'ListNode', datatype: 'list<number>' } },
+                    { selector: '$.numbers.*', constraints: { kind: 'NumberLiteral' } },
+                    { path: '$.point', constraints: { kind: 'TupleLiteral', datatype: 'tuple<number>' } },
+                    { selector: '$.point.*', constraints: { kind: 'NumberLiteral' } },
+                    { path: '$.scores', constraints: { kind: 'ObjectNode', datatype: 'object<number>' } },
+                    { selector: '$.scores.*', constraints: { kind: 'NumberLiteral' } },
+                    { path: '$.group', constraints: { kind: 'NodeLiteral' } },
+                    { selector: '$.group.*', constraints: { kind: 'NodeLiteral' } },
                 ],
             };
 
             const result = validate(aes, schema);
             assert.strictEqual(result.ok, false);
             const expected = new Map<string, readonly string[]>([
-                ['$.numbers[0]', [ErrorCodes.TYPE_MISMATCH]],
-                ['$.point[1]', [ErrorCodes.TYPE_MISMATCH, ErrorCodes.TUPLE_ELEMENT_TYPE_MISMATCH]],
-                ['$.scores.bob', [ErrorCodes.TYPE_MISMATCH]],
-                ['$.group[1]', [ErrorCodes.TYPE_MISMATCH]],
+                ['$.numbers[0]', [ErrorCodes.KIND_MISMATCH]],
+                ['$.point[1]', [ErrorCodes.KIND_MISMATCH, ErrorCodes.TUPLE_ELEMENT_KIND_MISMATCH]],
+                ['$.scores.bob', [ErrorCodes.KIND_MISMATCH]],
+                ['$.group[1]', [ErrorCodes.KIND_MISMATCH]],
             ]);
             for (const [path, codes] of expected) {
                 assert.ok(result.errors.some((error) => codes.includes(error.code) && error.path === path), `missing mismatch for ${path}`);
@@ -1109,7 +1109,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.**.contact', constraints: { find_at_least: 1, type: 'StringLiteral' } },
+                    { selector: '$.**.contact', constraints: { find_at_least: 1, kind: 'StringLiteral' } },
                 ],
             };
 
@@ -1138,7 +1138,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.inventory.**#number', constraints: { type: 'NumberLiteral' } },
+                    { selector: '$.inventory.**#number', constraints: { kind: 'NumberLiteral' } },
                 ],
             };
 
@@ -1167,7 +1167,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.inventory.items.*.*%stringLiteral', constraints: { type: 'StringLiteral' } },
+                    { selector: '$.inventory.items.*.*%stringLiteral', constraints: { kind: 'StringLiteral' } },
                 ],
             };
 
@@ -1200,7 +1200,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.inventory.("item?*")', constraints: { type: 'StringLiteral' } },
+                    { selector: '$.inventory.("item?*")', constraints: { kind: 'StringLiteral' } },
                 ],
             };
 
@@ -1221,7 +1221,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.*.contact', constraints: { find_at_least: 1, type: 'ObjectNode' } },
+                    { selector: '$.*.contact', constraints: { find_at_least: 1, kind: 'ObjectNode' } },
                 ],
             };
 
@@ -1242,7 +1242,7 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { selector: '$.profile.<"external">', constraints: { find_at_least: 1, type: 'ObjectNode' } },
+                    { selector: '$.profile.<"external">', constraints: { find_at_least: 1, kind: 'ObjectNode' } },
                 ],
             };
 
@@ -1269,7 +1269,7 @@ describe('validate()', () => {
             const schema: SchemaV1 = {
                 world: 'closed',
                 rules: [
-                    { selector: '$.*.contact', constraints: { type: 'ObjectNode' } },
+                    { selector: '$.*.contact', constraints: { kind: 'ObjectNode' } },
                 ],
             };
 
@@ -1292,7 +1292,7 @@ describe('validate()', () => {
             const schema: SchemaV1 = {
                 world: 'closed',
                 rules: [
-                    { selector: '$.inventory.**#number', constraints: { type: 'NumberLiteral' } },
+                    { selector: '$.inventory.**#number', constraints: { kind: 'NumberLiteral' } },
                 ],
             };
 
@@ -1319,8 +1319,8 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { path: '$.page', constraints: { type: 'NodeLiteral' } },
-                    { path: '$.page[0]', constraints: { type: 'NumberLiteral' } },
+                    { path: '$.page', constraints: { kind: 'NodeLiteral' } },
+                    { path: '$.page[0]', constraints: { kind: 'NumberLiteral' } },
                 ],
             };
 
@@ -1329,7 +1329,7 @@ describe('validate()', () => {
             assert.strictEqual(result.errors.length, 0);
         });
 
-        it('rejects indexed node-child type mismatches', () => {
+        it('rejects indexed node-child kind mismatches', () => {
             const aes: AES = [
                 {
                     path: { segments: [{ type: 'root' }, { type: 'member', key: 'page' }] },
@@ -1347,13 +1347,13 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { path: '$.page[0]', constraints: { type: 'StringLiteral' } },
+                    { path: '$.page[0]', constraints: { kind: 'StringLiteral' } },
                 ],
             };
 
             const result = validate(aes, schema);
             assert.strictEqual(result.ok, false);
-            assert.ok(result.errors.some((e) => e.code === ErrorCodes.TYPE_MISMATCH && e.path === '$.page[0]'));
+            assert.ok(result.errors.some((e) => e.code === ErrorCodes.KIND_MISMATCH && e.path === '$.page[0]'));
         });
 
         it('does not enforce forward attribute-reference legality (Core-owned)', () => {
@@ -1413,12 +1413,12 @@ describe('validate()', () => {
 
             const result = validate(aes, {
                 rules: [
-                    { path: '$.value.@.unit', constraints: { type: 'NumberLiteral', required: true } },
+                    { path: '$.value.@.unit', constraints: { kind: 'NumberLiteral', required: true } },
                 ],
             });
 
             assert.strictEqual(result.ok, false);
-            assert.ok(result.errors.some((e) => e.code === ErrorCodes.TYPE_MISMATCH && e.path === '$.value.@.unit'));
+            assert.ok(result.errors.some((e) => e.code === ErrorCodes.KIND_MISMATCH && e.path === '$.value.@.unit'));
         });
 
         it('expands SANSA selectors through attribute-space segments', () => {
@@ -1439,12 +1439,12 @@ describe('validate()', () => {
 
             const result = validate(aes, {
                 rules: [
-                    { selector: '$.*.@.unit', constraints: { type: 'NumberLiteral', required: true } },
+                    { selector: '$.*.@.unit', constraints: { kind: 'NumberLiteral', required: true } },
                 ],
             });
 
             assert.strictEqual(result.ok, false);
-            assert.ok(result.errors.some((e) => e.code === ErrorCodes.TYPE_MISMATCH && e.path === '$.value.@.unit'));
+            assert.ok(result.errors.some((e) => e.code === ErrorCodes.KIND_MISMATCH && e.path === '$.value.@.unit'));
         });
 
         it('requires attribute entries when declared in schema', () => {
@@ -1462,9 +1462,9 @@ describe('validate()', () => {
                     {
                         path: '$.value',
                         constraints: {
-                            type: 'NumberLiteral',
+                            kind: 'NumberLiteral',
                             attributes: {
-                                unit: { required: true, type: 'StringLiteral', datatype: 'string' },
+                                unit: { required: true, kind: 'StringLiteral', datatype: 'string' },
                             },
                         },
                     },
@@ -1476,7 +1476,7 @@ describe('validate()', () => {
             assert.ok(result.errors.some((e) => e.code === ErrorCodes.MISSING_REQUIRED_FIELD && e.path === '$.value.@.unit'));
         });
 
-        it('checks attribute entry type and datatype', () => {
+        it('checks attribute entry kind and datatype', () => {
             const aes: AES = [
                 {
                     path: { segments: [{ type: 'root' }, { type: 'member', key: 'value' }] },
@@ -1498,7 +1498,7 @@ describe('validate()', () => {
                         path: '$.value',
                         constraints: {
                             attributes: {
-                                unit: { type: 'NumberLiteral', datatype: 'string' },
+                                unit: { kind: 'NumberLiteral', datatype: 'string' },
                             },
                         },
                     },
@@ -1507,7 +1507,7 @@ describe('validate()', () => {
 
             const result = validate(aes, schema);
             assert.strictEqual(result.ok, false);
-            assert.ok(result.errors.some((e) => e.code === ErrorCodes.TYPE_MISMATCH && e.path === '$.value.@.unit'));
+            assert.ok(result.errors.some((e) => e.code === ErrorCodes.KIND_MISMATCH && e.path === '$.value.@.unit'));
         });
 
         it('rejects unexpected attribute entries when closed_attributes is true', () => {
@@ -1536,7 +1536,7 @@ describe('validate()', () => {
                         path: '$.value',
                         constraints: {
                             attributes: {
-                                unit: { type: 'StringLiteral' },
+                                unit: { kind: 'StringLiteral' },
                             },
                             closed_attributes: true,
                         },
@@ -1576,9 +1576,9 @@ describe('validate()', () => {
                     {
                         path: '$.value',
                         constraints: {
-                            type: 'NumberLiteral',
+                            kind: 'NumberLiteral',
                             attributes: {
-                                unit: { type: 'StringLiteral' },
+                                unit: { kind: 'StringLiteral' },
                             },
                         },
                     },
@@ -1613,7 +1613,7 @@ describe('validate()', () => {
                     {
                         path: '$.value',
                         constraints: {
-                            type: 'NumberLiteral',
+                            kind: 'NumberLiteral',
                         },
                     },
                 ],
@@ -1646,9 +1646,9 @@ describe('validate()', () => {
                     {
                         path: '$.value',
                         constraints: {
-                            type: 'NumberLiteral',
+                            kind: 'NumberLiteral',
                             attributes: {
-                                unit: { type: 'StringLiteral' },
+                                unit: { kind: 'StringLiteral' },
                             },
                         },
                     },
@@ -1689,7 +1689,7 @@ describe('validate()', () => {
                             attributes: {
                                 meta: {
                                     attributes: {
-                                        label: { type: 'StringLiteral' },
+                                        label: { kind: 'StringLiteral' },
                                     },
                                 },
                             },
@@ -1700,7 +1700,7 @@ describe('validate()', () => {
 
             const result = validate(aes, schema);
             assert.strictEqual(result.ok, false);
-            assert.ok(result.errors.some((e) => e.code === ErrorCodes.TYPE_MISMATCH && e.path === '$.value.@.meta.@.label'));
+            assert.ok(result.errors.some((e) => e.code === ErrorCodes.KIND_MISMATCH && e.path === '$.value.@.meta.@.label'));
         });
 
         it('applies datatype_rules to attribute entries automatically', () => {
@@ -1731,7 +1731,7 @@ describe('validate()', () => {
                     },
                 ],
                 datatype_rules: {
-                    uint: { type: 'NumberLiteral', sign: 'unsigned' },
+                    uint: { kind: 'NumberLiteral', sign: 'unsigned' },
                 },
             };
 
@@ -1786,11 +1786,11 @@ describe('validate()', () => {
         });
     });
 
-    describe('Phase 5: representation type', () => {
+    describe('Phase 5: representation kind', () => {
         it('enforces exact datatypes on ordinary bindings', () => {
             const schema: SchemaV1 = {
                 rules: [
-                    { path: '$.note', constraints: { type: 'StringLiteral', datatype: 'string' } },
+                    { path: '$.note', constraints: { kind: 'StringLiteral', datatype: 'string' } },
                 ],
             };
             const event = (datatype: string): AES => [{
@@ -1806,7 +1806,7 @@ describe('validate()', () => {
             const mismatched = validate(event('sansa'), schema);
             assert.strictEqual(mismatched.ok, false);
             assert.ok(mismatched.errors.some((error) =>
-                error.code === ErrorCodes.TYPE_MISMATCH
+                error.code === ErrorCodes.DATATYPE_MISMATCH
                 && error.path === '$.note'
                 && error.message.includes('expected string, got sansa')
             ));
@@ -1841,9 +1841,9 @@ describe('validate()', () => {
 
             const schema: SchemaV1 = {
                 rules: [
-                    { path: '$.hex', constraints: { type: 'HexLiteral', min_digits: 2, max_digits: 2 } },
-                    { path: '$.radix', constraints: { type: 'RadixLiteral', min_digits: 4 } },
-                    { path: '$.sep', constraints: { type: 'SeparatorLiteral', max_digits: 2, max_length: 4 } },
+                    { path: '$.hex', constraints: { kind: 'HexLiteral', min_digits: 2, max_digits: 2 } },
+                    { path: '$.radix', constraints: { kind: 'RadixLiteral', min_digits: 4 } },
+                    { path: '$.sep', constraints: { kind: 'SeparatorLiteral', max_digits: 2, max_length: 4 } },
                 ],
             };
 
@@ -1880,7 +1880,7 @@ describe('validate()', () => {
                 ],
                 datatype_rules: {
                     kadot: {
-                        type: 'SeparatorLiteral',
+                        kind: 'SeparatorLiteral',
                         pattern: '^[0-9.]+$',
                     },
                 },
@@ -1903,7 +1903,7 @@ describe('validate()', () => {
             ] as unknown as AES;
 
             const result = validate(aes, {
-                rules: [{ path: '$.radix', constraints: { type: 'RadixLiteral', sign: 'unsigned' } }],
+                rules: [{ path: '$.radix', constraints: { kind: 'RadixLiteral', sign: 'unsigned' } }],
             });
             assert.strictEqual(result.ok, false);
             assert.ok(result.errors.some((e) => e.code === ErrorCodes.NUMERIC_FORM_VIOLATION && e.path === '$.radix'));
@@ -1929,8 +1929,8 @@ describe('validate()', () => {
 
             const result = validate(aes, {
                 rules: [
-                    { path: '$.binary', constraints: { type: 'RadixLiteral', radix: 2 } },
-                    { path: '$.badBinary', constraints: { type: 'RadixLiteral', radix: 2 } },
+                    { path: '$.binary', constraints: { kind: 'RadixLiteral', radix: 2 } },
+                    { path: '$.badBinary', constraints: { kind: 'RadixLiteral', radix: 2 } },
                 ],
             });
             assert.strictEqual(result.ok, false);
@@ -1956,7 +1956,7 @@ describe('validate()', () => {
             const result = validate(aes, {
                 rules: entries.map((entry) => ({
                     path: `$.${entry.key}`,
-                    constraints: { type: 'RadixLiteral' as const, radix: Number(entry.datatype.slice(6, -1)) },
+                    constraints: { kind: 'RadixLiteral' as const, radix: Number(entry.datatype.slice(6, -1)) },
                 })),
             });
 
@@ -1993,9 +1993,9 @@ describe('validate()', () => {
 
             const result = validate(aes, {
                 rules: [
-                    { path: '$.unspecified', constraints: { type: 'RadixLiteral', radix: 2 } },
-                    { path: '$.mismatch', constraints: { type: 'RadixLiteral', radix: 2 } },
-                    { path: '$.alias', constraints: { type: 'RadixLiteral', radix: 2 } },
+                    { path: '$.unspecified', constraints: { kind: 'RadixLiteral', radix: 2 } },
+                    { path: '$.mismatch', constraints: { kind: 'RadixLiteral', radix: 2 } },
+                    { path: '$.alias', constraints: { kind: 'RadixLiteral', radix: 2 } },
                 ],
             });
             assert.strictEqual(result.ok, false);
@@ -2004,7 +2004,7 @@ describe('validate()', () => {
             assert.ok(!result.errors.some((e) => e.path === '$.alias'));
 
             const relaxed = validate([aes[0]!] as unknown as AES, {
-                rules: [{ path: '$.unspecified', constraints: { type: 'RadixLiteral', radix: 2, allow_unspecified_radix: true } }],
+                rules: [{ path: '$.unspecified', constraints: { kind: 'RadixLiteral', radix: 2, allow_unspecified_radix: true } }],
             });
             assert.strictEqual(relaxed.ok, true);
         });
@@ -2021,7 +2021,7 @@ describe('validate()', () => {
             ] as unknown as AES;
 
             const result = validate(aes, {
-                rules: [{ path: '$.custom', constraints: { type: 'RadixLiteral', radix: 10 } }],
+                rules: [{ path: '$.custom', constraints: { kind: 'RadixLiteral', radix: 10 } }],
             });
 
             assert.strictEqual(result.ok, false);
@@ -2116,7 +2116,7 @@ describe('validate()', () => {
             assert.ok(result.errors.some((e) => e.code === ErrorCodes.REFERENCE_TARGET_MISMATCH && e.path === '$.postcode'));
         });
 
-        it('resolves transitive reference chains for type and pattern checks when enabled', () => {
+        it('resolves transitive reference chains for kind and pattern checks when enabled', () => {
             const aes: AES = [
                 {
                     path: { segments: [{ type: 'root' }, { type: 'member', key: 'a' }] },
@@ -2143,7 +2143,7 @@ describe('validate()', () => {
                     {
                         path: '$.c',
                         constraints: {
-                            type: 'StringLiteral',
+                            kind: 'StringLiteral',
                             pattern: 'ok',
                             resolve_reference_form: true,
                         },
@@ -2171,7 +2171,7 @@ describe('validate()', () => {
                         path: '$.name',
                         constraints: {
                             any_of: [
-                                { type: 'StringLiteral', pattern: '[' },
+                                { kind: 'StringLiteral', pattern: '[' },
                             ],
                         },
                     },
@@ -2206,7 +2206,7 @@ describe('validate()', () => {
                         path: '$.name',
                         constraints: {
                             attributes: {
-                                label: { type: 'StringLiteral', pattern: '[' },
+                                label: { kind: 'StringLiteral', pattern: '[' },
                             },
                         },
                     },
@@ -2249,7 +2249,7 @@ describe('validate()', () => {
                     {
                         path: '$.postcode',
                         constraints: {
-                            type: 'IntegerLiteral',
+                            kind: 'NumberLiteral', integral: true,
                             min_value: '1000',
                             max_value: '9999',
                             resolve_reference_form: true,
@@ -2262,7 +2262,7 @@ describe('validate()', () => {
                     {
                         path: '$.a',
                         constraints: {
-                            type: 'IntegerLiteral',
+                            kind: 'NumberLiteral', integral: true,
                             min_value: '1000',
                             max_value: '9999',
                             resolve_reference_form: true,
@@ -2293,15 +2293,15 @@ describe('validate()', () => {
 
             const passing = validate(aes, {
                 rules: [
-                    { path: '$.name', constraints: { type: 'StringLiteral', nullable: true, null_value: 'none' } },
-                    { path: '$.reason', constraints: { type: 'StringLiteral', nullable: true, null_value: 'notApplicable' } },
+                    { path: '$.name', constraints: { kind: 'StringLiteral', nullable: true, null_value: 'none' } },
+                    { path: '$.reason', constraints: { kind: 'StringLiteral', nullable: true, null_value: 'notApplicable' } },
                 ],
             });
             assert.strictEqual(passing.ok, true);
 
             const failing = validate(aes, {
                 rules: [
-                    { path: '$.name', constraints: { type: 'StringLiteral', nullable: true, null_value: 'notApplicable' } },
+                    { path: '$.name', constraints: { kind: 'StringLiteral', nullable: true, null_value: 'notApplicable' } },
                 ],
             });
             assert.strictEqual(failing.ok, false);
@@ -2320,14 +2320,14 @@ describe('validate()', () => {
 
             const passing = validate(aes, {
                 rules: [
-                    { path: '$.reason', constraints: { type: 'StringLiteral', nullable: true, null_values: ['none', 'notApplicable'] } },
+                    { path: '$.reason', constraints: { kind: 'StringLiteral', nullable: true, null_values: ['none', 'notApplicable'] } },
                 ],
             });
             assert.strictEqual(passing.ok, true);
 
             const failing = validate(aes, {
                 rules: [
-                    { path: '$.reason', constraints: { type: 'StringLiteral', nullable: true, null_values: ['none', 'tombstone'] } },
+                    { path: '$.reason', constraints: { kind: 'StringLiteral', nullable: true, null_values: ['none', 'tombstone'] } },
                 ],
             });
             assert.strictEqual(failing.ok, false);
@@ -2352,20 +2352,20 @@ describe('validate()', () => {
 
             const passing = validate(aes, {
                 rules: [
-                    { path: '$.max', constraints: { type: 'NumberLiteral', allow_infinity: true } },
-                    { path: '$.sample', constraints: { type: 'NumberLiteral', allow_nan: true } },
+                    { path: '$.max', constraints: { kind: 'NumberLiteral', allow_infinity: true } },
+                    { path: '$.sample', constraints: { kind: 'NumberLiteral', allow_nan: true } },
                 ],
             });
             assert.strictEqual(passing.ok, true);
 
             const failing = validate(aes, {
                 rules: [
-                    { path: '$.max', constraints: { type: 'NumberLiteral' } },
-                    { path: '$.sample', constraints: { type: 'NumberLiteral' } },
+                    { path: '$.max', constraints: { kind: 'NumberLiteral' } },
+                    { path: '$.sample', constraints: { kind: 'NumberLiteral' } },
                 ],
             });
             assert.strictEqual(failing.ok, false);
-            assert.ok(failing.errors.every(e => e.code === ErrorCodes.TYPE_MISMATCH));
+            assert.ok(failing.errors.every(e => e.code === ErrorCodes.KIND_MISMATCH));
         });
 
         it('validates toggle lexical pair constraints', () => {
@@ -2386,8 +2386,8 @@ describe('validate()', () => {
 
             const result = validate(aes, {
                 rules: [
-                    { path: '$.enabled', constraints: { type: 'ToggleLiteral', toggle_pair: 'yes_no' } },
-                    { path: '$.visible', constraints: { type: 'ToggleLiteral', toggle_pair: 'yes_no' } },
+                    { path: '$.enabled', constraints: { kind: 'ToggleLiteral', toggle_pair: 'yes_no' } },
+                    { path: '$.visible', constraints: { kind: 'ToggleLiteral', toggle_pair: 'yes_no' } },
                 ],
             });
 
@@ -2414,11 +2414,11 @@ describe('validate()', () => {
             ] as unknown as AES;
 
             assert.strictEqual(validate(aes, {
-                rules: [{ path: '$.app', constraints: { type: 'ObjectNode', min_children: 1, max_children: 2 } }],
+                rules: [{ path: '$.app', constraints: { kind: 'ObjectNode', min_children: 1, max_children: 2 } }],
             }).ok, true);
 
             const result = validate(aes, {
-                rules: [{ path: '$.app', constraints: { type: 'ObjectNode', max_children: 1 } }],
+                rules: [{ path: '$.app', constraints: { kind: 'ObjectNode', max_children: 1 } }],
             });
 
             assert.strictEqual(result.ok, false);

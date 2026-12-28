@@ -57,17 +57,20 @@ fn input_limits_apply_equally_to_host_and_chunked_input() {
         ..Default::default()
     };
     let mut reader = Reader::new(options.clone());
-    reader.push(b"p=");
-    reader.push("\"é\"".as_bytes());
+    let bytes = "p=\"é\"".as_bytes();
+    reader.push(&bytes[..4]); // The budget splits the two bytes of é.
+    reader.push(&bytes[4..]);
     for doc in [
         reader.finish_frame(),
         inspect("p=\"é\"", options.clone()),
-        inspect_bytes("p=\"é\"".as_bytes(), options),
+        inspect_bytes(bytes, options.clone()),
+        inspect_utf16(&"p=\"é\"".encode_utf16().collect::<Vec<_>>(), options),
     ] {
-        assert_eq!(
-            doc.error.expect("limit").diagnostic.code,
-            "INPUT_SIZE_EXCEEDED"
-        );
+        let failure = doc.error.expect("limit");
+        assert_eq!(failure.stage, "input");
+        assert_eq!(failure.diagnostic.code, "INPUT_SIZE_EXCEEDED");
+        assert_eq!(failure.diagnostic.path, None);
+        assert_eq!(failure.diagnostic.span, None);
         assert!(doc.events.is_empty());
     }
 }
@@ -327,7 +330,40 @@ fn named_strict_toggles_get_the_specific_presence_error() {
 }
 
 #[test]
-fn strict_toggle_exceptions_survive_policy_overrides_and_nested_containers() {
+fn policy_checks_nested_generic_names_in_source_order() {
+    let strict = CompileOptions {
+        mode: Some(BehaviorMode::Strict),
+        ..Default::default()
+    };
+    for source in [
+        "v:tuple<string,list<page>>=()",
+        "<chapter:node<page>>",
+        "v@{tags:list<page>=[]}:n=1",
+        "v:list=[:list<page>=[]]",
+    ] {
+        let failure = inspect(source, strict.clone()).error.expect(source);
+        assert_eq!(failure.diagnostic.code, "CUSTOM_DATATYPE_NOT_ALLOWED");
+        let span = failure.diagnostic.span.expect(source);
+        assert_eq!(&source[span.start.offset..span.end.offset], "page");
+        let custom = CompileOptions {
+            datatype_policy: Some(DatatypePolicy::AllowCustom),
+            ..strict.clone()
+        };
+        assert!(inspect(source, custom).error.is_none(), "{source}");
+    }
+    let claimed = inspect(
+        ":mode=|strict|,v:list<page>=[]",
+        CompileOptions {
+            mode: Some(BehaviorMode::Transport),
+            ..Default::default()
+        },
+    );
+    assert!(claimed.error.is_none());
+    assert_eq!(claimed.aeos_gate().expect_err("claim").stage, "claim");
+}
+
+#[test]
+fn toggle_presence_is_independent_of_custom_label_admission() {
     let strict = CompileOptions {
         mode: Some(BehaviorMode::Strict),
         datatype_policy: Some(DatatypePolicy::AllowCustom),
@@ -339,13 +375,19 @@ fn strict_toggle_exceptions_survive_policy_overrides_and_nested_containers() {
         "x:list=[:trimtick=on]",
         "x:toggle=yes,y:trimtick=~x",
     ] {
+        assert!(inspect(source, strict.clone()).error.is_none(), "{source}");
+        let reserved = CompileOptions {
+            mode: Some(BehaviorMode::Transport),
+            datatype_policy: Some(DatatypePolicy::ReservedOnly),
+            ..Default::default()
+        };
         assert_eq!(
-            inspect(source, strict.clone())
+            inspect(source, reserved)
                 .error
                 .expect(source)
                 .diagnostic
                 .code,
-            "CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED"
+            "CUSTOM_DATATYPE_NOT_ALLOWED"
         );
         assert!(
             inspect(
@@ -384,6 +426,28 @@ fn strict_toggle_exceptions_survive_policy_overrides_and_nested_containers() {
         claim.aeos_gate().expect_err("toggle claim").diagnostic.code,
         "UNTYPED_TOGGLE_LITERAL"
     );
+}
+
+#[test]
+fn addresses_are_contiguous_after_the_reference_operator() {
+    let head = "a@{lang=\"en\"}=1\nv=";
+    for operator in ["~", "~>"] {
+        for gap in [" ", "\t", "\n", "\r\n", "/* gap */", "/*\n*/"] {
+            let valid = format!("{head}{operator}{gap}$.a.@.lang");
+            assert!(
+                inspect(&valid, Default::default()).error.is_none(),
+                "{valid}"
+            );
+            let prefix = format!("{head}{operator}a.@");
+            let source = format!("{prefix}{gap}.lang");
+            let error = inspect(&source, Default::default())
+                .error
+                .expect("split address");
+            assert_eq!(error.diagnostic.code, "SYNTAX_ERROR");
+            let span = error.diagnostic.span.expect("layout span");
+            assert_eq!(&source[span.start.offset..span.end.offset], gap);
+        }
+    }
 }
 
 #[test]
@@ -556,8 +620,163 @@ fn structured_comment_budget_counts_bare_cr_but_excludes_crlf() {
                 error.diagnostic.code,
                 "MAX_STRUCTURED_COMMENT_CHARACTERS_EXCEEDED"
             );
+            assert_eq!(error.diagnostic.path, None);
+            let span = error.diagnostic.span.expect(source);
+            assert_eq!((span.start.offset, span.end.offset), (0, 6));
         }
     }
+}
+
+#[test]
+fn parsed_hex_preserves_source_spelling_and_leading_zeros() {
+    let doc = inspect(
+        "a:hex = #00_Ff_0A\nb:hex = #00ff0a\nc:hex = #ff0a",
+        Default::default(),
+    );
+    assert!(doc.error.is_none());
+    assert!(
+        matches!(&doc.events[0].value, Value::HexLiteral { value, raw }
+        if value == "00ff0a" && raw == "#00_Ff_0A")
+    );
+    for rows in [doc.native_events(), doc.project_body().expect("hex")] {
+        let values: Vec<_> = rows.iter().map(|row| row.value.as_deref()).collect();
+        assert_eq!(values, [Some("00ff0a"), Some("00ff0a"), Some("ff0a")]);
+    }
+}
+
+#[test]
+fn datatype_budget_failures_are_structural_and_point_to_the_excess_token() {
+    let cases = [
+        (
+            "a:tuple<tuple<int,int>,int>=((1,2),3)",
+            CompileOptions {
+                max_generic_depth: 1,
+                ..Default::default()
+            },
+            "GENERIC_DEPTH_EXCEEDED",
+            (13, 14),
+        ),
+        (
+            "a:tuple<int, int>=(1,2)",
+            CompileOptions {
+                max_generic_arguments: 1,
+                ..Default::default()
+            },
+            "GENERIC_ARGUMENTS_EXCEEDED",
+            (13, 16),
+        ),
+        (
+            "a:tuple<int, int>=(1,2)",
+            CompileOptions {
+                max_datatype_components: 2,
+                ..Default::default()
+            },
+            "DATATYPE_COMPONENTS_EXCEEDED",
+            (13, 16),
+        ),
+        (
+            "a:sep[1, 2]=^1",
+            CompileOptions {
+                max_clarifier_values: Some(1),
+                ..Default::default()
+            },
+            "CLARIFIER_VALUES_EXCEEDED",
+            (9, 10),
+        ),
+    ];
+    for (source, options, code, range) in cases {
+        let failure = inspect(source, options).error.expect(source);
+        assert_eq!(failure.stage, "structure");
+        assert_eq!(failure.diagnostic.code, code);
+        assert_eq!(failure.diagnostic.path, None);
+        let span = failure.diagnostic.span.expect("excess token");
+        assert_eq!((span.start.offset, span.end.offset), range);
+    }
+}
+
+#[test]
+fn attribute_depth_precedes_mode_and_target_legality() {
+    let head = inspect("a@{b@{c=3}=2}=1", Default::default())
+        .error
+        .expect("nested attribute");
+    assert_eq!(head.stage, "structure");
+    assert_eq!(head.diagnostic.code, "ATTRIBUTE_DEPTH_EXCEEDED");
+    assert_eq!(head.diagnostic.path, None);
+    let at = head.diagnostic.span.expect("attribute marker");
+    assert_eq!((at.start.offset, at.end.offset), (4, 5));
+    for op in ["~", "~>"] {
+        let source = format!("v={op}a.@.b.@.c");
+        let depth = inspect(
+            &source,
+            CompileOptions {
+                mode: Some(BehaviorMode::Strict),
+                ..Default::default()
+            },
+        )
+        .error
+        .expect("selector depth");
+        assert_eq!(depth.stage, "structure");
+        assert_eq!(depth.diagnostic.code, "ATTRIBUTE_DEPTH_EXCEEDED");
+        assert_eq!(depth.diagnostic.path.as_deref(), Some("$.v"));
+        let span = depth.diagnostic.span.expect("reference");
+        assert_eq!((span.start.offset, span.end.offset), (2, source.len()));
+        let missing = inspect(
+            &source,
+            CompileOptions {
+                max_attribute_depth: 2,
+                ..Default::default()
+            },
+        )
+        .error
+        .expect("missing target");
+        assert_eq!(missing.stage, "reference");
+        assert_eq!(missing.diagnostic.code, "MISSING_REFERENCE_TARGET");
+    }
+}
+
+#[test]
+fn first_excess_clarifier_precedes_later_syntax_errors() {
+    for value in [r#""|""#, "123"] {
+        let source = format!(r#"a:grid["|", {value}, wrong] = ^one.two"#);
+        let error = inspect(&source, Default::default())
+            .error
+            .expect("excess clarifier");
+        assert_eq!(error.diagnostic.code, "CLARIFIER_VALUES_EXCEEDED");
+        assert_eq!(error.stage, "structure");
+        assert_eq!(error.diagnostic.path, None);
+        let span = error.diagnostic.span.expect("excess value");
+        assert_eq!(&source[span.start.offset..span.end.offset], value);
+    }
+    let invalid = inspect(r#"a:grid["|", wrong] = ^one.two"#, Default::default())
+        .error
+        .expect("invalid clarifier");
+    assert_eq!(invalid.diagnostic.code, "SYNTAX_ERROR");
+}
+
+#[test]
+fn source_descriptor_limits_reach_tagged_streams_but_do_not_change_reader_defaults() {
+    let datatype = format!(r#"grid<a<b<c>>{}>["|",">"]"#, ",t".repeat(63));
+    let source = format!(":h:{datatype}=^1|2>3\nx:{datatype}=^1|2>3\ny@{{z:{datatype}=^1|2>3}}=1");
+    let doc = inspect(
+        &source,
+        CompileOptions {
+            max_clarifier_values: Some(2),
+            max_generic_arguments: 64,
+            max_generic_depth: 3,
+            max_datatype_components: 69,
+            ..Default::default()
+        },
+    );
+    let rows = doc.project_document().expect("source limits");
+    assert_eq!(rows.len(), 4);
+    for i in [0, 1, 3] {
+        let descriptor = rows[i].descriptor.as_ref().expect("descriptor");
+        assert_eq!(descriptor.generics.len(), 64);
+        assert_eq!(descriptor.clarifiers.len(), 2);
+    }
+    assert_eq!(doc.tagged_stream(true).expect("document").records.len(), 4);
+    assert_eq!(doc.tagged_stream(false).expect("body").records.len(), 3);
+    assert!(validate_records(&rows, false).is_err());
 }
 
 #[test]
@@ -588,7 +807,7 @@ fn clarifier_contents_and_source_limits_survive_projection() {
         ":x:copy<a<b<c>>>=1\ny:prose['a',`b`]=>`x`",
         CompileOptions {
             max_clarifier_values: Some(2),
-            max_generic_depth: 2,
+            max_generic_depth: 3,
             ..Default::default()
         },
     );

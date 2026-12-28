@@ -55,19 +55,20 @@ aeos:schema = {
       path:sansa = $.contact.name
       constraints:object = {
         required:boolean = true
-        type:string = "StringLiteral"
+        kind:string = "StringLiteral"
       }
     }
     {
       selector:sansa = $.inventory.items.*.sku
       constraints:object = {
-        type:string = "StringLiteral"
+        kind:string = "StringLiteral"
       }
     }
     {
       path:sansa = $.contact.age
       constraints:object = {
-        type:string = "IntegerLiteral"
+        kind:string = "NumberLiteral"
+        integral:boolean = true
         min_value:number = 0
         max_value:number = 120
       }
@@ -83,6 +84,16 @@ programmatic `SchemaV1` object consumed by `validate(...)`.
 In native `.aeos`, `min_value` and `max_value` are AEON number literals. In the
 programmatic and portable JSON models they are canonical strings, preserving
 exact values outside machine-number ranges.
+
+### Numeric constraints
+
+Use `kind: 'NumberLiteral'` for a finite number. A `datatype` filter checks
+the declared label independently. Use `number_form` to require
+`'integer'`, `'decimal'` or `'exponent'`. With `integral: true` you can accept
+`42`, `42.0` and `4.2e1` regardless of spelling. Use `integral: false` for
+non-integral values. Both predicates can be combined. A wrong kind gives
+`kind_mismatch`, a missing or wrong label gives `datatype_mismatch`, and
+each failed numeric predicate gives `numeric_form_violation`.
 
 ## Options
 
@@ -139,8 +150,8 @@ Indexed child example:
 ```ts
 const schema = {
   rules: [
-    { path: '$.page', constraints: { type: 'NodeLiteral' } },
-    { path: '$.page[0]', constraints: { type: 'NumberLiteral' } },
+    { path: '$.page', constraints: { kind: 'NodeLiteral' } },
+    { path: '$.page[0]', constraints: { kind: 'NumberLiteral' } },
   ],
 };
 
@@ -155,15 +166,15 @@ const schema = {
     {
       path: '$.values[0]',
       constraints: {
-        type: 'NumberLiteral',
+        kind: 'NumberLiteral',
         attributes: {
           unit: {
             required: true,
-            type: 'StringLiteral',
+            kind: 'StringLiteral',
             datatype: 'string',
           },
           precision: {
-            type: 'NumberLiteral',
+            kind: 'NumberLiteral',
             datatype: 'n',
           },
         },

@@ -137,12 +137,12 @@ mod tests {
     #[test]
     fn first_alternative_owns_value_constraints() {
         let initial =
-            json!({"required":true,"type":"StringLiteral","datatype":"string","min_length":7});
-        let other = json!({"type":"ProseLiteral"});
+            json!({"required":true,"kind":"StringLiteral","datatype":"string","min_length":7});
+        let other = json!({"kind":"ProseLiteral"});
         let constraints = add_alternative(&initial, &other).expect("compose");
         assert_eq!(
             constraints,
-            json!({"required":true,"any_of":[{"type":"StringLiteral","datatype":"string","min_length":7},other]})
+            json!({"required":true,"any_of":[{"kind":"StringLiteral","datatype":"string","min_length":7},other]})
         );
         let schema =
             serde_json::from_value(json!({"rules":[{"path":"$.x","constraints":constraints}]}))

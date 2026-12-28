@@ -23,7 +23,7 @@ if (compiled.errors.length > 0) throw new Error('compile failed');
 
 const schema = {
   rules: [
-    { path: '$.port', constraints: { type: 'IntegerLiteral' } }
+    { path: '$.port', constraints: { kind: 'NumberLiteral', integral: true } }
   ]
 };
 
@@ -35,6 +35,17 @@ if (result.ok) {
   console.log('Errors:', result.errors);
 }
 ```
+
+Use `kind` for the AES representation, `datatype` for an explicit datatype
+label, and `container_kind` for a list or tuple. The validator rejects legacy
+`type` and `type_is` keys and the pseudo-kinds `IntegerLiteral` and `FloatLiteral`.
+
+On a finite `NumberLiteral`, `number_form` selects `integer`, `decimal` or
+`exponent`. The separate `integral` predicate checks whether the exact
+value is an integer. For example, `42`, `42.0` and `4.2e1` all
+satisfy `integral: true` and only the first satisfies `number_form: 'integer'`.
+Use `integral: false` to require a non-integral value. Neither predicate
+converts the value to a JavaScript number.
 
 For an interoperable boundary, `validateTelex(telex, schema, options?)` first
 checks Telex syntax and the declared AES profile, then applies the same AEOS
@@ -102,19 +113,20 @@ aeos:schema = {
       path:sansa = $.contact.name
       constraints:object = {
         required:boolean = true
-        type:string = "StringLiteral"
+        kind:string = "StringLiteral"
       }
     }
     {
       selector:sansa = $.inventory.items.*.sku
       constraints:object = {
-        type:string = "StringLiteral"
+        kind:string = "StringLiteral"
       }
     }
     {
       path:sansa = $.contact.age
       constraints:object = {
-        type:string = "IntegerLiteral"
+        kind:string = "NumberLiteral"
+        integral:boolean = true
         min_value:number = 0
         max_value:number = 120
       }
@@ -140,7 +152,7 @@ and an attribute suffix can start at a scalar.
 selector:sansa = $.contacts.*.email
 constraints:object = {
   required:boolean = true
-  type:string = "StringLiteral"
+  kind:string = "StringLiteral"
 }
 ```
 
@@ -151,7 +163,7 @@ field obligations. Use a separate rule on `$.contacts.*` with
 
 Use `find_at_least` and `find_at_most` on selector rules when the number of
 matches matters. Each bound is inclusive and accepts integers from 0 through
-2,147,483,647. Count checks use existing paths before type checks. This is a breaking change
+2,147,483,647. Count checks use existing paths before kind checks. This is a breaking change
 for AEOS 0.19.0. Use `find_at_least: 1` for a minimum of one match.
 
 
@@ -168,8 +180,8 @@ That means schemas can target list elements, tuple elements, and node children d
 ```ts
 const schema = {
   rules: [
-    { path: '$.page', constraints: { type: 'NodeLiteral' } },
-    { path: '$.page[0]', constraints: { type: 'NumberLiteral' } },
+    { path: '$.page', constraints: { kind: 'NodeLiteral' } },
+    { path: '$.page[0]', constraints: { kind: 'NumberLiteral' } },
   ]
 };
 ```
@@ -200,11 +212,11 @@ const schema = {
     {
       path: '$.values[0]',
       constraints: {
-        type: 'NumberLiteral',
+        kind: 'NumberLiteral',
         attributes: {
           unit: {
             required: true,
-            type: 'StringLiteral',
+            kind: 'StringLiteral',
             datatype: 'string',
           },
         },

@@ -15,6 +15,8 @@ import type {
     SchemaRule,
     SchemaV1,
 } from './types/schema.js';
+import { invalidKindOrNumberPolicy } from './types/schema.js';
+import { ErrorCodes } from './diag/codes.js';
 import { SELECTOR_COUNT_MAX } from './rules/selectorRequired.js';
 import { compareNumericValues, normalizeNumericBound } from './util/numericBounds.js';
 
@@ -27,7 +29,7 @@ export interface SchemaCodecOptions {
 }
 
 export class SchemaCodecError extends Error {
-    constructor(message: string) {
+    constructor(message: string, readonly code?: string) {
         super(message);
         this.name = 'SchemaCodecError';
     }
@@ -48,11 +50,34 @@ export function parseSchemaSource(source: string, options: SchemaCodecOptions = 
         throw new SchemaCodecError(formatErrors(compiled.errors));
     }
 
-    const invalidBounds = new Map<string, string>();
-    const finalized = finalizeJson(prepareNumericBoundEvents(compiled.events), {
-        mode: 'strict',
+    return normalizeSchemaObject(finalizeSchemaDocument(compiled.events, {
         scope: 'payload',
         ...options.finalizeOptions,
+        ...(compiled.header ? { header: compiled.header } : {}),
+    }));
+}
+
+/** Shared source boundary for the schema codec and consumers that also need contract metadata. */
+export function finalizeSchemaDocument(
+    events: readonly AssignmentEvent[], options: FinalizeOptions = {},
+): Record<string, unknown> {
+    const invalidBounds = new Map<string, string>();
+    const invalidKinds = new Map<string, string>();
+    const finalized = finalizeJson(prepareSchemaEvents(events), {
+        mode: 'strict',
+        ...options,
+        observeValueKind(path, kind) {
+            // Check the receiving path after resolving clones, before JSON
+            // erases the distinction between toggles and booleans or prose and strings.
+            if (kind !== 'ObjectNode') {
+                const field = /^(\$(?:\.payload)?(?:\.(?:aeos|schema))?)\.(?:rules|datatype_rules)(?=[.\[]).*\.(integral|kind|number_form|container_kind)$/s.exec(path);
+                if (field && !invalidKinds.has(field[1]!)) {
+                    const required = field[2] === 'integral' ? 'BooleanLiteral' : 'StringLiteral';
+                    if (kind !== required) invalidKinds.set(field[1]!, `${path} requires ${required}`);
+                }
+            }
+            options.observeValueKind?.(path, kind);
+        },
         observeNumberLiteral(path, literal) {
             const bound = /^(\$(?:\.payload)?(?:\.(?:aeos|schema))?)\.rules\[\d+\]\.constraints\.(find_at_least|find_at_most)$/.exec(path);
             if (bound) {
@@ -64,9 +89,8 @@ export function parseSchemaSource(source: string, options: SchemaCodecOptions = 
                     invalidBounds.set(root, key);
                 }
             }
-            options.finalizeOptions?.observeNumberLiteral?.(path, literal);
+            options.observeNumberLiteral?.(path, literal);
         },
-        ...(compiled.header ? { header: compiled.header } : {}),
     });
     const errors = finalized.meta?.errors ?? [];
     if (errors.length > 0) {
@@ -77,9 +101,12 @@ export function parseSchemaSource(source: string, options: SchemaCodecOptions = 
     const wrapped = isRecord(document.payload);
     const payload = wrapped ? document.payload as UnknownRecord : document;
     const root = isRecord(payload.aeos) ? '.aeos' : isRecord(payload.schema) ? '.schema' : '';
-    const invalidBound = invalidBounds.get(`$${wrapped ? '.payload' : ''}${root}`);
+    const schemaPath = `$${wrapped ? '.payload' : ''}${root}`;
+    const invalidKind = invalidKinds.get(schemaPath);
+    if (invalidKind) throw new SchemaCodecError(invalidKind, ErrorCodes.INVALID_SCHEMA_POLICY);
+    const invalidBound = invalidBounds.get(schemaPath);
     if (invalidBound) throw new SchemaCodecError(selectorCountMessage(invalidBound));
-    return normalizeSchemaObject(document);
+    return document;
 }
 
 export function normalizeSchemaObject(input: unknown): SchemaV1 {
@@ -383,6 +410,11 @@ function normalizeConstraintMap(input: UnknownRecord, label: string): Readonly<R
 }
 
 function normalizeConstraints(input: UnknownRecord, label: string): ConstraintsV1 {
+    if (Object.hasOwn(input, 'type') || Object.hasOwn(input, 'type_is')) {
+        throw new SchemaCodecError(`Unknown constraint key in ${label}`, ErrorCodes.UNKNOWN_CONSTRAINT_KEY);
+    }
+    const invalid = invalidKindOrNumberPolicy(input);
+    if (invalid) throw new SchemaCodecError(`Invalid ${label}.${invalid} constraint`, ErrorCodes.INVALID_SCHEMA_POLICY);
     const result = cloneJsonObject(input);
     if (Array.isArray(input.any_of)) {
         const branches: ConstraintsV1[] = [];
@@ -532,7 +564,7 @@ type AeonValue = AssignmentEvent['value'];
  * as strings before JSON materialization. The portable SchemaV1 model therefore
  * remains exact while authored `.aeos` stays naturally numeric.
  */
-function prepareNumericBoundEvents(events: readonly AssignmentEvent[]): readonly AssignmentEvent[] {
+function prepareSchemaEvents(events: readonly AssignmentEvent[]): readonly AssignmentEvent[] {
     return events.map((event) => ({ ...event, value: prepareNumericBoundValue(event.value) }));
 }
 

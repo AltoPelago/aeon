@@ -1,5 +1,5 @@
 /**
- * @altopelago/aeos-core - Rules: Type Check
+ * @altopelago/aeos-core - Rules: Kind and Datatype Checks
  *
  * Phase 5: Literal kind validation.
  */
@@ -11,41 +11,6 @@ import type { Span } from '../types/spans.js';
 import type { RuleIndex } from './schemaIndex.js';
 
 /**
- * Mapping from AEON parser type to AEOS constraint type.
- *
- * The parser emits "NumberLiteral" for all numeric literals.
- * AEOS schema uses "IntegerLiteral" / "FloatLiteral" for specificity.
- * We refine those using the literal's raw lexical form.
- */
-const TYPE_ALIASES: Record<string, string[]> = {
-    // Parser type → Constraint types it satisfies
-    'NumberLiteral': ['NumberLiteral'],
-    'StringLiteral': ['StringLiteral'],
-    'ProseLiteral': ['ProseLiteral'],
-    'BooleanLiteral': ['BooleanLiteral'],
-    'NullLiteral': ['NullLiteral'],
-    'ToggleLiteral': ['ToggleLiteral'],
-    'InfinityLiteral': ['InfinityLiteral'],
-    'NaNLiteral': ['NaNLiteral'],
-    'HexLiteral': ['HexLiteral'],
-    'RadixLiteral': ['RadixLiteral'],
-    'EncodingLiteral': ['EncodingLiteral'],
-    'SeparatorLiteral': ['SeparatorLiteral'],
-    'SymbolicLiteral': ['SymbolicLiteral'],
-    'SansaAddressLiteral': ['SansaAddressLiteral'],
-    'DateLiteral': ['DateLiteral'],
-    'TimeLiteral': ['TimeLiteral'],
-    'DateTimeLiteral': ['DateTimeLiteral'],
-    'WTCDateTimeLiteral': ['WTCDateTimeLiteral'],
-    'ObjectNode': ['ObjectNode'],
-    'ListNode': ['ListNode'],
-    'ListLiteral': ['ListNode', 'ListLiteral'],
-    'TupleLiteral': ['TupleLiteral'],
-    'CloneReference': ['CloneReference'],
-    'PointerReference': ['PointerReference'],
-};
-
-/**
  * Event value with type and span
  */
 interface TypedValue {
@@ -55,120 +20,105 @@ interface TypedValue {
     span: Span;
 }
 
+export function checkDatatypes(
+    ruleIndex: RuleIndex,
+    events: ReadonlyMap<string, TypedValue>,
+    ctx: DiagContext,
+): void {
+    for (const [path, rule] of ruleIndex) {
+        const expectedDatatype = rule.constraints.datatype;
+        const event = events.get(path);
+        if (!event) continue;
+        if (expectedDatatype !== undefined && event.datatype !== expectedDatatype) {
+            emitError(ctx, createDiag(
+                path,
+                event.span,
+                `Datatype mismatch: expected ${expectedDatatype}, got ${event.datatype ?? 'none'}`,
+                ErrorCodes.DATATYPE_MISMATCH
+            ));
+        }
+    }
+}
+
 /**
- * Check type constraints for events matching schema rules.
+ * Check kind constraints for events matching schema rules.
  *
- * For each event whose path has a `type` constraint in the schema,
+ * For each event whose path has a `kind` constraint in the schema,
  * verify the value's literal kind matches the constraint.
  *
  * @param ruleIndex - Schema rule index (path → rule)
  * @param events - Map of path → event value info
  * @param ctx - Diagnostic context
  */
-export function checkTypes(
+export function checkKinds(
     ruleIndex: RuleIndex,
     events: ReadonlyMap<string, TypedValue>,
     ctx: DiagContext,
     parentContext: ReadonlyMap<string, Pick<TypedValue, 'type'>> = events,
 ): void {
     for (const [path, rule] of ruleIndex) {
-        const expectedType = rule.constraints.type;
-        const expectedDatatype = rule.constraints.datatype;
-        const expectedContainer = (rule.constraints as any).type_is as 'list' | 'tuple' | undefined;
-
-        if (expectedType === undefined && expectedDatatype === undefined && expectedContainer === undefined) continue;
+        const expectedKind = rule.constraints.kind;
 
         const event = events.get(path);
         if (!event) continue; // Missing path handled by presence check
 
-        const actualType = event.type;
+        const actualKind = event.type;
 
-        if (expectedContainer !== undefined) {
-            const containerOk = expectedContainer === 'list'
-                ? (actualType === 'ListLiteral' || actualType === 'ListNode')
-                : actualType === 'TupleLiteral';
-            if (!containerOk) {
-                emitError(ctx, createDiag(
-                    path,
-                    event.span,
-                    `Container kind mismatch: expected ${expectedContainer}, got ${actualType}`,
-                    ErrorCodes.WRONG_CONTAINER_KIND
-                ));
-            }
-        }
+        if (expectedKind === undefined) continue;
 
-        if (expectedDatatype !== undefined && event.datatype !== expectedDatatype) {
-            emitError(ctx, createDiag(
-                path,
-                event.span,
-                `Datatype mismatch: expected ${expectedDatatype}, got ${event.datatype ?? 'none'}`,
-                ErrorCodes.TYPE_MISMATCH
-            ));
-        }
-
-        if (expectedType === undefined) continue;
-
-        // Check if actual type satisfies expected type
-        if (!typeMatches(actualType, expectedType, event.raw, rule.constraints)) {
+        if (!kindMatches(actualKind, expectedKind, event.raw, rule.constraints)) {
             const parentPath = path.replace(/\[\d+\]$/, '');
-            const parentType = parentPath !== path ? parentContext.get(parentPath)?.type : undefined;
+            const parentKind = parentPath !== path ? parentContext.get(parentPath)?.type : undefined;
             emitError(ctx, createDiag(
                 path,
                 event.span,
-                `Type mismatch: expected ${expectedType}, got ${actualType}`,
-                /\[\d+\]$/.test(path) && parentType === 'TupleLiteral'
-                    ? ErrorCodes.TUPLE_ELEMENT_TYPE_MISMATCH
-                    : ErrorCodes.TYPE_MISMATCH
+                `Kind mismatch: expected ${expectedKind}, got ${actualKind}`,
+                /\[\d+\]$/.test(path) && parentKind === 'TupleLiteral'
+                    ? ErrorCodes.TUPLE_ELEMENT_KIND_MISMATCH
+                    : ErrorCodes.KIND_MISMATCH
             ));
         }
     }
 }
 
-/**
- * Check if an actual type satisfies an expected type constraint.
- */
-function typeMatches(actualType: string, expectedType: string, raw?: string, constraints?: { readonly nullable?: boolean; readonly allow_infinity?: boolean; readonly allow_nan?: boolean }): boolean {
-    if (constraints?.nullable === true && actualType === 'NullLiteral') return true;
-    if (constraints?.allow_infinity === true && actualType === 'InfinityLiteral' && isNumericExpectedType(expectedType)) return true;
-    if (constraints?.allow_nan === true && actualType === 'NaNLiteral' && isNumericExpectedType(expectedType)) return true;
+/** Native AES uses value.type for its representation kind. */
+export function kindMatches(
+    actual: string,
+    expected: string,
+    raw?: string,
+    constraints?: { readonly nullable?: boolean; readonly allow_infinity?: boolean; readonly allow_nan?: boolean },
+): boolean {
+    if (actual === expected) return true;
+    if (constraints?.nullable === true && actual === 'NullLiteral') return true;
+    if (expected === 'NumberLiteral') {
+        return (constraints?.allow_infinity === true && actual === 'InfinityLiteral')
+            || (constraints?.allow_nan === true && actual === 'NaNLiteral');
+    }
+    if (actual === 'ListLiteral' && expected === 'ListNode') return true;
+    // Core represents WTC syntax as a DateTimeLiteral with a temporal-context suffix.
+    return actual === 'DateTimeLiteral' && expected === 'WTCDateTimeLiteral' && raw?.includes('&') === true;
+}
 
-    // Direct match
-    if (actualType === expectedType) return true;
-
-    // Core represents WTC syntax as a DateTimeLiteral whose authored value
-    // contains a temporal-context suffix. AEOS exposes the more specific
-    // WTCDateTimeLiteral constraint without requiring Core to rewrite AES.
-    if (actualType === 'DateTimeLiteral'
-        && expectedType === 'WTCDateTimeLiteral'
-        && typeof raw === 'string'
-        && raw.includes('&')) return true;
-
-    if (actualType === 'NumberLiteral') {
-        if (expectedType === 'IntegerLiteral') {
-            return isIntegerNumber(raw);
-        }
-        if (expectedType === 'FloatLiteral') {
-            return isFloatNumber(raw);
+export function checkContainerKinds(
+    ruleIndex: RuleIndex,
+    events: ReadonlyMap<string, TypedValue>,
+    ctx: DiagContext,
+): void {
+    for (const [path, rule] of ruleIndex) {
+        const expectedContainer = rule.constraints.container_kind;
+        const event = events.get(path);
+        if (!event || expectedContainer === undefined) continue;
+        const actualKind = event.type;
+        const containerOk = expectedContainer === 'list'
+            ? (actualKind === 'ListLiteral' || actualKind === 'ListNode')
+            : actualKind === 'TupleLiteral';
+        if (!containerOk) {
+            emitError(ctx, createDiag(
+                path,
+                event.span,
+                `Container kind mismatch: expected ${expectedContainer}, got ${actualKind}`,
+                ErrorCodes.WRONG_CONTAINER_KIND
+            ));
         }
     }
-
-    // Check aliases (e.g., NumberLiteral satisfies IntegerLiteral)
-    const satisfies = TYPE_ALIASES[actualType];
-    if (satisfies && satisfies.includes(expectedType)) return true;
-
-    return false;
-}
-
-function isNumericExpectedType(expectedType: string): boolean {
-    return expectedType === 'NumberLiteral' || expectedType === 'IntegerLiteral' || expectedType === 'FloatLiteral';
-}
-
-function isIntegerNumber(raw?: string): boolean {
-    if (typeof raw !== 'string') return false;
-    return /^[+-]?\d[\d_]*$/.test(raw);
-}
-
-function isFloatNumber(raw?: string): boolean {
-    if (typeof raw !== 'string') return false;
-    return /^[+-]?(?:\d[\d_]*\.\d[\d_]*|\d[\d_]*\.|\.\d[\d_]*|\d[\d_]*[eE][+-]?\d[\d_]*)$/.test(raw);
 }

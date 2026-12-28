@@ -64,7 +64,7 @@ struct ProcessOptions {
     max_clarifier_values: Option<usize>,
     #[serde(default = "default_depth")]
     max_attribute_depth: usize,
-    #[serde(default = "default_depth")]
+    #[serde(default = "default_generic_depth")]
     max_generic_depth: usize,
     #[serde(default = "default_max_generic_arguments")]
     max_generic_arguments: usize,
@@ -245,6 +245,10 @@ fn default_validation_mode() -> String {
 
 fn default_finalize_scope() -> String {
     String::from("payload")
+}
+
+const fn default_generic_depth() -> usize {
+    2
 }
 
 const fn default_depth() -> usize {
@@ -678,7 +682,7 @@ fn parse_process_options(options_json: &str) -> Result<ProcessOptions, String> {
             max_separator_depth: default_depth(),
             max_clarifier_values: None,
             max_attribute_depth: default_depth(),
-            max_generic_depth: default_depth(),
+            max_generic_depth: default_generic_depth(),
             max_generic_arguments: default_max_generic_arguments(),
             max_datatype_components: default_max_datatype_components(),
             max_value_nesting_depth: None,
@@ -1475,7 +1479,9 @@ fn value_json(value: &Value) -> JsonValue {
         }
         Value::ToggleLiteral { raw } => json!({ "type": "ToggleLiteral", "raw": raw }),
         Value::BooleanLiteral { raw } => json!({ "type": "BooleanLiteral", "raw": raw }),
-        Value::HexLiteral { raw } => json!({ "type": "HexLiteral", "raw": raw }),
+        Value::HexLiteral { value, raw } => {
+            json!({ "type": "HexLiteral", "value": value, "raw": raw })
+        }
         Value::SeparatorLiteral { raw } => json!({ "type": "SeparatorLiteral", "raw": raw }),
         Value::SymbolicLiteral { value, raw } => {
             json!({ "type": "SymbolicLiteral", "value": value, "raw": raw })

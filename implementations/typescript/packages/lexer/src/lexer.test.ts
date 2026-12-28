@@ -123,6 +123,20 @@ describe('Lexer', () => {
             assert.strictEqual(result.tokens[0]!.value, 'line1\nline2');
         });
 
+        it('ends the unterminated literal span before CR, LF or CRLF', () => {
+            for (const quote of ['"', "'", '|']) {
+                for (const end of ['\n', '\r', '\r\n', '']) {
+                    const prefix = 'v = ' + quote + 'café';
+                    const result = tokenize(prefix + end, { target: 'header-prose' });
+                    const error = result.errors[0]!;
+                    assert.strictEqual(error.code, quote === '|' ? 'UNTERMINATED_SYMBOLIC_LITERAL' : 'UNTERMINATED_STRING');
+                    assert.strictEqual(error.span.start.offset, 4);
+                    assert.strictEqual(error.span.end.offset, prefix.length);
+                    assert.strictEqual(error.span.end.line, 1);
+                }
+            }
+        });
+
         it('rejects raw LF, CR, and CRLF in non-backtick quoted strings', () => {
             for (const quote of ['"', "'"]) {
                 for (const newline of ['\n', '\r', '\r\n']) {
@@ -638,6 +652,25 @@ describe('Lexer', () => {
                 assert.strictEqual(result.errors.length, 1, source);
                 assert.strictEqual(result.errors[0]!.code, expectedCode, source);
             }
+        });
+
+        it('spans the attempted datetime up to a structural or comment boundary', () => {
+            const options = { target: 'header-prose' } as const;
+            for (const [literal, boundary] of [
+                ['2025-01-01t09:30z', ','],
+                ['2025-01-01T09:30z', '// comment'],
+                ['2025-01-01t09Z&Area/City', ']'],
+                ['2025-01-01T09:30Z&Area/City!', '\r\n'],
+                ['2025-01-01T09Z&Area!/City', ')'],
+            ] as const) {
+                const result = tokenize('dt = ' + literal + boundary, options);
+                assert.strictEqual(result.errors.length, 1, literal);
+                const error = result.errors[0]!;
+                assert.strictEqual(error.code, 'SYNTAX_ERROR');
+                assert.strictEqual(error.span.start.offset, 5);
+                assert.strictEqual(error.span.end.offset, 5 + literal.length);
+            }
+            assert.deepStrictEqual(tokenize('2025-01-01T09Z&Area/City,', options).errors, []);
         });
 
         it('should not treat lowercase z as a timezone marker', () => {

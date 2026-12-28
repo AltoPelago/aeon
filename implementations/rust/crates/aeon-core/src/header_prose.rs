@@ -89,6 +89,7 @@ pub struct SourceLocation {
     pub key: Option<Span>,
     pub literal: Span,
     pub datatype: Option<Span>,
+    pub(crate) custom_argument: Option<Span>,
     pub intrinsic: bool,
     pub(crate) literal_token: TokenKind,
 }
@@ -99,6 +100,7 @@ impl Default for SourceLocation {
             key: None,
             literal: Span::zero(),
             datatype: None,
+            custom_argument: None,
             intrinsic: false,
             literal_token: TokenKind::Eof,
         }
@@ -289,7 +291,7 @@ impl Reader {
     #[must_use]
     pub fn finish_frame(&mut self) -> Inspection {
         let frame = std::mem::take(&mut self.frame);
-        if let Some(d) = crate::input_size_diagnostic_for_len(frame.size, &self.options) {
+        if let Some(d) = input_size_failure(frame.size, &self.options) {
             return input_failure(d);
         }
         if let Some(offset) = frame
@@ -329,6 +331,14 @@ fn input_span(start: usize, end: usize) -> Span {
         end: position(end),
     }
 }
+// The frame budget applies before there is an addressable source occurrence.
+fn input_size_failure(bytes: usize, options: &CompileOptions) -> Option<Diagnostic> {
+    let mut diagnostic = crate::input_size_diagnostic_for_len(bytes, options)?;
+    diagnostic.path = None;
+    diagnostic.span = None;
+    Some(diagnostic)
+}
+
 fn input_failure(d: Diagnostic) -> Inspection {
     let mut result = Inspection::empty(String::new());
     result.error = Some(Failure::new("input", d));
@@ -359,7 +369,7 @@ pub fn inspect_utf16(units: &[u16], options: CompileOptions) -> Inspection {
 }
 #[must_use]
 pub fn inspect(source: &str, options: CompileOptions) -> Inspection {
-    if let Some(error) = crate::input_size_diagnostic(source, &options) {
+    if let Some(error) = input_size_failure(source.len(), &options) {
         return input_failure(error);
     }
     inspect_owned(source.to_owned(), &options)
@@ -387,8 +397,20 @@ pub(crate) fn standard(key: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+// The parser detects these limits before the descriptor is complete.
+// They are structural failures located by the offending token alone.
+pub(crate) fn is_descriptor_limit(code: &str) -> bool {
+    matches!(
+        code,
+        "GENERIC_DEPTH_EXCEEDED"
+            | "GENERIC_ARGUMENTS_EXCEEDED"
+            | "DATATYPE_COMPONENTS_EXCEEDED"
+            | "CLARIFIER_VALUES_EXCEEDED"
+    )
+}
+
 fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure> {
-    if let Some(error) = crate::input_size_diagnostic(&out.source, options) {
+    if let Some(error) = input_size_failure(out.source.len(), options) {
         return Err(Failure::new("input", error));
     }
     out.format_id = discover_format(&out.source).map(str::to_owned);
@@ -414,12 +436,14 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
     let parsed = token_parser::header_prose::parse(&lexed.tokens, options).map_err(|e| {
         Failure::new(
             if e.code.starts_with("MAX_")
+                || is_descriptor_limit(&e.code)
                 || matches!(
                     e.code.as_str(),
                     "DUPLICATE_KEY"
                         | "DUPLICATE_STRUCTURAL_IDENTITY"
                         | "HEADER_CONFLICT"
                         | "NESTING_DEPTH_EXCEEDED"
+                        | "ATTRIBUTE_DEPTH_EXCEEDED"
                         | "EVENT_COUNT_EXCEEDED"
                 )
             {
@@ -460,6 +484,28 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
     }
     let flat =
         flatten::flatten_projection(&bindings, &CanonicalPath::root(), false, false, true, true);
+    let mut references = Vec::new();
+    crate::validate_compact_reference_steps(
+        &flat.reference_steps,
+        &flat.reference_targets,
+        options.max_attribute_depth,
+        &mut references,
+    );
+    // Depth belongs to the address itself, independent of target lookup.
+    if let Some(mut error) = references
+        .iter()
+        .find(|d| d.code == "ATTRIBUTE_DEPTH_EXCEEDED")
+        .cloned()
+    {
+        if let Some(span) = error.span {
+            error.path = out
+                .locations
+                .iter()
+                .find(|(_, loc)| loc.literal.start == span.start)
+                .map(|(path, _)| path.clone());
+        }
+        return Err(Failure::new("structure", error));
+    }
     let mut field_failure = None;
     let mut version_present = false;
     let mode_path = CanonicalPath::header_root().member("mode");
@@ -570,13 +616,6 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
     } else {
         "default"
     });
-    let mut references = Vec::new();
-    crate::validate_compact_reference_steps(
-        &flat.reference_steps,
-        &flat.reference_targets,
-        options.max_attribute_depth,
-        &mut references,
-    );
     let invalid_references = references
         .iter()
         .filter_map(|error| error.span.map(|span| span.start.offset))
@@ -669,6 +708,16 @@ fn validate_mode(
     let mut errors = Vec::new();
     let policy = validation::effective_datatype_policy(mode, policy);
     for (path, location) in locations {
+        if policy == DatatypePolicy::ReservedOnly && location.custom_argument.is_some() {
+            errors.push(
+                Diagnostic::new(
+                    "CUSTOM_DATATYPE_NOT_ALLOWED",
+                    "Custom generic argument requires allow_custom",
+                )
+                .at_path(path)
+                .with_span(location.binding),
+            );
+        }
         if mode == BehaviorMode::Transport || location.datatype.is_some() || location.intrinsic {
             continue;
         }
@@ -732,7 +781,7 @@ fn validate_mode(
             && let Some(location) = locations.get(path)
         {
             error.span = match stage {
-                "policy" => location.datatype,
+                "policy" => location.custom_argument.or(location.datatype),
                 "presence" => Some(location.binding),
                 _ => Some(location.literal),
             };

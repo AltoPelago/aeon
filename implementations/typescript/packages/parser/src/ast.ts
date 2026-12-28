@@ -56,6 +56,8 @@ export interface TypeAnnotation extends ASTNode {
     readonly intrinsic?: true;
     readonly name: string;
     readonly genericArgs: readonly string[];
+    /** Source tokens in descriptor order, excluding the outer name and clarifiers. */
+    readonly genericNames?: readonly { readonly name: string; readonly span: Span }[];
     readonly clarifiers: readonly ClarifierValue[];
 }
 
@@ -206,7 +208,8 @@ export interface ToggleLiteral extends ASTNode {
 }
 
 /**
- * Hex literal (#FF00AA)
+ * Hex literal. The payload uses lowercase digits without separators.
+ * The raw token retains the sigil, case and separators.
  */
 export interface HexLiteral extends ASTNode {
     readonly type: 'HexLiteral';

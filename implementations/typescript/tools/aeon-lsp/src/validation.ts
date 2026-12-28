@@ -2,10 +2,9 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
 import { compile as compileCore, inspectAeon, checkDocumentConformance, type AEONError } from '@altopelago/aeon-core';
-import { finalizeJson } from '@altopelago/aeon-finalize';
 import { compile as compileProfile, createDefaultRegistry, type Diagnostic as ProfileDiagnostic } from '@altopelago/aeon-profiles';
 import { inspectHeader } from '@altopelago/aeon-transport';
-import { validate, type Diag as SchemaDiagnostic, type SchemaRule, type SchemaV1 } from '@altopelago/aeos-core';
+import { finalizeSchemaDocument, SchemaCodecError, validate, type Diag as SchemaDiagnostic, type SchemaRule, type SchemaV1 } from '@altopelago/aeos-core';
 import { DiagnosticSeverity, type Diagnostic } from 'vscode-languageserver/node';
 
 export interface ValidationConfig {
@@ -319,14 +318,15 @@ function readSchemaAeon(file: string, diagnostics: Diagnostic[], expectedSchemaI
         }
         return null;
     }
-    const finalized = finalizeJson(compiled.events, { mode: 'strict' });
-    if ((finalized.meta?.errors?.length ?? 0) > 0) {
-        for (const error of finalized.meta?.errors ?? []) {
-            diagnostics.push(simpleDiagnostic(error.message, error.code ?? 'SCHEMA_FINALIZE_ERROR'));
-        }
+    let document: Record<string, unknown>;
+    try {
+        document = finalizeSchemaDocument(compiled.events);
+    } catch (error) {
+        const code = error instanceof SchemaCodecError ? error.code : undefined;
+        diagnostics.push(simpleDiagnostic(error instanceof Error ? error.message : String(error), code ?? 'SCHEMA_FINALIZE_ERROR'));
         return null;
     }
-    return normalizeSchemaContractDoc(finalized.document as Record<string, unknown>, file, diagnostics, expectedSchemaId);
+    return normalizeSchemaContractDoc(document, file, diagnostics, expectedSchemaId);
 }
 
 function normalizeSchemaContractDoc(

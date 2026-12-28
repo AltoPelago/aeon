@@ -88,7 +88,7 @@ const INFERENCE_ASSUMPTIONS = Object.freeze([
     'Only bindings observed in this bootstrap document are represented.',
     'Observed bindings are marked required; optionality must be reviewed by the author.',
     'Collection indexes remain exact paths; selectors and reusable shapes must be authored deliberately.',
-    'Value types and datatype labels are copied, but bounds, patterns, unions, and business rules are not inferred.',
+    'Representation kinds and datatype labels are copied, but bounds, patterns, unions, and business rules are not inferred.',
 ]);
 
 export function inferSchemaFromAeon(source: string, options: InferSchemaOptions = {}): InferredSchemaCandidate {
@@ -200,9 +200,8 @@ function childPosition(parent: ProjectionNode, index: number): ProjectionNode {
 }
 
 function projectionContainerKind(node: ProjectionNode): 'object' | 'sequence' {
-    const type = projectionCase(node.rule?.constraints)?.type;
-    return type === 'ListNode' || type === 'ListLiteral' || type === 'TupleLiteral'
-        || node.rule?.constraints.type_is === 'list' || node.rule?.constraints.type_is === 'tuple'
+    const kind = projectionCase(node.rule?.constraints)?.kind;
+    return kind === 'ListNode' || kind === 'ListLiteral' || kind === 'TupleLiteral'
         ? 'sequence'
         : 'object';
 }
@@ -217,9 +216,9 @@ function renderProjectionBinding(name: string, node: ProjectionNode, indent: num
 }
 
 function renderProjectionValue(node: ProjectionNode, indent: number): string {
-    const type = node.rule?.constraints.type;
-    if (node.positions.size > 0 || type === 'ListNode' || type === 'ListLiteral' || type === 'TupleLiteral') {
-        const tuple = type === 'TupleLiteral' || node.rule?.constraints.type_is === 'tuple';
+    const kind = projectionCase(node.rule?.constraints)?.kind;
+    if (node.positions.size > 0 || kind === 'ListNode' || kind === 'ListLiteral' || kind === 'TupleLiteral') {
+        const tuple = kind === 'TupleLiteral';
         const open = tuple ? '(' : '[';
         const close = tuple ? ')' : ']';
         const maximum = Math.max(-1, ...node.positions.keys());
@@ -230,7 +229,7 @@ function renderProjectionValue(node: ProjectionNode, indent: number): string {
         });
         return `${open}\n${items.join('\n')}\n${'  '.repeat(indent)}${close}`;
     }
-    if (node.members.size > 0 || type === 'ObjectNode') {
+    if (node.members.size > 0 || kind === 'ObjectNode') {
         if (node.members.size === 0) return '{}';
         const entries = [...node.members.entries()].map(([name, child]) => renderProjectionBinding(name, child, indent + 1));
         return `{\n${entries.join('\n')}\n${'  '.repeat(indent)}}`;
@@ -241,37 +240,42 @@ function renderProjectionValue(node: ProjectionNode, indent: number): string {
 function projectionDatatype(node: ProjectionNode): string {
     const constraints = projectionCase(node.rule?.constraints);
     if (constraints?.datatype !== undefined) return constraints.datatype;
-    const type = constraints?.type;
-    if (type === 'ObjectNode' || node.members.size > 0) return 'object';
-    if (type === 'TupleLiteral') return 'tuple';
-    if (type === 'ListNode' || type === 'ListLiteral' || node.positions.size > 0) return 'list';
+    const kind = constraints?.kind;
+    if (kind === 'ObjectNode' || node.members.size > 0) return 'object';
+    if (kind === 'TupleLiteral') return 'tuple';
+    if (kind === 'ListNode' || kind === 'ListLiteral' || node.positions.size > 0) return 'list';
     return {
         StringLiteral: 'string', ProseLiteral: 'prose', SymbolicLiteral: 'symbol', NumberLiteral: 'number', BooleanLiteral: 'boolean', ToggleLiteral: 'toggle',
         NullLiteral: 'null', SansaAddressLiteral: 'sansa',
-    }[type ?? ''] ?? 'value';
+    }[kind ?? ''] ?? 'value';
 }
 
 function projectionCase(constraints: ConstraintsV1 | undefined): ConstraintsV1 | undefined {
-    if (!constraints?.any_of?.length) return constraints;
+    if (!constraints) return undefined;
     const { any_of, ...common } = constraints;
-    return { ...any_of[0], ...common };
+    const sample = any_of?.length ? { ...any_of[0], ...common } : common;
+    if (sample.kind !== undefined) return sample;
+    // Choose a representative for the sample only. Leave the schema untouched.
+    if (sample.container_kind) return { ...sample, kind: sample.container_kind === 'tuple' ? 'TupleLiteral' : 'ListNode' };
+    if (sample.number_form !== undefined || sample.integral !== undefined) return { ...sample, kind: 'NumberLiteral' };
+    return sample;
 }
 
 function projectionLiteral(constraints: ConstraintsV1 | undefined): string {
     const effective = projectionCase(constraints);
     // Sample text is illustrative. Do not allocate a caller-sized placeholder.
-    if (['ProseLiteral', 'StringLiteral', 'SymbolicLiteral'].includes(effective?.type ?? '')
+    if (['ProseLiteral', 'StringLiteral', 'SymbolicLiteral'].includes(effective?.kind ?? '')
         && (effective?.min_length ?? 0) > 4096) {
         throw new SchemaInferenceError('Sample literal exceeds 4096 code units', ['PROJECTION_LITERAL_LIMIT']);
     }
-    switch (effective?.type) {
+    switch (effective?.kind) {
         case 'ProseLiteral':
         case 'StringLiteral': {
             const minimum = Math.max(0, effective.min_length ?? 0);
             const maximum = Math.max(minimum, effective.max_length ?? Math.max(7, minimum));
             const length = Math.max(minimum, Math.min(7, maximum));
             const text = 'example'.slice(0, length).padEnd(length, 'x');
-            return effective.type === 'ProseLiteral' ? '>`' + text + '`' : JSON.stringify(text);
+            return effective.kind === 'ProseLiteral' ? '>`' + text + '`' : JSON.stringify(text);
         }
         case 'SymbolicLiteral': {
             const minimum = Math.max(1, effective.min_length ?? 1);
@@ -279,7 +283,11 @@ function projectionLiteral(constraints: ConstraintsV1 | undefined): string {
             const length = Math.max(minimum, Math.min(7, maximum));
             return `|${'example'.slice(0, length).padEnd(length, 'x')}|`;
         }
-        case 'NumberLiteral': return effective.min_value ?? '0';
+        case 'NumberLiteral': {
+            if (effective.min_value !== undefined) return effective.min_value;
+            const sample = effective.integral === false ? '0.5' : effective.number_form === 'decimal' ? '0.0' : '0';
+            return effective.number_form === 'exponent' ? sample + 'e0' : sample;
+        }
         case 'BooleanLiteral': return 'true';
         case 'ToggleLiteral': return effective.toggle_pair === 'on_off' ? 'on' : 'yes';
         case 'NullLiteral': return `!${effective.null_value ?? effective.null_values?.[0] ?? 'notSet'}`;
@@ -460,12 +468,12 @@ export function diffSchemas(source: SchemaV1, target: SchemaV1): SchemaDiff {
 function constraintsFromShape(entry: AssignmentEvent | AttributeEntry): ConstraintsV1 {
     const constraints: {
         required: true;
-        type: string;
+        kind: string;
         datatype?: string;
         attributes?: Readonly<Record<string, ConstraintsV1>>;
     } = {
         required: true,
-        type: entry.value.type,
+        kind: entry.value.type,
     };
     if (entry.datatype) constraints.datatype = entry.datatype;
     if (entry.annotations && entry.annotations.size > 0) {

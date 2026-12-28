@@ -14,30 +14,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -85,7 +77,7 @@
           {
             "selector": "$.items.*&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -94,14 +86,14 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.items[0]"
           }
         ]
       }
     },
     {
-      "id": "head-tag",
+      "id": "reject-legacy-head-tag",
       "entrypoint": "portable",
       "records": [
         {
@@ -111,30 +103,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -182,7 +166,7 @@
           {
             "selector": "$.items.*.*&headTag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -191,8 +175,8 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
-            "path": "$.items[0][0]"
+            "code": "invalid_schema_policy",
+            "path": "$.items.*.*&headTag(\"book\")"
           }
         ]
       }
@@ -208,30 +192,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -279,7 +255,7 @@
           {
             "selector": "$.**&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -288,14 +264,14 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.items[0]"
           }
         ]
       }
     },
     {
-      "id": "recursive-heads-only",
+      "id": "reject-legacy-recursive-heads-only",
       "entrypoint": "portable",
       "records": [
         {
@@ -305,30 +281,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -376,7 +344,7 @@
           {
             "selector": "$.**&headTag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -385,14 +353,14 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
-            "path": "$.items[0][0]"
+            "code": "invalid_schema_policy",
+            "path": "$.**&headTag(\"book\")"
           }
         ]
       }
     },
     {
-      "id": "head-is-not-container",
+      "id": "scalar-child-has-no-tag",
       "entrypoint": "portable",
       "records": [
         {
@@ -402,30 +370,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -473,7 +433,7 @@
           {
             "selector": "$.items[0][0]&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -484,7 +444,7 @@
       }
     },
     {
-      "id": "text-is-not-head",
+      "id": "reject-legacy-text-is-not-head",
       "entrypoint": "portable",
       "records": [
         {
@@ -494,30 +454,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -563,16 +515,21 @@
       "schema": {
         "rules": [
           {
-            "selector": "$.items[1][0][0]&headTag(\"book\")",
+            "selector": "$.items[1][0]&headTag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
       },
       "expected": {
-        "ok": true,
-        "errors": []
+        "ok": false,
+        "errors": [
+          {
+            "code": "invalid_schema_policy",
+            "path": "$.items[1][0]&headTag(\"book\")"
+          }
+        ]
       }
     },
     {
@@ -586,30 +543,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -657,7 +606,7 @@
           {
             "selector": "$.plain&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -678,30 +627,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -749,7 +690,7 @@
           {
             "selector": "$.empty.*&key(\"\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -758,7 +699,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.empty.[\"\"]"
           }
         ]
@@ -775,30 +716,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -846,7 +779,7 @@
           {
             "selector": "$.empty.*&key(\"a*\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -855,7 +788,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.empty.[\"a*\"]"
           }
         ]
@@ -872,30 +805,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -943,7 +868,7 @@
           {
             "selector": "$.empty.*&key(\"😀\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -952,7 +877,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.empty.[\"😀\"]"
           }
         ]
@@ -969,30 +894,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1040,7 +957,7 @@
           {
             "selector": "$.items.*&key(\"0\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1051,7 +968,7 @@
       }
     },
     {
-      "id": "head-tag-is-not-key",
+      "id": "positional-tag-is-not-key",
       "entrypoint": "portable",
       "records": [
         {
@@ -1061,30 +978,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1130,9 +1039,9 @@
       "schema": {
         "rules": [
           {
-            "selector": "$.items[0][0]&key(\"book\")",
+            "selector": "$.items[0]&key(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1153,30 +1062,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1224,7 +1125,7 @@
           {
             "selector": "$&key(\"items\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1245,30 +1146,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1316,7 +1209,7 @@
           {
             "selector": "$.reading.@.*&key(\"\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1325,7 +1218,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.reading.@.[\"\"]"
           }
         ]
@@ -1342,30 +1235,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1413,7 +1298,7 @@
           {
             "selector": "$.reading.@&key(\"reading\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1434,30 +1319,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1505,7 +1382,7 @@
           {
             "selector": "$.items.\\item1\\&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1514,14 +1391,14 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.items[0]"
           }
         ]
       }
     },
     {
-      "id": "identity-and-head",
+      "id": "reject-legacy-identity-and-head",
       "entrypoint": "portable",
       "records": [
         {
@@ -1531,30 +1408,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1602,7 +1471,7 @@
           {
             "selector": "$.items.\\item1\\[0]&headTag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -1611,8 +1480,8 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
-            "path": "$.items[0][0]"
+            "code": "invalid_schema_policy",
+            "path": "$.items.\\item1\\[0]&headTag(\"book\")"
           }
         ]
       }
@@ -1626,7 +1495,7 @@
           {
             "selector": "$.missing.*&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -1650,30 +1519,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1721,7 +1582,7 @@
           {
             "selector": "$&key(\"items\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -1740,7 +1601,7 @@
       }
     },
     {
-      "id": "tag-needs-container-and-head",
+      "id": "tag-needs-one-inspection",
       "entrypoint": "portable",
       "records": [
         {
@@ -1750,30 +1611,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1821,12 +1674,12 @@
           {
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 1
+          "max_property_inspections": 0
         }
       },
       "expected": {
@@ -1850,30 +1703,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -1921,19 +1766,19 @@
           {
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 2
+          "max_property_inspections": 1
         }
       },
       "expected": {
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.items[0]"
           }
         ]
@@ -1950,30 +1795,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -2021,12 +1858,12 @@
           {
             "selector": "$.items[0]&tag(\"book\")&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 3
+          "max_property_inspections": 1
         }
       },
       "expected": {
@@ -2050,30 +1887,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -2121,19 +1950,19 @@
           {
             "selector": "$.items[0]&tag(\"book\")&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 4
+          "max_property_inspections": 2
         }
       },
       "expected": {
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.items[0]"
           }
         ]
@@ -2148,7 +1977,7 @@
           {
             "selector": "$.missing.*&key(\"x\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -2170,7 +1999,7 @@
           {
             "selector": "$.missing.*&key(\"x\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -2192,7 +2021,7 @@
           {
             "selector": "$.missing",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -2219,7 +2048,7 @@
           {
             "selector": "$.missing",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -2246,7 +2075,7 @@
           {
             "selector": "$.missing",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -2273,7 +2102,7 @@
           {
             "selector": "$.missing",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -2300,7 +2129,7 @@
           {
             "selector": "$.missing",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -2327,7 +2156,7 @@
           {
             "selector": "$.missing",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -2354,7 +2183,7 @@
           {
             "selector": "$.missing",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -2386,7 +2215,7 @@
           {
             "selector": "$.missing&key(\"x\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -2438,7 +2267,7 @@
           {
             "selector": "$.[\"&tag(\\\"book\\\")\"]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -2447,14 +2276,14 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.[\"&tag(\\\"book\\\")\"]"
           }
         ]
       }
     },
     {
-      "id": "distinct-rules-budget-3",
+      "id": "distinct-rules-budget-1",
       "entrypoint": "portable",
       "records": [
         {
@@ -2464,30 +2293,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -2535,20 +2356,20 @@
           {
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral",
+              "kind": "NodeLiteral",
               "find_at_least": 1
             }
           },
           {
             "selector": "$.items[1]&tag(\"chapter\")",
             "constraints": {
-              "type": "NodeLiteral",
+              "kind": "NodeLiteral",
               "find_at_least": 1
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 3
+          "max_property_inspections": 1
         }
       },
       "expected": {
@@ -2562,7 +2383,7 @@
       }
     },
     {
-      "id": "distinct-rules-budget-4",
+      "id": "distinct-rules-budget-2",
       "entrypoint": "portable",
       "records": [
         {
@@ -2572,30 +2393,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -2643,20 +2456,20 @@
           {
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral",
+              "kind": "NodeLiteral",
               "find_at_least": 1
             }
           },
           {
             "selector": "$.items[1]&tag(\"chapter\")",
             "constraints": {
-              "type": "NodeLiteral",
+              "kind": "NodeLiteral",
               "find_at_least": 1
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 4
+          "max_property_inspections": 2
         }
       },
       "expected": {
@@ -2675,30 +2488,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -2752,12 +2557,12 @@
           {
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral"
+              "kind": "NodeLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 2
+          "max_property_inspections": 1
         }
       },
       "expected": {
@@ -2776,30 +2581,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -2847,19 +2644,19 @@
           {
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral"
+              "kind": "NodeLiteral"
             }
           },
           {
             "selector": "$.items[1]&tag(\"chapter\")",
             "constraints": {
-              "type": "NodeLiteral"
+              "kind": "NodeLiteral"
             }
           }
         ],
         "resource_policy": {
           "max_selector_expansions": 0,
-          "max_property_inspections": 2
+          "max_property_inspections": 1
         }
       },
       "expected": {
@@ -2883,30 +2680,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -2953,12 +2742,12 @@
           {
             "selector": "$.items[0]&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral"
+              "kind": "NodeLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 2
+          "max_property_inspections": 1
         },
         "world": "closed"
       },
@@ -2995,7 +2784,7 @@
           {
             "selector": "$.reading.@.*&key(\"\")",
             "constraints": {
-              "type": "StringLiteral",
+              "kind": "StringLiteral",
               "find_at_least": 1
             }
           }
@@ -3021,30 +2810,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -3127,30 +2908,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -3233,30 +3006,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -3334,30 +3099,22 @@
         {
           "path": "$.items[0]",
           "kind": "NodeLiteral",
-          "identity": "item1"
+          "identity": "item1",
+          "tag": "book"
         },
         {
           "path": "$.items[0][0]",
-          "kind": "NodeHead",
-          "value": "book"
-        },
-        {
-          "path": "$.items[0][0][0]",
           "kind": "StringLiteral",
           "value": "hello"
         },
         {
           "path": "$.items[1]",
           "kind": "NodeLiteral",
-          "identity": "item2"
+          "identity": "item2",
+          "tag": "chapter"
         },
         {
           "path": "$.items[1][0]",
-          "kind": "NodeHead",
-          "value": "chapter"
-        },
-        {
-          "path": "$.items[1][0][0]",
           "kind": "StringLiteral",
           "value": "book"
         },
@@ -3430,20 +3187,20 @@
       "records": [
         {
           "path": "$.a",
-          "kind": "NodeLiteral"
+          "kind": "ListNode"
         },
         {
           "path": "$.a[0]",
-          "kind": "NodeHead",
-          "value": "book"
+          "kind": "NodeLiteral",
+          "tag": "book"
         }
       ],
       "schema": {
         "rules": [
           {
-            "selector": "$.*&tag(\"book\")",
+            "selector": "$.*.*&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -3455,8 +3212,8 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
-            "path": "$.a"
+            "code": "kind_mismatch",
+            "path": "$.a[0]"
           }
         ]
       }
@@ -3467,20 +3224,20 @@
       "records": [
         {
           "path": "$.b",
-          "kind": "NodeLiteral"
+          "kind": "ListNode"
         },
         {
           "path": "$.b[0]",
-          "kind": "NodeHead",
-          "value": "book"
+          "kind": "NodeLiteral",
+          "tag": "book"
         }
       ],
       "schema": {
         "rules": [
           {
-            "selector": "$.*&tag(\"book\")",
+            "selector": "$.*.*&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
@@ -3492,360 +3249,361 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
-            "path": "$.b"
+            "code": "kind_mismatch",
+            "path": "$.b[0]"
           }
         ]
       }
     },
     {
-      "id": "wide-64-first-head-stops",
+      "id": "wide-64-direct-tag",
       "entrypoint": "portable",
       "records": [
         {
-          "path": "$.n",
-          "kind": "NodeLiteral"
+          "path": "$.book",
+          "kind": "NodeLiteral",
+          "tag": "book"
         },
         {
-          "path": "$.n[63]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[0]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[62]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[1]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[61]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[2]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[60]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[3]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[59]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[4]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[58]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[5]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[57]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[6]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[56]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[7]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[55]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[8]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[54]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[9]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[53]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[10]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[52]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[11]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[51]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[12]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[50]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[13]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[49]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[14]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[48]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[15]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[47]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[16]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[46]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[17]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[45]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[18]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[44]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[19]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[43]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[20]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[42]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[21]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[41]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[22]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[40]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[23]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[39]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[24]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[38]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[25]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[37]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[26]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[36]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[27]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[35]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[28]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[34]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[29]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[33]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[30]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[32]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[31]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[31]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[32]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[30]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[33]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[29]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[34]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[28]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[35]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[27]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[36]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[26]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[37]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[25]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[38]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[24]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[39]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[23]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[40]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[22]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[41]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[21]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[42]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[20]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[43]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[19]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[44]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[18]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[45]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[17]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[46]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[16]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[47]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[15]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[48]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[14]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[49]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[13]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[50]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[12]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[51]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[11]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[52]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[10]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[53]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[9]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[54]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[8]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[55]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[7]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[56]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[6]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[57]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[5]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[58]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[4]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[59]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[3]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[60]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[2]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[61]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[1]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[62]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[0]",
-          "kind": "NodeHead",
-          "value": "book"
+          "path": "$.book[63]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         }
       ],
       "schema": {
         "rules": [
           {
-            "selector": "$.n&tag(\"book\")",
+            "selector": "$.book&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 2
+          "max_property_inspections": 1
         }
       },
       "expected": {
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
-            "path": "$.n"
+            "code": "kind_mismatch",
+            "path": "$.book"
           }
         ]
       }
@@ -3855,341 +3613,342 @@
       "entrypoint": "portable",
       "records": [
         {
-          "path": "$.n",
-          "kind": "NodeLiteral"
+          "path": "$.book",
+          "kind": "NodeLiteral",
+          "tag": "book"
         },
         {
-          "path": "$.n[63]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[0]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[62]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[1]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[61]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[2]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[60]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[3]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[59]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[4]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[58]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[5]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[57]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[6]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[56]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[7]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[55]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[8]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[54]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[9]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[53]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[10]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[52]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[11]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[51]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[12]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[50]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[13]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[49]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[14]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[48]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[15]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[47]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[16]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[46]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[17]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[45]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[18]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[44]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[19]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[43]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[20]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[42]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[21]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[41]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[22]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[40]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[23]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[39]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[24]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[38]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[25]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[37]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[26]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[36]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[27]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[35]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[28]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[34]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[29]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[33]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[30]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[32]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[31]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[31]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[32]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[30]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[33]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[29]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[34]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[28]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[35]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[27]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[36]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[26]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[37]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[25]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[38]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[24]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[39]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[23]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[40]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[22]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[41]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[21]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[42]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[20]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[43]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[19]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[44]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[18]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[45]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[17]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[46]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[16]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[47]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[15]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[48]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[14]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[49]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[13]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[50]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[12]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[51]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[11]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[52]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[10]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[53]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[9]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[54]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[8]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[55]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[7]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[56]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[6]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[57]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[5]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[58]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[4]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[59]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[3]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[60]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[2]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[61]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[1]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[62]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[0]",
-          "kind": "NodeHead",
-          "value": "book"
+          "path": "$.book[63]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         }
       ],
       "schema": {
         "rules": [
           {
-            "selector": "$.n&tag(\"missing\")",
+            "selector": "$.book.*&tag(\"missing\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 2
+          "max_property_inspections": 1
         }
       },
       "expected": {
@@ -4197,679 +3956,680 @@
         "errors": [
           {
             "code": "invalid_schema_policy",
-            "path": "$.n&tag(\"missing\")"
+            "path": "$.book.*&tag(\"missing\")"
           }
         ]
       }
     },
     {
-      "id": "wide-128-first-head-stops",
+      "id": "wide-128-direct-tag",
       "entrypoint": "portable",
       "records": [
         {
-          "path": "$.n",
-          "kind": "NodeLiteral"
+          "path": "$.book",
+          "kind": "NodeLiteral",
+          "tag": "book"
         },
         {
-          "path": "$.n[127]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[0]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[126]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[1]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[125]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[2]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[124]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[3]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[123]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[4]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[122]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[5]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[121]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[6]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[120]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[7]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[119]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[8]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[118]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[9]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[117]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[10]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[116]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[11]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[115]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[12]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[114]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[13]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[113]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[14]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[112]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[15]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[111]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[16]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[110]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[17]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[109]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[18]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[108]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[19]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[107]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[20]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[106]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[21]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[105]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[22]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[104]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[23]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[103]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[24]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[102]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[25]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[101]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[26]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[100]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[27]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[99]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[28]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[98]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[29]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[97]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[30]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[96]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[31]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[95]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[32]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[94]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[33]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[93]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[34]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[92]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[35]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[91]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[36]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[90]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[37]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[89]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[38]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[88]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[39]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[87]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[40]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[86]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[41]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[85]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[42]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[84]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[43]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[83]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[44]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[82]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[45]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[81]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[46]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[80]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[47]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[79]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[48]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[78]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[49]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[77]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[50]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[76]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[51]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[75]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[52]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[74]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[53]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[73]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[54]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[72]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[55]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[71]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[56]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[70]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[57]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[69]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[58]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[68]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[59]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[67]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[60]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[66]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[61]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[65]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[62]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[64]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[63]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[63]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[64]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[62]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[65]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[61]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[66]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[60]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[67]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[59]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[68]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[58]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[69]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[57]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[70]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[56]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[71]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[55]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[72]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[54]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[73]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[53]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[74]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[52]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[75]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[51]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[76]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[50]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[77]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[49]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[78]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[48]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[79]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[47]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[80]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[46]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[81]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[45]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[82]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[44]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[83]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[43]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[84]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[42]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[85]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[41]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[86]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[40]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[87]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[39]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[88]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[38]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[89]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[37]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[90]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[36]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[91]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[35]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[92]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[34]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[93]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[33]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[94]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[32]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[95]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[31]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[96]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[30]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[97]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[29]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[98]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[28]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[99]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[27]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[100]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[26]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[101]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[25]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[102]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[24]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[103]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[23]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[104]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[22]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[105]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[21]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[106]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[20]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[107]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[19]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[108]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[18]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[109]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[17]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[110]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[16]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[111]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[15]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[112]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[14]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[113]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[13]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[114]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[12]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[115]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[11]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[116]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[10]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[117]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[9]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[118]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[8]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[119]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[7]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[120]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[6]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[121]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[5]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[122]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[4]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[123]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[3]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[124]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[2]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[125]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[1]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[126]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[0]",
-          "kind": "NodeHead",
-          "value": "book"
+          "path": "$.book[127]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         }
       ],
       "schema": {
         "rules": [
           {
-            "selector": "$.n&tag(\"book\")",
+            "selector": "$.book&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 2
+          "max_property_inspections": 1
         }
       },
       "expected": {
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
-            "path": "$.n"
+            "code": "kind_mismatch",
+            "path": "$.book"
           }
         ]
       }
@@ -4879,661 +4639,662 @@
       "entrypoint": "portable",
       "records": [
         {
-          "path": "$.n",
-          "kind": "NodeLiteral"
+          "path": "$.book",
+          "kind": "NodeLiteral",
+          "tag": "book"
         },
         {
-          "path": "$.n[127]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[0]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[126]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[1]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[125]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[2]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[124]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[3]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[123]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[4]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[122]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[5]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[121]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[6]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[120]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[7]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[119]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[8]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[118]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[9]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[117]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[10]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[116]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[11]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[115]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[12]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[114]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[13]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[113]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[14]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[112]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[15]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[111]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[16]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[110]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[17]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[109]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[18]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[108]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[19]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[107]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[20]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[106]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[21]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[105]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[22]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[104]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[23]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[103]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[24]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[102]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[25]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[101]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[26]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[100]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[27]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[99]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[28]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[98]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[29]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[97]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[30]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[96]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[31]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[95]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[32]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[94]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[33]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[93]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[34]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[92]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[35]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[91]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[36]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[90]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[37]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[89]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[38]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[88]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[39]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[87]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[40]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[86]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[41]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[85]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[42]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[84]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[43]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[83]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[44]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[82]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[45]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[81]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[46]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[80]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[47]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[79]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[48]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[78]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[49]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[77]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[50]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[76]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[51]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[75]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[52]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[74]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[53]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[73]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[54]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[72]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[55]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[71]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[56]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[70]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[57]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[69]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[58]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[68]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[59]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[67]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[60]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[66]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[61]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[65]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[62]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[64]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[63]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[63]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[64]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[62]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[65]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[61]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[66]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[60]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[67]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[59]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[68]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[58]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[69]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[57]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[70]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[56]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[71]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[55]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[72]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[54]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[73]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[53]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[74]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[52]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[75]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[51]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[76]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[50]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[77]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[49]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[78]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[48]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[79]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[47]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[80]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[46]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[81]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[45]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[82]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[44]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[83]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[43]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[84]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[42]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[85]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[41]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[86]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[40]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[87]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[39]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[88]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[38]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[89]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[37]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[90]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[36]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[91]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[35]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[92]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[34]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[93]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[33]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[94]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[32]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[95]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[31]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[96]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[30]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[97]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[29]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[98]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[28]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[99]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[27]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[100]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[26]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[101]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[25]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[102]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[24]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[103]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[23]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[104]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[22]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[105]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[21]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[106]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[20]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[107]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[19]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[108]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[18]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[109]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[17]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[110]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[16]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[111]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[15]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[112]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[14]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[113]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[13]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[114]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[12]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[115]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[11]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[116]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[10]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[117]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[9]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[118]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[8]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[119]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[7]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[120]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[6]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[121]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[5]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[122]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[4]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[123]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[3]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[124]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[2]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[125]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[1]",
-          "kind": "NodeHead",
-          "value": "other"
+          "path": "$.book[126]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         },
         {
-          "path": "$.n[0]",
-          "kind": "NodeHead",
-          "value": "book"
+          "path": "$.book[127]",
+          "kind": "NodeLiteral",
+          "tag": "other"
         }
       ],
       "schema": {
         "rules": [
           {
-            "selector": "$.n&tag(\"missing\")",
+            "selector": "$.book.*&tag(\"missing\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ],
         "resource_policy": {
-          "max_property_inspections": 2
+          "max_property_inspections": 1
         }
       },
       "expected": {
@@ -5541,7 +5302,7 @@
         "errors": [
           {
             "code": "invalid_schema_policy",
-            "path": "$.n&tag(\"missing\")"
+            "path": "$.book.*&tag(\"missing\")"
           }
         ]
       }
@@ -5551,18 +5312,14 @@
       "entrypoint": "portable",
       "records": [
         {
-          "path": "$.n",
-          "kind": "NodeLiteral"
-        },
-        {
-          "path": "$.n[0]",
-          "kind": "NodeHead",
-          "value": "book"
+          "path": "$.book",
+          "kind": "NodeLiteral",
+          "tag": "book"
         },
         {
           "path": "$.ref",
           "kind": "PointerReference",
-          "value": "$.n"
+          "value": "$.book"
         }
       ],
       "schema": {
@@ -5570,7 +5327,7 @@
           {
             "selector": "$.ref&tag(\"book\")",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]

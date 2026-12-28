@@ -6,11 +6,11 @@ import type { SchemaV1 } from '@altopelago/aeos-core';
 test('generates nested interface with required and optional fields', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.name', constraints: { type: 'StringLiteral', required: true } },
-            { path: '$.age', constraints: { type: 'NumberLiteral' } },
-            { path: '$.config', constraints: { type: 'ObjectNode', required: true } },
-            { path: '$.config.port', constraints: { type: 'NumberLiteral', required: true } },
-            { path: '$.config.host', constraints: { type: 'StringLiteral' } },
+            { path: '$.name', constraints: { kind: 'StringLiteral', required: true } },
+            { path: '$.age', constraints: { kind: 'NumberLiteral' } },
+            { path: '$.config', constraints: { kind: 'ObjectNode', required: true } },
+            { path: '$.config.port', constraints: { kind: 'NumberLiteral', required: true } },
+            { path: '$.config.host', constraints: { kind: 'StringLiteral' } },
         ],
     };
 
@@ -53,7 +53,7 @@ test('supports bracket segments and datatype mapping', () => {
 test('maps infinity literals to the finalized string union', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.limit', constraints: { type: 'InfinityLiteral', required: true } },
+            { path: '$.limit', constraints: { kind: 'InfinityLiteral', required: true } },
         ],
     };
 
@@ -74,7 +74,7 @@ test('maps infinity literals to the finalized string union', () => {
 test('maps nan literals to the finalized string union', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.value', constraints: { type: 'NaNLiteral', required: true } },
+            { path: '$.value', constraints: { kind: 'NaNLiteral', required: true } },
         ],
     };
 
@@ -95,7 +95,7 @@ test('maps nan literals to the finalized string union', () => {
 test('maps null literals to the finalized null-or-string union', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.value', constraints: { type: 'NullLiteral', required: true } },
+            { path: '$.value', constraints: { kind: 'NullLiteral', required: true } },
         ],
     };
 
@@ -116,7 +116,7 @@ test('maps null literals to the finalized null-or-string union', () => {
 test('reports invalid schema paths', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: 'name', constraints: { type: 'StringLiteral' } },
+            { path: 'name', constraints: { kind: 'StringLiteral' } },
         ],
     };
 
@@ -130,8 +130,8 @@ test('reports invalid schema paths', () => {
 test('reports pathless schema rules without concrete type output', () => {
     const schema: SchemaV1 = {
         rules: [
-            { selector: '$.items.*', constraints: { type: 'StringLiteral' } },
-            { constraints: { type: 'NumberLiteral' } },
+            { selector: '$.items.*', constraints: { kind: 'StringLiteral' } },
+            { constraints: { kind: 'NumberLiteral' } },
         ],
     };
 
@@ -146,8 +146,8 @@ test('reports pathless schema rules without concrete type output', () => {
 test('warns on scalar/object conflict and prefers object shape', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.a', constraints: { type: 'StringLiteral' } },
-            { path: '$.a.b', constraints: { type: 'NumberLiteral' } },
+            { path: '$.a', constraints: { kind: 'StringLiteral' } },
+            { path: '$.a.b', constraints: { kind: 'NumberLiteral' } },
         ],
     };
 
@@ -161,7 +161,7 @@ test('warns on scalar/object conflict and prefers object shape', () => {
 test('emits runtime binder helper when requested', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.name', constraints: { type: 'StringLiteral', required: true } },
+            { path: '$.name', constraints: { kind: 'StringLiteral', required: true } },
         ],
     };
 
@@ -179,7 +179,7 @@ test('emits runtime binder helper when requested', () => {
 test('escapes runtime binder module specifiers', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.name', constraints: { type: 'StringLiteral' } },
+            { path: '$.name', constraints: { kind: 'StringLiteral' } },
         ],
     };
 
@@ -198,7 +198,7 @@ test('escapes runtime binder module specifiers', () => {
 test('falls back invalid binder identifiers with diagnostics', () => {
     const schema: SchemaV1 = {
         rules: [
-            { path: '$.name', constraints: { type: 'StringLiteral' } },
+            { path: '$.name', constraints: { kind: 'StringLiteral' } },
         ],
     };
 
@@ -216,7 +216,7 @@ test('falls back invalid binder identifiers with diagnostics', () => {
 });
 
 test('shared alternative trees are evaluated once and oversized unions fail before binder rendering', () => {
-    let constraints: SchemaV1['rules'][number]['constraints'] = { type: 'ProseLiteral' };
+    let constraints: SchemaV1['rules'][number]['constraints'] = { kind: 'ProseLiteral' };
     for (let level = 0; level < 12; level++) constraints = { any_of: [constraints, constraints] };
     const schema = () => ({ rules: [{ path: '$.text', constraints }] });
     assert.match(generateTypes(schema()).code, /text\?: string/);
@@ -224,4 +224,16 @@ test('shared alternative trees are evaluated once and oversized unions fail befo
     const result = generateTypes(schema(), { emitRuntimeBinder: true });
     assert.equal(result.code, '');
     assert.equal(result.diagnostics[0]?.code, 'TYPEGEN_ALTERNATIVE_LIMIT');
+});
+
+test('maps independent numeric and container predicates without requiring kind', () => {
+    const result = generateTypes({ rules: [
+        { path: '$.n', constraints: { integral: false } },
+        { path: '$.m', constraints: { any_of: [{ number_form: 'decimal' }, { kind: 'StringLiteral' }] } },
+        { path: '$.xs', constraints: { container_kind: 'list' } },
+    ] });
+    assert.deepEqual(result.diagnostics, []);
+    assert.ok(result.code.includes('n?: number;'));
+    assert.ok(result.code.includes('m?: number | string;'));
+    assert.ok(result.code.includes('xs?: unknown[];'));
 });

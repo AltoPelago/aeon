@@ -38,6 +38,8 @@ export interface FinalizeOptions {
     readonly header?: FinalizeHeader;
     readonly maxMaterializedWeight?: number;
     readonly maxReferenceDepth?: number;
+    /** Observe the resolved kind at its receiving path before JSON coercion, including cloned values. */
+    readonly observeValueKind?: (path: string, kind: Value['type']) => void;
     /** Observe a parsed decimal value and its source path before JSON numeric coercion. */
     readonly observeNumberLiteral?: (path: string, value: string) => void;
 }
