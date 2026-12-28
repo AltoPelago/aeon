@@ -215,3 +215,69 @@ test('successful attribute alternatives do not revalidate each descendant', () =
     assert.ok(shallow > 0);
     assert.equal(measure(10), shallow);
 });
+
+test('a supplemental selector resolving a reference respects primary datatype overrides', () => {
+    const number = {path: '$.n', constraints: {integral: false}};
+    const alias = {path: '$.x', constraints: {resolve_reference_form: true, integral: false}};
+    const selector = {selector: '$.*', constraints: {resolve_reference_form: true, find_at_least: 1}};
+    for (const [operator, kind] of [['~', 'CloneReference'], ['~>', 'PointerReference']] as const) {
+        const compiled = compile('n:number=1.5\nx=' + operator + 'n');
+        assert.deepEqual(compiled.errors, []);
+        const records = [
+            {path: '$.n', kind: 'NumberLiteral', value: '1.5', datatype: 'number'},
+            {path: '$.x', kind, value: '$.n'},
+        ];
+        for (const rules of [[number, alias, selector], [selector, number, alias]]) {
+            const policy: SchemaV1 = {datatype_rules: {number: {integral: true}}, rules};
+            assert.deepEqual(validate(compiled.events, policy).errors, []);
+            assert.deepEqual(validateTelexRecords(records, policy).errors, []);
+        }
+    }
+});
+
+test('recursive datatype alternatives reuse child checks across common maps and failed probes', () => {
+    function measure(depth: number, width: number) {
+        const source = 'n' + '@{a'.repeat(depth) + ':number=1}'.repeat(depth) + ':number=1';
+        const input = compile(source, {target: 'header-prose', maxAttributeDepth: depth});
+        assert.deepEqual(input.errors, []);
+        let reads = 0;
+        const number = {
+            get integral() { reads++; return true; },
+            ...(width === 1 ? {attributes: {a: {}}} : {}),
+            any_of: [
+                ...Array.from({length: width - 1}, () => ({attributes: {a: {}, z: {required: true}}})),
+                {attributes: {a: {}}},
+            ],
+        };
+        const result = validate(input.events, {
+            rules: [], datatype_rules: {number},
+            resource_policy: {max_any_of_cases: width, max_schema_depth: 3},
+        });
+        assert.deepEqual(result.errors, []);
+        return reads;
+    }
+    for (const width of [1, 4]) {
+        const shallow = measure(3, width);
+        assert.ok(shallow > 0);
+        assert.ok(measure(6, width) <= 2 * shallow, `width ${width}`);
+    }
+});
+
+test('a cached child replays its diagnostics and coverage only when selected', () => {
+    const input = compile('n@{a@{b:number=1.5}:int=0}=0', {target: 'header-prose', maxAttributeDepth: 2});
+    assert.deepEqual(input.errors, []);
+    const datatype_rules = {int: {attributes: {b: {integral: false}}}, number: {integral: true}};
+    const a = {};
+    const rejected = {attributes: {a, absent: {required: true}}};
+    const selected = validate(input.events, {
+        ...schema({any_of: [rejected, {attributes: {a}}]}), datatype_rules,
+    });
+    assert.deepEqual(selected.errors, []);
+
+    const invalid = {attributes: {b: {integral: true}}};
+    const attributes = {a: invalid};
+    const failed = validate(input.events, {
+        ...schema({any_of: [{attributes}, {}], attributes}), datatype_rules,
+    });
+    assert.deepEqual(failed.errors.map(e => [e.code, e.path]), [['numeric_form_violation', '$.n.@.a.@.b']]);
+});

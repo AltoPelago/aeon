@@ -241,6 +241,15 @@ class DiagContext:
     warnings: list[dict[str, object]]
     # An alias and its resolved target may have distinct entries at the same path.
     checked_attributes: set[tuple[str, int]] = field(default_factory=set)
+    # Datatype defaults can revisit the same entry and child rule through
+    # multiple alternatives. Share pure results, even across rejected probes.
+    attribute_cache: dict[
+        tuple[str, int, int],
+        tuple[list[dict[str, object]], list[dict[str, object]], set[tuple[str, int]]],
+    ] = field(default_factory=dict)
+
+    def attribute_probe(self) -> DiagContext:
+        return DiagContext(errors=[], warnings=[], attribute_cache=self.attribute_cache)
 
 
 def validate(aes: list[dict[str, object]], schema: dict[str, object], options: dict[str, object] | None = None) -> dict[str, object]:
@@ -1339,8 +1348,18 @@ def validate_attribute_map(base_path: str, attributes: object, constraints: dict
                 continue
             if not isinstance(entry, dict):
                 continue
+            cache_key = (child_path, id(entry), id(child_constraints))
+            result = ctx.attribute_cache.get(cache_key)
+            if result is None:
+                probe = ctx.attribute_probe()
+                validate_attribute_entry(child_path, entry, child_constraints, datatype_rules, probe)
+                result = probe.errors, probe.warnings, probe.checked_attributes
+                ctx.attribute_cache[cache_key] = result
+            errors, warnings, descendants = result
+            ctx.errors.extend(error.copy() for error in errors)
+            ctx.warnings.extend(warning.copy() for warning in warnings)
             ctx.checked_attributes.add((child_path, id(entry)))
-            validate_attribute_entry(child_path, entry, child_constraints, datatype_rules, ctx)
+            ctx.checked_attributes.update(descendants)
 
     if constraints.get("closed_attributes") is True and isinstance(attribute_map, dict):
         allowed = set(nested_rules.keys()) if isinstance(nested_rules, dict) else set()
@@ -1498,7 +1517,8 @@ def prepare_rule_batches(
             batches.append(implicit)
 
     resolution_ctx = DiagContext(errors=[], warnings=[])
-    selection_ctx = DiagContext(errors=[], warnings=[], checked_attributes=attribute_ctx.checked_attributes)
+    selection_ctx = attribute_ctx.attribute_probe()
+    selection_ctx.checked_attributes = attribute_ctx.checked_attributes
     checked = []
     for index, batch in enumerate(batches):
         original_rules = {}
@@ -1999,7 +2019,7 @@ def select_any_of_constraints(
     def matches(candidate: dict[str, object], parent: DiagContext) -> bool:
         if not constraint_branch_matches_event(candidate, event):
             return False
-        probe = DiagContext(errors=[], warnings=[])
+        probe = parent.attribute_probe()
         if "attributes" in candidate or candidate.get("closed_attributes"):
             validate_attribute_map(path, event.get("attributes"), candidate, datatype_rules, probe)
             if probe.errors:

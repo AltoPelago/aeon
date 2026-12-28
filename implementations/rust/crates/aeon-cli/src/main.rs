@@ -4998,6 +4998,7 @@ fn read_schema_contract_aeon_file(
     // Schema bounds are exact decimal claims and may intentionally exceed the
     // JSON safe-integer range. Loose finalization preserves those lexemes as
     // strings for AEOS validation instead of rejecting the contract document.
+    let has_aeos_root = has_aeos_schema_root(&compiled.events);
     let finalized = aeon_finalize::finalize_json_with_literal_checks(
         &compiled.events,
         FinalizeOptions {
@@ -5005,7 +5006,7 @@ fn read_schema_contract_aeon_file(
             ..FinalizeOptions::default()
         },
         None,
-        Some(aeon_aeos::schema_literal_error),
+        Some(aeon_aeos::schema_literal_check(has_aeos_root)),
     );
     if let Some(error) = finalized
         .meta
@@ -5022,7 +5023,7 @@ fn read_schema_contract_aeon_file(
     }
 
     let mut document = finalized.document;
-    if has_aeos_schema_root(&compiled.events) {
+    if has_aeos_root {
         let aeos_root = document
             .as_object_mut()
             .and_then(|object| object.get_mut("aeos"))
@@ -5283,6 +5284,28 @@ mod tests {
             String::from("]"),
         ]
         .join("\n")
+    }
+
+    #[test]
+    fn schema_literal_checks_use_the_receiving_root() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("time")
+            .as_nanos();
+        let file = std::env::temp_dir().join(format!("aeon-schema-helper-{unique}.aeon"));
+        let source = r#"rules={kind=true}
+            aeos:schema={id="s",version="1",rules={"$.n"={required=~rules.kind}}}"#;
+        fs::write(&file, source).expect("write schema");
+        let read = || read_schema_contract_aeon_file(&file.to_string_lossy(), Some("s"));
+        let (schema, _) = read().expect("helper data is outside the schema");
+        assert_eq!(schema.rules[0].constraints["required"], true);
+        fs::write(&file, source.replace("required=", "kind=")).expect("write invalid schema");
+        let error = read().expect_err("wrong receiving kind");
+        fs::remove_file(file).expect("remove temporary schema");
+        assert!(
+            error.contains("kind must be a string at '$.aeos.rules"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -94,7 +94,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-cts
-          ref: aba5be805b603f140b871149a776388e9964473a # AEOS kind, datatype and number predicates
+          ref: c870c7299732c1c5b4dc6226bd9fe212dd49c2f5 # AEOS kind, datatype and number predicates
           path: aeos-candidate-cts
           persist-credentials: false
 

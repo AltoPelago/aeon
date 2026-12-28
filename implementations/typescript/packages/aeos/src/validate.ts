@@ -8,7 +8,7 @@ import type { AES, PortableAesBodyEvent } from './types/aes.js';
 import type { SchemaRule, SchemaV1 } from './types/schema.js';
 import type { ResultEnvelope } from './types/envelope.js';
 import { createPassingEnvelope, createFailingEnvelope } from './types/envelope.js';
-import { createDiag, createDiagContext, emitError, emitWarning } from './diag/emit.js';
+import { createDiag, createDiagContext, emitError, emitWarning, type DiagContext } from './diag/emit.js';
 import { ErrorCodes } from './diag/codes.js';
 import { spanToTuple } from './types/spans.js';
 import { buildRuleIndex, type RuleIndex } from './rules/schemaIndex.js';
@@ -44,6 +44,19 @@ type AttributeInfo = {
     datatype?: string;
     span: [number, number] | null;
     attributes?: ReadonlyMap<string, AttributeInfo>;
+};
+
+// Inherited rules may send several independent probes down the same branch.
+// Share their checks, but keep the edges a successful probe actually visited.
+type AttributeCheck = {
+    path: string;
+    diagnostics: DiagContext;
+    children: AttributeCheck[];
+};
+
+type AttributeEvaluation = {
+    cache: WeakMap<AttributeInfo, Map<ConstraintsV1, AttributeCheck>>;
+    visited: AttributeCheck[];
 };
 
 type EventInfo = {
@@ -608,23 +621,36 @@ function validateBody(
     function selectRule(path: string, event: EventInfo, constraints: ConstraintsV1) {
         const alternative = createDiagContext();
         const attributes = createDiagContext();
-        const visited: string[] | undefined = schema.datatype_rules && event === eventsByPath.get(path) ? [] : undefined;
-        const selected = selectAlternative(path, event, constraints, schema.datatype_rules, alternative, visited);
+        // Scope the memo to this owner so resolved aliases retain their own
+        // diagnostic paths, even when they share a terminal attribute map.
+        const evaluation: AttributeEvaluation | undefined = schema.datatype_rules && event.attributes
+            ? {cache: new WeakMap(), visited: []} : undefined;
+        const selected = selectAlternative(path, event, constraints, schema.datatype_rules, alternative, evaluation);
         // A matching branch already validated its map. The common map is an
         // independent requirement, even when it specifies the same key.
         if (constraints.attributes || constraints.closed_attributes) {
-            validateAttributeMap(path, event.attributes, constraints, schema.datatype_rules, attributes, visited);
+            validateAttributeMap(path, event.attributes, constraints, schema.datatype_rules, attributes, evaluation);
         }
-        if (visited) for (const child of visited) consumed.add(child);
+        if (evaluation && event === eventsByPath.get(path)) {
+            // Walk the shared checks once. Copying descendant paths into each
+            // caller would itself multiply work across successful branches.
+            const reachable = new Set(evaluation.visited);
+            for (const check of reachable) {
+                consumed.add(check.path);
+                for (const child of check.children) reachable.add(child);
+            }
+        }
         return { selected, alternative, attributes };
     }
     function prepareBatch(explicit: RuleIndex, first: boolean, implicit = false) {
         const batch = new Map<string, SchemaRule>();
-        for (const [path, rule] of explicit) {
+        function withDefaults(path: string, rule: SchemaRule, event: EventInfo | undefined) {
             const primary = expandedRuleIndex.get(path);
-            const constraints = mergeDatatypeRuleConstraints(rule.constraints, eventsByPath.get(path)?.datatype,
-                schema.datatype_rules, primary !== rule ? primary?.constraints : undefined);
-            batch.set(path, {path, constraints});
+            return mergeDatatypeRuleConstraints(rule.constraints, event?.datatype, schema.datatype_rules,
+                primary !== rule ? primary?.constraints : undefined);
+        }
+        for (const [path, rule] of explicit) {
+            batch.set(path, {path, constraints: withDefaults(path, rule, eventsByPath.get(path))});
         }
         const owners = new Map<string, ReturnType<typeof selectRule>>();
         if (implicit) {
@@ -648,7 +674,7 @@ function validateBody(
             // Reference policy belongs to the source. Literal defaults belong
             // to the terminal event, without inheriting its path-specific rule.
             const constraints = event === eventsByPath.get(path) ? rule.constraints
-                : mergeDatatypeRuleConstraints(explicit.get(path)!.constraints, event.datatype, schema.datatype_rules);
+                : withDefaults(path, explicit.get(path)!, event);
             if (!constraints.any_of && !constraints.attributes && !constraints.closed_attributes) {
                 if (constraints !== rule.constraints) batch.set(path, { path, constraints });
                 continue;
@@ -952,21 +978,21 @@ function expandSelectorRules(
 function selectAlternative(
     path: string, event: EventInfo, constraints: ConstraintsV1,
     datatypeRules: SchemaV1['datatype_rules'], ctx: ReturnType<typeof createDiagContext>,
-    visited?: string[],
+    evaluation?: AttributeEvaluation,
 ): ConstraintsV1 {
     if (!constraints.any_of) return constraints;
     // Evaluate each candidate's attribute map independently. A shallow
     // merge with a shared map would drop one side of the conjunction.
     const match = (candidate: ConstraintsV1): boolean => {
         if (!constraintBranchMatchesEvent(candidate, event)) return false;
-        const checkpoint = visited?.length ?? 0;
+        const checkpoint = evaluation?.visited.length ?? 0;
         const probe = createDiagContext();
         if (candidate.attributes || candidate.closed_attributes) {
-            validateAttributeMap(path, event.attributes, candidate, datatypeRules, probe, visited);
+            validateAttributeMap(path, event.attributes, candidate, datatypeRules, probe, evaluation);
         }
         if (!probe.errors.length && (!candidate.any_of || candidate.any_of.some(match))) return true;
         // Failed branches cannot consume the implicit rule of an attribute.
-        if (visited) visited.length = checkpoint;
+        if (evaluation) evaluation.visited.length = checkpoint;
         return false;
     };
     const branch = constraints.any_of.find(match);
@@ -1333,7 +1359,7 @@ function validateAttributeMap(
     constraints: ConstraintsV1,
     datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
     ctx: ReturnType<typeof createDiagContext>,
-    visited?: string[],
+    evaluation?: AttributeEvaluation,
 ): void {
     const requiredAttributes = constraints.attributes ?? {};
     for (const [key, childConstraints] of Object.entries(requiredAttributes)) {
@@ -1349,8 +1375,25 @@ function validateAttributeMap(
             continue;
         }
         if (!entry) continue;
-        visited?.push(childPath);
-        validateAttributeEntry(childPath, entry, childConstraints, datatypeRules, ctx, visited);
+        if (!evaluation) {
+            validateAttributeEntry(childPath, entry, childConstraints, datatypeRules, ctx);
+            continue;
+        }
+        let byRule = evaluation.cache.get(entry);
+        if (!byRule) {
+            byRule = new Map();
+            evaluation.cache.set(entry, byRule);
+        }
+        let check = byRule.get(childConstraints);
+        if (!check) {
+            check = {path: childPath, diagnostics: createDiagContext(), children: []};
+            validateAttributeEntry(childPath, entry, childConstraints, datatypeRules, check.diagnostics,
+                {cache: evaluation.cache, visited: check.children});
+            byRule.set(childConstraints, check);
+        }
+        evaluation.visited.push(check);
+        for (const error of check.diagnostics.errors) emitError(ctx, error);
+        for (const warning of check.diagnostics.warnings) emitWarning(ctx, warning);
     }
 
     if (constraints.closed_attributes === true && attributes) {
@@ -1374,10 +1417,10 @@ function validateAttributeEntry(
     constraints: ConstraintsV1,
     datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
     ctx: ReturnType<typeof createDiagContext>,
-    visited?: string[],
+    evaluation?: AttributeEvaluation,
 ): void {
     const merged = mergeDatatypeRuleConstraints(constraints, entry.datatype, datatypeRules);
-    const effectiveConstraints = selectAlternative(path, entry, merged, datatypeRules, ctx, visited);
+    const effectiveConstraints = selectAlternative(path, entry, merged, datatypeRules, ctx, evaluation);
     if (effectiveConstraints.datatype !== undefined && entry.datatype !== effectiveConstraints.datatype) {
         emitError(ctx, createDiag(
             path,
@@ -1550,7 +1593,7 @@ function validateAttributeEntry(
     }
 
     if (merged.attributes || merged.closed_attributes === true) {
-        validateAttributeMap(path, entry.attributes, merged, datatypeRules, ctx, visited);
+        validateAttributeMap(path, entry.attributes, merged, datatypeRules, ctx, evaluation);
     }
 }
 

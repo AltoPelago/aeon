@@ -462,7 +462,7 @@ fn load_schema_str_with_label(
         &compiled.events,
         FinalizeOptions::default(),
         Some(check),
-        Some(aeon_aeos::schema_literal_error),
+        Some(aeon_aeos::schema_literal_check(has_aeos_root)),
     );
     if let Some(error) = finalized
         .meta
@@ -1435,6 +1435,36 @@ mod tests {
                 .get("reference_target_pattern")
                 .and_then(JsonValue::as_str),
             Some(r"^\$\.people\[\d+\]\.age$")
+        );
+    }
+
+    #[test]
+    fn schema_literal_checks_use_the_receiving_root() {
+        for helper in ["rules", "datatype_rules", "defaults"] {
+            let source = format!(
+                r#"{helper}={{kind=true}}
+                aeos:schema={{id="s",version="1",rules={{"$.n"={{required=~{helper}.kind}}}}}}"#
+            );
+            let schema = load_schema_str(&source).expect("helper data is outside the schema");
+            assert_eq!(schema.rules[0].constraints["required"], true);
+            let error = load_schema_str(&source.replace("required=", "kind="))
+                .expect_err("wrong receiving kind");
+            assert!(
+                error
+                    .to_string()
+                    .contains("kind must be a string at '$.aeos.rules"),
+                "{error}"
+            );
+        }
+        let legacy = r#"schema_id="s"
+            schema_version="1"
+            rules=[{path="$.n",constraints={kind=true}}]"#;
+        let error = load_schema_str(legacy).expect_err("legacy schema still checked");
+        assert!(
+            error
+                .to_string()
+                .contains("kind must be a string at '$.rules"),
+            "{error}"
         );
     }
 

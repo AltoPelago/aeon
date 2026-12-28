@@ -3,7 +3,7 @@ pub use header_prose::{add_alternative, validate_document, validate_schema_strea
 
 use std::cell::Cell;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -2370,14 +2370,12 @@ impl<'a> RulePlan<'a> {
             inherit(constraints, defaults, false);
         }
 
+        let mut checks = AttributeChecks {
+            defaults: &self.schema.datatype_rules,
+            outcomes: HashMap::new(),
+        };
         let mut local = DiagContext::default();
-        select_alternative(
-            path,
-            &event,
-            constraints,
-            &self.schema.datatype_rules,
-            &mut local,
-        );
+        select_alternative(path, &event, constraints, &mut checks, &mut local);
         self.alternatives.errors.append(&mut local.errors);
         if constraints.get("attributes").is_some()
             || constraints
@@ -2389,7 +2387,7 @@ impl<'a> RulePlan<'a> {
                 path,
                 &event.attributes,
                 constraints,
-                &self.schema.datatype_rules,
+                &mut checks,
                 &mut local,
             );
         }
@@ -3235,11 +3233,56 @@ fn check_patterns(rule_index: &ExpandedRules, events_by_path: &EventIndex, ctx: 
     }
 }
 
+// Within one effective rule, the receiving path identifies a single entry.
+// Common constraints and alternatives (including rejected ones) can reach
+// the same child through recursively applied datatype defaults.
+struct AttributeChecks<'a> {
+    defaults: &'a BTreeMap<String, JsonValue>,
+    outcomes: HashMap<String, HashMap<JsonValue, DiagContext>>,
+}
+
+impl AttributeChecks<'_> {
+    fn validate(
+        &mut self,
+        path: &str,
+        entry: &EventInfo,
+        constraints: &JsonValue,
+        ctx: &mut DiagContext,
+    ) {
+        if self.defaults.is_empty() {
+            validate_attribute_entry(path, entry, constraints, self, ctx);
+            return;
+        }
+        let outcome = match self
+            .outcomes
+            .get(path)
+            .and_then(|rules| rules.get(constraints))
+        {
+            Some(cached) => cached,
+            None => {
+                let mut result = DiagContext::default();
+                validate_attribute_entry(path, entry, constraints, self, &mut result);
+                self.outcomes
+                    .entry(path.to_owned())
+                    .or_default()
+                    .entry(constraints.clone())
+                    .or_insert(result)
+            }
+        };
+        // Replay into this probe only. A rejected branch must not claim
+        // coverage or publish diagnostics to the enclosing rule.
+        ctx.errors.extend_from_slice(&outcome.errors);
+        ctx.warnings.extend_from_slice(&outcome.warnings);
+        ctx.covered_attributes
+            .extend(outcome.covered_attributes.iter().cloned());
+    }
+}
+
 fn validate_attribute_map(
     base_path: &str,
     attributes: &BTreeMap<String, EventInfo>,
     constraints: &JsonValue,
-    datatype_rules: &BTreeMap<String, JsonValue>,
+    checks: &mut AttributeChecks<'_>,
     ctx: &mut DiagContext,
 ) {
     let attribute_rules = constraints.get("attributes").and_then(JsonValue::as_object);
@@ -3267,16 +3310,10 @@ fn validate_attribute_map(
             let Some(entry) = entry else {
                 continue;
             };
-            if !datatype_rules.is_empty() {
+            if !checks.defaults.is_empty() {
                 ctx.covered_attributes.insert(child_path.clone());
             }
-            validate_attribute_entry(
-                &child_path,
-                entry,
-                child_constraints_value,
-                datatype_rules,
-                ctx,
-            );
+            checks.validate(&child_path, entry, child_constraints_value, ctx);
         }
     }
 
@@ -3309,15 +3346,15 @@ fn validate_attribute_entry(
     path: &str,
     entry: &EventInfo,
     constraints: &JsonValue,
-    datatype_rules: &BTreeMap<String, JsonValue>,
+    checks: &mut AttributeChecks<'_>,
     ctx: &mut DiagContext,
 ) {
     #[cfg(test)]
     tests::ATTRIBUTE_VISITS.set(tests::ATTRIBUTE_VISITS.get() + 1);
     let mut effective_constraints =
-        merge_attribute_datatype_rules(constraints, entry.datatype.as_deref(), datatype_rules);
+        merge_attribute_datatype_rules(constraints, entry.datatype.as_deref(), checks.defaults);
     if effective_constraints.get("any_of").is_some() {
-        select_alternative(path, entry, &mut effective_constraints, datatype_rules, ctx);
+        select_alternative(path, entry, &mut effective_constraints, checks, ctx);
     }
 
     if let Some(expected_datatype) = effective_constraints
@@ -3620,13 +3657,7 @@ fn validate_attribute_entry(
         .get("attributes")
         .is_some_and(|value| value.is_object());
     if has_nested_rules || closed_attributes {
-        validate_attribute_map(
-            path,
-            &entry.attributes,
-            &effective_constraints,
-            datatype_rules,
-            ctx,
-        );
+        validate_attribute_map(path, &entry.attributes, &effective_constraints, checks, ctx);
     }
 }
 
@@ -3821,18 +3852,25 @@ struct SelectorExpansion {
     primary_rules: BTreeMap<String, usize>,
 }
 
-/// Check the resolved source representation before materialization erases it.
-pub fn schema_literal_error(path: &str, value: &aeon_core::Value) -> Option<&'static str> {
+/// Check resolved literals only at destinations within the selected schema.
+/// A document with an aeos:schema root can use top-level rules as helper data.
+pub fn schema_literal_check(
+    has_aeos_root: bool,
+) -> fn(&str, &aeon_core::Value) -> Option<&'static str> {
+    if has_aeos_root {
+        |path, value| schema_literal_error(path.strip_prefix("$.aeos.")?, value)
+    } else {
+        |path, value| schema_literal_error(path.strip_prefix("$.")?, value)
+    }
+}
+
+fn schema_literal_error(relative: &str, value: &aeon_core::Value) -> Option<&'static str> {
     use aeon_core::Value;
     // A user-defined attribute or datatype named like a constraint carries
     // a constraint object, not the literal of the corresponding predicate.
     if matches!(value, Value::ObjectNode { .. }) {
         return None;
     }
-    let relative = path
-        .strip_prefix("$.aeos.")
-        .or_else(|| path.strip_prefix("$."))
-        .unwrap_or(path);
     if !["rules.", "rules[", "datatype_rules.", "datatype_rules["]
         .iter()
         .any(|prefix| relative.starts_with(prefix))
@@ -4216,7 +4254,7 @@ fn candidate_matches(
     path: &str,
     candidate: &JsonValue,
     event: &EventInfo,
-    datatype_rules: &BTreeMap<String, JsonValue>,
+    checks: &mut AttributeChecks<'_>,
 ) -> Option<BTreeSet<String>> {
     if !constraint_branch_matches_event(candidate, event) {
         return None;
@@ -4225,13 +4263,7 @@ fn candidate_matches(
     if candidate.get("attributes").is_some()
         || candidate.get("closed_attributes") == Some(&JsonValue::Bool(true))
     {
-        validate_attribute_map(
-            path,
-            &event.attributes,
-            candidate,
-            datatype_rules,
-            &mut probe,
-        );
+        validate_attribute_map(path, &event.attributes, candidate, checks, &mut probe);
         if !probe.errors.is_empty() {
             return None;
         }
@@ -4239,7 +4271,7 @@ fn candidate_matches(
     if let Some(children) = candidate.get("any_of").and_then(JsonValue::as_array) {
         let matched = children
             .iter()
-            .find_map(|child| candidate_matches(path, child, event, datatype_rules))?;
+            .find_map(|child| candidate_matches(path, child, event, checks))?;
         probe.covered_attributes.extend(matched);
     }
     Some(probe.covered_attributes)
@@ -4249,7 +4281,7 @@ fn select_alternative(
     path: &str,
     event: &EventInfo,
     constraints: &mut JsonValue,
-    datatype_rules: &BTreeMap<String, JsonValue>,
+    checks: &mut AttributeChecks<'_>,
     ctx: &mut DiagContext,
 ) {
     let Some(shared) = constraints.as_object_mut() else {
@@ -4259,7 +4291,7 @@ fn select_alternative(
         return;
     };
     let Some((JsonValue::Object(branch), covered)) = branches.into_iter().find_map(|branch| {
-        let covered = candidate_matches(path, &branch, event, datatype_rules)?;
+        let covered = candidate_matches(path, &branch, event, checks)?;
         Some((branch, covered))
     }) else {
         emit_error(
@@ -5693,6 +5725,75 @@ mod tests {
             ATTRIBUTE_VISITS.set(0);
             assert!(validate(&envelope).ok);
             assert_eq!(ATTRIBUTE_VISITS.get(), depth);
+        }
+    }
+
+    #[test]
+    fn repeated_default_probes_check_each_attribute_once() {
+        let shared = json!({"attributes":{"a":{}},"any_of":[{"attributes":{"a":{}}}]});
+        let failed = json!({"attributes":{"a":{},"z":{"required":true}}});
+        let retries = json!({"any_of":[failed,failed,failed,{"attributes":{"a":{}}}]});
+        for (rule, width) in [(shared, 1), (retries, 4)] {
+            let schema = serde_json::from_value(json!({
+                "rules":[], "datatype_rules":{"number":rule},
+                "resource_policy":{"max_any_of_cases":width,"max_schema_depth":3}
+            }))
+            .expect("schema");
+            for depth in [4, 8, 10] {
+                let source = format!(
+                    "n{}{}:number=1",
+                    "@{a".repeat(depth),
+                    ":number=1}".repeat(depth)
+                );
+                ATTRIBUTE_VISITS.set(0);
+                let result = validate_document(
+                    &source,
+                    &schema,
+                    aeon_core::CompileOptions {
+                        max_attribute_depth: 16,
+                        ..Default::default()
+                    },
+                    &Default::default(),
+                )
+                .expect("document");
+                assert!(result.ok, "{result:?}");
+                assert_eq!(ATTRIBUTE_VISITS.get(), depth);
+            }
+        }
+    }
+
+    #[test]
+    fn cached_probes_preserve_branch_specific_diagnostics_and_coverage() {
+        let inherited = json!({"attributes":{"a":{}}});
+        let override_rule = json!({"attributes":{"a":{"integral":false}}});
+        for (rule, expected_errors) in [
+            (json!({"any_of":[inherited, inherited, override_rule]}), 0),
+            (
+                json!({"any_of":[inherited, inherited, {}], "attributes":{"a":{}}}),
+                1,
+            ),
+            (
+                json!({"any_of":[{"attributes":{"a":{"integral":false},"z":{"required":true}}},{}]}),
+                1,
+            ),
+        ] {
+            let schema = serde_json::from_value(json!({
+                "rules":[{"path":"$.n", "constraints":rule}],
+                "datatype_rules":{"number":{"integral":true}}
+            }))
+            .expect("schema");
+            let result = validate_document(
+                "n@{a:number=1.5}=0",
+                &schema,
+                Default::default(),
+                &Default::default(),
+            )
+            .expect("document");
+            assert_eq!(result.errors.len(), expected_errors, "{rule} {result:?}");
+            for error in result.errors {
+                assert_eq!(error.code, "numeric_form_violation");
+                assert_eq!(error.path.as_deref(), Some("$.n.@.a"));
+            }
         }
     }
 

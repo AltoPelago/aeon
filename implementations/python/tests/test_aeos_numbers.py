@@ -153,6 +153,41 @@ class NumberConstraintsTests(unittest.TestCase):
                 self.assertTrue(validate_events(doc.events, schema(**rule))["ok"])
                 self.assertEqual(depth, calls.call_count)
 
+    def test_recursive_datatype_defaults_check_each_child_rule_once(self):
+        from aeon import aeos
+        common = {"attributes": {"a": {}}, "any_of": [{"attributes": {"a": {}}}]}
+        alternatives = [{"attributes": {"a": {}, "z": {"required": True}}} for _ in range(3)]
+        alternatives.append({"attributes": {"a": {}}})
+        for depth in (4, 10):
+            source = "n" + "@{a" * depth + ":number=1}" * depth + ":number=1"
+            doc = aeon.compile_source(source, aeon.CompileOptions(target="header-prose", max_attribute_depth=depth))
+            self.assertFalse(doc.errors)
+            for rule, width in ((common, 2), ({"any_of": alternatives}, 4)):
+                policy = {"rules": [], "datatype_rules": {"number": rule},
+                          "resource_policy": {"max_any_of_cases": len(rule["any_of"]), "max_schema_depth": 3}}
+                with patch.object(aeos, "validate_attribute_entry", wraps=aeos.validate_attribute_entry) as calls:
+                    result = validate_events(doc.events, policy)
+                    self.assertTrue(result["ok"], result)
+                    self.assertLessEqual(calls.call_count, width * depth)
+
+    def test_reused_attribute_checks_preserve_coverage_and_independent_errors(self):
+        doc = aeon.compile_source("n@{a@{inner:number=1.5}=1}=1",
+                                  aeon.CompileOptions(target="header-prose", max_attribute_depth=2))
+        self.assertFalse(doc.errors)
+        child = {"attributes": {"inner": {"integral": False}}}
+        rejected = {"attributes": {"a": child, "z": {"required": True}}}
+        selected = {"attributes": {"a": child}}
+        policy = schema(any_of=[rejected, selected])
+        policy["datatype_rules"] = {"number": {"integral": True}}
+        self.assertTrue(validate_events(doc.events, policy)["ok"])
+
+        child["attributes"]["inner"]["integral"] = True
+        policy = schema(**selected)
+        policy["rules"].append({"selector": "$.*", "constraints": {**selected, "find_at_least": 1}})
+        result = validate_events(doc.events, policy)
+        self.assertEqual([("$.n.@.a.@.inner", "numeric_form_violation")] * 2,
+                         [(error["path"], error["code"]) for error in result["errors"]])
+
     def test_invalid_alternatives_fail_before_branch_selection(self):
         for constraints in ({"any_of": None}, {"any_of": [{"any_of": None}]}):
             result = validate_events(aeon.compile_source("n=1").events, schema(**constraints))
