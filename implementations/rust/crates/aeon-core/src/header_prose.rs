@@ -377,9 +377,13 @@ pub fn inspect(source: &str, options: CompileOptions) -> Inspection {
 fn inspect_owned(source: String, options: &CompileOptions) -> Inspection {
     let mut result = Inspection::empty(source);
     // Project the descriptor admitted by Core under the selected source limits.
+    let (max_generic_depth, max_generic_arguments) = crate::limits::telex_generic_limits(
+        options.max_generic_depth,
+        options.max_generic_arguments,
+    );
     result.descriptor_limits = aes_telex::TelexLimits {
-        max_generic_depth: options.max_generic_depth,
-        max_generic_arguments: options.max_generic_arguments,
+        max_generic_depth,
+        max_generic_arguments,
         max_clarifier_values: options.effective_max_clarifier_values(),
         max_datatype_components: options.max_datatype_components,
         ..Default::default()

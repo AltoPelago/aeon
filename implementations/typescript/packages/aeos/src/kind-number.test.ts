@@ -142,3 +142,76 @@ test('schema constraints inspect the resolved literal kind at the clone destinat
     const source = 'k = "NumberLiteral"\nform = "decimal"\nschema = { datatype_rules = { n = { kind = ~k, number_form = ~form } } }';
     assert.deepEqual(parseSchemaSource(source).datatype_rules?.n, { kind: 'NumberLiteral', number_form: 'decimal' });
 });
+
+test('only attributes visited in the selected branch consume implicit datatype checks', () => {
+    const source = compile('n@{count:number=1.5}=0');
+    assert.deepEqual(source.errors, []);
+    const records = [
+        {path: '$.n', kind: 'NumberLiteral', value: '0'},
+        {path: '$.n.@.count', kind: 'NumberLiteral', value: '1.5', datatype: 'number'},
+    ];
+    const override = {attributes: {count: {integral: false}}};
+    const rejected = {attributes: {...override.attributes, absent: {required: true}}};
+    for (const [any_of, expected] of [
+        [[override], []],
+        [[rejected, override], []],
+        [[rejected, {}], ['numeric_form_violation']],
+        [[{}, override], ['numeric_form_violation']],
+    ] as const) {
+        const policy = {...schema({any_of}), datatype_rules: {number: {integral: true}}};
+        for (const result of [validate(source.events, policy), validateTelexRecords(records, policy)]) {
+            assert.deepEqual(result.errors.map(error => error.code), expected);
+        }
+    }
+    const implicit = {rules: [], datatype_rules: {int: override, number: {integral: true}}};
+    const typed = compile('n@{count:number=1.5}:int=0');
+    assert.deepEqual(typed.errors, []);
+    assert.deepEqual(validate(typed.events, implicit).errors, []);
+    const portable = [{...records[0]!, datatype: 'int'}, records[1]!];
+    for (const rows of [portable, [...portable].reverse()]) {
+        assert.deepEqual(validateTelexRecords(rows, implicit).errors, []);
+    }
+});
+
+test('resolved defaults are local to the endpoint and reference attributes keep their own checks', () => {
+    const compiled = compile('n:number=1.5\nx=~n');
+    assert.deepEqual(compiled.errors, []);
+    const datatype_rules = {number: {integral: true}};
+    for (const [overrides, expected] of [[{}, ['$.x']], [{integral: false}, []]] as const) {
+        const policy = {datatype_rules, rules: [
+            {path: '$.n', constraints: {integral: false}},
+            {path: '$.x', constraints: {resolve_reference_form: true, ...overrides}},
+        ]};
+        const records = [
+            {path: '$.n', kind: 'NumberLiteral', value: '1.5', datatype: 'number'},
+            {path: '$.x', kind: 'CloneReference', value: '$.n'},
+        ];
+        for (const result of [validate(compiled.events, policy), validateTelexRecords(records, policy)]) {
+            assert.deepEqual(result.errors.map(error => error.path), expected);
+            assert.ok(result.errors.every(error => error.code === 'numeric_form_violation'));
+        }
+    }
+    const withAttribute = compile('n=0\nx@{count:number=1.5}=~n');
+    assert.deepEqual(withAttribute.errors, []);
+    const result = validate(withAttribute.events, {datatype_rules, rules: [
+        {path: '$.x', constraints: {resolve_reference_form: true, attributes: {count: {}}}},
+    ]});
+    assert.deepEqual(result.errors.map(error => [error.code, error.path]), [['numeric_form_violation', '$.x.@.count']]);
+});
+
+test('successful attribute alternatives do not revalidate each descendant', () => {
+    function measure(depth: number) {
+        const source = 'n' + '@{a'.repeat(depth) + '=1}'.repeat(depth) + '=1';
+        const input = compile(source, {target: 'header-prose', maxAttributeDepth: depth});
+        assert.deepEqual(input.errors, []);
+        let reads = 0;
+        let constraints: ConstraintsV1 = {get integral() { reads++; return true; }};
+        for (let i = 0; i < depth; i++) constraints = {any_of: [{attributes: {a: constraints}}]};
+        const policy = {...schema(constraints), resource_policy: {max_any_of_cases: 1, max_schema_depth: 25}};
+        assert.deepEqual(validate(input.events, policy).errors, []);
+        return reads;
+    }
+    const shallow = measure(2);
+    assert.ok(shallow > 0);
+    assert.equal(measure(10), shallow);
+});

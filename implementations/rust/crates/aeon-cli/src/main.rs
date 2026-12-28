@@ -5005,15 +5005,15 @@ fn read_schema_contract_aeon_file(
             ..FinalizeOptions::default()
         },
         None,
-        Some(aeon_aeos::schema_allows_toggle),
+        Some(aeon_aeos::schema_literal_error),
     );
-    if finalized
+    if let Some(error) = finalized
         .meta
         .errors
         .iter()
-        .any(|e| e.code == "FINALIZE_TOGGLE_CHECK")
+        .find(|e| e.code == "FINALIZE_LITERAL_CHECK")
     {
-        return Err(format!("Schema integral must be boolean: {file}"));
+        return Err(format!("Schema {file}: {}", error.message));
     }
     if !finalized.meta.errors.is_empty() {
         return Err(format!(

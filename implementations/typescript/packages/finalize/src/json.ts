@@ -67,6 +67,7 @@ type JsonContext = {
     projectedArrayIndices?: WeakMap<JsonValue[], ReadonlyMap<number, number>>;
     activeClonePaths: string[];
     observeValueKind?: FinalizeOptions['observeValueKind'];
+    preserveNumberLiteral?: FinalizeOptions['preserveNumberLiteral'];
     observeNumberLiteral?: FinalizeOptions['observeNumberLiteral'];
 };
 
@@ -141,6 +142,7 @@ function finalizeJsonInternal(
             ? { projectedArrayIndices: new WeakMap<JsonValue[], ReadonlyMap<number, number>>() } : {}),
         activeClonePaths: [],
         ...(options.observeValueKind ? { observeValueKind: options.observeValueKind } : {}),
+        ...(options.preserveNumberLiteral ? { preserveNumberLiteral: options.preserveNumberLiteral } : {}),
         ...(options.observeNumberLiteral ? { observeNumberLiteral: options.observeNumberLiteral } : {}),
     };
     const payload = payloadToJson(aes, ctx, projection, scope, options.header);
@@ -274,6 +276,7 @@ function valueToJson(
         case 'NumberLiteral': {
             ctx.observeNumberLiteral?.(path, value.value);
             const normalized = value.value.replace(/_/g, '');
+            if (ctx.preserveNumberLiteral?.(path)) return normalized;
             const numeric = Number(normalized);
             if (Number.isNaN(numeric)) {
                 ctx[ctx.strict ? 'errors' : 'warnings'].push({

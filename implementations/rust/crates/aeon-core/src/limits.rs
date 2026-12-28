@@ -353,7 +353,30 @@ pub const fn finalization_limits(limits: &AeonicLimitsV1) -> FinalizationLimits 
     }
 }
 
+// aes-telex 0.5.0 numbers the outermost application zero. A logical
+// depth of zero allows leaves only, so also disable generic arguments.
+pub(crate) fn telex_generic_limits(depth: usize, arguments: usize) -> (usize, usize) {
+    (
+        depth.saturating_sub(1),
+        if depth == 0 { 0 } else { arguments },
+    )
+}
+
 pub fn telex_limits(limits: &AeonicLimitsV1) -> Result<TelexLimits, LimitsDiagnostic> {
+    let (max_generic_depth, max_generic_arguments) = telex_generic_limits(
+        bounded(
+            limits.structure.max_generic_depth,
+            2,
+            64,
+            "max_generic_depth",
+        )?,
+        bounded(
+            limits.structure.max_generic_arguments,
+            32,
+            4096,
+            "max_generic_arguments",
+        )?,
+    );
     Ok(TelexLimits {
         max_input_bytes: bounded(
             limits.telex.max_input_bytes,
@@ -433,18 +456,8 @@ pub fn telex_limits(limits: &AeonicLimitsV1) -> Result<TelexLimits, LimitsDiagno
             1_000_000,
             "max_tuple_items",
         )?,
-        max_generic_depth: bounded(
-            limits.structure.max_generic_depth,
-            2,
-            64,
-            "max_generic_depth",
-        )?,
-        max_generic_arguments: bounded(
-            limits.structure.max_generic_arguments,
-            32,
-            4_096,
-            "max_generic_arguments",
-        )?,
+        max_generic_depth,
+        max_generic_arguments,
         max_clarifier_values: bounded(
             limits.structure.max_clarifier_values,
             1,
@@ -832,6 +845,40 @@ transport = { max_frame_bytes = 16777216, max_buffer_bytes = 33554432, max_heade
         assert_eq!(effective_telex.telex, telex);
         assert_eq!(effective_telex.finalization, finalize);
         assert!(!effective_telex.overrides_applied);
+    }
+
+    #[test]
+    fn telex_uses_the_same_logical_generic_depth_as_core() {
+        let mut limits = load_aeonic_limits(SOURCE).expect("limits");
+        for setting in [
+            LimitSetting::UseImplementation,
+            LimitSetting::Value(0),
+            LimitSetting::Value(1),
+            LimitSetting::Value(2),
+            LimitSetting::Value(3),
+        ] {
+            limits.structure.max_generic_depth = setting;
+            let depth = aeon_compile_limits(&limits)
+                .expect("core limits")
+                .max_generic_depth;
+            let reader = telex_limits(&limits).expect("reader limits");
+            for (level, descriptor) in [
+                "int",
+                "a<int>",
+                "a<b<int>>",
+                "a<b<c<int>>>",
+                "a<b<c<d<int>>>>",
+            ]
+            .iter()
+            .enumerate()
+            {
+                assert_eq!(
+                    aes_telex::parse_datatype_descriptor(descriptor, &reader).is_ok(),
+                    level <= depth,
+                    "{setting:?} {descriptor}"
+                );
+            }
+        }
     }
 
     #[test]

@@ -239,3 +239,89 @@ fn supplemental_rules_do_not_reinstate_overridden_datatype_defaults() {
         }
     }
 }
+
+#[test]
+fn only_selected_attributes_suppress_an_implicit_datatype_rule() {
+    let override_count = json!({"attributes":{"count":{"integral":false}}});
+    for (constraints, valid) in [
+        (json!({"any_of":[override_count]}), true),
+        (
+            json!({"any_of":[{"kind":"NumberLiteral"}, override_count]}),
+            false,
+        ),
+        (
+            json!({"any_of":[{"kind":"StringLiteral"}, override_count]}),
+            true,
+        ),
+        (json!({"any_of":[{"any_of":[override_count]}]}), true),
+    ] {
+        let schema = serde_json::from_value(json!({
+            "rules":[{"path":"$.n", "constraints":constraints}],
+            "datatype_rules":{"number":{"integral":true}}
+        }))
+        .expect("schema");
+        let result = validate_document(
+            "n@{count:number=1.5}=0",
+            &schema,
+            Default::default(),
+            &Default::default(),
+        )
+        .expect("document");
+        assert_eq!(result.ok, valid, "{constraints} {result:?}");
+        if !valid {
+            assert_eq!(codes(&result), ["numeric_form_violation"]);
+            assert_eq!(result.errors[0].path.as_deref(), Some("$.n.@.count"));
+        }
+    }
+}
+
+#[test]
+fn resolved_form_inherits_terminal_defaults_but_keeps_original_metadata() {
+    for (source, constraints, violation) in [
+        (
+            "n:number=1.5\nx=~n",
+            json!({"resolve_reference_form":true, "reference":"require"}),
+            Some("$.x"),
+        ),
+        (
+            "n:number=1.5\nx=~n",
+            json!({"resolve_reference_form":true, "integral":false}),
+            None,
+        ),
+        (
+            "n=0\nx@{count:number=1.5}=~n",
+            json!({"resolve_reference_form":true, "attributes":{"count":{}}}),
+            Some("$.x.@.count"),
+        ),
+        (
+            "n@{count:number=1}=0\nx@{count:number=1.5}=~n",
+            json!({"resolve_reference_form":true, "attributes":{"count":{}}}),
+            Some("$.x.@.count"),
+        ),
+    ] {
+        let target_rule = if source.starts_with("n:number") {
+            json!({"integral":false})
+        } else {
+            json!({})
+        };
+        let schema = serde_json::from_value(json!({
+            "rules":[{"path":"$.n", "constraints":target_rule}, {"path":"$.x", "constraints":constraints}],
+            "datatype_rules":{"number":{"integral":true}}
+        })).expect("schema");
+        let result = validate_document(source, &schema, Default::default(), &Default::default())
+            .expect("document");
+        assert_eq!(result.ok, violation.is_none(), "{source} {result:?}");
+        if violation.is_some() {
+            assert_eq!(
+                codes(&result),
+                ["numeric_form_violation"],
+                "{source} {result:?}"
+            );
+            assert_eq!(
+                result.errors[0].path.as_deref(),
+                violation,
+                "{source} {result:?}"
+            );
+        }
+    }
+}

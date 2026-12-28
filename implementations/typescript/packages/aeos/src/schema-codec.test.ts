@@ -290,6 +290,19 @@ aeos:schema = {
         assert.deepStrictEqual(parseSchemaSource(rendered), schema);
     });
 
+    it('distinguishes numeric bounds from attribute and datatype names, including cloned maps', () => {
+        const policy = parseSchemaSource(`
+            attr = { required = true, min_value = 9007199254740993 }
+            aeos:schema = {
+                rules = [{ path = "$.n", constraints = { attributes = { min_value = ~attr, max_value = {} } } }]
+                datatype_rules = { min_value = { integral = true } }
+            }`);
+        assert.deepStrictEqual(policy.rules[0]?.constraints.attributes,
+            {min_value: {required: true, min_value: '9007199254740993'}, max_value: {}});
+        assert.deepStrictEqual(policy.datatype_rules, {min_value: {integral: true}});
+        assert.deepStrictEqual(parseSchemaSource(schemaToAeon(policy)), policy);
+    });
+
     it('rejects quoted and malformed numeric bounds', () => {
         assert.throws(() => parseSchemaSource(`
 aeos:schema = {

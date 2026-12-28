@@ -596,35 +596,84 @@ function validateBody(
     if (selectorExpansionBudget.incompleteCandidate) {
         return createFailingEnvelope(ctx.errors, ctx.warnings, {});
     }
-    const effectiveRuleIndex = mergeDatatypeRules(expandedRuleIndex, schema.datatype_rules, eventsByPath);
-
-    // Presence checks (required fields)
     const boundPaths = new Set(eventsByPath.keys());
-    checkPresence(effectiveRuleIndex, boundPaths, ctx);
-    const ruleBatches = identityState.ruleBatches.map(batch =>
-        mergeDatatypeRules(batch, schema.datatype_rules, eventsByPath, expandedRuleIndex));
-    // Append defaults for events with no explicit rule in event order.
-    const implicit = new Map<string, SchemaRule>();
-    // Nested attribute rules already merge their own datatype defaults. Their
-    // flattened AES paths must not also acquire a second implicit rule.
-    const nestedAttributes = schema.datatype_rules
-        ? new Set(ruleBatches.flatMap(batch => collectAllowedAttributePaths(batch)))
-        : undefined;
-    for (const [path, rule] of effectiveRuleIndex) {
-        if (!expandedRuleIndex.has(path) && !nestedAttributes?.has(path)) implicit.set(path, rule);
-    }
-    if (implicit.size) ruleBatches.push(implicit);
+    checkPresence(expandedRuleIndex, boundPaths, ctx);
 
-    for (const [index, batch] of ruleBatches.entries()) {
-        checkReferenceForms(index === 0 ? schema : {...schema, reference_policy: 'allow'}, batch, eventsByPath, ctx);
+    // Attribute checks determine which flattened paths still need implicit
+    // defaults. Buffer their diagnostics to retain the usual phase order.
+    const resolutionCtx = createDiagContext();
+    const alternativeCtx = createDiagContext();
+    const attributeCtx = createDiagContext();
+    const consumed = new Set<string>();
+    function selectRule(path: string, event: EventInfo, constraints: ConstraintsV1) {
+        const alternative = createDiagContext();
+        const attributes = createDiagContext();
+        const visited: string[] | undefined = schema.datatype_rules && event === eventsByPath.get(path) ? [] : undefined;
+        const selected = selectAlternative(path, event, constraints, schema.datatype_rules, alternative, visited);
+        // A matching branch already validated its map. The common map is an
+        // independent requirement, even when it specifies the same key.
+        if (constraints.attributes || constraints.closed_attributes) {
+            validateAttributeMap(path, event.attributes, constraints, schema.datatype_rules, attributes, visited);
+        }
+        if (visited) for (const child of visited) consumed.add(child);
+        return { selected, alternative, attributes };
     }
-    const resolved = ruleBatches.map((batch, index) =>
-        resolveReferenceFormEvents(batch, eventsByPath, resourcePolicy, ctx, index > 0));
-    const checkedBatches = ruleBatches.map((batch, index) => {
-        const events = resolved[index]!;
-        return {rules: selectAnyOfRules(batch, events, ctx, schema.datatype_rules), events};
-    });
-    const primaryEvents = resolved[0]!;
+    function prepareBatch(explicit: RuleIndex, first: boolean, implicit = false) {
+        const batch = new Map<string, SchemaRule>();
+        for (const [path, rule] of explicit) {
+            const primary = expandedRuleIndex.get(path);
+            const constraints = mergeDatatypeRuleConstraints(rule.constraints, eventsByPath.get(path)?.datatype,
+                schema.datatype_rules, primary !== rule ? primary?.constraints : undefined);
+            batch.set(path, {path, constraints});
+        }
+        const owners = new Map<string, ReturnType<typeof selectRule>>();
+        if (implicit) {
+            // Portable records can put an attribute before its owner. Plan only
+            // the owners from shallow to deep, then emit in AES event order.
+            const parents = [...batch.keys()].filter(path => eventsByPath.get(path)?.attributes);
+            for (const path of parents.sort((a, b) => a.length - b.length)) {
+                if (consumed.has(path)) continue;
+                const event = eventsByPath.get(path)!;
+                const constraints = batch.get(path)!.constraints;
+                if (constraints.resolve_reference_form && isReferenceType(event.type)) continue;
+                owners.set(path, selectRule(path, event, constraints));
+            }
+            for (const path of batch.keys()) if (consumed.has(path)) batch.delete(path);
+        }
+        checkReferenceForms(first ? schema : {...schema, reference_policy: 'allow'}, batch, eventsByPath, ctx);
+        const events = resolveReferenceFormEvents(batch, eventsByPath, resourcePolicy, resolutionCtx, !first);
+        for (const [path, rule] of batch) {
+            const event = events.get(path);
+            if (!event) continue;
+            // Reference policy belongs to the source. Literal defaults belong
+            // to the terminal event, without inheriting its path-specific rule.
+            const constraints = event === eventsByPath.get(path) ? rule.constraints
+                : mergeDatatypeRuleConstraints(explicit.get(path)!.constraints, event.datatype, schema.datatype_rules);
+            if (!constraints.any_of && !constraints.attributes && !constraints.closed_attributes) {
+                if (constraints !== rule.constraints) batch.set(path, { path, constraints });
+                continue;
+            }
+            const result = owners.get(path) ?? selectRule(path, event, constraints);
+            batch.set(path, { path, constraints: result.selected });
+            for (const error of result.alternative.errors) emitError(alternativeCtx, error);
+            for (const error of result.attributes.errors) emitError(attributeCtx, error);
+        }
+        return { rules: batch, events };
+    }
+    const checkedBatches = identityState.ruleBatches.map((batch, index) => prepareBatch(batch, index === 0));
+    if (schema.datatype_rules) {
+        const implicit = new Map<string, SchemaRule>();
+        for (const [path, event] of eventsByPath) {
+            if (!expandedRuleIndex.has(path) && !consumed.has(path) && event.datatype
+                && schema.datatype_rules[datatypeBase(event.datatype).toLowerCase()]) {
+                implicit.set(path, {path, constraints: {}});
+            }
+        }
+        if (implicit.size) checkedBatches.push(prepareBatch(implicit, false, true));
+    }
+    for (const error of resolutionCtx.errors) emitError(ctx, error);
+    for (const error of alternativeCtx.errors) emitError(ctx, error);
+    const primaryEvents = checkedBatches[0]!.events;
     for (const {rules, events} of checkedBatches) checkDatatypes(rules, events, ctx);
     for (const {rules, events} of checkedBatches) checkKinds(rules, events, ctx, primaryEvents);
 
@@ -673,7 +722,7 @@ function validateBody(
     function* selectedRuleEntries(): Generator<[string, SchemaRule]> {
         for (const batch of checkedBatches) yield* batch.rules;
     }
-    for (const batch of checkedBatches) checkAttributeConstraints(batch.rules, batch.events, schema.datatype_rules, ctx);
+    for (const error of attributeCtx.errors) emitError(ctx, error);
     checkWorldPolicy(
         schema, aes as readonly { key?: string; path?: unknown; span?: unknown }[],
         boundPaths, eventsByPath, ctx, identityState, plannedSelectorMatches,
@@ -900,37 +949,25 @@ function expandSelectorRules(
     return expanded;
 }
 
-function selectAnyOfRules(
-    ruleIndex: RuleIndex,
-    eventsByPath: ReadonlyMap<string, EventInfo>,
-    ctx: ReturnType<typeof createDiagContext>,
-    datatypeRules: SchemaV1['datatype_rules'],
-): RuleIndex {
-    const selected = new Map(ruleIndex);
-    for (const [path, rule] of ruleIndex.entries()) {
-        if (!Array.isArray(rule.constraints.any_of)) continue;
-        const event = eventsByPath.get(path);
-        if (!event) continue;
-        selected.set(path, { ...rule, constraints: selectAlternative(path, event, rule.constraints, datatypeRules, ctx) });
-    }
-    return selected;
-}
-
 function selectAlternative(
     path: string, event: EventInfo, constraints: ConstraintsV1,
     datatypeRules: SchemaV1['datatype_rules'], ctx: ReturnType<typeof createDiagContext>,
+    visited?: string[],
 ): ConstraintsV1 {
     if (!constraints.any_of) return constraints;
     // Evaluate each candidate's attribute map independently. A shallow
     // merge with a shared map would drop one side of the conjunction.
     const match = (candidate: ConstraintsV1): boolean => {
         if (!constraintBranchMatchesEvent(candidate, event)) return false;
+        const checkpoint = visited?.length ?? 0;
+        const probe = createDiagContext();
         if (candidate.attributes || candidate.closed_attributes) {
-            const probe = createDiagContext();
-            validateAttributeMap(path, event.attributes, candidate, datatypeRules, probe);
-            if (probe.errors.length) return false;
+            validateAttributeMap(path, event.attributes, candidate, datatypeRules, probe, visited);
         }
-        return !candidate.any_of || candidate.any_of.some(match);
+        if (!probe.errors.length && (!candidate.any_of || candidate.any_of.some(match))) return true;
+        // Failed branches cannot consume the implicit rule of an attribute.
+        if (visited) visited.length = checkpoint;
+        return false;
     };
     const branch = constraints.any_of.find(match);
     if (!branch) {
@@ -1290,59 +1327,13 @@ function checkAttributePolicy(
     }
 }
 
-// Defaults are checked by the same passes as explicit rules, exactly once.
-function mergeDatatypeRules(
-    ruleIndex: RuleIndex,
-    datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
-    eventsByPath: ReadonlyMap<string, EventInfo>,
-    primaryRules?: RuleIndex,
-): RuleIndex {
-    if (!datatypeRules) return ruleIndex;
-    const merged = new Map<string, SchemaRule>();
-    for (const [path, rule] of ruleIndex.entries()) {
-        merged.set(path, { ...rule, constraints: { ...rule.constraints } });
-    }
-    const entries = primaryRules ? [...ruleIndex.keys()].map(path => [path, eventsByPath.get(path)] as const) : eventsByPath.entries();
-    for (const [path, event] of entries) {
-        if (!event?.datatype) continue;
-        const datatypeRule = datatypeRules[datatypeBase(event.datatype).toLowerCase()];
-        if (!datatypeRule) continue;
-        const existing = merged.get(path);
-        const constraints = existing?.constraints ?? {};
-        const primary = primaryRules?.get(path);
-        const primaryConstraints = primary === ruleIndex.get(path) ? undefined : primary?.constraints;
-        // A supplemental rule must not reinstate a default overridden by the primary rule.
-        const defaults = primaryConstraints
-            ? Object.fromEntries(Object.entries(datatypeRule).filter(([key]) => !Object.hasOwn(primaryConstraints, key)))
-            : datatypeRule;
-        merged.set(path, {
-            path,
-            constraints: { ...defaults, ...constraints },
-        });
-    }
-    return merged;
-}
-
-function checkAttributeConstraints(
-    ruleIndex: ReadonlyMap<string, { constraints: ConstraintsV1 }>,
-    eventsByPath: ReadonlyMap<string, EventInfo>,
-    datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
-    ctx: ReturnType<typeof createDiagContext>,
-): void {
-    for (const [path, rule] of ruleIndex) {
-        if (!rule.constraints.attributes && rule.constraints.closed_attributes !== true) continue;
-        const event = eventsByPath.get(path);
-        if (!event) continue;
-        validateAttributeMap(path, event.attributes, rule.constraints, datatypeRules, ctx);
-    }
-}
-
 function validateAttributeMap(
     basePath: string,
     attributes: ReadonlyMap<string, AttributeInfo> | undefined,
     constraints: ConstraintsV1,
     datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
     ctx: ReturnType<typeof createDiagContext>,
+    visited?: string[],
 ): void {
     const requiredAttributes = constraints.attributes ?? {};
     for (const [key, childConstraints] of Object.entries(requiredAttributes)) {
@@ -1358,7 +1349,8 @@ function validateAttributeMap(
             continue;
         }
         if (!entry) continue;
-        validateAttributeEntry(childPath, entry, childConstraints, datatypeRules, ctx);
+        visited?.push(childPath);
+        validateAttributeEntry(childPath, entry, childConstraints, datatypeRules, ctx, visited);
     }
 
     if (constraints.closed_attributes === true && attributes) {
@@ -1382,9 +1374,10 @@ function validateAttributeEntry(
     constraints: ConstraintsV1,
     datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
     ctx: ReturnType<typeof createDiagContext>,
+    visited?: string[],
 ): void {
     const merged = mergeDatatypeRuleConstraints(constraints, entry.datatype, datatypeRules);
-    const effectiveConstraints = selectAlternative(path, entry, merged, datatypeRules, ctx);
+    const effectiveConstraints = selectAlternative(path, entry, merged, datatypeRules, ctx, visited);
     if (effectiveConstraints.datatype !== undefined && entry.datatype !== effectiveConstraints.datatype) {
         emitError(ctx, createDiag(
             path,
@@ -1556,8 +1549,8 @@ function validateAttributeEntry(
         }
     }
 
-    if (effectiveConstraints.attributes || effectiveConstraints.closed_attributes === true) {
-        validateAttributeMap(path, entry.attributes, effectiveConstraints, datatypeRules, ctx);
+    if (merged.attributes || merged.closed_attributes === true) {
+        validateAttributeMap(path, entry.attributes, merged, datatypeRules, ctx, visited);
     }
 }
 
@@ -1565,11 +1558,16 @@ function mergeDatatypeRuleConstraints(
     constraints: ConstraintsV1,
     datatype: string | undefined,
     datatypeRules: Readonly<Record<string, ConstraintsV1>> | undefined,
+    primary?: ConstraintsV1,
 ): ConstraintsV1 {
     if (!datatype || !datatypeRules) return constraints;
     const datatypeRule = datatypeRules[datatypeBase(datatype).toLowerCase()];
     if (!datatypeRule) return constraints;
-    return { ...datatypeRule, ...constraints };
+    // Supplemental selectors cannot reinstate defaults overridden by a primary rule.
+    const defaults = primary
+        ? Object.fromEntries(Object.entries(datatypeRule).filter(([key]) => !Object.hasOwn(primary, key)))
+        : datatypeRule;
+    return { ...defaults, ...constraints };
 }
 
 function checkLexicalLiteralConstraints(

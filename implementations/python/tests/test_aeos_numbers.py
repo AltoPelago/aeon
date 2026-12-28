@@ -1,6 +1,7 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -98,6 +99,77 @@ class NumberConstraintsTests(unittest.TestCase):
             for result in (validate_events(doc.events, policy), aeon.validate_aeos_telex_records(records, policy)):
                 expected = [] if override else [("$.n.@.count", "numeric_form_violation")]
                 self.assertEqual(expected, [(e["path"], e["code"]) for e in result["errors"]])
+
+    def assert_numeric_paths(self, source, policy, paths):
+        doc = aeon.compile_source(source, aeon.CompileOptions(target="header-prose"))
+        self.assertFalse(doc.errors)
+        for result in (validate_events(doc.events, policy), aeon.validate_aeos_telex_records(aeon.project_aes(doc), policy)):
+            self.assertEqual([(path, "numeric_form_violation") for path in paths],
+                             [(e["path"], e["code"]) for e in result["errors"]])
+
+    def test_only_selected_attribute_checks_replace_implicit_defaults(self):
+        source = "n@{count:number=1.5}:int=0"
+        override = {"attributes": {"count": {"integral": False}}}
+        defaults = {"number": {"integral": True}}
+        policy = schema(any_of=[override])
+        policy["datatype_rules"] = defaults
+        self.assert_numeric_paths(source, policy, [])
+        implicit = {"rules": [], "datatype_rules": {**defaults, "int": override}}
+        self.assert_numeric_paths(source, implicit, [])
+        # A failed probe must not consume the default for the selected branch.
+        rejected = {**override, "any_of": [{"kind": "StringLiteral"}]}
+        self.assert_numeric_paths(source, {**schema(any_of=[rejected, {}]), "datatype_rules": defaults}, ["$.n.@.count"])
+        # Common constraints remain independent from the successful branch.
+        policy["rules"][0]["constraints"]["attributes"] = {"count": {"integral": True}}
+        self.assert_numeric_paths(source, policy, ["$.n.@.count"])
+
+    def test_resolved_owner_keeps_its_own_attribute_defaults(self):
+        policy = schema(resolve_reference_form=True, attributes={"count": {}})
+        policy["datatype_rules"] = {"number": {"integral": True}}
+        for target in ("a=0", "a@{count:number=2}=0"):
+            self.assert_numeric_paths(target + ",n@{count:number=1.5}=~a", policy, ["$.n.@.count"])
+
+    def test_resolved_alias_inherits_terminal_defaults_and_its_own_override(self):
+        for op, kind in (("~", "clone"), ("~>", "pointer")):
+            source = f"n:number=1.5,x={op}n"
+            alias = {"reference": "require", "reference_kind": kind, "resolve_reference_form": True}
+            policy = schema(integral=False)
+            policy["rules"].append({"path": "$.x", "constraints": alias})
+            policy["datatype_rules"] = {"number": {"integral": True}}
+            self.assert_numeric_paths(source, policy, ["$.x"])
+            alias["integral"] = False
+            self.assert_numeric_paths(source, policy, [])
+
+    def test_selected_attribute_branches_are_checked_once_per_level(self):
+        from aeon import aeos
+        for depth in (4, 10):
+            source = "n" + "@{a" * depth + "=1}" * depth + "=1"
+            doc = aeon.compile_source(source, aeon.CompileOptions(target="header-prose", max_attribute_depth=depth))
+            self.assertFalse(doc.errors)
+            rule = {"integral": True}
+            for _ in range(depth):
+                rule = {"any_of": [{"attributes": {"a": rule}}]}
+            with patch.object(aeos, "validate_attribute_entry", wraps=aeos.validate_attribute_entry) as calls:
+                self.assertTrue(validate_events(doc.events, schema(**rule))["ok"])
+                self.assertEqual(depth, calls.call_count)
+
+    def test_invalid_alternatives_fail_before_branch_selection(self):
+        for constraints in ({"any_of": None}, {"any_of": [{"any_of": None}]}):
+            result = validate_events(aeon.compile_source("n=1").events, schema(**constraints))
+            self.assertEqual(["unknown_constraint_key"], codes(result))
+
+    def test_schema_checks_predicate_literal_kind_after_cloning(self):
+        for field, text in (("number_form", "integer"), ("kind", "NumberLiteral"), ("container_kind", "list")):
+            for value in ("^" + text, "~flag"):
+                source = f'flag=^{text}\naeos:schema={{id="s",version="1",rules={{"$.n"={{{field}={value} }}}}}}'
+                with self.subTest(source=source), self.assertRaisesRegex(aeon.AeonLoadError, field + " must be a string"):
+                    load_schema_text(source)
+            load_schema_text(f'flag="{text}"\naeos:schema={{id="s",version="1",rules={{"$.n"={{{field}=~flag}}}}}}')
+        with self.assertRaisesRegex(aeon.AeonLoadError, "number_form must be a string"):
+            load_schema_text('defaults={number_form=^integer }\naeos:schema={id="s",version="1",rules=[],'
+                             'datatype_rules={amount={any_of=[~defaults]}}}')
+        # A constraint map can legitimately have the same name as a predicate.
+        load_schema_text('aeos:schema={id="s",version="1",rules={"$.n"={attributes={number_form={required=true}}}}}')
 
     def test_supplemental_rule_respects_primary_override(self):
         doc = aeon.compile_source("n:number=1.5")

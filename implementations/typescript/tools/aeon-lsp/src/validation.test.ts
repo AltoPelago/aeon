@@ -97,6 +97,7 @@ test('validates required fields per parent in trusted native aeos schemas', t =>
         '      constraints:object = {',
         '        kind:string = "NumberLiteral"',
         '        integral:boolean = true',
+        '        attributes = { min_value = { integral = true } }',
         '        max_value:number = 18446744073709551615',
         '        required:boolean = true',
         '      }',
@@ -123,6 +124,8 @@ test('validates required fields per parent in trusted native aeos schemas', t =>
     assert.equal(diagnostics.length, 1);
     assert.equal(diagnostics[0]!.code, 'missing_required_field');
     assert.equal(diagnostics[0]!.message, 'Missing required field: $.apps[1].port');
+    assert.deepEqual(getConfiguredDiagnostics('apps = [{ port@{min_value=0.5} = 443 }]', null, config).map(d => d.code),
+        ['numeric_form_violation']);
     assert.deepEqual(getConfiguredDiagnostics('apps = [{ port = 4.43e2 }]', null, config), []);
     assert.deepEqual(getConfiguredDiagnostics('apps = [{ port = 4.43 }]', null, config).map(d => d.code),
         ['numeric_form_violation']);

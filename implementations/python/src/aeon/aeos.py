@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterator
+from dataclasses import field
 
 from ._compat import dataclass
 from ._radix import radix_digit_value, resolve_radix_base_from_datatype
@@ -238,6 +239,8 @@ ERROR_CODES = {
 class DiagContext:
     errors: list[dict[str, object]]
     warnings: list[dict[str, object]]
+    # An alias and its resolved target may have distinct entries at the same path.
+    checked_attributes: set[tuple[str, int]] = field(default_factory=set)
 
 
 def validate(aes: list[dict[str, object]], schema: dict[str, object], options: dict[str, object] | None = None) -> dict[str, object]:
@@ -351,31 +354,15 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
     expanded_rule_index = expand_selector_rules(rule_index, schema, events_by_path, ctx, resource_policy, expansion_budget, identity_state, planned_matches)
     if expansion_budget.get("incomplete_candidate"):
         return {"ok": False, "errors": ctx.errors, "warnings": ctx.warnings, "guarantees": {}}
-    effective_rule_index = merge_datatype_rules(expanded_rule_index, schema.get("datatype_rules"), events_by_path)
-    check_presence(effective_rule_index, bound_paths, ctx)
-    batches = [merge_datatype_rules(batch, schema.get("datatype_rules"), events_by_path, primary_rules=expanded_rule_index)
-               for batch in identity_state.pop("rule_batches")]
-    # Nested attribute constraints already merge datatype defaults. Do not
-    # schedule another implicit validation of the same flattened AES path.
-    nested = set()
-    if schema.get("datatype_rules"):
-        for batch in batches:
-            for path, rule in batch.items():
-                nested.update(_nested_attribute_paths(path, rule["constraints"]))
-    implicit = {path: rule for path, rule in effective_rule_index.items()
-                if path not in expanded_rule_index and path not in nested}
-    if implicit:
-        batches.append(implicit)
-    for index, batch in enumerate(batches):
-        check_reference_forms(schema if index == 0 else {**schema, "reference_policy": "allow"}, batch, events_by_path, ctx)
-    resolved = [resolve_reference_form_events(batch, events_by_path, resource_policy, ctx, selected_only=index > 0)
-                for index, batch in enumerate(batches)]
-    checked_batches = [(select_any_of_rules(batch, events, ctx, schema.get("datatype_rules")), events)
-                       for batch, events in zip(batches, resolved)]
+    check_presence(expanded_rule_index, bound_paths, ctx)
+    attribute_ctx = DiagContext(errors=[], warnings=[])
+    checked_batches = prepare_rule_batches(
+        identity_state.pop("rule_batches"), expanded_rule_index, schema, events_by_path, resource_policy, ctx, attribute_ctx,
+    )
     for rules, events in checked_batches:
         check_datatypes(rules, events, ctx)
     for rules, events in checked_batches:
-        check_kinds(rules, events, ctx, resolved[0])
+        check_kinds(rules, events, ctx, checked_batches[0][1])
 
     # Complete each phase across overlapping rules before advancing.
     for selected_rule_index, effective_events_by_path in checked_batches:
@@ -410,8 +397,7 @@ def _validate(aes, schema, options, property_topology, portable_records=None):
         check_string_form(selected_rule_index, effective_events_by_path, ctx)
     for selected_rule_index, effective_events_by_path in checked_batches:
         check_patterns(selected_rule_index, effective_events_by_path, ctx)
-    for selected_rule_index, effective_events_by_path in checked_batches:
-        check_attribute_constraints(selected_rule_index, effective_events_by_path, schema.get("datatype_rules"), ctx)
+    ctx.errors.extend(attribute_ctx.errors)
     check_world_policy(schema, aes, bound_paths, events_by_path, ctx, identity_state, planned_matches)
 
     if ctx.errors:
@@ -934,7 +920,7 @@ def validate_constraint_tree(schema: dict[str, object], path: str, constraints: 
         emit_error(ctx, create_diag(path, None, f"min_value must be less than or equal to max_value for path {path}", ERROR_CODES["unknown_constraint_key"]))
         return False
     any_of = constraints.get("any_of")
-    if any_of is not None:
+    if "any_of" in constraints:
         if not isinstance(any_of, list) or len(any_of) == 0:
             emit_error(ctx, create_diag(path, None, f"Invalid any_of constraint for path: {path}", ERROR_CODES["unknown_constraint_key"]))
             return False
@@ -1339,19 +1325,6 @@ def check_patterns(rule_index: dict[str, dict[str, object]], events: dict[str, d
             emit_error(ctx, create_diag(path, event.get("span"), f"Pattern mismatch: value does not match pattern \"{pattern}\"", ERROR_CODES["pattern_mismatch"]))
 
 
-def check_attribute_constraints(rule_index: dict[str, dict[str, object]], events: dict[str, dict[str, object]], datatype_rules: object, ctx: DiagContext) -> None:
-    for path, rule in rule_index.items():
-        constraints = rule.get("constraints")
-        if not isinstance(constraints, dict):
-            continue
-        if "attributes" not in constraints and constraints.get("closed_attributes") is not True:
-            continue
-        event = events.get(path)
-        if not isinstance(event, dict):
-            continue
-        validate_attribute_map(path, event.get("attributes"), constraints, datatype_rules, ctx)
-
-
 def validate_attribute_map(base_path: str, attributes: object, constraints: dict[str, object], datatype_rules: object, ctx: DiagContext) -> None:
     attribute_map = attributes if isinstance(attributes, dict) else {}
     nested_rules = constraints.get("attributes")
@@ -1366,6 +1339,7 @@ def validate_attribute_map(base_path: str, attributes: object, constraints: dict
                 continue
             if not isinstance(entry, dict):
                 continue
+            ctx.checked_attributes.add((child_path, id(entry)))
             validate_attribute_entry(child_path, entry, child_constraints, datatype_rules, ctx)
 
     if constraints.get("closed_attributes") is True and isinstance(attribute_map, dict):
@@ -1381,8 +1355,7 @@ def validate_attribute_map(base_path: str, attributes: object, constraints: dict
 def validate_attribute_entry(path: str, entry: dict[str, object], constraints: dict[str, object], datatype_rules: object, ctx: DiagContext) -> None:
     effective_constraints = merge_datatype_rule_constraints(constraints, entry.get("datatype"), datatype_rules)
     if "any_of" in effective_constraints:
-        selected = select_any_of_rules({path: {"constraints": effective_constraints}}, {path: entry}, ctx, datatype_rules)
-        effective_constraints = selected[path]["constraints"]
+        effective_constraints = select_any_of_constraints(path, entry, effective_constraints, ctx, datatype_rules)
     actual_kind = entry.get("type")
     span = entry.get("span")
     raw = entry.get("raw", "") if isinstance(entry.get("raw", ""), str) else ""
@@ -1486,57 +1459,80 @@ def check_attribute_lexical_constraints(path: str, entry: dict[str, object], con
             emit_error(ctx, create_diag(path, entry.get("span"), f"Toggle pair mismatch: expected {pair}, got {raw}", ERROR_CODES["toggle_pair_mismatch"]))
 
 
-def merge_datatype_rule_constraints(constraints: dict[str, object], datatype: object, datatype_rules: object) -> dict[str, object]:
+def merge_datatype_rule_constraints(
+    constraints: dict[str, object], datatype: object, datatype_rules: object,
+    primary_overrides: dict[str, object] | None = None,
+) -> dict[str, object]:
     if not isinstance(datatype, str) or not isinstance(datatype_rules, dict):
         return constraints
     rule = datatype_rules.get(datatype_base(datatype).lower())
     if not isinstance(rule, dict):
         return constraints
+    if primary_overrides:
+        # Supplemental selectors cannot reapply defaults overridden on the primary rule.
+        rule = {key: value for key, value in rule.items() if key not in primary_overrides}
     return {**rule, **constraints}
 
 
-def _nested_attribute_paths(path: str, constraints: dict[str, object]) -> Iterator[str]:
-    attributes = constraints.get("attributes")
-    if isinstance(attributes, dict):
-        for key, child in attributes.items():
-            child_path = format_attribute_path(path, key)
-            yield child_path
-            yield from _nested_attribute_paths(child_path, child)
-
-
-def merge_datatype_rules(
-    rule_index: dict[str, dict[str, object]],
-    datatype_rules: object,
+def prepare_rule_batches(
+    batches: list[dict[str, dict[str, object]]],
+    primary_rules: dict[str, dict[str, object]],
+    schema: dict[str, object],
     events: dict[str, dict[str, object]],
-    *,
-    primary_rules: dict[str, dict[str, object]] | None = None,
-) -> dict[str, dict[str, object]]:
-    if not isinstance(datatype_rules, dict):
-        return rule_index
-    merged = {
-        path: {**rule, "constraints": {**rule.get("constraints", {})}}
-        for path, rule in rule_index.items()
-        if isinstance(rule, dict)
-    }
-    entries = events.items() if primary_rules is None else ((path, events[path]) for path in rule_index if path in events)
-    for path, event in entries:
-        datatype = event.get("datatype")
-        if not isinstance(datatype, str):
-            continue
-        datatype_rule = datatype_rules.get(datatype_base(datatype).lower())
-        if not isinstance(datatype_rule, dict):
-            continue
-        # A supplemental selector must not reapply defaults explicitly
-        # overridden by the primary rule for this path.
-        if primary_rules is not None and primary_rules.get(path) is not rule_index[path]:
-            primary = primary_rules[path]["constraints"]
-            datatype_rule = {key: value for key, value in datatype_rule.items() if key not in primary}
-        existing = merged.get(path, {"path": path, "constraints": {}})
-        constraints = existing.get("constraints", {})
-        if not isinstance(constraints, dict):
-            constraints = {}
-        merged[path] = {**existing, "path": path, "constraints": {**datatype_rule, **constraints}}
-    return merged
+    resource_policy: dict[str, int],
+    ctx: DiagContext,
+    attribute_ctx: DiagContext,
+) -> list[tuple[dict[str, dict[str, object]], dict[str, dict[str, object]]]]:
+    """Resolve each rule, retaining phase order when nested checks consume implicit defaults."""
+    datatype_rules = schema.get("datatype_rules")
+    implicit = {}
+    if isinstance(datatype_rules, dict) and datatype_rules:
+        # Hydration inserts each owner before its attribute entries. An implicit
+        # owner can therefore consume defaults just like an explicit one.
+        implicit = {
+            path: {"constraints": {}} for path, event in events.items()
+            if path not in primary_rules and isinstance(event.get("datatype"), str)
+            and datatype_base(event["datatype"]).lower() in datatype_rules
+        }
+        if implicit:
+            batches.append(implicit)
+
+    resolution_ctx = DiagContext(errors=[], warnings=[])
+    selection_ctx = DiagContext(errors=[], warnings=[], checked_attributes=attribute_ctx.checked_attributes)
+    checked = []
+    for index, batch in enumerate(batches):
+        original_rules = {}
+        selected = {}
+        # The first batch also supplies parent kinds for tuple diagnostics.
+        resolved = dict(events) if index == 0 else {}
+        for path, rule in batch.items():
+            event = events.get(path)
+            if event is None or (batch is implicit and (path, id(event)) in attribute_ctx.checked_attributes):
+                continue
+            primary = primary_rules.get(path)
+            overrides = primary["constraints"] if primary is not None and primary is not rule else {}
+            constraints = merge_datatype_rule_constraints(rule["constraints"], event.get("datatype"), datatype_rules, overrides)
+            original_rules[path] = {"constraints": constraints}
+            if constraints.get("resolve_reference_form") is True and is_reference_kind(event.get("type")):
+                event = resolve_reference_form_event(path, event, events, resource_policy, resolution_ctx)
+                if event is None:
+                    resolved.pop(path, None)
+                    continue
+                # Reference checks use the original occurrence. Literal defaults
+                # come from the endpoint, without importing its path rules.
+                constraints = merge_datatype_rule_constraints(rule["constraints"], event.get("datatype"), datatype_rules, overrides)
+            resolved[path] = event
+            if "any_of" in constraints:
+                constraints = select_any_of_constraints(path, event, constraints, selection_ctx, datatype_rules)
+            if "attributes" in constraints or constraints.get("closed_attributes"):
+                validate_attribute_map(path, event.get("attributes"), constraints, datatype_rules, attribute_ctx)
+            selected[path] = {"constraints": constraints}
+        check_reference_forms(schema if index == 0 else {}, original_rules, events, ctx)
+        checked.append((selected, resolved))
+
+    ctx.errors.extend(resolution_ctx.errors)
+    ctx.errors.extend(selection_ctx.errors)
+    return checked
 
 
 def check_world_policy(
@@ -1631,24 +1627,18 @@ def build_guarantees(bound_paths: set[str], events: dict[str, dict[str, object]]
     return guarantees
 
 
-def resolve_reference_form_events(rule_index: dict[str, dict[str, object]], events: dict[str, dict[str, object]], resource_policy: dict[str, int], ctx: DiagContext, selected_only=False) -> dict[str, dict[str, object]]:
-    resolved = {path: events[path] for path in rule_index if path in events} if selected_only else dict(events)
-    for path, rule in rule_index.items():
-        constraints = rule.get("constraints")
-        if not isinstance(constraints, dict) or constraints.get("resolve_reference_form") is not True:
-            continue
-        event = events.get(path)
-        if not isinstance(event, dict) or not is_reference_kind(event.get("type")):
-            continue
-        state = {"exhausted": False}
-        terminal = resolve_terminal_reference_event(event, events, set(), resource_policy["max_reference_resolution_steps"], state)
-        if terminal is None:
-            if state["exhausted"]:
-                emit_resource_error(ctx, path, f"Reference resolution exceeded max_reference_resolution_steps {resource_policy['max_reference_resolution_steps']}", to_span_tuple(event.get("span")))
-            resolved.pop(path, None)
-            continue
-        resolved[path] = {**terminal, "span": event.get("span")}
-    return resolved
+def resolve_reference_form_event(
+    path: str, event: dict[str, object], events: dict[str, dict[str, object]],
+    resource_policy: dict[str, int], ctx: DiagContext,
+) -> dict[str, object] | None:
+    state = {"exhausted": False}
+    limit = resource_policy["max_reference_resolution_steps"]
+    terminal = resolve_terminal_reference_event(event, events, set(), limit, state)
+    if terminal is None:
+        if state["exhausted"]:
+            emit_resource_error(ctx, path, f"Reference resolution exceeded max_reference_resolution_steps {limit}", event.get("span"))
+        return None
+    return {**terminal, "span": event.get("span")}
 
 
 def expand_selector_rules(
@@ -2000,33 +1990,34 @@ def get_or_create_sansa_child_binding(parent: dict[str, object], path: str, iden
 def format_sansa_member_selector(name: str) -> str:
     return f".{name}" if is_identifier_safe(name) else f".[{json.dumps(name, ensure_ascii=False)}]"
 
-def select_any_of_rules(rule_index: dict[str, dict[str, object]], events: dict[str, dict[str, object]], ctx: DiagContext, datatype_rules: object = None) -> dict[str, dict[str, object]]:
-    selected = dict(rule_index)
-    for path, rule in rule_index.items():
-        constraints = rule.get("constraints")
-        if not isinstance(constraints, dict) or not isinstance(constraints.get("any_of"), list):
-            continue
-        event = events.get(path)
-        if not isinstance(event, dict):
-            continue
-        outer = {key: value for key, value in constraints.items() if key != "any_of"}
-        def matches(candidate):
-            if not isinstance(candidate, dict) or not constraint_branch_matches_event(candidate, event):
-                return False
-            if "attributes" in candidate or candidate.get("closed_attributes"):
-                probe = DiagContext(errors=[], warnings=[])
-                validate_attribute_map(path, event.get("attributes"), candidate, datatype_rules, probe)
-                if probe.errors:
-                    return False
-            return "any_of" not in candidate or any(matches(child) for child in candidate["any_of"])
 
-        branch = next((candidate for candidate in constraints["any_of"] if matches(candidate)), None)
-        if branch is None:
-            emit_error(ctx, create_diag(path, event.get("span"), f"Value does not match any allowed constraint branch at {path}", ERROR_CODES["kind_mismatch"]))
-            selected[path] = {**rule, "constraints": outer}
-            continue
-        selected[path] = {**rule, "constraints": {**branch, **outer}}
-    return selected
+def select_any_of_constraints(
+    path: str, event: dict[str, object], constraints: dict[str, object], ctx: DiagContext, datatype_rules: object,
+) -> dict[str, object]:
+    outer = {key: value for key, value in constraints.items() if key != "any_of"}
+
+    def matches(candidate: dict[str, object], parent: DiagContext) -> bool:
+        if not constraint_branch_matches_event(candidate, event):
+            return False
+        probe = DiagContext(errors=[], warnings=[])
+        if "attributes" in candidate or candidate.get("closed_attributes"):
+            validate_attribute_map(path, event.get("attributes"), candidate, datatype_rules, probe)
+            if probe.errors:
+                return False
+        if "any_of" in candidate and not any(matches(child, probe) for child in candidate["any_of"]):
+            return False
+        parent.checked_attributes.update(probe.checked_attributes)
+        return True
+
+    for branch in constraints["any_of"]:
+        if matches(branch, ctx):
+            # The winning probe already validated its entire attribute subtree.
+            # Keep common attribute requirements independent of that choice.
+            remaining = {key: value for key, value in branch.items()
+                         if key not in {"any_of", "attributes", "closed_attributes"}}
+            return {**remaining, **outer}
+    emit_error(ctx, create_diag(path, event.get("span"), f"Value does not match any allowed constraint branch at {path}", ERROR_CODES["kind_mismatch"]))
+    return outer
 
 
 def constraint_branch_matches_event(constraints: dict[str, object], event: dict[str, object]) -> bool:

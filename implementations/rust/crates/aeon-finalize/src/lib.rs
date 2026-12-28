@@ -110,10 +110,11 @@ pub struct FinalizeMapResult {
 }
 
 type NumberCheck = fn(&str, &str) -> bool;
+type LiteralCheck = fn(&str, &Value) -> Option<&'static str>;
 
 struct MaterializationTracker {
     check_number: Option<NumberCheck>,
-    check_toggle: Option<fn(&str) -> bool>,
+    check_literal: Option<LiteralCheck>,
     max_materialized_weight: Option<usize>,
     max_reference_depth: Option<usize>,
     materialized_weight: usize,
@@ -125,7 +126,7 @@ impl MaterializationTracker {
     fn new(max_materialized_weight: Option<usize>, max_reference_depth: Option<usize>) -> Self {
         Self {
             check_number: None,
-            check_toggle: None,
+            check_literal: None,
             max_materialized_weight,
             max_reference_depth,
             materialized_weight: 0,
@@ -208,14 +209,14 @@ pub fn finalize_json_with_number_check(
     finalize_json_with_literal_checks(events, options, Some(check_number), None)
 }
 
-/// Check number lexemes and toggle admission at their receiving paths before
+/// Check number lexemes and literal kinds at their receiving paths before
 /// JSON conversion erases their source representation.
 #[must_use]
 pub fn finalize_json_with_literal_checks(
     events: &[AssignmentEvent],
     options: FinalizeOptions,
     check_number: Option<NumberCheck>,
-    check_toggle: Option<fn(&str) -> bool>,
+    check_literal: Option<LiteralCheck>,
 ) -> FinalizeJsonResult {
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
@@ -223,7 +224,7 @@ pub fn finalize_json_with_literal_checks(
     let mut tracker =
         MaterializationTracker::new(options.max_materialized_weight, options.max_reference_depth);
     tracker.check_number = check_number;
-    tracker.check_toggle = check_toggle;
+    tracker.check_literal = check_literal;
     let projection = Projection::new(options.materialization, options.include_paths.clone());
     let path_values = index_event_values(events);
 
@@ -721,6 +722,17 @@ fn value_to_json_with_active_key(
         );
     }
 
+    // A clone is checked when its target arrives at this same output path.
+    if !matches!(value, Value::CloneReference { .. })
+        && let Some(message) = tracker.check_literal.and_then(|check| check(path, value))
+    {
+        errors.push(
+            Diagnostic::new("FINALIZE_LITERAL_CHECK", format!("{message} at '{path}'"))
+                .at_path(path),
+        );
+        return JsonValue::Null;
+    }
+
     let inserted = active_paths.insert(String::from(active_key));
     if !inserted {
         let diag = Diagnostic::new(
@@ -814,18 +826,7 @@ fn value_to_json_with_active_key(
             }
         }
         Value::ToggleLiteral { raw } => {
-            if tracker.check_toggle.is_some_and(|check| !check(path)) {
-                errors.push(
-                    Diagnostic::new(
-                        "FINALIZE_TOGGLE_CHECK",
-                        format!("Toggle literal is not admitted at '{path}'"),
-                    )
-                    .at_path(path),
-                );
-                JsonValue::Null
-            } else {
-                JsonValue::Bool(matches!(raw.as_str(), "yes" | "on" | "true"))
-            }
+            JsonValue::Bool(matches!(raw.as_str(), "yes" | "on" | "true"))
         }
         Value::BooleanLiteral { raw } => JsonValue::Bool(raw == "true"),
         Value::HexLiteral { raw, .. } => {

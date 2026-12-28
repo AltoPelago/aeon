@@ -1447,6 +1447,7 @@ describe('AEON CLI output contract', () => {
                 '    {',
                 '      path:sansa = $.app.name',
                 '      constraints:object = {',
+                '        attributes = { min_value = { required = false } }',
                 '        required:boolean = true',
                 '        kind:string = "StringLiteral"',
                 '      }',

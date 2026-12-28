@@ -305,6 +305,23 @@ describe('header and prose validation boundaries', () => {
         assert.equal(result.inspection.claimError?.code, 'CUSTOM_DATATYPE_NOT_ALLOWED');
     });
 
+    it('reports custom labels at the authored datatype in nested positions', () => {
+        for (const [source, path] of [
+            ['x:list=[:custom=on]', '$.x[0]'],
+            ['x@{p:custom=on}:n=1', '$.x.@.p'],
+            ['x@{p:list=[:custom=on]}:n=1', '$.x.@.p[0]'],
+            [':x@{p:custom=on}:n=1', '$.<"aeon">.x.@.p'],
+        ] as const) {
+            const result = inspectAeon(source, { mode: 'transport', datatypePolicy: 'reserved_only' });
+            const diagnostic = result.inspection.diagnostics[0]!;
+            assert.equal(diagnostic.code, 'CUSTOM_DATATYPE_NOT_ALLOWED', source);
+            assert.equal(diagnostic.path, path);
+            const start = source.indexOf('custom');
+            assert.deepEqual(diagnostic.span, [start, start + 6], source);
+            assert.deepEqual(inspectAeon(source, { mode: 'transport', datatypePolicy: 'allow_custom' }).errors, []);
+        }
+    });
+
     it('keeps toggle presence separate from custom label admission', () => {
         const strict = { mode: 'strict', datatypePolicy: 'allow_custom' } as const;
         for (const source of [':x@{p:q=on}:n=1', 'x:trimtick=yes', ':x@{p:list=[:q=on]}:n=1']) {

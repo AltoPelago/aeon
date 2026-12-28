@@ -63,13 +63,25 @@ export function finalizeSchemaDocument(
 ): Record<string, unknown> {
     const invalidBounds = new Map<string, string>();
     const invalidKinds = new Map<string, string>();
-    const finalized = finalizeJson(prepareSchemaEvents(events), {
+    // Match scalar bounds at the receiving path. An attribute or datatype
+    // named min_value or max_value owns an object of constraints instead.
+    const boundPath = /^(\$(?:\.payload)?(?:\.(?:aeos|schema))?)\.(?:rules|datatype_rules)(?=[.\[]).*\.(min_value|max_value)$/s;
+    const finalized = finalizeJson(events, {
         mode: 'strict',
         ...options,
+        preserveNumberLiteral(path) {
+            // A cloned constraint object can originate outside the schema root.
+            return path.endsWith('.min_value') || path.endsWith('.max_value')
+                || options.preserveNumberLiteral?.(path) === true;
+        },
         observeValueKind(path, kind) {
             // Check the receiving path after resolving clones, before JSON
             // erases the distinction between toggles and booleans or prose and strings.
             if (kind !== 'ObjectNode') {
+                const bound = boundPath.exec(path);
+                if (bound && kind !== 'NumberLiteral') {
+                    invalidKinds.set(bound[1]!, `${bound[2]} in AEOS source must be an AEON number literal, not a string`);
+                }
                 const field = /^(\$(?:\.payload)?(?:\.(?:aeos|schema))?)\.(?:rules|datatype_rules)(?=[.\[]).*\.(integral|kind|number_form|container_kind)$/s.exec(path);
                 if (field && !invalidKinds.has(field[1]!)) {
                     const required = field[2] === 'integral' ? 'BooleanLiteral' : 'StringLiteral';
@@ -554,56 +566,4 @@ function formatErrors(errors: readonly unknown[]): string {
         if (isRecord(error) && typeof error.message === 'string') return error.message;
         return String(error);
     }).join('\n');
-}
-
-type AeonValue = AssignmentEvent['value'];
-
-/**
- * JSON has no lossless arbitrary-precision number type. At the source boundary,
- * require native AEON NumberLiteral bounds and temporarily project those leaves
- * as strings before JSON materialization. The portable SchemaV1 model therefore
- * remains exact while authored `.aeos` stays naturally numeric.
- */
-function prepareSchemaEvents(events: readonly AssignmentEvent[]): readonly AssignmentEvent[] {
-    return events.map((event) => ({ ...event, value: prepareNumericBoundValue(event.value) }));
-}
-
-function prepareNumericBoundValue(value: AeonValue): AeonValue {
-    switch (value.type) {
-        case 'TypedValue':
-            return { ...value, value: prepareNumericBoundValue(value.value) };
-        case 'ObjectNode':
-            return {
-                ...value,
-                bindings: value.bindings.map((binding) => {
-                    if (binding.key !== 'min_value' && binding.key !== 'max_value') {
-                        return { ...binding, value: prepareNumericBoundValue(binding.value) };
-                    }
-                    if (binding.value.type !== 'NumberLiteral') {
-                        throw new SchemaCodecError(`${binding.key} in AEOS source must be an AEON number literal, not a string`);
-                    }
-                    const normalized = normalizeNumericBound(binding.value.value);
-                    if (normalized === null) {
-                        throw new SchemaCodecError(`${binding.key} in AEOS source must be a valid finite AEON number literal`);
-                    }
-                    return {
-                        ...binding,
-                        value: {
-                            ...binding.value,
-                            type: 'StringLiteral' as const,
-                            value: normalized,
-                            raw: JSON.stringify(normalized),
-                            delimiter: '"' as const,
-                        },
-                    };
-                }),
-            };
-        case 'ListNode':
-        case 'TupleLiteral':
-            return { ...value, elements: value.elements.map(prepareNumericBoundValue) };
-        case 'NodeLiteral':
-            return { ...value, children: value.children.map(prepareNumericBoundValue) };
-        default:
-            return value;
-    }
 }

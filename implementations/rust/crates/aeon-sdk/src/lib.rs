@@ -462,16 +462,16 @@ fn load_schema_str_with_label(
         &compiled.events,
         FinalizeOptions::default(),
         Some(check),
-        Some(aeon_aeos::schema_allows_toggle),
+        Some(aeon_aeos::schema_literal_error),
     );
     if let Some(error) = finalized
         .meta
         .errors
         .iter()
-        .find(|e| e.code == "FINALIZE_TOGGLE_CHECK")
+        .find(|e| e.code == "FINALIZE_LITERAL_CHECK")
     {
         return Err(AeonLoadError::SchemaLoad(format!(
-            "integral must be boolean: {label}: {}",
+            "{label}: {}",
             error.message
         )));
     }
@@ -1436,6 +1436,32 @@ mod tests {
                 .and_then(JsonValue::as_str),
             Some(r"^\$\.people\[\d+\]\.age$")
         );
+    }
+
+    #[test]
+    fn number_form_requires_a_string_even_through_clones() {
+        for literal in ["^integer", r#""integer""#] {
+            for field in [literal, "~flag"] {
+                let source = format!(
+                    r#"
+                    flag = {literal}
+                    aeos:schema = {{
+                        id = "example.numbers"
+                        version = "1"
+                        rules = [{{path = "$.n", constraints = {{any_of = [{{number_form = {field} }}]}}}}]
+                    }}"#
+                );
+                let result = load_schema_str(&source);
+                if literal.starts_with('^') {
+                    assert!(
+                        matches!(result, Err(AeonLoadError::SchemaLoad(ref msg)) if msg.contains("number_form must be a string")),
+                        "{source} {result:?}"
+                    );
+                } else {
+                    assert!(result.is_ok(), "{source} {result:?}");
+                }
+            }
+        }
     }
 
     #[test]

@@ -899,3 +899,39 @@ fn tagged_scenarios_keep_strict_mode_and_normalize_mixed_prose_prefixes() {
         assert!(prose.contains(&(key, expected)));
     }
 }
+
+#[test]
+fn eof_does_not_consume_an_occurrence() {
+    for (source, count) in [
+        ("x@{p=1,", 2),
+        ("x={p=1,", 2),
+        (":aeon={p=1,", 1),
+        ("x@{", 1),
+        ("<x(1,", 2),
+        (":", 0),
+    ] {
+        let options = CompileOptions {
+            max_events: Some(count),
+            ..Default::default()
+        };
+        let failure = inspect(source, options).error.expect("missing delimiter");
+        assert_eq!(failure.diagnostic.code, "SYNTAX_ERROR", "{source}");
+    }
+    for (source, code) in [
+        ("x@{", "SYNTAX_ERROR"),
+        ("x@{a=1}=1", "MAX_PATH_DEPTH_EXCEEDED"),
+    ] {
+        let options = CompileOptions {
+            max_path_depth: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            inspect(source, options)
+                .error
+                .expect("rejected")
+                .diagnostic
+                .code,
+            code
+        );
+    }
+}

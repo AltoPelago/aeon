@@ -474,7 +474,7 @@ class Parser:
         self.consume("LBRACE", "Expected '{' after '@'")
         entries: dict[str, AttributeEntry] = {}
         self.skip_layout()
-        while not self.check("RBRACE"):
+        while not self.check("RBRACE") and not (self.header_prose and self.check("EOF")):
             self.admit_event(self.peek().span.start)
             if self.check("LANGLE"):
                 name = self.tokens[self.skip_layout_index(self.current + 1)]
@@ -850,7 +850,7 @@ class Parser:
             )
         self.consume("LPAREN", "Expected '(' or '>' after node tag")
         self.skip_layout()
-        while not self.check("RPAREN"):
+        while not self.check("RPAREN") and not (self.header_prose and self.check("EOF")):
             child_start = self.peek().span.start
             self.admit_event(child_start)
             self.enter_selector(len(children), Span(child_start, child_start))

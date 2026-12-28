@@ -414,13 +414,18 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
     root = r"\$\.aeos" if root_event is not None else r"\$"
     count_path = re.compile(root + r"\.rules\[\d+\]\.constraints\.(find_at_least|find_at_most)")
 
-    # Check the receiving path (including clones) before JSON materialization
-    # maps on/off and yes/no to booleans.
+    # Check the receiving path after clone resolution, before JSON coercion.
+    # Attribute and datatype names may themselves name a constraint object.
     rule_path = re.compile(root + r"\.(?:rules|datatype_rules)(?:\.|\[)")
 
-    def check_toggle(path: str) -> None:
-        if path.endswith(".integral") and rule_path.match(path):
+    def check_kind(path: str, kind: str) -> None:
+        if kind == "ObjectNode" or not rule_path.match(path):
+            return
+        field = path.rsplit(".", 1)[-1]
+        if field == "integral" and kind != "BooleanLiteral":
             raise AeonLoadError(f"integral must be boolean at {path}: {file_label}")
+        if field in {"number_form", "kind", "container_kind"} and kind != "StringLiteral":
+            raise AeonLoadError(f"{field} must be a string at {path}: {file_label}")
 
     def check_number(path: str, raw: str) -> None:
         match = count_path.fullmatch(path)
@@ -428,7 +433,7 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
             raise AeonLoadError(f"{match[1]} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
 
     finalized = finalize_json(
-        compile_result.events, FinalizeOptions(mode="strict"), observe_number=check_number, observe_toggle=check_toggle,
+        compile_result.events, FinalizeOptions(mode="strict"), observe_number=check_number, observe_value_kind=check_kind,
     )
     errors = finalized.get("meta", {}).get("errors", [])
     if isinstance(errors, list) and errors:

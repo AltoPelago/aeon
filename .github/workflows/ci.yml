@@ -94,7 +94,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-cts
-          ref: 1d1f57654c6b1468760380212c9c1d80e905d731 # AEOS kind, datatype and number predicates
+          ref: aba5be805b603f140b871149a776388e9964473a # AEOS kind, datatype and number predicates
           path: aeos-candidate-cts
           persist-credentials: false
 
@@ -348,7 +348,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-specs
-          ref: 9851c5319e0eda730e451bd2a32d535c3f0c854f # GP schema 1.2.0
+          ref: 5fa2e306fa45fde2903959b3016f961730855a4b # GP schema 1.2.0
           path: aeonite-specs
           persist-credentials: false
 

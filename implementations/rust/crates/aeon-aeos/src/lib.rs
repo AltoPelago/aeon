@@ -413,7 +413,7 @@ fn enforce_string_length_resource_budget(
 }
 
 fn enforce_attribute_string_length_resource_budget(
-    info: &AttributeInfo,
+    info: &EventInfo,
     path: &str,
     policy: &ResourcePolicy,
     ctx: &mut DiagContext,
@@ -437,7 +437,7 @@ struct StringLengthResourceInput<'a> {
     raw: &'a str,
     value: Option<&'a JsonValue>,
     span: Option<[usize; 2]>,
-    attributes: &'a BTreeMap<String, AttributeInfo>,
+    attributes: &'a BTreeMap<String, EventInfo>,
     path: &'a str,
 }
 
@@ -704,6 +704,8 @@ pub struct ValidationDiagnostic {
 
 #[derive(Debug, Clone, Default)]
 struct DiagContext {
+    // Attribute paths actually checked, including successful alternative probes.
+    covered_attributes: BTreeSet<String>,
     errors: Vec<ValidationDiagnostic>,
     warnings: Vec<ValidationDiagnostic>,
 }
@@ -714,26 +716,29 @@ type ExpandedRules = IndexMap<String, JsonValue>;
 
 #[derive(Debug, Clone)]
 struct EventInfo {
+    span: Option<[usize; 2]>,
+    // Batches can overlap. Only the receiving span changes on resolution.
+    data: Rc<EventData>,
+}
+
+impl std::ops::Deref for EventInfo {
+    type Target = EventData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+#[derive(Debug)]
+struct EventData {
     fallback: bool,
     identity: Option<String>,
     value_type: String,
     datatype: Option<String>,
     raw: String,
     value: Option<JsonValue>,
-    span: Option<[usize; 2]>,
-    attributes: BTreeMap<String, AttributeInfo>,
+    attributes: BTreeMap<String, EventInfo>,
     reference_path: Option<Vec<ReferencePathSegment>>,
-}
-
-#[derive(Debug, Clone)]
-struct AttributeInfo {
-    identity: Option<String>,
-    value_type: String,
-    datatype: Option<String>,
-    raw: String,
-    value: Option<JsonValue>,
-    span: Option<[usize; 2]>,
-    attributes: BTreeMap<String, AttributeInfo>,
 }
 
 const KNOWN_CONSTRAINT_KEYS: &[&str] = &[
@@ -1284,15 +1289,17 @@ fn validate_inner(
 
         bound_paths.insert(path.clone());
         let info = EventInfo {
-            fallback: false,
-            identity: event.structural_id.clone(),
-            value_type: event.value.value_type.clone(),
-            datatype: event.datatype.clone(),
-            raw: event.value.constraint_raw(),
-            value: event.value.value.clone(),
             span: event.span_pair(),
-            attributes: build_attribute_info_map(&event.annotations),
-            reference_path: event.value.path.clone(),
+            data: Rc::new(EventData {
+                fallback: false,
+                identity: event.structural_id.clone(),
+                value_type: event.value.value_type.clone(),
+                datatype: event.datatype.clone(),
+                raw: event.value.constraint_raw(),
+                value: event.value.value.clone(),
+                attributes: build_attribute_info_map(&event.annotations),
+                reference_path: event.value.path.clone(),
+            }),
         };
         events_by_path.insert(path.clone(), info.clone());
         hydrate_attribute_info_events(&path, &info.attributes, &mut events_by_path);
@@ -1413,7 +1420,7 @@ fn validate_inner(
         portable_records,
     );
     let mut expansion_budget = SelectorExpansion::default();
-    let mut batches = expand_selector_rules(
+    let batches = expand_selector_rules(
         &rule_index,
         schema,
         &events_by_path,
@@ -1426,36 +1433,66 @@ fn validate_inner(
         return finalize_result(ctx, &bound_paths, &events_by_path);
     }
     check_presence(&rule_index, &bound_paths, &mut ctx);
-    merge_datatype_rules(
-        &mut batches,
+    check_reference_policy(schema, &events_by_path, &mut ctx);
+    let mut plan = RulePlan {
         schema,
-        &expansion_budget.primary_rules,
-        &events_by_path,
-    );
-    for (index, batch) in batches.iter().enumerate() {
-        check_reference_forms(schema, batch, &events_by_path, &mut ctx, index == 0);
+        events: &events_by_path,
+        primary_rules: &expansion_budget.primary_rules,
+        max_steps: resource_policy.max_reference_resolution_steps,
+        references: &mut ctx,
+        resolution: DiagContext::default(),
+        alternatives: DiagContext::default(),
+        attributes: DiagContext::default(),
+    };
+    let mut checked = Vec::with_capacity(batches.len());
+    for (index, mut batch) in batches.into_iter().enumerate() {
+        // Tuple diagnostics use the first batch for parent lookups. Later
+        // batches only need the events targeted by those rules.
+        let mut events = if index == 0 {
+            events_by_path.clone()
+        } else {
+            EventIndex::new()
+        };
+        for (path, constraints) in &mut batch {
+            if let Some(event) = plan.prepare(path, constraints) {
+                events.insert(path.clone(), event);
+            } else {
+                // All subsequent reads are keyed, never in map iteration order.
+                events.swap_remove(path);
+            }
+        }
+        checked.push((batch, events));
     }
-    let resolved: Vec<_> = batches
-        .iter()
-        .enumerate()
-        .map(|(index, batch)| {
-            resolve_reference_form_events(
-                batch,
-                &events_by_path,
-                &resource_policy,
-                &mut ctx,
-                index > 0,
-            )
-        })
-        .collect();
-    let checked: Vec<_> = batches
-        .into_iter()
-        .zip(resolved)
-        .map(|(batch, events)| {
-            let rules = select_any_of_rules(&batch, &events, &mut ctx, &schema.datatype_rules);
-            (rules, events)
-        })
-        .collect();
+    // Native and portable attributes are indexed after their owners. Wait for
+    // selection and resolution before deciding which implicit rules remain.
+    if !schema.datatype_rules.is_empty() {
+        let mut rules = ExpandedRules::new();
+        let mut events = EventIndex::new();
+        for (path, event) in &events_by_path {
+            if plan.primary_rules.contains_key(path)
+                || plan.attributes.covered_attributes.contains(path)
+                || plan.defaults(event).is_none()
+            {
+                continue;
+            }
+            let mut constraints = serde_json::json!({});
+            if let Some(event) = plan.prepare(path, &mut constraints) {
+                rules.insert(path.clone(), constraints);
+                events.insert(path.clone(), event);
+            }
+        }
+        if !rules.is_empty() {
+            checked.push((rules, events));
+        }
+    }
+    let RulePlan {
+        resolution,
+        alternatives,
+        attributes,
+        ..
+    } = plan;
+    ctx.errors.extend(resolution.errors);
+    ctx.errors.extend(alternatives.errors);
     for (rules, events) in &checked {
         check_datatypes(rules, events, &mut ctx);
     }
@@ -1480,9 +1517,7 @@ fn validate_inner(
     for (rules, events) in &checked {
         check_patterns(rules, events, &mut ctx);
     }
-    for (rules, events) in &checked {
-        check_attribute_constraints(rules, events, &schema.datatype_rules, &mut ctx);
-    }
+    ctx.errors.extend(attributes.errors);
     check_world_policy(
         schema,
         aes,
@@ -2246,60 +2281,126 @@ fn validate_reference_constraints(
     true
 }
 
-// The attribute pass merges datatype defaults itself. Mark the corresponding
-// flattened AES paths so they do not acquire a second, implicit rule.
-fn cover_nested_attributes(path: &str, constraints: &JsonValue, covered: &mut BTreeSet<String>) {
-    if let Some(attributes) = constraints.get("attributes").and_then(JsonValue::as_object) {
-        for (key, child) in attributes {
-            let child_path = format_attribute_path(path, key);
-            cover_nested_attributes(&child_path, child, covered);
-            covered.insert(child_path);
-        }
-    }
+/// Prepare each rule once. Buffer diagnostics from later phases to preserve
+/// their ordering across overlapping batches and implicit datatype rules.
+struct RulePlan<'a> {
+    schema: &'a Schema,
+    events: &'a EventIndex,
+    primary_rules: &'a BTreeMap<String, usize>,
+    max_steps: usize,
+    references: &'a mut DiagContext,
+    resolution: DiagContext,
+    alternatives: DiagContext,
+    attributes: DiagContext,
 }
 
-fn merge_datatype_rules(
-    batches: &mut [ExpandedRules],
-    schema: &Schema,
-    primary_rules: &BTreeMap<String, usize>,
-    events: &EventIndex,
-) {
-    let datatype_rules = &schema.datatype_rules;
-    if datatype_rules.is_empty() {
-        return;
+impl<'a> RulePlan<'a> {
+    fn defaults(&self, event: &EventInfo) -> Option<&'a serde_json::Map<String, JsonValue>> {
+        let datatype = event.datatype.as_deref()?;
+        self.schema
+            .datatype_rules
+            .get(&datatype_base(datatype).to_lowercase())?
+            .as_object()
     }
-    let mut covered = BTreeSet::new();
-    for batch in batches.iter_mut() {
-        for (path, constraints) in batch {
-            covered.insert(path.clone());
-            if let Some(datatype) = events.get(path).and_then(|e| e.datatype.as_deref())
-                && let Some(JsonValue::Object(defaults)) =
-                    datatype_rules.get(&datatype_base(datatype).to_lowercase())
-                && let Some(explicit) = constraints.as_object_mut()
-            {
-                // A supplemental selector cannot reinstate a default that the
-                // primary rule explicitly overrides, even if it runs first.
-                let primary = &schema.rules[primary_rules[path]].constraints;
+
+    fn prepare(&mut self, path: &str, constraints: &mut JsonValue) -> Option<EventInfo> {
+        let original = self.events.get(path)?;
+        // Supplemental rules must not reinstate a primary override.
+        let primary = self
+            .primary_rules
+            .get(path)
+            .map(|&index| &self.schema.rules[index].constraints);
+        let inherit = |constraints: &mut JsonValue,
+                       defaults: &serde_json::Map<String, JsonValue>,
+                       reference: bool| {
+            if let Some(explicit) = constraints.as_object_mut() {
                 for (key, value) in defaults {
-                    if primary.get(key).is_none() {
+                    let reference_key = matches!(
+                        key.as_str(),
+                        "reference"
+                            | "reference_kind"
+                            | "reference_target_pattern"
+                            | "resolve_reference_form"
+                    );
+                    if reference_key == reference
+                        && primary.is_none_or(|rule| rule.get(key).is_none())
+                    {
                         explicit.entry(key.clone()).or_insert_with(|| value.clone());
                     }
                 }
             }
-            cover_nested_attributes(path, constraints, &mut covered);
+        };
+        if let Some(defaults) = self.defaults(original) {
+            inherit(constraints, defaults, true);
         }
-    }
-    // Implicit rules follow explicit ones in AES event order.
-    let last = batches.last_mut().expect("nonempty rule batches");
-    for (path, event) in events {
-        if !covered.contains(path)
-            && let Some(datatype) = &event.datatype
-            && let Some(defaults @ JsonValue::Object(_)) =
-                datatype_rules.get(&datatype_base(datatype).to_lowercase())
+        check_reference_form(path, constraints, original, self.references);
+        let resolve = is_reference_kind(&original.value_type)
+            && constraints
+                .get("resolve_reference_form")
+                .and_then(JsonValue::as_bool)
+                == Some(true);
+        let event = if resolve {
+            let mut exhausted = false;
+            let terminal = resolve_terminal_reference_event(
+                original,
+                self.events,
+                &mut BTreeSet::new(),
+                self.max_steps,
+                &mut exhausted,
+            );
+            if exhausted {
+                emit_resource_error(
+                    &mut self.resolution,
+                    path,
+                    format!(
+                        "Reference resolution exceeded max_reference_resolution_steps {}",
+                        self.max_steps
+                    ),
+                    original.span,
+                );
+            }
+            EventInfo {
+                span: original.span,
+                ..terminal?
+            }
+        } else {
+            original.clone()
+        };
+        if let Some(defaults) = self.defaults(&event) {
+            inherit(constraints, defaults, false);
+        }
+
+        let mut local = DiagContext::default();
+        select_alternative(
+            path,
+            &event,
+            constraints,
+            &self.schema.datatype_rules,
+            &mut local,
+        );
+        self.alternatives.errors.append(&mut local.errors);
+        if constraints.get("attributes").is_some()
+            || constraints
+                .get("closed_attributes")
+                .and_then(JsonValue::as_bool)
+                == Some(true)
         {
-            cover_nested_attributes(path, defaults, &mut covered);
-            last.insert(path.clone(), defaults.clone());
+            validate_attribute_map(
+                path,
+                &event.attributes,
+                constraints,
+                &self.schema.datatype_rules,
+                &mut local,
+            );
         }
+        self.attributes.errors.append(&mut local.errors);
+        // A target's projected metadata does not consume the alias's own attributes.
+        if !resolve {
+            self.attributes
+                .covered_attributes
+                .extend(local.covered_attributes);
+        }
+        Some(event)
     }
 }
 
@@ -2381,14 +2482,8 @@ fn check_kinds(
     }
 }
 
-fn check_reference_forms(
-    schema: &Schema,
-    rule_index: &ExpandedRules,
-    events_by_path: &EventIndex,
-    ctx: &mut DiagContext,
-    global_policy: bool,
-) {
-    if global_policy && schema.reference_policy.as_deref().unwrap_or("allow") == "forbid" {
+fn check_reference_policy(schema: &Schema, events_by_path: &EventIndex, ctx: &mut DiagContext) {
+    if schema.reference_policy.as_deref().unwrap_or("allow") == "forbid" {
         for (path, event) in events_by_path {
             if !is_reference_kind(&event.value_type) {
                 continue;
@@ -2396,7 +2491,7 @@ fn check_reference_forms(
             emit_error(
                 ctx,
                 ValidationDiagnostic {
-                    path: Some(path.clone()),
+                    path: Some(path.to_owned()),
                     code: String::from("reference_forbidden"),
                     phase: String::from("schema_validation"),
                     span: event.span,
@@ -2404,84 +2499,86 @@ fn check_reference_forms(
             );
         }
     }
+}
 
-    for (path, constraints) in rule_index {
-        let reference = constraints.get("reference").and_then(JsonValue::as_str);
-        let reference_kind = constraints
-            .get("reference_kind")
-            .and_then(JsonValue::as_str);
-        let reference_target_pattern = constraints
-            .get("reference_target_pattern")
-            .and_then(JsonValue::as_str);
-        let Some(event) = events_by_path.get(path) else {
-            continue;
-        };
+fn check_reference_form(
+    path: &str,
+    constraints: &JsonValue,
+    event: &EventInfo,
+    ctx: &mut DiagContext,
+) {
+    let reference = constraints.get("reference").and_then(JsonValue::as_str);
+    let reference_kind = constraints
+        .get("reference_kind")
+        .and_then(JsonValue::as_str);
+    let reference_target_pattern = constraints
+        .get("reference_target_pattern")
+        .and_then(JsonValue::as_str);
 
-        match reference {
-            Some("allow") | None => {}
-            Some("forbid") => {
-                if is_reference_kind(&event.value_type) {
-                    emit_error(
-                        ctx,
-                        ValidationDiagnostic {
-                            path: Some(path.clone()),
-                            code: String::from("reference_forbidden"),
-                            phase: String::from("schema_validation"),
-                            span: event.span,
-                        },
-                    );
-                }
+    match reference {
+        Some("allow") | None => {}
+        Some("forbid") => {
+            if is_reference_kind(&event.value_type) {
+                emit_error(
+                    ctx,
+                    ValidationDiagnostic {
+                        path: Some(path.to_owned()),
+                        code: String::from("reference_forbidden"),
+                        phase: String::from("schema_validation"),
+                        span: event.span,
+                    },
+                );
             }
-            Some("require") => {
-                if !is_reference_kind(&event.value_type) {
-                    emit_error(
-                        ctx,
-                        ValidationDiagnostic {
-                            path: Some(path.clone()),
-                            code: String::from("reference_required"),
-                            phase: String::from("schema_validation"),
-                            span: event.span,
-                        },
-                    );
-                    continue;
-                }
-
-                let expected_kind = match reference_kind {
-                    Some("clone") => Some("CloneReference"),
-                    Some("pointer") => Some("PointerReference"),
-                    _ => None,
-                };
-                if expected_kind.is_some_and(|expected| event.value_type != expected) {
-                    emit_error(
-                        ctx,
-                        ValidationDiagnostic {
-                            path: Some(path.clone()),
-                            code: String::from("reference_kind_mismatch"),
-                            phase: String::from("schema_validation"),
-                            span: event.span,
-                        },
-                    );
-                }
+        }
+        Some("require") => {
+            if !is_reference_kind(&event.value_type) {
+                emit_error(
+                    ctx,
+                    ValidationDiagnostic {
+                        path: Some(path.to_owned()),
+                        code: String::from("reference_required"),
+                        phase: String::from("schema_validation"),
+                        span: event.span,
+                    },
+                );
+                return;
             }
-            _ => {}
-        }
 
-        if let Some(pattern) = reference_target_pattern
-            && is_reference_kind(&event.value_type)
-            && event.reference_path.as_ref().is_some_and(|segments| {
-                !matches_portable_pattern(pattern, &format_reference_target_path(segments))
-            })
-        {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("reference_target_mismatch"),
-                    phase: String::from("schema_validation"),
-                    span: event.span,
-                },
-            );
+            let expected_kind = match reference_kind {
+                Some("clone") => Some("CloneReference"),
+                Some("pointer") => Some("PointerReference"),
+                _ => None,
+            };
+            if expected_kind.is_some_and(|expected| event.value_type != expected) {
+                emit_error(
+                    ctx,
+                    ValidationDiagnostic {
+                        path: Some(path.to_owned()),
+                        code: String::from("reference_kind_mismatch"),
+                        phase: String::from("schema_validation"),
+                        span: event.span,
+                    },
+                );
+            }
         }
+        _ => {}
+    }
+
+    if let Some(pattern) = reference_target_pattern
+        && is_reference_kind(&event.value_type)
+        && event.reference_path.as_ref().is_some_and(|segments| {
+            !matches_portable_pattern(pattern, &format_reference_target_path(segments))
+        })
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: String::from("reference_target_mismatch"),
+                phase: String::from("schema_validation"),
+                span: event.span,
+            },
+        );
     }
 }
 
@@ -3138,33 +3235,9 @@ fn check_patterns(rule_index: &ExpandedRules, events_by_path: &EventIndex, ctx: 
     }
 }
 
-fn check_attribute_constraints(
-    rule_index: &ExpandedRules,
-    events_by_path: &EventIndex,
-    datatype_rules: &BTreeMap<String, JsonValue>,
-    ctx: &mut DiagContext,
-) {
-    for (path, constraints) in rule_index {
-        let Some(event) = events_by_path.get(path) else {
-            continue;
-        };
-        let has_attribute_rules = constraints
-            .get("attributes")
-            .is_some_and(|value| value.is_object());
-        let closed_attributes = constraints
-            .get("closed_attributes")
-            .and_then(JsonValue::as_bool)
-            .unwrap_or(false);
-        if !has_attribute_rules && !closed_attributes {
-            continue;
-        }
-        validate_attribute_map(path, &event.attributes, constraints, datatype_rules, ctx);
-    }
-}
-
 fn validate_attribute_map(
     base_path: &str,
-    attributes: &BTreeMap<String, AttributeInfo>,
+    attributes: &BTreeMap<String, EventInfo>,
     constraints: &JsonValue,
     datatype_rules: &BTreeMap<String, JsonValue>,
     ctx: &mut DiagContext,
@@ -3194,6 +3267,9 @@ fn validate_attribute_map(
             let Some(entry) = entry else {
                 continue;
             };
+            if !datatype_rules.is_empty() {
+                ctx.covered_attributes.insert(child_path.clone());
+            }
             validate_attribute_entry(
                 &child_path,
                 entry,
@@ -3231,21 +3307,17 @@ fn validate_attribute_map(
 
 fn validate_attribute_entry(
     path: &str,
-    entry: &AttributeInfo,
+    entry: &EventInfo,
     constraints: &JsonValue,
     datatype_rules: &BTreeMap<String, JsonValue>,
     ctx: &mut DiagContext,
 ) {
+    #[cfg(test)]
+    tests::ATTRIBUTE_VISITS.set(tests::ATTRIBUTE_VISITS.get() + 1);
     let mut effective_constraints =
         merge_attribute_datatype_rules(constraints, entry.datatype.as_deref(), datatype_rules);
     if effective_constraints.get("any_of").is_some() {
-        select_alternative(
-            path,
-            &EventInfo::from(entry),
-            &mut effective_constraints,
-            datatype_rules,
-            ctx,
-        );
+        select_alternative(path, entry, &mut effective_constraints, datatype_rules, ctx);
     }
 
     if let Some(expected_datatype) = effective_constraints
@@ -3688,128 +3760,56 @@ fn hydrate_indexed_fallback(
         events_by_path
             .entry(child_path)
             .or_insert_with(|| EventInfo {
-                fallback: true,
-                identity: element.structural_id.clone(),
-                value_type: element.value_type.clone(),
-                datatype: None,
-                raw: element.constraint_raw(),
-                value: element.value.clone(),
                 span: parent_span,
-                attributes: BTreeMap::new(),
-                reference_path: element.path.clone(),
+                data: Rc::new(EventData {
+                    fallback: true,
+                    identity: element.structural_id.clone(),
+                    value_type: element.value_type.clone(),
+                    datatype: None,
+                    raw: element.constraint_raw(),
+                    value: element.value.clone(),
+                    attributes: BTreeMap::new(),
+                    reference_path: element.path.clone(),
+                }),
             });
     }
 }
 
 fn build_attribute_info_map(
     annotations: &BTreeMap<String, AttributeEntry>,
-) -> BTreeMap<String, AttributeInfo> {
+) -> BTreeMap<String, EventInfo> {
     let mut mapped = BTreeMap::new();
     for (key, entry) in annotations {
         mapped.insert(
             key.clone(),
-            AttributeInfo {
-                identity: entry.structural_id.clone(),
-                value_type: entry.value.value_type.clone(),
-                datatype: entry.datatype.clone(),
-                raw: entry.value.constraint_raw(),
-                value: entry.value.value.clone(),
+            EventInfo {
                 span: None,
-                attributes: build_attribute_info_map(&entry.annotations),
+                data: Rc::new(EventData {
+                    fallback: false,
+                    reference_path: None,
+                    identity: entry.structural_id.clone(),
+                    value_type: entry.value.value_type.clone(),
+                    datatype: entry.datatype.clone(),
+                    raw: entry.value.constraint_raw(),
+                    value: entry.value.value.clone(),
+                    attributes: build_attribute_info_map(&entry.annotations),
+                }),
             },
         );
     }
     mapped
 }
 
-impl From<&AttributeInfo> for EventInfo {
-    fn from(entry: &AttributeInfo) -> Self {
-        EventInfo {
-            fallback: false,
-            identity: entry.identity.clone(),
-            value_type: entry.value_type.clone(),
-            datatype: entry.datatype.clone(),
-            raw: entry.raw.clone(),
-            value: entry.value.clone(),
-            span: entry.span,
-            attributes: entry.attributes.clone(),
-            reference_path: None,
-        }
-    }
-}
-
 fn hydrate_attribute_info_events(
     base_path: &str,
-    attributes: &BTreeMap<String, AttributeInfo>,
+    attributes: &BTreeMap<String, EventInfo>,
     events_by_path: &mut EventIndex,
 ) {
     for (key, entry) in attributes {
         let attribute_path = format_attribute_path(base_path, key);
-        events_by_path.insert(attribute_path.clone(), EventInfo::from(entry));
+        events_by_path.insert(attribute_path.clone(), entry.clone());
         hydrate_attribute_info_events(&attribute_path, &entry.attributes, events_by_path);
     }
-}
-
-fn resolve_reference_form_events(
-    rule_index: &ExpandedRules,
-    events_by_path: &EventIndex,
-    resource_policy: &ResourcePolicy,
-    ctx: &mut DiagContext,
-    selected_only: bool,
-) -> EventIndex {
-    let mut resolved = if selected_only {
-        rule_index
-            .keys()
-            .filter_map(|path| {
-                events_by_path
-                    .get(path)
-                    .map(|event| (path.clone(), event.clone()))
-            })
-            .collect()
-    } else {
-        events_by_path.clone()
-    };
-    for (path, constraints) in rule_index {
-        if constraints
-            .get("resolve_reference_form")
-            .and_then(JsonValue::as_bool)
-            != Some(true)
-        {
-            continue;
-        }
-        let Some(event) = events_by_path.get(path) else {
-            continue;
-        };
-        if !is_reference_kind(&event.value_type) {
-            continue;
-        }
-        let mut exhausted = false;
-        let Some(terminal) = resolve_terminal_reference_event(
-            event,
-            events_by_path,
-            &mut BTreeSet::new(),
-            resource_policy.max_reference_resolution_steps,
-            &mut exhausted,
-        ) else {
-            if exhausted {
-                emit_resource_error(
-                    ctx,
-                    path,
-                    format!(
-                        "Reference resolution exceeded max_reference_resolution_steps {}",
-                        resource_policy.max_reference_resolution_steps
-                    ),
-                    event.span,
-                );
-            }
-            resolved.shift_remove(path);
-            continue;
-        };
-        let mut effective = terminal.clone();
-        effective.span = event.span;
-        resolved.insert(path.clone(), effective);
-    }
-    resolved
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3821,17 +3821,37 @@ struct SelectorExpansion {
     primary_rules: BTreeMap<String, usize>,
 }
 
-/// Guard AEOS schema fields before ordinary JSON materialization turns
-/// toggles into booleans. The path is the destination, including for clones.
-pub fn schema_allows_toggle(path: &str) -> bool {
+/// Check the resolved source representation before materialization erases it.
+pub fn schema_literal_error(path: &str, value: &aeon_core::Value) -> Option<&'static str> {
+    use aeon_core::Value;
+    // A user-defined attribute or datatype named like a constraint carries
+    // a constraint object, not the literal of the corresponding predicate.
+    if matches!(value, Value::ObjectNode { .. }) {
+        return None;
+    }
     let relative = path
         .strip_prefix("$.aeos.")
         .or_else(|| path.strip_prefix("$."))
         .unwrap_or(path);
-    !(relative.ends_with(".integral")
-        && (relative.starts_with("rules.")
-            || relative.starts_with("rules[")
-            || relative.starts_with("datatype_rules.")))
+    if !["rules.", "rules[", "datatype_rules.", "datatype_rules["]
+        .iter()
+        .any(|prefix| relative.starts_with(prefix))
+    {
+        return None;
+    }
+    match relative.rsplit('.').next()? {
+        "integral" if !matches!(value, Value::BooleanLiteral { .. }) => {
+            Some("integral must be boolean")
+        }
+        "number_form" if !matches!(value, Value::StringLiteral { .. }) => {
+            Some("number_form must be a string")
+        }
+        "container_kind" if !matches!(value, Value::StringLiteral { .. }) => {
+            Some("container_kind must be a string")
+        }
+        "kind" if !matches!(value, Value::StringLiteral { .. }) => Some("kind must be a string"),
+        _ => None,
+    }
 }
 
 /// Normalize a host number to the portable AEOS selector count domain.
@@ -4197,14 +4217,14 @@ fn candidate_matches(
     candidate: &JsonValue,
     event: &EventInfo,
     datatype_rules: &BTreeMap<String, JsonValue>,
-) -> bool {
+) -> Option<BTreeSet<String>> {
     if !constraint_branch_matches_event(candidate, event) {
-        return false;
+        return None;
     }
+    let mut probe = DiagContext::default();
     if candidate.get("attributes").is_some()
         || candidate.get("closed_attributes") == Some(&JsonValue::Bool(true))
     {
-        let mut probe = DiagContext::default();
         validate_attribute_map(
             path,
             &event.attributes,
@@ -4213,32 +4233,16 @@ fn candidate_matches(
             &mut probe,
         );
         if !probe.errors.is_empty() {
-            return false;
+            return None;
         }
     }
-    candidate
-        .get("any_of")
-        .and_then(JsonValue::as_array)
-        .is_none_or(|children| {
-            children
-                .iter()
-                .any(|child| candidate_matches(path, child, event, datatype_rules))
-        })
-}
-
-fn select_any_of_rules(
-    rule_index: &ExpandedRules,
-    events_by_path: &EventIndex,
-    ctx: &mut DiagContext,
-    datatype_rules: &BTreeMap<String, JsonValue>,
-) -> ExpandedRules {
-    let mut selected = rule_index.clone();
-    for (path, constraints) in &mut selected {
-        if let Some(event) = events_by_path.get(path) {
-            select_alternative(path, event, constraints, datatype_rules, ctx);
-        }
+    if let Some(children) = candidate.get("any_of").and_then(JsonValue::as_array) {
+        let matched = children
+            .iter()
+            .find_map(|child| candidate_matches(path, child, event, datatype_rules))?;
+        probe.covered_attributes.extend(matched);
     }
-    selected
+    Some(probe.covered_attributes)
 }
 
 fn select_alternative(
@@ -4254,10 +4258,10 @@ fn select_alternative(
     let Some(JsonValue::Array(branches)) = shared.remove("any_of") else {
         return;
     };
-    let Some(JsonValue::Object(branch)) = branches
-        .into_iter()
-        .find(|branch| candidate_matches(path, branch, event, datatype_rules))
-    else {
+    let Some((JsonValue::Object(branch), covered)) = branches.into_iter().find_map(|branch| {
+        let covered = candidate_matches(path, &branch, event, datatype_rules)?;
+        Some((branch, covered))
+    }) else {
         emit_error(
             ctx,
             ValidationDiagnostic {
@@ -4269,8 +4273,13 @@ fn select_alternative(
         );
         return;
     };
+    ctx.covered_attributes.extend(covered);
     for (key, value) in branch {
-        shared.entry(key).or_insert(value);
+        // The successful probe already validated the entire attribute subtree.
+        // Re-running it for every enclosing alternative doubles work per level.
+        if !matches!(key.as_str(), "attributes" | "closed_attributes" | "any_of") {
+            shared.entry(key).or_insert(value);
+        }
     }
 }
 
@@ -5096,7 +5105,7 @@ fn kind_matches(expected: &str, actual: &str, constraints: &JsonValue) -> bool {
 
 fn check_attribute_lexical_constraints(
     path: &str,
-    entry: &AttributeInfo,
+    entry: &EventInfo,
     constraints: &JsonValue,
     ctx: &mut DiagContext,
 ) {
@@ -5660,6 +5669,59 @@ impl SpanInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static ATTRIBUTE_VISITS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn successful_alternatives_check_each_attribute_once() {
+        for depth in [4, 8] {
+            let mut attributes = json!({});
+            let mut constraints = json!({});
+            for _ in 0..depth {
+                attributes = json!({"a":{"annotations":attributes,"value":{"type":"NumberLiteral","raw":"1"}}});
+                constraints = json!({"any_of":[{"attributes":{"a":constraints}}]});
+            }
+            let envelope = serde_json::from_value(json!({
+                "aes":[{"key":"n","path":{"segments":[{"type":"root"},{"type":"member","key":"n"}]},
+                    "value":{"type":"NumberLiteral","raw":"1"}, "annotations":attributes}],
+                "schema":{"rules":[{"path":"$.n","constraints":constraints}],
+                    "resource_policy":{"max_any_of_cases":1,"max_schema_depth":24}}
+            }))
+            .expect("envelope");
+            ATTRIBUTE_VISITS.set(0);
+            assert!(validate(&envelope).ok);
+            assert_eq!(ATTRIBUTE_VISITS.get(), depth);
+        }
+    }
+
+    #[test]
+    fn unresolved_references_do_not_disturb_later_rule_order() {
+        let mut aes = Vec::new();
+        let mut rules = Vec::new();
+        for i in 0..32 {
+            let key = format!("a{i}");
+            let value = if i % 8 == 0 {
+                json!({"type":"StringLiteral","value":"text"})
+            } else {
+                json!({"type":"CloneReference","path":["absent"]})
+            };
+            aes.push(json!({"key":key,"path":{"segments":[{"type":"root"},{"type":"member","key":key}]},"value":value}));
+            rules.push(json!({"path":format!("$.{key}"),"constraints":{"resolve_reference_form":true,"kind":"NumberLiteral"}}));
+        }
+        let result = validate(
+            &serde_json::from_value(json!({"aes":aes,"schema":{"rules":rules}})).expect("envelope"),
+        );
+        assert_eq!(
+            result
+                .errors
+                .iter()
+                .filter_map(|e| e.path.as_deref())
+                .collect::<Vec<_>>(),
+            ["$.a0", "$.a8", "$.a16", "$.a24"]
+        );
+    }
 
     #[test]
     fn cts_json_payload_does_not_round_fractional_counts() {
@@ -7204,18 +7266,24 @@ mod tests {
 
         let attributes = build_attribute_info_map(&event.annotations);
         let info = EventInfo {
-            fallback: false,
-            identity: event.structural_id.clone(),
-            value_type: event.value.value_type.clone(),
-            datatype: event.datatype.clone(),
-            raw: event.value.constraint_raw(),
-            value: event.value.value.clone(),
             span: event.span_pair(),
-            attributes,
-            reference_path: event.value.path.clone(),
+            data: Rc::new(EventData {
+                fallback: false,
+                identity: event.structural_id.clone(),
+                value_type: event.value.value_type.clone(),
+                datatype: event.datatype.clone(),
+                raw: event.value.constraint_raw(),
+                value: event.value.value.clone(),
+                attributes,
+                reference_path: event.value.path.clone(),
+            }),
         };
         let mut events_by_path = EventIndex::from([(String::from("$.value"), info.clone())]);
         hydrate_attribute_info_events("$.value", &info.attributes, &mut events_by_path);
+        assert!(Rc::ptr_eq(
+            &info.attributes["unit"].data,
+            &events_by_path["$.value.@.unit"].data
+        ));
         let namespace = create_aeos_sansa_resolve_namespace(&events_by_path);
         let binding = resolve_sansa_address("$.value", &namespace, &SansaResolveOptions::default());
         assert!(binding.ok);

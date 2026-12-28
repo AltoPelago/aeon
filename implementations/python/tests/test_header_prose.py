@@ -22,6 +22,18 @@ class HeaderProseTests(unittest.TestCase):
     def compile(self, source, **kwargs):
         return aeon.compile_source(source, aeon.CompileOptions(target="header-prose", **kwargs))
 
+    def test_eof_does_not_consume_an_occurrence(self):
+        for source, count in (("x@{", 1), ("x@{p=1,", 2), ("<x(", 1), ("<x(1,", 2),
+                              ("x={p=1,", 2), ("x=[1,", 2), ("x=(1,", 2)):
+            with self.subTest(source=source):
+                error = self.compile(source, max_events=count).errors[0]
+                self.assertEqual(error.code, "SYNTAX_ERROR")
+                if count == 1:
+                    self.assertEqual(self.compile(source, max_path_depth=1).errors[0].code, "SYNTAX_ERROR")
+        for source in ("x@{p=1}=2", "<x(1)>"):
+            self.assertEqual(self.compile(source, max_events=1).errors[0].code, "EVENT_COUNT_EXCEEDED")
+            self.assertEqual(self.compile(source, max_path_depth=1).errors[0].code, "MAX_PATH_DEPTH_EXCEEDED")
+
     def test_hex_payload_and_original_spelling(self):
         result = self.compile("a:hex = #00_Ff_0A\nb:hex = #00ff0a\nc:hex = #ff0a")
         self.assertEqual(result.errors, [])

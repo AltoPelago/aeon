@@ -1867,7 +1867,7 @@ impl<'a> TokenParser<'a> {
     ) -> Result<Vec<Binding>, Diagnostic> {
         let mut bindings = Vec::new();
         self.skip_newlines();
-        while !self.check(terminator) {
+        while !(self.check(terminator) || self.trace.is_some() && self.is_at_end()) {
             bindings.push(self.parse_binding(BindingPosition::Nested)?);
             self.consume_member_delimiter(terminator, delimiter_message)?;
         }
@@ -1884,7 +1884,7 @@ impl<'a> TokenParser<'a> {
         let mut members = BTreeMap::new();
         let mut member_order = Vec::new();
         self.skip_newlines();
-        while !self.check(terminator) {
+        while !(self.check(terminator) || self.trace.is_some() && self.is_at_end()) {
             if let Some(trace) = &self.trace {
                 trace.check_event(self.peek().span)?;
             }

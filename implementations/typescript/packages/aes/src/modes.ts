@@ -603,7 +603,7 @@ function validateAnonymousTypedValues(
     if (value.type === 'TypedValue') {
         if (value.datatype) {
             const datatype = formatDatatypeAnnotation(value.datatype);
-            const error = validateAnonymousDatatype(value.value, datatype, value.span, ownerPath,
+            const error = validateAnonymousDatatype(value.value, datatype, referenceCache.revised ? value.datatype.span : value.span, ownerPath,
                 events, pathToIndex, mode, datatypePolicy, referenceCache);
             if (error) errors.push(error);
         }
@@ -794,7 +794,7 @@ function validateMetadataDatatypes(
                 const path = appendModeMemberPath(`${owner}.@`, key);
                 attributes(entry.attributes, path, isNodeAttribute);
                 tasks.push({
-                    value: entry.value, path, span: entry.span ?? entry.value.span,
+                    value: entry.value, path, span: (revised && entry.datatype ? entry.datatype.span : entry.span) ?? entry.value.span,
                     datatype: entry.datatype && formatDatatypeAnnotation(entry.datatype),
                     genericNames: entry.datatype?.genericNames,
                     ...(revised || isNodeAttribute ? { validation: 'node-attribute', nodePayload: revised } : {}),
@@ -807,7 +807,7 @@ function validateMetadataDatatypes(
             const path = appendModeMemberPath(`${owner}.@`, key);
             projected(entry.annotations, path, inNode || entry.value.type === 'NodeLiteral');
             tasks.push({
-                value: entry.value, path, span: entry.span ?? entry.value.span,
+                value: entry.value, path, span: (revised ? entry.datatypeSpan : undefined) ?? entry.span ?? entry.value.span,
                 genericNames: entry.genericNames, datatype: entry.datatype ?? null, projectedNodeAttributes: entry.annotations !== undefined,
                 ...(revised || inNode ? { validation: 'node-attribute', nodePayload: revised } : {}),
             });
@@ -831,7 +831,7 @@ function validateMetadataDatatypes(
         switch (value.type) {
             case 'TypedValue':
                 tasks.push({
-                    value: value.value, path, span: value.span,
+                    value: value.value, path, span: revised && value.datatype ? value.datatype.span : value.span,
                     datatype: value.datatype && formatDatatypeAnnotation(value.datatype),
                     genericNames: value.datatype?.genericNames,
                     ...(nodePayload ? { nodePayload, validation: 'node-child' } : {}),
@@ -842,7 +842,7 @@ function validateMetadataDatatypes(
                 for (const binding of [...value.bindings].reverse()) {
                     const child = appendModeMemberPath(path, binding.key);
                     tasks.push({
-                        value: binding.value, path: child, span: binding.span,
+                        value: binding.value, path: child, span: revised && binding.datatype ? binding.datatype.span : binding.span,
                         datatype: binding.datatype && formatDatatypeAnnotation(binding.datatype),
                         genericNames: binding.datatype?.genericNames,
                         ...(nodePayload ? { nodePayload, validation: 'node-member' } : {}),

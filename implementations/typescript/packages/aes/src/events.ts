@@ -49,6 +49,7 @@ export interface AttributeEntry {
     readonly datatype?: string;
     readonly genericNames?: TypeAnnotation['genericNames'];
     readonly annotations?: ReadonlyMap<string, AttributeEntry>;
+    readonly datatypeSpan?: Span;
     /** Native UTF-16 source range retained for explicit portable conversion. */
     readonly span?: Span;
 }
@@ -186,6 +187,7 @@ export function buildAnnotations(
                 ...(metadata.structuralId !== null ? { structuralId: metadata.structuralId } : {}),
                 value: entry.value,
                 ...(metadata.datatype?.genericNames && { genericNames: metadata.datatype.genericNames }),
+                ...(metadata.datatype && !metadata.datatype.intrinsic ? { datatypeSpan: metadata.datatype.span } : {}),
                 ...(entry.span !== undefined ? { span: entry.span } : {}),
             };
             if (metadata.datatype) {
