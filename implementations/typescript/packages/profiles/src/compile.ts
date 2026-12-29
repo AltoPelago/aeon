@@ -91,7 +91,7 @@ export function compile(input: unknown, options: CompileOptions): CompileResult 
         maxAttributeDepth: options.maxAttributeDepth ?? 1,
         maxClarifierValues,
         maxSeparatorDepth: maxClarifierValues,
-        maxGenericDepth: options.maxGenericDepth ?? 1,
+        maxGenericDepth: options.maxGenericDepth ?? 2,
         maxGenericArguments: options.maxGenericArguments ?? 32,
         maxDatatypeComponents: options.maxDatatypeComponents ?? 64,
         ...(options.maxValueNestingDepth !== undefined ? { maxValueNestingDepth: options.maxValueNestingDepth } : {}),

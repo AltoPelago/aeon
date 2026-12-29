@@ -8,7 +8,7 @@ identity. For example:
   "resource_policy": {"max_identity_inspections": 10000},
   "rules": [{
     "selector": "$.items.\\first\\.\\label\\",
-    "constraints": {"required": true, "type": "StringLiteral"}
+    "constraints": {"required": true, "kind": "StringLiteral"}
   }]
 }
 ```

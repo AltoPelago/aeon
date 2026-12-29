@@ -815,7 +815,7 @@ describe('Core - compile()', () => {
         });
 
         it('should allow nested generic annotations at max_generic_depth', () => {
-            const result = compile('t:tuple<tuple<n, n>, tuple<n, n>> = ((1,2),(1,2))', { maxGenericDepth: 1 });
+            const result = compile('t:tuple<tuple<n, n>, tuple<n, n>> = ((1,2),(1,2))', { maxGenericDepth: 2 });
             assert.strictEqual(result.errors.length, 0);
             assert.ok(result.events.some((event) => formatPath(event.path) === '$.t'));
             assert.ok(result.events.some((event) => formatPath(event.path) === '$.t[0]'));
@@ -1221,7 +1221,7 @@ describe('Core - compile()', () => {
             assert.strictEqual(result.errors[0]!.code, 'CUSTOM_DATATYPE_NOT_ALLOWED');
             assert.strictEqual(
                 result.errors[0]!.message,
-                "Custom datatype not allowed in typed mode at '$.stroke': ':myColor' requires --datatype-policy allow_custom"
+                "Custom datatype not allowed under reserved_only at '$.stroke': ':myColor' requires --datatype-policy allow_custom"
             );
             assert.strictEqual((result.errors[0] as { path?: string }).path, '$.stroke');
             assert.ok(result.errors[0]!.span);

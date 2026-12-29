@@ -62,7 +62,7 @@ class CanonicalResult:
 class CanonicalizeOptions:
     max_attribute_depth: int = 1
     max_clarifier_values: int = 1
-    max_generic_depth: int = 1
+    max_generic_depth: int = 2
     max_generic_arguments: int = 32
     max_datatype_components: int = 64
     # Explicit lexical-v1 retains historical source bytes.

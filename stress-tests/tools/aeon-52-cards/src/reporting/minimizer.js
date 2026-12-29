@@ -107,7 +107,7 @@ function groupIntoBlocks(lines) {
 export function makeParseFailCheck(expectPass, options = {}) {
     const maxSepDepth = options.maxSepDepth ?? 8;
     const maxAttrDepth = options.maxAttrDepth ?? 1;
-    const maxGenericDepth = options.maxGenericDepth ?? 1;
+    const maxGenericDepth = options.maxGenericDepth ?? 2;
 
     return (source) => {
         try {

@@ -9,7 +9,7 @@ function makeEvent(type: string, value: string, span: [number, number] | null) {
 
 test('Phase 7: stringForm - pattern match pass', () => {
   const ruleIndex = new Map<string, any>();
-  ruleIndex.set('$.code', { path: '$.code', constraints: { type: 'StringLiteral', pattern: '^[A-Z]{3}-\\d{3}$' } });
+  ruleIndex.set('$.code', { path: '$.code', constraints: { kind: 'StringLiteral', pattern: '^[A-Z]{3}-\\d{3}$' } });
   const events = new Map<string, any>(); events.set('$.code', makeEvent('StringLiteral', 'ABC-123', [60,61]));
   const ctx = createDiagContext();
   checkPatterns(ruleIndex, events, ctx);
@@ -18,7 +18,7 @@ test('Phase 7: stringForm - pattern match pass', () => {
 
 test('Phase 7: stringForm - pattern mismatch produces pattern_mismatch', () => {
   const ruleIndex = new Map<string, any>();
-  ruleIndex.set('$.code', { path: '$.code', constraints: { type: 'StringLiteral', pattern: '^[A-Z]{3}-\\d{3}$' } });
+  ruleIndex.set('$.code', { path: '$.code', constraints: { kind: 'StringLiteral', pattern: '^[A-Z]{3}-\\d{3}$' } });
   const events = new Map<string, any>(); events.set('$.code', makeEvent('StringLiteral', 'abc123', [62,63]));
   const ctx = createDiagContext();
   checkPatterns(ruleIndex, events, ctx);

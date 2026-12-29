@@ -227,7 +227,7 @@ def inspect(args: list[str]) -> int:
             rows = project_aes(result, include_headers=include_headers, source_provenance=source_provenance)
             try:
                 wire = encode_telex(rows, version=2, projection="aeon.document.v1" if include_headers else None,
-                                    limits=telex_limits(loaded.limits) if limits_file else None)
+                                    limits=telex_limits(loaded.limits) if limits_file else result._datatype_limits)
             except TelexSyntaxError as error:
                 print(f"[{error.code}] {error.detail}", file=sys.stderr)
                 return 1

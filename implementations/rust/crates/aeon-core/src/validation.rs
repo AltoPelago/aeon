@@ -658,7 +658,7 @@ pub(crate) fn validate_header_prose_datatypes(
     crate::gp_attributes::visit_authored_datatypes(
         bindings,
         true,
-        |datatype, value, path, span, _| {
+        |datatype, value, path, span, position| {
             // Only legal body references can be followed for datatype checks.
             // A later target must not change an illegal occurrence's diagnostic.
             if let Value::CloneReference { span, .. } | Value::PointerReference { span, .. } = value
@@ -667,11 +667,9 @@ pub(crate) fn validate_header_prose_datatypes(
             {
                 return;
             }
-            if let Some(error) = invalid_inline_node_datatype(value, datatype, path, span, mode)
-                // The token parser checks descriptor shape and limits. A second
-                // scan of the flat spelling would count quoted punctuation.
-                .or_else(|| invalid_number_value(value))
-            {
+            // The revised grammar uses the same effective policy for node heads
+            // and other declarations. Descriptor syntax is checked by the parser.
+            if let Some(error) = invalid_number_value(value) {
                 errors.push(error.at_path(path).with_span(span));
                 return;
             }
@@ -688,6 +686,16 @@ pub(crate) fn validate_header_prose_datatypes(
             .or_else(|| profile?.custom_value_error(datatype, resolved.value_kind(), path))
             {
                 errors.push(error.with_span(span));
+            } else if let Some(profile) = profile {
+                crate::validate_profile_authored_datatype(
+                    profile,
+                    datatype,
+                    path,
+                    span,
+                    errors,
+                    Some(value),
+                    position,
+                );
             }
         },
     );
@@ -858,7 +866,7 @@ impl CompactDatatypeValue {
             }
             Value::ToggleLiteral { .. } => Self::Toggle,
             Value::BooleanLiteral { .. } => Self::Boolean,
-            Value::HexLiteral { raw } => Self::Hex(has_valid_literal_underscores(raw)),
+            Value::HexLiteral { raw, .. } => Self::Hex(has_valid_literal_underscores(raw)),
             Value::SeparatorLiteral { .. } => Self::Separator,
             Value::SymbolicLiteral { .. } => Self::Symbolic,
             Value::EncodingLiteral { raw } => {
@@ -1033,7 +1041,7 @@ pub(crate) fn validate_datatypes_light(
                     Diagnostic::new(
                         "CUSTOM_DATATYPE_NOT_ALLOWED",
                         format!(
-                            "Custom datatype not allowed in typed mode at '{}': ':{datatype}' requires --datatype-policy allow_custom",
+                            "Custom datatype not allowed under reserved_only at '{}': ':{datatype}' requires --datatype-policy allow_custom",
                             event.path
                         ),
                     )
@@ -1766,16 +1774,16 @@ fn datatype_value_error_for(
             Diagnostic::new(
                 "CUSTOM_DATATYPE_NOT_ALLOWED",
                 format!(
-                    "Custom datatype not allowed in typed mode at '{path}': ':{datatype}' requires --datatype-policy allow_custom"
+                    "Custom datatype not allowed under reserved_only at '{path}': ':{datatype}' requires --datatype-policy allow_custom"
                 ),
             )
             .at_path(path.to_owned())
             .with_span(span),
         );
     }
-    if !reserved
-        && (mode == BehaviorMode::Strict
-            || (target == DatatypeTarget::Legacy && datatype_base(datatype) == "switch"))
+    if target == DatatypeTarget::Legacy
+        && !reserved
+        && (mode == BehaviorMode::Strict || datatype_base(datatype) == "switch")
         && matches!(value, CompactDatatypeValue::Toggle)
     {
         return Some(
@@ -2985,7 +2993,7 @@ fn validate_attribute_datatype_map(
                         Diagnostic::new(
                             "CUSTOM_DATATYPE_NOT_ALLOWED",
                             format!(
-                                "Custom datatype not allowed in typed mode at '{}': ':{datatype}' requires --datatype-policy allow_custom",
+                                "Custom datatype not allowed under reserved_only at '{}': ':{datatype}' requires --datatype-policy allow_custom",
                                 datatype_path
                             ),
                         ),
@@ -3050,8 +3058,22 @@ fn validate_attribute_datatype_map(
 fn generic_depth(datatype: &str) -> usize {
     let mut depth = 0usize;
     let mut max_depth = 0usize;
+    // Clarifiers can contain quoted angle brackets. They never open a generic.
+    let mut quote = None;
+    let mut escaped = false;
     for ch in datatype.chars() {
+        if let Some(delimiter) = quote {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == delimiter {
+                quote = None;
+            }
+            continue;
+        }
         match ch {
+            '"' | '\'' | '`' => quote = Some(ch),
             '<' => {
                 depth += 1;
                 max_depth = max_depth.max(depth);
@@ -3060,9 +3082,7 @@ fn generic_depth(datatype: &str) -> usize {
             _ => {}
         }
     }
-    // A single generic application (`list<int>`) is depth 0. Each generic
-    // application nested inside another increments the recursion depth.
-    max_depth.saturating_sub(1)
+    max_depth
 }
 
 fn is_valid_number_literal(raw: &str) -> bool {

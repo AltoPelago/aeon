@@ -285,7 +285,7 @@ capabilities = { references = true, clones = true }
   assert.equal(storage.size, 0);
 });
 
-test('parser limit settings restore valid tab values, reject invalid edits and reset to defaults', t => {
+test('parser limit settings restore valid tab values, reject invalid edits and reset to defaults', async t => {
   const storage = mockSessionStorage(t);
   storage.set('aeon:playground-parser-limits', JSON.stringify({
     maxGenericDepth: 3, maxClarifierValues: 99999, maxValueNestingDepth: '2',
@@ -294,7 +294,9 @@ test('parser limit settings restore valid tab values, reject invalid edits and r
     name, defaultValue, min: '0', max, value: defaultValue,
     get valueAsNumber() { return this.value === '' ? NaN : Number(this.value); },
   });
-  const depth = input('maxGenericDepth', '1', '64');
+  const html = await readFile(join(defaultRoot, 'tools/playground/index.html'), 'utf8');
+  const depthDefault = html.match(/<input\b[^>]*name="maxGenericDepth"[^>]*value="(\d+)"/)?.[1];
+  const depth = input('maxGenericDepth', depthDefault, '64');
   const clarifiers = input('maxClarifierValues', '', '4096');
   const values = input('maxValueNestingDepth', '256', '512');
   const form = Object.assign(new EventTarget(), {
@@ -305,7 +307,10 @@ test('parser limit settings restore valid tab values, reject invalid edits and r
   });
   let changes = 0;
   const settings = mountParserLimits(form, () => { changes++; });
+  const {canonicalize} = await import('../implementations/typescript/packages/canonical/dist/index.js');
+  const example = 'a:a<b<c<d[3]>[3]>[3]>[3] = |yes|';
   assert.deepEqual(settings.options, {maxGenericDepth: 3});
+  assert.deepEqual(canonicalize(example, settings.options).errors, []);
   assert.equal(clarifiers.value, '');
   assert.equal(values.value, '256');
   depth.value = '1.5';
@@ -323,7 +328,8 @@ test('parser limit settings restore valid tab values, reject invalid edits and r
   assert.deepEqual(JSON.parse(storage.get('aeon:playground-parser-limits')), settings.options);
   form.dispatchEvent(new Event('reset', {cancelable: true}));
   assert.deepEqual(settings.options, {});
-  assert.equal(depth.value, '1');
+  assert.equal(depth.value, '2');
+  assert.equal(canonicalize(example, settings.options).errors[0]?.code, 'GENERIC_DEPTH_EXCEEDED');
   assert.equal(clarifiers.value, '');
   assert.equal(changes, 4);
 });
@@ -332,7 +338,7 @@ test('all six parser limits are honored by runtime and Canonical', async () => {
   const {runRuntime, runTypedRuntime} = await import('../implementations/typescript/packages/runtime/dist/index.js');
   const {canonicalize} = await import('../implementations/typescript/packages/canonical/dist/index.js');
   const cases = [
-    ['maxGenericDepth', 'a:a<b<c<d[3]>[3]>[3]>[3] = |yes|', 'GENERIC_DEPTH_EXCEEDED'],
+    ['maxGenericDepth', 'a:a<b<c[3]>[3]>[3] = |yes|', 'GENERIC_DEPTH_EXCEEDED'],
     ['maxGenericArguments', 'x:tuple<n, n> = (1, 2)', 'GENERIC_ARGUMENTS_EXCEEDED'],
     ['maxClarifierValues', 'x:sep[".", "-"] = ^a.b-c', 'CLARIFIER_VALUES_EXCEEDED'],
     ['maxDatatypeComponents', 'x:list<n> = [1]', 'DATATYPE_COMPONENTS_EXCEEDED'],

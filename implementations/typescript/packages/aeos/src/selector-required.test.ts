@@ -31,14 +31,14 @@ test('selector presence reports Bob’s missing email in source AES and Telex', 
     }).ok, true);
 });
 
-test('match bounds count existing fields independently of type and presence', () => {
+test('match bounds count existing fields independently of kind and presence', () => {
     const compiled = compile(source.replace('"alice@example.com"', '123'));
     assert.deepEqual(compiled.errors, []);
     const result = validate(compiled.events, {
-        rules: [{ selector, constraints: { ...required, find_at_least: 2, type: 'StringLiteral' } }],
+        rules: [{ selector, constraints: { ...required, find_at_least: 2, kind: 'StringLiteral' } }],
     });
     assert.deepEqual(result.errors.map(({ code }) => code).sort(), [
-        'missing_required_field', 'selector_cardinality_mismatch', 'type_mismatch',
+        'kind_mismatch', 'missing_required_field', 'selector_cardinality_mismatch',
     ]);
     const noContacts = compile('contacts = []');
     assert.equal(validate(noContacts.events, {
@@ -55,11 +55,11 @@ test('required selectors enforce their value constraints alongside exact and ord
         { path: '$.contacts[0]', kind: 'ObjectNode' },
         { path: '$.contacts[0].email', kind: 'NumberLiteral', value: '123' },
     ];
-    const requireString: SchemaRule = { selector, constraints: { ...required, type: 'StringLiteral' } };
-    const requireNumber: SchemaRule = { selector, constraints: { ...required, type: 'NumberLiteral' } };
-    const exactNumber: SchemaRule = { path: '$.contacts[0].email', constraints: { type: 'NumberLiteral' } };
-    const ordinaryNumber: SchemaRule = { selector, constraints: { type: 'NumberLiteral' } };
-    const ordinaryString: SchemaRule = { selector, constraints: { type: 'StringLiteral' } };
+    const requireString: SchemaRule = { selector, constraints: { ...required, kind: 'StringLiteral' } };
+    const requireNumber: SchemaRule = { selector, constraints: { ...required, kind: 'NumberLiteral' } };
+    const exactNumber: SchemaRule = { path: '$.contacts[0].email', constraints: { kind: 'NumberLiteral' } };
+    const ordinaryNumber: SchemaRule = { selector, constraints: { kind: 'NumberLiteral' } };
+    const ordinaryString: SchemaRule = { selector, constraints: { kind: 'StringLiteral' } };
 
     for (const [first, second] of [
         [exactNumber, requireString],
@@ -71,7 +71,7 @@ test('required selectors enforce their value constraints alongside exact and ord
             const schema = { rules };
             for (const result of [validate(events, schema), validateTelex(wire, schema), validateTelexRecords(records, schema)]) {
                 assert.deepEqual(result.errors.map(({ code, path }) => [code, path]), [
-                    ['type_mismatch', '$.contacts[0].email'],
+                    ['kind_mismatch', '$.contacts[0].email'],
                 ]);
             }
         }
@@ -86,7 +86,7 @@ test('an overlapping required rule preserves the exact rule’s datatype overrid
         datatype_rules: { address: { min_length: 100 } },
         rules: [
             { path: '$.contacts[0].email', constraints: { min_length: 1 } },
-            { selector, constraints: { ...required, type: 'StringLiteral' } },
+            { selector, constraints: { ...required, kind: 'StringLiteral' } },
         ],
     };
     assert.equal(validate(events, schema).ok, true);
@@ -101,16 +101,16 @@ test('counted selectors enforce value constraints alongside overlapping rules', 
         {path: '$.contacts[0]', kind: 'ObjectNode'},
         {path: '$.contacts[0].email', kind: 'NumberLiteral', value: '1'},
     ];
-    const counted: SchemaRule = {selector, constraints: {find_at_least: 1, type: 'StringLiteral'}};
-    const exact: SchemaRule = {path: '$.contacts[0].email', constraints: {type: 'NumberLiteral'}};
-    const ordinary: SchemaRule = {selector, constraints: {type: 'NumberLiteral'}};
-    const countedNumber: SchemaRule = {selector, constraints: {find_at_most: 1, type: 'NumberLiteral'}};
+    const counted: SchemaRule = {selector, constraints: {find_at_least: 1, kind: 'StringLiteral'}};
+    const exact: SchemaRule = {path: '$.contacts[0].email', constraints: {kind: 'NumberLiteral'}};
+    const ordinary: SchemaRule = {selector, constraints: {kind: 'NumberLiteral'}};
+    const countedNumber: SchemaRule = {selector, constraints: {find_at_most: 1, kind: 'NumberLiteral'}};
     for (const other of [exact, ordinary, countedNumber]) {
         for (const rules of [[other, counted], [counted, other]]) {
             const schema = {rules};
             for (const result of [validate(events, schema), validateTelex(wire, schema), validateTelexRecords(records, schema)]) {
                 assert.deepEqual(result.errors.map(({code, path}) => [code, path]), [
-                    ['type_mismatch', '$.contacts[0].email'],
+                    ['kind_mismatch', '$.contacts[0].email'],
                 ]);
             }
         }
@@ -137,7 +137,7 @@ test('a selector presence or count error leaves an independent property rule act
     ].map(path => ({ path, constraints: {} }));
     const property: SchemaRule = {
         selector: '$.people.*&key("alice").email',
-        constraints: { ...required, type: 'StringLiteral' },
+        constraints: { ...required, kind: 'StringLiteral' },
     };
     for (const [constraints, diagnostic] of [
         [required, ['missing_required_field', '$.contacts[1].email']],
@@ -149,8 +149,8 @@ test('a selector presence or count error leaves an independent property rule act
                 const schema = { world, rules: [...exactRules, ...rules], resource_policy: { max_property_inspections: 1 } };
                 for (const result of [validateTelex(wire, schema), validateTelexRecords(records, schema)]) {
                     assert.deepEqual(result.errors.map(({ code, path }) => [code, path]).sort(), [
+                        ['kind_mismatch', '$.people.alice.email'],
                         diagnostic,
-                        ['type_mismatch', '$.people.alice.email'],
                     ]);
                 }
             }
@@ -231,7 +231,7 @@ test('mixed contracts share a property selector while applying each rule', () =>
     const selector = '$.people.*&key("alice").email';
     const source = 'people = {alice = {email = "a@example.com"}}';
     const perParent = { selector, constraints: required };
-    const legacy = { selector, constraints: { type: 'StringLiteral', required: true } };
+    const legacy = { selector, constraints: { kind: 'StringLiteral', required: true } };
     const telex = compileToTelex(source).telex!;
     for (const world of ['open', 'closed'] as const) {
         for (const rules of [[perParent, legacy], [legacy, perParent]]) {
@@ -291,12 +291,12 @@ test('mixed portable property rules retain matches through sparse scaffold paren
     ];
     const wire = encodeTelex(records, { profile: PARTIAL_AES_PROFILE });
     const marked = { selector, constraints: required };
-    const legacy = { selector, constraints: { type: 'StringLiteral', find_at_least: 1 } };
+    const legacy = { selector, constraints: { kind: 'StringLiteral', find_at_least: 1 } };
     for (const rules of [[marked, legacy], [legacy, marked]]) {
         const options = { resource_policy: { max_property_inspections: 1 }, rules };
         for (const result of [validateTelexRecords(records, options), validateTelex(wire, options)]) {
             assert.deepEqual(result.errors.map(({ code, path }) => [code, path]), [
-                ['type_mismatch', '$.items.parent.email'],
+                ['kind_mismatch', '$.items.parent.email'],
             ]);
         }
     }
@@ -313,4 +313,53 @@ aeos:schema = {
 `);
     const result = validate(compile(source).events, schema);
     assert.equal(result.errors[0]?.code, 'unknown_constraint_key');
+});
+
+test('named siblings charge expansions in resolver order', () => {
+    const { events } = compile('profile = {}\na = {}');
+    const result = validate(events, {
+        rules: [{ selector: '$.*.contact', constraints: { required: true } }],
+        resource_policy: { max_selector_expansions: 1 },
+    });
+    assert.deepEqual(result.errors.map(({ code, path }) => [code, path]), [
+        ['missing_required_field', '$.profile.contact'],
+        ['invalid_schema_policy', '$.*.contact'],
+    ]);
+});
+
+test('overlapping rules finish kind checks before string and world checks', () => {
+    const { events } = compile('a = "x"\nb = "y"');
+    const result = validate(events, {
+        world: 'closed',
+        rules: [
+            { path: '$.a', constraints: { min_length: 3 } },
+            { selector: '$.a', constraints: { find_at_least: 1, kind: 'NumberLiteral' } },
+        ],
+    });
+    assert.deepEqual(result.errors.map(({ code }) => code), [
+        'kind_mismatch', 'string_length_violation', 'unexpected_binding',
+    ]);
+});
+
+test('each family follows declaration order and keeps overlapping matches together', () => {
+    const { events } = compile('area = "y"\nzone = "x"');
+    const result = validate(events, {rules: [
+        {path: '$.zone', constraints: {pattern: '^[A-Z]+$', min_length: 3}},
+        {path: '$.area', constraints: {min_length: 3, pattern: '^[A-Z]+$'}},
+        {selector: '$.*', constraints: {find_at_least: 1, kind: 'NumberLiteral'}},
+    ]});
+    assert.deepEqual(result.errors.map(({code, path}) => [code, path]), [
+        ['kind_mismatch', '$.area'], ['kind_mismatch', '$.zone'],
+        ['string_length_violation', '$.zone'], ['string_length_violation', '$.area'],
+        ['pattern_mismatch', '$.zone'], ['pattern_mismatch', '$.area'],
+    ]);
+});
+
+test('a partial overlap does not defer the first wildcard target', () => {
+    const { events } = compile('area = "y"\nzone = "x"');
+    const result = validate(events, {rules: [
+        {path: '$.area', constraints: {min_length: 3}},
+        {selector: '$.*', constraints: {find_at_least: 1, kind: 'NumberLiteral'}},
+    ]});
+    assert.deepEqual(result.errors.map(({path}) => path), ['$.area', '$.zone', '$.area']);
 });

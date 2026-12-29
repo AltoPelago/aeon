@@ -177,7 +177,7 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "stress-tests/edge/limits/generic-depth-overflow.aeon",
         0,
         '"errors": []',
-        ("--json", "--max-generic-depth", "2", "--max-nesting-depth", "2"),
+        ("--json", "--max-generic-depth", "3", "--max-nesting-depth", "3"),
         fixture_class="parse",
         facets=("positive", "resource-limit", "stress-only"),
     ),

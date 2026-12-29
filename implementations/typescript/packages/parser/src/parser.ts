@@ -44,6 +44,7 @@ import {
     DuplicateKeyError,
     DuplicateStructuralIdentityError,
     ClarifierValuesExceededError,
+    ParserLimitExceededError,
     GenericDepthExceededError,
     GenericArgumentsExceededError,
     DatatypeComponentsExceededError,
@@ -60,6 +61,21 @@ import { normalizeNumberLiteral, formatClarifierValue } from './number.js';
 export interface ParserOptions {
     /** Explicit development grammar. Omit for the released grammar. */
     readonly target?: 'header-prose';
+    /** Native occurrence budget, including header fields and attributes. */
+    readonly maxEvents?: number;
+    /** Maximum native selector depth. The header namespace adds one step. */
+    readonly maxPathDepth?: number;
+    /** Unicode code points in a rendered occurrence path, including its root. */
+    readonly maxPathCharacters?: number;
+    /** Decoded codepoints per literal, after prose normalisation. */
+    readonly maxStringCodepoints?: number;
+    /** Source characters per number, including numeric datatype clarifiers. */
+    readonly maxNumericLiteralCharacters?: number;
+    /** Decoded codepoints per member, attribute key or node tag. */
+    readonly maxKeySegmentCodepoints?: number;
+    /** Per-container budgets checked before parsing each list or tuple item. */
+    readonly maxListItems?: number;
+    readonly maxTupleItems?: number;
     /** Track the source span of the first decoded string value containing CR. Defaults to false. */
     readonly trackNonLfStrings?: boolean;
     /** Maximum nesting depth for attribute heads (default: 1) */
@@ -68,7 +84,7 @@ export interface ParserOptions {
     readonly maxClarifierValues?: number;
     /** @deprecated Use maxClarifierValues. */
     readonly maxSeparatorDepth?: number;
-    /** Maximum nesting depth for nested generic type annotations (default: 1) */
+    /** Maximum nesting depth for open generic argument lists (default: 2) */
     readonly maxGenericDepth?: number;
     /** Maximum generic arguments on one datatype descriptor (default: 32). */
     readonly maxGenericArguments?: number;
@@ -98,6 +114,16 @@ class Parser {
     private tokens: readonly Token[];
     private readonly headerProse: boolean;
     private bindingPath = '$';
+    private pathDepth = 0;
+    private readonly maxStringCodepoints: number;
+    private readonly maxNumericLiteralCharacters: number;
+    private readonly maxKeySegmentCodepoints: number;
+    private readonly maxListItems: number;
+    private readonly maxTupleItems: number;
+    private readonly maxPathDepth: number;
+    private readonly maxPathCharacters: number;
+    private readonly maxEvents: number | undefined;
+    private eventCount = 0;
     private readonly trackNonLfStrings: boolean;
     private nonLfStringSpan: Span | undefined;
     private readonly maxAttributeDepth: number;
@@ -115,10 +141,18 @@ class Parser {
     constructor(tokens: readonly Token[], options: ParserOptions = {}) {
         this.tokens = tokens;
         this.headerProse = options.target === 'header-prose';
+        this.maxStringCodepoints = options.maxStringCodepoints ?? 1_048_576;
+        this.maxNumericLiteralCharacters = options.maxNumericLiteralCharacters ?? 1024;
+        this.maxKeySegmentCodepoints = options.maxKeySegmentCodepoints ?? 1024;
+        this.maxListItems = options.maxListItems ?? 65_536;
+        this.maxTupleItems = options.maxTupleItems ?? 65_536;
+        this.maxPathDepth = options.maxPathDepth ?? 1024;
+        this.maxPathCharacters = options.maxPathCharacters ?? 8192;
+        this.maxEvents = this.headerProse ? options.maxEvents : undefined;
         this.trackNonLfStrings = options.trackNonLfStrings ?? false;
         this.maxAttributeDepth = options.maxAttributeDepth ?? 1;
         this.maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1;
-        this.maxGenericDepth = options.maxGenericDepth ?? 1;
+        this.maxGenericDepth = options.maxGenericDepth ?? 2;
         this.maxGenericArguments = options.maxGenericArguments ?? 32;
         this.maxDatatypeComponents = options.maxDatatypeComponents ?? 64;
         this.maxValueNestingDepth = options.maxValueNestingDepth ?? options.maxNestingDepth ?? 256;
@@ -207,6 +241,8 @@ class Parser {
                 }
             } catch (e) {
                 if (e instanceof ParserError) {
+                    if (e.code === 'EVENT_COUNT_EXCEEDED' || e.code === 'MAX_PATH_DEPTH_EXCEEDED'
+                        || e instanceof ParserLimitExceededError) throw e;
                     this.errors.push(e);
                     this.synchronize();
                 } else {
@@ -241,6 +277,7 @@ class Parser {
         let structured = false;
         let end = start;
         this.bindingPath = '$.<"aeon">';
+        this.pathDepth = 1;
         while (this.check(TokenType.Colon)) {
             const colon = this.advance();
             const name = this.peek();
@@ -271,7 +308,7 @@ class Parser {
                 }
                 end = object.span.end;
             } else {
-                const binding = this.parseBinding();
+                const binding = this.parseBinding(colon.span);
                 if (!binding) throw new SyntaxError('Expected header field', name.span, 'field', name.value);
                 const { key, value } = binding;
                 if (fields.has(key)) {
@@ -288,6 +325,7 @@ class Parser {
             this.consumeSeparatorOrLineBreak(TokenType.EOF, 'Expected comma or newline after header');
         }
         this.bindingPath = '$';
+        this.pathDepth = 0;
         return {
             type: 'Header', form: structured ? 'structured' : 'shorthand',
             hasStructured: structured, hasShorthand: !structured,
@@ -399,16 +437,53 @@ class Parser {
     // Binding parsing
     // ============================================
 
-    private parseBinding(): Binding | null {
+    private admitEvent({ start }: Span): void {
+        if (!this.headerProse) return;
+        if (this.maxEvents !== undefined && this.eventCount >= this.maxEvents) {
+            throw new ParserError(
+                `Event count ${this.eventCount + 1} exceeds configured limit of ${this.maxEvents}`,
+                createSpan(start, start), 'EVENT_COUNT_EXCEEDED'
+            );
+        }
+        if (this.pathDepth >= this.maxPathDepth) {
+            throw new ParserError(
+                `max_path_depth observed value ${this.pathDepth + 1} exceeds configured limit ${this.maxPathDepth}`,
+                createSpan(start, start), 'MAX_PATH_DEPTH_EXCEEDED'
+            );
+        }
+        this.eventCount++;
+    }
+
+    private extendPath(segment: string, span: Span): void {
+        // UTF-16 length bounds the scalar count. Surrogate pairs count once.
+        if (this.bindingPath.length + segment.length > this.maxPathCharacters) {
+            let length = 0;
+            for (const _ of this.bindingPath) length++;
+            for (const _ of segment) length++;
+            if (length > this.maxPathCharacters) {
+                throw new ParserLimitExceededError('max_path_characters', length, this.maxPathCharacters, span);
+            }
+        }
+        this.bindingPath += segment;
+    }
+
+    private parseBinding(marker?: Span): Binding | null {
         if (!this.headerProse) return this.parseBindingContents();
+        const parentDepth = this.pathDepth;
+        this.admitEvent(marker ?? this.peek().span);
+        this.pathDepth++;
         const name = this.check(TokenType.LeftAngle) ? this.peekNext() : this.peek();
         const parent = this.bindingPath;
-        if (name && this.isKeyToken(name)) this.bindingPath += this.rootKeyPath(name.value).slice(1);
+        if (name && this.isKeyToken(name)) {
+            this.checkKeyLimit(name);
+            this.extendPath(this.rootKeyPath(name.value).slice(1), name.span);
+        }
         try {
             const binding = this.parseBindingContents();
             return binding && name ? { ...binding, keySpan: name.span } : binding;
         } finally {
             this.bindingPath = parent;
+            this.pathDepth = parentDepth;
         }
     }
 
@@ -506,10 +581,16 @@ class Parser {
         const entries = new Map<string, AttributeValue>();
 
         while (!this.check(TokenType.RightBrace) && !this.isAtEnd()) {
+            const parentDepth = this.pathDepth;
+            this.admitEvent(this.peek().span);
+            this.pathDepth++;
             if (this.check(TokenType.LeftAngle)) {
                 const parent = this.bindingPath;
                 const tag = this.peekNext();
-                if (this.headerProse && tag) this.bindingPath += '.@' + this.rootKeyPath(tag.value).slice(1);
+                if (this.headerProse && tag && this.isKeyToken(tag)) {
+                    this.checkKeyLimit(tag);
+                    this.extendPath('.@' + this.rootKeyPath(tag.value).slice(1), tag.span);
+                }
                 const value = this.parseValue(depth + 1) as NodeLiteral;
                 if (RESERVED_ATTRIBUTE_KEYS.has(value.tag)) {
                     throw new SyntaxError(
@@ -521,6 +602,7 @@ class Parser {
                         this.headerProse ? this.bindingPath : undefined));
                 }
                 this.bindingPath = parent;
+                this.pathDepth = parentDepth;
                 entries.set(value.tag, { structuralId: null, value, datatype: null, attributes: [], span: value.span });
                 this.consumeSeparatorOrLineBreak(TokenType.RightBrace, 'Expected a comma or newline between attribute entries');
                 continue;
@@ -528,8 +610,9 @@ class Parser {
             const attrKeyToken = this.consumeKeyToken("Expected attribute key");
             const entryStart = attrKeyToken.span.start;
             const attrKey = this.keyFromToken(attrKeyToken);
+            this.checkKeyLimit(attrKeyToken);
             const parent = this.bindingPath;
-            if (this.headerProse) this.bindingPath += '.@' + this.rootKeyPath(attrKey).slice(1);
+            if (this.headerProse) this.extendPath('.@' + this.rootKeyPath(attrKey).slice(1), attrKeyToken.span);
             if (RESERVED_ATTRIBUTE_KEYS.has(attrKey)) {
                 throw new SyntaxError(
                     `Reserved attribute key: ${attrKey}`,
@@ -566,6 +649,7 @@ class Parser {
                 this.errors.push(new DuplicateKeyError(attrKey, attrKeyToken.span, this.headerProse ? this.bindingPath : undefined));
             }
             this.bindingPath = parent;
+            this.pathDepth = parentDepth;
             entries.set(attrKey, {
                 structuralId,
                 value: attrValue,
@@ -591,7 +675,7 @@ class Parser {
 
     private parseTypeAnnotation(
         genericDepth: number = 0,
-        components: { count: number } = { count: 0 }
+        components: { count: number; names: { name: string; span: Span }[] } = { count: 0, names: [] }
     ): TypeAnnotation {
         this.countDatatypeComponent(components, this.peek().span);
         const start = this.peek().span.start;
@@ -606,13 +690,14 @@ class Parser {
         }
         this.advance();
         const name = nameToken.value;
+        if (this.headerProse && genericDepth > 0) components.names.push({ name, span: nameToken.span });
         const genericArgs: string[] = [];
         const clarifiers: ClarifierValue[] = [];
 
         // Parse optional generic args: TypeName<arg1, arg2>
         if (this.check(TokenType.LeftAngle)) {
-            if (genericDepth > this.maxGenericDepth) {
-                throw new GenericDepthExceededError(genericDepth, this.maxGenericDepth, this.peek().span);
+            if (genericDepth + 1 > this.maxGenericDepth) {
+                throw new GenericDepthExceededError(genericDepth + 1, this.maxGenericDepth, this.peek().span);
             }
             this.advance(); // consume <
             genericArgs.push(this.parseGenericArgument(genericDepth, components));
@@ -630,11 +715,8 @@ class Parser {
         // Parse optional clarifier: [value1, value2, ...]
         if (this.check(TokenType.LeftBracket)) {
             this.advance(); // consume [
-            clarifiers.push(...this.parseClarifierValues());
+            this.parseClarifierValues(clarifiers);
             this.consume(TokenType.RightBracket, "Expected ']' to close datatype clarifier");
-            if (clarifiers.length > this.maxClarifierValues) {
-                throw new ClarifierValuesExceededError(clarifiers.length, this.maxClarifierValues, this.previous().span);
-            }
             for (let index = 0; index < clarifiers.length; index += 1) {
                 this.countDatatypeComponent(components, this.previous().span);
             }
@@ -653,12 +735,13 @@ class Parser {
             type: 'TypeAnnotation',
             name,
             genericArgs,
+            ...(genericDepth === 0 && components.names.length ? { genericNames: components.names } : {}),
             clarifiers,
             span: createSpan(start, end),
         };
     }
 
-    private parseGenericArgument(genericDepth: number, components: { count: number }): string {
+    private parseGenericArgument(genericDepth: number, components: { count: number; names: { name: string; span: Span }[] }): string {
         const token = this.peek();
         if (!this.isBareKeyToken(token)) {
             throw new SyntaxError(
@@ -694,7 +777,7 @@ class Parser {
         return `${type.name}${generics}${clarifiers}`;
     }
 
-    private parseClarifierValues(): ClarifierValue[] {
+    private parseClarifierValues(values: ClarifierValue[]): void {
         if (this.check(TokenType.RightBracket)) {
             throw new SyntaxError(
                 'Datatype clarifier must contain at least one string or number',
@@ -704,16 +787,20 @@ class Parser {
             );
         }
 
-        const values = [this.parseClarifierValue()];
-        while (this.check(TokenType.Comma)) {
+        for (;;) {
+            const value = this.parseClarifierValue(values.length);
+            if (typeof value === 'string') this.checkStringLimit(value, this.previous().span);
+            values.push(value);
+            if (!this.check(TokenType.Comma)) return;
             this.advance();
-            values.push(this.parseClarifierValue());
         }
-        return values;
     }
 
-    private parseClarifierValue(): ClarifierValue {
+    private parseClarifierValue(count: number): ClarifierValue {
         const token = this.peek();
+        if ((token.type === TokenType.String || token.type === TokenType.Number) && count >= this.maxClarifierValues) {
+            throw new ClarifierValuesExceededError(count + 1, this.maxClarifierValues, token.span);
+        }
         if (token.type === TokenType.String) {
             this.advance();
             this.recordStringSpan(token.value, token.span);
@@ -745,12 +832,31 @@ class Parser {
         return this.parseValue();
     }
 
+    private checkKeyLimit(token: Token): void {
+        this.checkCodepoints(token.value, token.span, 'max_key_segment_codepoints', this.maxKeySegmentCodepoints);
+    }
+
+    private checkStringLimit(value: string, span: Span): void {
+        this.checkCodepoints(value, span, 'max_string_codepoints', this.maxStringCodepoints);
+    }
+
+    private checkCodepoints(value: string, span: Span, counter: 'max_string_codepoints' | 'max_key_segment_codepoints', limit: number): void {
+        if (!this.headerProse || value.length <= limit) return;
+        let observed = 0;
+        for (const _ of value) observed++;
+        if (observed > limit) throw new ParserLimitExceededError(counter, observed, limit, span);
+    }
+
     private parseValue(nodeAttributeDepth = 1): Value {
         const type = this.peek().type;
         // Only container openings own nesting state; scalars need no finally.
         if (type !== TokenType.LeftAngle && type !== TokenType.LeftBrace
             && type !== TokenType.LeftBracket && type !== TokenType.LeftParen) {
-            return this.doParseValue(nodeAttributeDepth);
+            const value = this.doParseValue(nodeAttributeDepth);
+            if (value.type === 'StringLiteral' || value.type === 'SymbolicLiteral' || value.type === 'ProseLiteral') {
+                this.checkStringLimit(value.value, value.span);
+            }
+            return value;
         }
         this.currentNestingDepth++;
         const projectedDepth = this.headerProse ? null : this.projectedOpeningContainerDepth();
@@ -770,14 +876,25 @@ class Parser {
         }
     }
 
-    private parseContainerValue(index: number): Value {
+    private parseContainerValue(index: number, container: 'list' | 'tuple' | 'node'): Value {
         if (!this.headerProse) return this.parseContainerContents();
+        const parentDepth = this.pathDepth;
+        const span = this.peek().span;
+        this.admitEvent(span);
+        if (container !== 'node') {
+            const limit = container === 'list' ? this.maxListItems : this.maxTupleItems;
+            if (index >= limit) {
+                throw new ParserLimitExceededError(`max_${container}_items`, index + 1, limit, createSpan(span.start, span.start));
+            }
+        }
+        this.pathDepth++;
         const parent = this.bindingPath;
-        this.bindingPath += `[${index}]`;
+        this.extendPath(`[${index}]`, createSpan(span.start, span.start));
         try {
             return this.parseContainerContents();
         } finally {
             this.bindingPath = parent;
+            this.pathDepth = parentDepth;
         }
     }
 
@@ -929,7 +1046,7 @@ class Parser {
         this.consume(TokenType.LeftParen, "Expected '(' or '>' after node tag");
 
         while (!this.check(TokenType.RightParen) && !this.isAtEnd()) {
-            children.push(this.parseContainerValue(children.length));
+            children.push(this.parseContainerValue(children.length, 'node'));
             if (!this.check(TokenType.RightParen)) {
                 this.consumeSeparatorOrLineBreak(TokenType.RightParen, 'Expected \',\' or newline between node children');
             }
@@ -960,6 +1077,7 @@ class Parser {
                 token.value
             );
         }
+        this.checkKeyLimit(token);
         return token.value;
     }
 
@@ -1028,7 +1146,7 @@ class Parser {
         const attributes: Attribute[] = [];
 
         while (!this.check(TokenType.RightBracket) && !this.isAtEnd()) {
-            const element = this.parseContainerValue(elements.length);
+            const element = this.parseContainerValue(elements.length, 'list');
             elements.push(element);
 
             if (!this.check(TokenType.RightBracket)) {
@@ -1063,7 +1181,7 @@ class Parser {
         const attributes: Attribute[] = [];
 
         while (!this.check(TokenType.RightParen) && !this.isAtEnd()) {
-            const element = this.parseContainerValue(elements.length);
+            const element = this.parseContainerValue(elements.length, 'tuple');
             elements.push(element);
 
             if (this.check(TokenType.Comma)) {
@@ -1238,14 +1356,29 @@ class Parser {
 
     private referenceReader: ReferenceReader | undefined;
     private parsePath(): ReferencePathSegment[] {
-        if (this.referenceReader) return this.referenceReader.readPath();
-        return this.readFirstReferencePath();
+        const reader = this.referenceReader ??= new ReferenceReader(this, this.headerProse);
+        if (!this.headerProse) return reader.readPath();
+        const first = this.current;
+        let path: ReferencePathSegment[];
+        try {
+            path = reader.readPath();
+        } catch (error) {
+            // Layout after an incomplete segment is itself the offending span.
+            if (error instanceof SyntaxError) this.checkPathGaps(first, this.current + 1);
+            throw error;
+        }
+        this.checkPathGaps(first, this.current);
+        return path;
     }
 
-    private readFirstReferencePath(): ReferencePathSegment[] {
-        const reader = new ReferenceReader(this);
-        this.referenceReader = reader;
-        return reader.readPath();
+    private checkPathGaps(first: number, end: number): void {
+        for (let i = first + 1; i < end; i++) {
+            const left = this.tokens[i - 1]!.span.end;
+            const right = this.tokens[i]!.span.start;
+            if (left.offset !== right.offset) {
+                throw new SyntaxError('Reference addresses must be contiguous', createSpan(left, right), null, 'layout');
+            }
+        }
     }
 
     private parseLiteral(): Value {
@@ -1434,6 +1567,12 @@ class Parser {
     }
 
     private createNumberLiteral(token: Token): NumberLiteral {
+        const length = token.value.length;
+        if (this.headerProse && length > this.maxNumericLiteralCharacters) {
+            throw new ParserLimitExceededError(
+                'max_numeric_literal_characters', length, this.maxNumericLiteralCharacters, token.span
+            );
+        }
         return {
             type: 'NumberLiteral',
             value: normalizeNumberLiteral(token.value),
@@ -1549,7 +1688,7 @@ class Parser {
     private createHexLiteral(token: Token): HexLiteral {
         return {
             type: 'HexLiteral',
-            value: token.value.substring(1), // remove #
+            value: token.value.slice(1).replace(/_/g, '').toLowerCase(),
             raw: token.value,
             span: token.span,
         };

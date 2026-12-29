@@ -3,7 +3,7 @@ pub use header_prose::{add_alternative, validate_document, validate_schema_strea
 
 use std::cell::Cell;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -14,6 +14,7 @@ use sansa_runtime::property::{
 
 #[cfg(test)]
 mod property_selector_tests;
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -412,7 +413,7 @@ fn enforce_string_length_resource_budget(
 }
 
 fn enforce_attribute_string_length_resource_budget(
-    info: &AttributeInfo,
+    info: &EventInfo,
     path: &str,
     policy: &ResourcePolicy,
     ctx: &mut DiagContext,
@@ -436,7 +437,7 @@ struct StringLengthResourceInput<'a> {
     raw: &'a str,
     value: Option<&'a JsonValue>,
     span: Option<[usize; 2]>,
-    attributes: &'a BTreeMap<String, AttributeInfo>,
+    attributes: &'a BTreeMap<String, EventInfo>,
     path: &'a str,
 }
 
@@ -703,39 +704,48 @@ pub struct ValidationDiagnostic {
 
 #[derive(Debug, Clone, Default)]
 struct DiagContext {
+    // Attribute paths actually checked, including successful alternative probes.
+    covered_attributes: BTreeSet<String>,
     errors: Vec<ValidationDiagnostic>,
     warnings: Vec<ValidationDiagnostic>,
 }
 
+// Namespace insertion and later selector checks must preserve first encounter.
+type EventIndex = IndexMap<String, EventInfo>;
+type ExpandedRules = IndexMap<String, JsonValue>;
+
 #[derive(Debug, Clone)]
 struct EventInfo {
+    span: Option<[usize; 2]>,
+    // Batches can overlap. Only the receiving span changes on resolution.
+    data: Rc<EventData>,
+}
+
+impl std::ops::Deref for EventInfo {
+    type Target = EventData;
+
+    fn deref(&self) -> &Self::Target {
+        &self.data
+    }
+}
+
+#[derive(Debug)]
+struct EventData {
     fallback: bool,
     identity: Option<String>,
     value_type: String,
     datatype: Option<String>,
     raw: String,
     value: Option<JsonValue>,
-    span: Option<[usize; 2]>,
-    attributes: BTreeMap<String, AttributeInfo>,
+    attributes: BTreeMap<String, EventInfo>,
     reference_path: Option<Vec<ReferencePathSegment>>,
-}
-
-#[derive(Debug, Clone)]
-struct AttributeInfo {
-    identity: Option<String>,
-    value_type: String,
-    datatype: Option<String>,
-    raw: String,
-    value: Option<JsonValue>,
-    span: Option<[usize; 2]>,
-    attributes: BTreeMap<String, AttributeInfo>,
 }
 
 const KNOWN_CONSTRAINT_KEYS: &[&str] = &[
     "required",
     "find_at_least",
     "find_at_most",
-    "type",
+    "kind",
     "any_of",
     "nullable",
     "allow_infinity",
@@ -747,7 +757,9 @@ const KNOWN_CONSTRAINT_KEYS: &[&str] = &[
     "reference_kind",
     "reference_target_pattern",
     "resolve_reference_form",
-    "type_is",
+    "container_kind",
+    "number_form",
+    "integral",
     "length_exact",
     "min_children",
     "max_children",
@@ -1198,7 +1210,7 @@ fn validate_inner(
         &mut ctx,
     );
     if !ctx.errors.is_empty() {
-        return finalize_result(ctx, &BTreeSet::new(), &BTreeMap::new());
+        return finalize_result(ctx, &BTreeSet::new(), &EventIndex::new());
     }
     if aes.len() > resource_policy.max_events {
         emit_resource_error(
@@ -1227,13 +1239,13 @@ fn validate_inner(
         }
         inspect_schema_resource_shape(schema, &resource_policy, &mut ctx);
         if !ctx.errors.is_empty() {
-            return finalize_result(ctx, &BTreeSet::new(), &BTreeMap::new());
+            return finalize_result(ctx, &BTreeSet::new(), &EventIndex::new());
         }
     }
 
     let mut seen = BTreeSet::new();
     let mut bound_paths = BTreeSet::new();
-    let mut events_by_path = BTreeMap::<String, EventInfo>::new();
+    let mut events_by_path = EventIndex::new();
     let mut container_arity = BTreeMap::<String, usize>::new();
 
     for event in aes {
@@ -1277,15 +1289,17 @@ fn validate_inner(
 
         bound_paths.insert(path.clone());
         let info = EventInfo {
-            fallback: false,
-            identity: event.structural_id.clone(),
-            value_type: event.value.value_type.clone(),
-            datatype: event.datatype.clone(),
-            raw: event.value.raw.clone().unwrap_or_default(),
-            value: event.value.value.clone(),
             span: event.span_pair(),
-            attributes: build_attribute_info_map(&event.annotations),
-            reference_path: event.value.path.clone(),
+            data: Rc::new(EventData {
+                fallback: false,
+                identity: event.structural_id.clone(),
+                value_type: event.value.value_type.clone(),
+                datatype: event.datatype.clone(),
+                raw: event.value.constraint_raw(),
+                value: event.value.value.clone(),
+                attributes: build_attribute_info_map(&event.annotations),
+                reference_path: event.value.path.clone(),
+            }),
         };
         events_by_path.insert(path.clone(), info.clone());
         hydrate_attribute_info_events(&path, &info.attributes, &mut events_by_path);
@@ -1406,7 +1420,7 @@ fn validate_inner(
         portable_records,
     );
     let mut expansion_budget = SelectorExpansion::default();
-    let expanded_rule_index = expand_selector_rules(
+    let batches = expand_selector_rules(
         &rule_index,
         schema,
         &events_by_path,
@@ -1418,67 +1432,92 @@ fn validate_inner(
     if expansion_budget.incomplete_candidate {
         return finalize_result(ctx, &bound_paths, &events_by_path);
     }
-    let effective_rule_index = merge_datatype_rules(
-        &expanded_rule_index,
-        &schema.datatype_rules,
-        &events_by_path,
-    );
-    check_presence(&effective_rule_index, &bound_paths, &mut ctx);
-    let mut batches = vec![effective_rule_index];
-    for batch in std::mem::take(&mut identity_state.selector_rule_batches) {
-        batches.push(merge_datatype_rules_inner(
-            &batch,
-            &schema.datatype_rules,
-            &events_by_path,
-            true,
-        ));
-    }
-    for (batch_index, batch) in batches.into_iter().enumerate() {
-        check_reference_forms(schema, &batch, &events_by_path, &mut ctx, batch_index == 0);
-        let effective_events_by_path = resolve_reference_form_events(
-            &batch,
-            &events_by_path,
-            &resource_policy,
-            &mut ctx,
-            batch_index > 0,
-        );
-        let selected_rule_index = select_any_of_rules(
-            &batch,
-            &effective_events_by_path,
-            &mut ctx,
-            &schema.datatype_rules,
-        );
-        check_types(
-            &selected_rule_index,
-            &effective_events_by_path,
-            &mut ctx,
-            if batch_index == 0 {
-                &effective_events_by_path
+    check_presence(&rule_index, &bound_paths, &mut ctx);
+    check_reference_policy(schema, &events_by_path, &mut ctx);
+    let mut plan = RulePlan {
+        schema,
+        events: &events_by_path,
+        primary_rules: &expansion_budget.primary_rules,
+        max_steps: resource_policy.max_reference_resolution_steps,
+        references: &mut ctx,
+        resolution: DiagContext::default(),
+        alternatives: DiagContext::default(),
+        attributes: DiagContext::default(),
+    };
+    let mut checked = Vec::with_capacity(batches.len());
+    for (index, mut batch) in batches.into_iter().enumerate() {
+        // Tuple diagnostics use the first batch for parent lookups. Later
+        // batches only need the events targeted by those rules.
+        let mut events = if index == 0 {
+            events_by_path.clone()
+        } else {
+            EventIndex::new()
+        };
+        for (path, constraints) in &mut batch {
+            if let Some(event) = plan.prepare(path, constraints) {
+                events.insert(path.clone(), event);
             } else {
-                &events_by_path
-            },
-        );
-        check_tuple_arity(
-            &selected_rule_index,
-            &container_arity,
-            &effective_events_by_path,
-            &mut ctx,
-        );
-        check_literal_lexical_constraints(
-            &selected_rule_index,
-            &effective_events_by_path,
-            &mut ctx,
-        );
-        check_numeric_form(&selected_rule_index, &effective_events_by_path, &mut ctx);
-        check_string_form(&selected_rule_index, &effective_events_by_path, &mut ctx);
-        check_patterns(&selected_rule_index, &effective_events_by_path, &mut ctx);
-        check_attribute_constraints(
-            &selected_rule_index,
-            &effective_events_by_path,
-            &schema.datatype_rules,
-            &mut ctx,
-        );
+                // All subsequent reads are keyed, never in map iteration order.
+                events.swap_remove(path);
+            }
+        }
+        checked.push((batch, events));
     }
+    // Native and portable attributes are indexed after their owners. Wait for
+    // selection and resolution before deciding which implicit rules remain.
+    if !schema.datatype_rules.is_empty() {
+        let mut rules = ExpandedRules::new();
+        let mut events = EventIndex::new();
+        for (path, event) in &events_by_path {
+            if plan.primary_rules.contains_key(path)
+                || plan.attributes.covered_attributes.contains(path)
+                || plan.defaults(event).is_none()
+            {
+                continue;
+            }
+            let mut constraints = serde_json::json!({});
+            if let Some(event) = plan.prepare(path, &mut constraints) {
+                rules.insert(path.clone(), constraints);
+                events.insert(path.clone(), event);
+            }
+        }
+        if !rules.is_empty() {
+            checked.push((rules, events));
+        }
+    }
+    let RulePlan {
+        resolution,
+        alternatives,
+        attributes,
+        ..
+    } = plan;
+    ctx.errors.extend(resolution.errors);
+    ctx.errors.extend(alternatives.errors);
+    for (rules, events) in &checked {
+        check_datatypes(rules, events, &mut ctx);
+    }
+    for (rules, events) in &checked {
+        check_kinds(rules, events, &mut ctx, &checked[0].1);
+    }
+    for (rules, events) in &checked {
+        check_container_kinds(rules, events, &mut ctx);
+    }
+    for (rules, events) in &checked {
+        check_tuple_arity(rules, &container_arity, events, &mut ctx);
+    }
+    for (rules, events) in &checked {
+        check_literal_lexical_constraints(rules, events, &mut ctx);
+    }
+    for (rules, events) in &checked {
+        check_numeric_form(rules, events, &mut ctx);
+    }
+    for (rules, events) in &checked {
+        check_string_form(rules, events, &mut ctx);
+    }
+    for (rules, events) in &checked {
+        check_patterns(rules, events, &mut ctx);
+    }
+    ctx.errors.extend(attributes.errors);
     check_world_policy(
         schema,
         aes,
@@ -1495,7 +1534,7 @@ fn validate_inner(
 fn finalize_result(
     ctx: DiagContext,
     bound_paths: &BTreeSet<String>,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    events_by_path: &EventIndex,
 ) -> ResultEnvelope {
     if !ctx.errors.is_empty() {
         return ResultEnvelope {
@@ -1514,8 +1553,8 @@ fn finalize_result(
     }
 }
 
-fn build_rule_index(schema: &Schema, ctx: &mut DiagContext) -> BTreeMap<String, JsonValue> {
-    let mut index = BTreeMap::new();
+fn build_rule_index(schema: &Schema, ctx: &mut DiagContext) -> ExpandedRules {
+    let mut index = ExpandedRules::new();
     let allowlist = &schema.datatype_allowlist;
 
     if let Some(reference_policy) = schema.reference_policy.as_deref()
@@ -1751,13 +1790,24 @@ fn validate_constraint_tree(
         }
     }
 
-    for key in [
-        "type",
-        "null_value",
-        "sign",
-        "datatype",
-        "temporal_context_policy",
-    ] {
+    if constraints.get("kind").is_some_and(|kind| {
+        matches!(
+            kind.as_str(),
+            None | Some("" | "IntegerLiteral" | "FloatLiteral")
+        )
+    }) || constraints
+        .get("container_kind")
+        .is_some_and(|kind| !matches!(kind.as_str(), Some("tuple" | "list")))
+        || constraints
+            .get("number_form")
+            .is_some_and(|form| !matches!(form.as_str(), Some("integer" | "decimal" | "exponent")))
+        || constraints.get("integral").is_some_and(|v| !v.is_boolean())
+    {
+        emit_selector_diagnostic(ctx, path, "invalid_schema_policy");
+        return false;
+    }
+
+    for key in ["null_value", "sign", "datatype", "temporal_context_policy"] {
         if constraints.get(key).is_some_and(|value| !value.is_string()) {
             emit_error(
                 ctx,
@@ -2069,7 +2119,7 @@ fn validate_reference_constraints(
     let reference_target_pattern = constraints
         .get("reference_target_pattern")
         .and_then(JsonValue::as_str);
-    let expected_type = constraints.get("type").and_then(JsonValue::as_str);
+    let expected_kind = constraints.get("kind").and_then(JsonValue::as_str);
 
     if constraints.get("reference").is_some()
         && !matches!(reference, Some("allow" | "forbid" | "require"))
@@ -2160,7 +2210,7 @@ fn validate_reference_constraints(
         return false;
     }
 
-    if reference == Some("forbid") && expected_type.is_some_and(is_reference_type) {
+    if reference == Some("forbid") && expected_kind.is_some_and(is_reference_kind) {
         emit_error(
             ctx,
             ValidationDiagnostic {
@@ -2173,7 +2223,7 @@ fn validate_reference_constraints(
         return false;
     }
 
-    if reference == Some("require") && expected_type.is_some_and(|value| !is_reference_type(value))
+    if reference == Some("require") && expected_kind.is_some_and(|value| !is_reference_kind(value))
     {
         emit_error(
             ctx,
@@ -2187,7 +2237,7 @@ fn validate_reference_constraints(
         return false;
     }
 
-    if reference_kind == Some("clone") && expected_type == Some("PointerReference") {
+    if reference_kind == Some("clone") && expected_kind == Some("PointerReference") {
         emit_error(
             ctx,
             ValidationDiagnostic {
@@ -2200,7 +2250,7 @@ fn validate_reference_constraints(
         return false;
     }
 
-    if reference_kind == Some("pointer") && expected_type == Some("CloneReference") {
+    if reference_kind == Some("pointer") && expected_kind == Some("CloneReference") {
         emit_error(
             ctx,
             ValidationDiagnostic {
@@ -2214,7 +2264,7 @@ fn validate_reference_constraints(
     }
 
     if schema.reference_policy.as_deref() == Some("forbid")
-        && (reference == Some("require") || expected_type.is_some_and(is_reference_type))
+        && (reference == Some("require") || expected_kind.is_some_and(is_reference_kind))
     {
         emit_error(
             ctx,
@@ -2231,60 +2281,129 @@ fn validate_reference_constraints(
     true
 }
 
-fn merge_datatype_rules(
-    rule_index: &BTreeMap<String, JsonValue>,
-    datatype_rules: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
-) -> BTreeMap<String, JsonValue> {
-    merge_datatype_rules_inner(rule_index, datatype_rules, events_by_path, false)
+/// Prepare each rule once. Buffer diagnostics from later phases to preserve
+/// their ordering across overlapping batches and implicit datatype rules.
+struct RulePlan<'a> {
+    schema: &'a Schema,
+    events: &'a EventIndex,
+    primary_rules: &'a BTreeMap<String, usize>,
+    max_steps: usize,
+    references: &'a mut DiagContext,
+    resolution: DiagContext,
+    alternatives: DiagContext,
+    attributes: DiagContext,
 }
 
-fn merge_datatype_rules_inner(
-    rule_index: &BTreeMap<String, JsonValue>,
-    datatype_rules: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
-    selected_only: bool,
-) -> BTreeMap<String, JsonValue> {
-    let mut merged = rule_index.clone();
-
-    let entries: Box<dyn Iterator<Item = (&String, &EventInfo)> + '_> = if selected_only {
-        Box::new(
-            rule_index
-                .keys()
-                .filter_map(|path| events_by_path.get(path).map(|event| (path, event))),
-        )
-    } else {
-        Box::new(events_by_path.iter())
-    };
-    for (path, event) in entries {
-        let Some(datatype) = event.datatype.as_deref() else {
-            continue;
-        };
-        let Some(JsonValue::Object(datatype_constraints)) =
-            datatype_rules.get(&datatype_base(datatype).to_lowercase())
-        else {
-            continue;
-        };
-
-        let mut effective = match merged.get(path) {
-            Some(JsonValue::Object(existing)) => existing.clone(),
-            _ => serde_json::Map::new(),
-        };
-
-        for (key, value) in datatype_constraints {
-            effective
-                .entry(key.clone())
-                .or_insert_with(|| value.clone());
-        }
-
-        merged.insert(path.clone(), JsonValue::Object(effective));
+impl<'a> RulePlan<'a> {
+    fn defaults(&self, event: &EventInfo) -> Option<&'a serde_json::Map<String, JsonValue>> {
+        let datatype = event.datatype.as_deref()?;
+        self.schema
+            .datatype_rules
+            .get(&datatype_base(datatype).to_lowercase())?
+            .as_object()
     }
 
-    merged
+    fn prepare(&mut self, path: &str, constraints: &mut JsonValue) -> Option<EventInfo> {
+        let original = self.events.get(path)?;
+        // Supplemental rules must not reinstate a primary override.
+        let primary = self
+            .primary_rules
+            .get(path)
+            .map(|&index| &self.schema.rules[index].constraints);
+        let inherit = |constraints: &mut JsonValue,
+                       defaults: &serde_json::Map<String, JsonValue>,
+                       reference: bool| {
+            if let Some(explicit) = constraints.as_object_mut() {
+                for (key, value) in defaults {
+                    let reference_key = matches!(
+                        key.as_str(),
+                        "reference"
+                            | "reference_kind"
+                            | "reference_target_pattern"
+                            | "resolve_reference_form"
+                    );
+                    if reference_key == reference
+                        && primary.is_none_or(|rule| rule.get(key).is_none())
+                    {
+                        explicit.entry(key.clone()).or_insert_with(|| value.clone());
+                    }
+                }
+            }
+        };
+        if let Some(defaults) = self.defaults(original) {
+            inherit(constraints, defaults, true);
+        }
+        check_reference_form(path, constraints, original, self.references);
+        let resolve = is_reference_kind(&original.value_type)
+            && constraints
+                .get("resolve_reference_form")
+                .and_then(JsonValue::as_bool)
+                == Some(true);
+        let event = if resolve {
+            let mut exhausted = false;
+            let terminal = resolve_terminal_reference_event(
+                original,
+                self.events,
+                &mut BTreeSet::new(),
+                self.max_steps,
+                &mut exhausted,
+            );
+            if exhausted {
+                emit_resource_error(
+                    &mut self.resolution,
+                    path,
+                    format!(
+                        "Reference resolution exceeded max_reference_resolution_steps {}",
+                        self.max_steps
+                    ),
+                    original.span,
+                );
+            }
+            EventInfo {
+                span: original.span,
+                ..terminal?
+            }
+        } else {
+            original.clone()
+        };
+        if let Some(defaults) = self.defaults(&event) {
+            inherit(constraints, defaults, false);
+        }
+
+        let mut checks = AttributeChecks {
+            defaults: &self.schema.datatype_rules,
+            outcomes: HashMap::new(),
+        };
+        let mut local = DiagContext::default();
+        select_alternative(path, &event, constraints, &mut checks, &mut local);
+        self.alternatives.errors.append(&mut local.errors);
+        if constraints.get("attributes").is_some()
+            || constraints
+                .get("closed_attributes")
+                .and_then(JsonValue::as_bool)
+                == Some(true)
+        {
+            validate_attribute_map(
+                path,
+                &event.attributes,
+                constraints,
+                &mut checks,
+                &mut local,
+            );
+        }
+        self.attributes.errors.append(&mut local.errors);
+        // A target's projected metadata does not consume the alias's own attributes.
+        if !resolve {
+            self.attributes
+                .covered_attributes
+                .extend(local.covered_attributes);
+        }
+        Some(event)
+    }
 }
 
 fn check_presence(
-    rule_index: &BTreeMap<String, JsonValue>,
+    rule_index: &ExpandedRules,
     bound_paths: &BTreeSet<String>,
     ctx: &mut DiagContext,
 ) {
@@ -2308,18 +2427,172 @@ fn check_presence(
     }
 }
 
-fn check_types(
-    rule_index: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
+fn check_datatypes(rules: &ExpandedRules, events: &EventIndex, ctx: &mut DiagContext) {
+    for (path, constraints) in rules {
+        let Some(event) = events.get(path) else {
+            continue;
+        };
+        if let Some(expected_datatype) = constraints.get("datatype").and_then(JsonValue::as_str)
+            && event.datatype.as_deref() != Some(expected_datatype)
+        {
+            emit_error(
+                ctx,
+                ValidationDiagnostic {
+                    path: Some(path.clone()),
+                    code: String::from("datatype_mismatch"),
+                    phase: String::from("schema_validation"),
+                    span: event.span,
+                },
+            );
+        }
+    }
+}
+
+fn check_kinds(
+    rule_index: &ExpandedRules,
+    events_by_path: &EventIndex,
     ctx: &mut DiagContext,
-    parent_context: &BTreeMap<String, EventInfo>,
+    parent_context: &EventIndex,
 ) {
     for (path, constraints) in rule_index {
         let Some(event) = events_by_path.get(path) else {
             continue;
         };
 
-        if let Some(expected_container) = constraints.get("type_is").and_then(JsonValue::as_str) {
+        if let Some(expected_kind) = constraints.get("kind").and_then(JsonValue::as_str)
+            && !kind_matches(expected_kind, &event.value_type, constraints)
+        {
+            let code = if is_tuple_element_path(path, parent_context) {
+                "tuple_element_kind_mismatch"
+            } else {
+                "kind_mismatch"
+            };
+            emit_error(
+                ctx,
+                ValidationDiagnostic {
+                    path: Some(path.clone()),
+                    code: String::from(code),
+                    phase: String::from("schema_validation"),
+                    span: event.span,
+                },
+            );
+        }
+    }
+}
+
+fn check_reference_policy(schema: &Schema, events_by_path: &EventIndex, ctx: &mut DiagContext) {
+    if schema.reference_policy.as_deref().unwrap_or("allow") == "forbid" {
+        for (path, event) in events_by_path {
+            if !is_reference_kind(&event.value_type) {
+                continue;
+            }
+            emit_error(
+                ctx,
+                ValidationDiagnostic {
+                    path: Some(path.to_owned()),
+                    code: String::from("reference_forbidden"),
+                    phase: String::from("schema_validation"),
+                    span: event.span,
+                },
+            );
+        }
+    }
+}
+
+fn check_reference_form(
+    path: &str,
+    constraints: &JsonValue,
+    event: &EventInfo,
+    ctx: &mut DiagContext,
+) {
+    let reference = constraints.get("reference").and_then(JsonValue::as_str);
+    let reference_kind = constraints
+        .get("reference_kind")
+        .and_then(JsonValue::as_str);
+    let reference_target_pattern = constraints
+        .get("reference_target_pattern")
+        .and_then(JsonValue::as_str);
+
+    match reference {
+        Some("allow") | None => {}
+        Some("forbid") => {
+            if is_reference_kind(&event.value_type) {
+                emit_error(
+                    ctx,
+                    ValidationDiagnostic {
+                        path: Some(path.to_owned()),
+                        code: String::from("reference_forbidden"),
+                        phase: String::from("schema_validation"),
+                        span: event.span,
+                    },
+                );
+            }
+        }
+        Some("require") => {
+            if !is_reference_kind(&event.value_type) {
+                emit_error(
+                    ctx,
+                    ValidationDiagnostic {
+                        path: Some(path.to_owned()),
+                        code: String::from("reference_required"),
+                        phase: String::from("schema_validation"),
+                        span: event.span,
+                    },
+                );
+                return;
+            }
+
+            let expected_kind = match reference_kind {
+                Some("clone") => Some("CloneReference"),
+                Some("pointer") => Some("PointerReference"),
+                _ => None,
+            };
+            if expected_kind.is_some_and(|expected| event.value_type != expected) {
+                emit_error(
+                    ctx,
+                    ValidationDiagnostic {
+                        path: Some(path.to_owned()),
+                        code: String::from("reference_kind_mismatch"),
+                        phase: String::from("schema_validation"),
+                        span: event.span,
+                    },
+                );
+            }
+        }
+        _ => {}
+    }
+
+    if let Some(pattern) = reference_target_pattern
+        && is_reference_kind(&event.value_type)
+        && event.reference_path.as_ref().is_some_and(|segments| {
+            !matches_portable_pattern(pattern, &format_reference_target_path(segments))
+        })
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: String::from("reference_target_mismatch"),
+                phase: String::from("schema_validation"),
+                span: event.span,
+            },
+        );
+    }
+}
+
+fn check_container_kinds(
+    rule_index: &ExpandedRules,
+    events_by_path: &EventIndex,
+    ctx: &mut DiagContext,
+) {
+    for (path, constraints) in rule_index {
+        let Some(event) = events_by_path.get(path) else {
+            continue;
+        };
+        if let Some(expected_container) = constraints
+            .get("container_kind")
+            .and_then(JsonValue::as_str)
+        {
             let ok = match expected_container {
                 "list" => matches!(event.value_type.as_str(), "ListLiteral" | "ListNode"),
                 "tuple" => event.value_type == "TupleLiteral",
@@ -2337,150 +2610,13 @@ fn check_types(
                 );
             }
         }
-
-        if let Some(expected_datatype) = constraints.get("datatype").and_then(JsonValue::as_str)
-            && event.datatype.as_deref() != Some(expected_datatype)
-        {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("type_mismatch"),
-                    phase: String::from("schema_validation"),
-                    span: event.span,
-                },
-            );
-        }
-
-        if let Some(expected_type) = constraints.get("type").and_then(JsonValue::as_str)
-            && !type_matches(expected_type, &event.value_type, constraints)
-        {
-            let code = if is_tuple_element_path(path, parent_context) {
-                "TUPLE_ELEMENT_TYPE_MISMATCH"
-            } else {
-                "type_mismatch"
-            };
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from(code),
-                    phase: String::from("schema_validation"),
-                    span: event.span,
-                },
-            );
-        }
-    }
-}
-
-fn check_reference_forms(
-    schema: &Schema,
-    rule_index: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
-    ctx: &mut DiagContext,
-    global_policy: bool,
-) {
-    if global_policy && schema.reference_policy.as_deref().unwrap_or("allow") == "forbid" {
-        for (path, event) in events_by_path {
-            if !is_reference_type(&event.value_type) {
-                continue;
-            }
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("reference_forbidden"),
-                    phase: String::from("schema_validation"),
-                    span: event.span,
-                },
-            );
-        }
-    }
-
-    for (path, constraints) in rule_index {
-        let reference = constraints.get("reference").and_then(JsonValue::as_str);
-        let reference_kind = constraints
-            .get("reference_kind")
-            .and_then(JsonValue::as_str);
-        let reference_target_pattern = constraints
-            .get("reference_target_pattern")
-            .and_then(JsonValue::as_str);
-        let Some(event) = events_by_path.get(path) else {
-            continue;
-        };
-
-        match reference {
-            Some("allow") | None => {}
-            Some("forbid") => {
-                if is_reference_type(&event.value_type) {
-                    emit_error(
-                        ctx,
-                        ValidationDiagnostic {
-                            path: Some(path.clone()),
-                            code: String::from("reference_forbidden"),
-                            phase: String::from("schema_validation"),
-                            span: event.span,
-                        },
-                    );
-                }
-            }
-            Some("require") => {
-                if !is_reference_type(&event.value_type) {
-                    emit_error(
-                        ctx,
-                        ValidationDiagnostic {
-                            path: Some(path.clone()),
-                            code: String::from("reference_required"),
-                            phase: String::from("schema_validation"),
-                            span: event.span,
-                        },
-                    );
-                    continue;
-                }
-
-                let expected_type = match reference_kind {
-                    Some("clone") => Some("CloneReference"),
-                    Some("pointer") => Some("PointerReference"),
-                    _ => None,
-                };
-                if expected_type.is_some_and(|expected| event.value_type != expected) {
-                    emit_error(
-                        ctx,
-                        ValidationDiagnostic {
-                            path: Some(path.clone()),
-                            code: String::from("reference_kind_mismatch"),
-                            phase: String::from("schema_validation"),
-                            span: event.span,
-                        },
-                    );
-                }
-            }
-            _ => {}
-        }
-
-        if let Some(pattern) = reference_target_pattern
-            && is_reference_type(&event.value_type)
-            && event.reference_path.as_ref().is_some_and(|segments| {
-                !matches_portable_pattern(pattern, &format_reference_target_path(segments))
-            })
-        {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("reference_target_mismatch"),
-                    phase: String::from("schema_validation"),
-                    span: event.span,
-                },
-            );
-        }
     }
 }
 
 fn check_tuple_arity(
-    rule_index: &BTreeMap<String, JsonValue>,
+    rule_index: &ExpandedRules,
     container_arity: &BTreeMap<String, usize>,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    events_by_path: &EventIndex,
     ctx: &mut DiagContext,
 ) {
     for (path, constraints) in rule_index {
@@ -2530,8 +2666,8 @@ fn check_tuple_arity(
 }
 
 fn check_literal_lexical_constraints(
-    rule_index: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    rule_index: &ExpandedRules,
+    events_by_path: &EventIndex,
     ctx: &mut DiagContext,
 ) {
     for (path, constraints) in rule_index {
@@ -2776,24 +2912,135 @@ fn check_temporal_field_constraints(
     }
 }
 
+struct NumberProperties {
+    form: &'static str,
+    integral: bool,
+}
+
+/// AEON and AES already establish the finite number token. Inspect its form and
+/// scale without converting the coefficient or expanding an unbounded exponent.
+fn number_properties(raw: &str) -> NumberProperties {
+    let (mantissa, exponent) = raw
+        .split_once(['e', 'E'])
+        .map_or((raw, None), |(m, e)| (m, Some(e)));
+    let mut after_point = false;
+    let mut fractional = 0usize;
+    let mut trailing_zeros = 0usize;
+    let mut nonzero = false;
+    for byte in mantissa.bytes() {
+        match byte {
+            b'.' => after_point = true,
+            b'0'..=b'9' => {
+                fractional += usize::from(after_point);
+                if byte == b'0' {
+                    trailing_zeros += 1;
+                } else {
+                    nonzero = true;
+                    trailing_zeros = 0;
+                }
+            }
+            _ => {} // Sign and digit separators.
+        }
+    }
+    let form = if exponent.is_some() {
+        "exponent"
+    } else if after_point {
+        "decimal"
+    } else {
+        "integer"
+    };
+    // Only the comparison with fractional - trailing_zeros matters, so
+    // magnitudes exceeding the token length are indistinguishable.
+    let exponent = exponent.unwrap_or_default();
+    let magnitude = exponent
+        .bytes()
+        .filter(u8::is_ascii_digit)
+        .fold(0usize, |n, b| {
+            n.saturating_mul(10)
+                .saturating_add(usize::from(b - b'0'))
+                .min(raw.len() + 1)
+        });
+    let integral = !nonzero
+        || if exponent.starts_with('-') {
+            trailing_zeros >= fractional + magnitude
+        } else {
+            trailing_zeros + magnitude >= fractional
+        };
+    NumberProperties { form, integral }
+}
+
+fn number_failures(
+    kind: &str,
+    raw: &str,
+    constraints: &JsonValue,
+) -> impl Iterator<Item = &'static str> + use<> {
+    let form = constraints.get("number_form").and_then(JsonValue::as_str);
+    let integral = constraints.get("integral").and_then(JsonValue::as_bool);
+    let mut errors = [None, None];
+    if form.is_some() || integral.is_some() {
+        if kind == "NumberLiteral" && !raw.is_empty() {
+            let actual = number_properties(raw);
+            if form.is_some_and(|expected| expected != actual.form) {
+                errors[0] = Some("numeric_form_violation");
+            }
+            if integral.is_some_and(|expected| expected != actual.integral) {
+                errors[1] = Some("numeric_form_violation");
+            }
+        } else if constraints
+            .get("kind")
+            .and_then(JsonValue::as_str)
+            .is_none_or(|expected| kind_matches(expected, kind, constraints))
+        {
+            errors[0] = Some("constraint_inapplicable");
+        }
+    }
+    errors.into_iter().flatten()
+}
+
+fn check_number_predicates(
+    path: &str,
+    kind: &str,
+    raw: &str,
+    span: Option<[usize; 2]>,
+    constraints: &JsonValue,
+    ctx: &mut DiagContext,
+) {
+    for code in number_failures(kind, raw, constraints) {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: code.to_owned(),
+                phase: "schema_validation".into(),
+                span,
+            },
+        );
+    }
+}
+
 fn check_numeric_form(
-    rule_index: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    rule_index: &ExpandedRules,
+    events_by_path: &EventIndex,
     ctx: &mut DiagContext,
 ) {
     for (path, constraints) in rule_index {
         let Some(event) = events_by_path.get(path) else {
             continue;
         };
+        check_number_predicates(
+            path,
+            &event.value_type,
+            &event.raw,
+            event.span,
+            constraints,
+            ctx,
+        );
         if !is_digit_form_literal(&event.value_type) {
             continue;
         }
 
         if constraints.get("sign").and_then(JsonValue::as_str) == Some("unsigned")
-            && matches!(
-                event.value_type.as_str(),
-                "NumberLiteral" | "IntegerLiteral" | "FloatLiteral" | "RadixLiteral"
-            )
+            && matches!(event.value_type.as_str(), "NumberLiteral" | "RadixLiteral")
             && is_form_negative(&event.raw)
         {
             emit_error(
@@ -2912,8 +3159,8 @@ fn check_numeric_form(
 }
 
 fn check_string_form(
-    rule_index: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    rule_index: &ExpandedRules,
+    events_by_path: &EventIndex,
     ctx: &mut DiagContext,
 ) {
     for (path, constraints) in rule_index {
@@ -2958,11 +3205,7 @@ fn check_string_form(
     }
 }
 
-fn check_patterns(
-    rule_index: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
-    ctx: &mut DiagContext,
-) {
+fn check_patterns(rule_index: &ExpandedRules, events_by_path: &EventIndex, ctx: &mut DiagContext) {
     for (path, constraints) in rule_index {
         let Some(pattern) = constraints.get("pattern").and_then(JsonValue::as_str) else {
             continue;
@@ -2990,35 +3233,56 @@ fn check_patterns(
     }
 }
 
-fn check_attribute_constraints(
-    rule_index: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
-    datatype_rules: &BTreeMap<String, JsonValue>,
-    ctx: &mut DiagContext,
-) {
-    for (path, constraints) in rule_index {
-        let Some(event) = events_by_path.get(path) else {
-            continue;
-        };
-        let has_attribute_rules = constraints
-            .get("attributes")
-            .is_some_and(|value| value.is_object());
-        let closed_attributes = constraints
-            .get("closed_attributes")
-            .and_then(JsonValue::as_bool)
-            .unwrap_or(false);
-        if !has_attribute_rules && !closed_attributes {
-            continue;
+// Within one effective rule, the receiving path identifies a single entry.
+// Common constraints and alternatives (including rejected ones) can reach
+// the same child through recursively applied datatype defaults.
+struct AttributeChecks<'a> {
+    defaults: &'a BTreeMap<String, JsonValue>,
+    outcomes: HashMap<String, HashMap<JsonValue, DiagContext>>,
+}
+
+impl AttributeChecks<'_> {
+    fn validate(
+        &mut self,
+        path: &str,
+        entry: &EventInfo,
+        constraints: &JsonValue,
+        ctx: &mut DiagContext,
+    ) {
+        if self.defaults.is_empty() {
+            validate_attribute_entry(path, entry, constraints, self, ctx);
+            return;
         }
-        validate_attribute_map(path, &event.attributes, constraints, datatype_rules, ctx);
+        let outcome = match self
+            .outcomes
+            .get(path)
+            .and_then(|rules| rules.get(constraints))
+        {
+            Some(cached) => cached,
+            None => {
+                let mut result = DiagContext::default();
+                validate_attribute_entry(path, entry, constraints, self, &mut result);
+                self.outcomes
+                    .entry(path.to_owned())
+                    .or_default()
+                    .entry(constraints.clone())
+                    .or_insert(result)
+            }
+        };
+        // Replay into this probe only. A rejected branch must not claim
+        // coverage or publish diagnostics to the enclosing rule.
+        ctx.errors.extend_from_slice(&outcome.errors);
+        ctx.warnings.extend_from_slice(&outcome.warnings);
+        ctx.covered_attributes
+            .extend(outcome.covered_attributes.iter().cloned());
     }
 }
 
 fn validate_attribute_map(
     base_path: &str,
-    attributes: &BTreeMap<String, AttributeInfo>,
+    attributes: &BTreeMap<String, EventInfo>,
     constraints: &JsonValue,
-    datatype_rules: &BTreeMap<String, JsonValue>,
+    checks: &mut AttributeChecks<'_>,
     ctx: &mut DiagContext,
 ) {
     let attribute_rules = constraints.get("attributes").and_then(JsonValue::as_object);
@@ -3046,13 +3310,10 @@ fn validate_attribute_map(
             let Some(entry) = entry else {
                 continue;
             };
-            validate_attribute_entry(
-                &child_path,
-                entry,
-                child_constraints_value,
-                datatype_rules,
-                ctx,
-            );
+            if !checks.defaults.is_empty() {
+                ctx.covered_attributes.insert(child_path.clone());
+            }
+            checks.validate(&child_path, entry, child_constraints_value, ctx);
         }
     }
 
@@ -3083,16 +3344,53 @@ fn validate_attribute_map(
 
 fn validate_attribute_entry(
     path: &str,
-    entry: &AttributeInfo,
+    entry: &EventInfo,
     constraints: &JsonValue,
-    datatype_rules: &BTreeMap<String, JsonValue>,
+    checks: &mut AttributeChecks<'_>,
     ctx: &mut DiagContext,
 ) {
-    let effective_constraints =
-        merge_attribute_datatype_rules(constraints, entry.datatype.as_deref(), datatype_rules);
+    #[cfg(test)]
+    tests::ATTRIBUTE_VISITS.set(tests::ATTRIBUTE_VISITS.get() + 1);
+    let mut effective_constraints =
+        merge_attribute_datatype_rules(constraints, entry.datatype.as_deref(), checks.defaults);
+    if effective_constraints.get("any_of").is_some() {
+        select_alternative(path, entry, &mut effective_constraints, checks, ctx);
+    }
+
+    if let Some(expected_datatype) = effective_constraints
+        .get("datatype")
+        .and_then(JsonValue::as_str)
+        && entry.datatype.as_deref() != Some(expected_datatype)
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(String::from(path)),
+                code: String::from("datatype_mismatch"),
+                phase: String::from("schema_validation"),
+                span: entry.span,
+            },
+        );
+    }
+
+    if let Some(expected_kind) = effective_constraints
+        .get("kind")
+        .and_then(JsonValue::as_str)
+        && !kind_matches(expected_kind, &entry.value_type, &effective_constraints)
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(String::from(path)),
+                code: String::from("kind_mismatch"),
+                phase: String::from("schema_validation"),
+                span: entry.span,
+            },
+        );
+    }
 
     if let Some(expected_container) = effective_constraints
-        .get("type_is")
+        .get("container_kind")
         .and_then(JsonValue::as_str)
     {
         let ok = match expected_container {
@@ -3113,38 +3411,6 @@ fn validate_attribute_entry(
         }
     }
 
-    if let Some(expected_type) = effective_constraints
-        .get("type")
-        .and_then(JsonValue::as_str)
-        && !type_matches(expected_type, &entry.value_type, &effective_constraints)
-    {
-        emit_error(
-            ctx,
-            ValidationDiagnostic {
-                path: Some(String::from(path)),
-                code: String::from("type_mismatch"),
-                phase: String::from("schema_validation"),
-                span: entry.span,
-            },
-        );
-    }
-
-    if let Some(expected_datatype) = effective_constraints
-        .get("datatype")
-        .and_then(JsonValue::as_str)
-        && entry.datatype.as_deref() != Some(expected_datatype)
-    {
-        emit_error(
-            ctx,
-            ValidationDiagnostic {
-                path: Some(String::from(path)),
-                code: String::from("type_mismatch"),
-                phase: String::from("schema_validation"),
-                span: entry.span,
-            },
-        );
-    }
-
     check_attribute_lexical_constraints(path, entry, &effective_constraints, ctx);
 
     if let Some(reference) = effective_constraints
@@ -3152,7 +3418,7 @@ fn validate_attribute_entry(
         .and_then(JsonValue::as_str)
     {
         match reference {
-            "forbid" if is_reference_type(&entry.value_type) => emit_error(
+            "forbid" if is_reference_kind(&entry.value_type) => emit_error(
                 ctx,
                 ValidationDiagnostic {
                     path: Some(String::from(path)),
@@ -3161,7 +3427,7 @@ fn validate_attribute_entry(
                     span: entry.span,
                 },
             ),
-            "require" if !is_reference_type(&entry.value_type) => emit_error(
+            "require" if !is_reference_kind(&entry.value_type) => emit_error(
                 ctx,
                 ValidationDiagnostic {
                     path: Some(String::from(path)),
@@ -3187,7 +3453,7 @@ fn validate_attribute_entry(
             "pointer" => Some("PointerReference"),
             _ => None,
         };
-        if expected.is_some_and(|expected_type| entry.value_type != expected_type) {
+        if expected.is_some_and(|expected_kind| entry.value_type != expected_kind) {
             emit_error(
                 ctx,
                 ValidationDiagnostic {
@@ -3200,16 +3466,21 @@ fn validate_attribute_entry(
         }
     }
 
+    check_number_predicates(
+        path,
+        &entry.value_type,
+        &entry.raw,
+        entry.span,
+        &effective_constraints,
+        ctx,
+    );
     if is_digit_form_literal(&entry.value_type) {
         let digit_count = count_form_digits(&entry.value_type, &entry.raw);
         if effective_constraints
             .get("sign")
             .and_then(JsonValue::as_str)
             == Some("unsigned")
-            && matches!(
-                entry.value_type.as_str(),
-                "NumberLiteral" | "IntegerLiteral" | "FloatLiteral" | "RadixLiteral"
-            )
+            && matches!(entry.value_type.as_str(), "NumberLiteral" | "RadixLiteral")
             && is_form_negative(&entry.raw)
         {
             emit_error(
@@ -3386,13 +3657,7 @@ fn validate_attribute_entry(
         .get("attributes")
         .is_some_and(|value| value.is_object());
     if has_nested_rules || closed_attributes {
-        validate_attribute_map(
-            path,
-            &entry.attributes,
-            &effective_constraints,
-            datatype_rules,
-            ctx,
-        );
+        validate_attribute_map(path, &entry.attributes, &effective_constraints, checks, ctx);
     }
 }
 
@@ -3422,7 +3687,7 @@ fn check_world_policy(
     schema: &Schema,
     aes: &[AesEvent],
     bound_paths: &BTreeSet<String>,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    events_by_path: &EventIndex,
     ctx: &mut DiagContext,
     identity_state: &mut IdentitySelectorState,
     planned_matches: &BTreeMap<usize, Rc<BTreeSet<String>>>,
@@ -3481,7 +3746,7 @@ fn check_world_policy(
 
 fn build_guarantees(
     bound_paths: &BTreeSet<String>,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    events_by_path: &EventIndex,
 ) -> BTreeMap<String, Vec<String>> {
     let mut guarantees = BTreeMap::new();
 
@@ -3491,11 +3756,10 @@ fn build_guarantees(
         };
         let mut labels = vec![String::from("present")];
         match event.value_type.as_str() {
-            "NumberLiteral" | "IntegerLiteral" => {
-                labels.push(String::from("integer-representable"));
-                labels.push(String::from("float-representable"));
-            }
-            "FloatLiteral" => {
+            "NumberLiteral" => {
+                if !event.raw.is_empty() && number_properties(&event.raw).integral {
+                    labels.push(String::from("integer-representable"));
+                }
                 labels.push(String::from("float-representable"));
             }
             "StringLiteral" | "ProseLiteral" => {
@@ -3520,41 +3784,47 @@ fn hydrate_indexed_fallback(
     path: &str,
     elements: &[EventValue],
     parent_span: Option<[usize; 2]>,
-    events_by_path: &mut BTreeMap<String, EventInfo>,
+    events_by_path: &mut EventIndex,
 ) {
     for (index, element) in elements.iter().enumerate() {
         let child_path = format!("{path}[{index}]");
         events_by_path
             .entry(child_path)
             .or_insert_with(|| EventInfo {
-                fallback: true,
-                identity: element.structural_id.clone(),
-                value_type: element.value_type.clone(),
-                datatype: None,
-                raw: element.raw.clone().unwrap_or_default(),
-                value: element.value.clone(),
                 span: parent_span,
-                attributes: BTreeMap::new(),
-                reference_path: element.path.clone(),
+                data: Rc::new(EventData {
+                    fallback: true,
+                    identity: element.structural_id.clone(),
+                    value_type: element.value_type.clone(),
+                    datatype: None,
+                    raw: element.constraint_raw(),
+                    value: element.value.clone(),
+                    attributes: BTreeMap::new(),
+                    reference_path: element.path.clone(),
+                }),
             });
     }
 }
 
 fn build_attribute_info_map(
     annotations: &BTreeMap<String, AttributeEntry>,
-) -> BTreeMap<String, AttributeInfo> {
+) -> BTreeMap<String, EventInfo> {
     let mut mapped = BTreeMap::new();
     for (key, entry) in annotations {
         mapped.insert(
             key.clone(),
-            AttributeInfo {
-                identity: entry.structural_id.clone(),
-                value_type: entry.value.value_type.clone(),
-                datatype: entry.datatype.clone(),
-                raw: entry.value.raw.clone().unwrap_or_default(),
-                value: entry.value.value.clone(),
+            EventInfo {
                 span: None,
-                attributes: build_attribute_info_map(&entry.annotations),
+                data: Rc::new(EventData {
+                    fallback: false,
+                    reference_path: None,
+                    identity: entry.structural_id.clone(),
+                    value_type: entry.value.value_type.clone(),
+                    datatype: entry.datatype.clone(),
+                    raw: entry.value.constraint_raw(),
+                    value: entry.value.value.clone(),
+                    attributes: build_attribute_info_map(&entry.annotations),
+                }),
             },
         );
     }
@@ -3563,89 +3833,14 @@ fn build_attribute_info_map(
 
 fn hydrate_attribute_info_events(
     base_path: &str,
-    attributes: &BTreeMap<String, AttributeInfo>,
-    events_by_path: &mut BTreeMap<String, EventInfo>,
+    attributes: &BTreeMap<String, EventInfo>,
+    events_by_path: &mut EventIndex,
 ) {
     for (key, entry) in attributes {
         let attribute_path = format_attribute_path(base_path, key);
-        events_by_path.insert(
-            attribute_path.clone(),
-            EventInfo {
-                fallback: false,
-                identity: entry.identity.clone(),
-                value_type: entry.value_type.clone(),
-                datatype: entry.datatype.clone(),
-                raw: entry.raw.clone(),
-                value: entry.value.clone(),
-                span: entry.span,
-                attributes: entry.attributes.clone(),
-                reference_path: None,
-            },
-        );
+        events_by_path.insert(attribute_path.clone(), entry.clone());
         hydrate_attribute_info_events(&attribute_path, &entry.attributes, events_by_path);
     }
-}
-
-fn resolve_reference_form_events(
-    rule_index: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
-    resource_policy: &ResourcePolicy,
-    ctx: &mut DiagContext,
-    selected_only: bool,
-) -> BTreeMap<String, EventInfo> {
-    let mut resolved = if selected_only {
-        rule_index
-            .keys()
-            .filter_map(|path| {
-                events_by_path
-                    .get(path)
-                    .map(|event| (path.clone(), event.clone()))
-            })
-            .collect()
-    } else {
-        events_by_path.clone()
-    };
-    for (path, constraints) in rule_index {
-        if constraints
-            .get("resolve_reference_form")
-            .and_then(JsonValue::as_bool)
-            != Some(true)
-        {
-            continue;
-        }
-        let Some(event) = events_by_path.get(path) else {
-            continue;
-        };
-        if !is_reference_type(&event.value_type) {
-            continue;
-        }
-        let mut exhausted = false;
-        let Some(terminal) = resolve_terminal_reference_event(
-            event,
-            events_by_path,
-            &mut BTreeSet::new(),
-            resource_policy.max_reference_resolution_steps,
-            &mut exhausted,
-        ) else {
-            if exhausted {
-                emit_resource_error(
-                    ctx,
-                    path,
-                    format!(
-                        "Reference resolution exceeded max_reference_resolution_steps {}",
-                        resource_policy.max_reference_resolution_steps
-                    ),
-                    event.span,
-                );
-            }
-            resolved.remove(path);
-            continue;
-        };
-        let mut effective = terminal.clone();
-        effective.span = event.span;
-        resolved.insert(path.clone(), effective);
-    }
-    resolved
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3654,6 +3849,47 @@ struct SelectorExpansion {
     count: usize,
     incomplete_candidate: bool,
     planned_matches: BTreeMap<usize, Rc<BTreeSet<String>>>,
+    primary_rules: BTreeMap<String, usize>,
+}
+
+/// Check resolved literals only at destinations within the selected schema.
+/// A document with an aeos:schema root can use top-level rules as helper data.
+pub fn schema_literal_check(
+    has_aeos_root: bool,
+) -> fn(&str, &aeon_core::Value) -> Option<&'static str> {
+    if has_aeos_root {
+        |path, value| schema_literal_error(path.strip_prefix("$.aeos.")?, value)
+    } else {
+        |path, value| schema_literal_error(path.strip_prefix("$.")?, value)
+    }
+}
+
+fn schema_literal_error(relative: &str, value: &aeon_core::Value) -> Option<&'static str> {
+    use aeon_core::Value;
+    // A user-defined attribute or datatype named like a constraint carries
+    // a constraint object, not the literal of the corresponding predicate.
+    if matches!(value, Value::ObjectNode { .. }) {
+        return None;
+    }
+    if !["rules.", "rules[", "datatype_rules.", "datatype_rules["]
+        .iter()
+        .any(|prefix| relative.starts_with(prefix))
+    {
+        return None;
+    }
+    match relative.rsplit('.').next()? {
+        "integral" if !matches!(value, Value::BooleanLiteral { .. }) => {
+            Some("integral must be boolean")
+        }
+        "number_form" if !matches!(value, Value::StringLiteral { .. }) => {
+            Some("number_form must be a string")
+        }
+        "container_kind" if !matches!(value, Value::StringLiteral { .. }) => {
+            Some("container_kind must be a string")
+        }
+        "kind" if !matches!(value, Value::StringLiteral { .. }) => Some("kind must be a string"),
+        _ => None,
+    }
 }
 
 /// Normalize a host number to the portable AEOS selector count domain.
@@ -3813,16 +4049,28 @@ fn is_per_parent_rule(constraints: &JsonValue) -> bool {
     constraints.get("required").and_then(JsonValue::as_bool) == Some(true)
 }
 
+// Start a new run only when a path repeats. Returning later matches to
+// an earlier run would reorder a selector that overlaps another rule.
+fn schedule_rule(batches: &mut Vec<ExpandedRules>, path: String, constraints: JsonValue) {
+    if batches.last().is_none_or(|batch| batch.contains_key(&path)) {
+        batches.push(ExpandedRules::new());
+    }
+    batches
+        .last_mut()
+        .expect("nonempty rule batches")
+        .insert(path, constraints);
+}
+
 fn expand_selector_rules(
-    rule_index: &BTreeMap<String, JsonValue>,
+    rule_index: &ExpandedRules,
     schema: &Schema,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    events_by_path: &EventIndex,
     ctx: &mut DiagContext,
     resource_policy: &ResourcePolicy,
     expansion: &mut SelectorExpansion,
     identity_state: &mut IdentitySelectorState,
-) -> BTreeMap<String, JsonValue> {
-    let mut expanded = rule_index.clone();
+) -> Vec<ExpandedRules> {
+    let mut batches = vec![ExpandedRules::new()];
     let mut parts_by_selector = BTreeMap::new();
     for rule in &schema.rules {
         if let Some(selector) = rule.selector.as_deref()
@@ -3836,8 +4084,16 @@ fn expand_selector_rules(
     let mut prefixes = BTreeMap::new();
     let mut ordinary_matches = BTreeMap::new();
     let mut candidate_reads = BTreeMap::new();
-    let mut primary_candidates = BTreeSet::new();
-    for (rule_index, rule) in schema.rules.iter().enumerate() {
+    // Exact rules still take precedence over ordinary selectors.
+    let mut ordinary = rule_index.keys().cloned().collect::<BTreeSet<_>>();
+    for (ordinal, rule) in schema.rules.iter().enumerate() {
+        if let Some(path) = rule.path.as_ref().filter(|p| !p.is_empty()) {
+            if !schema.datatype_rules.is_empty() {
+                expansion.primary_rules.insert(path.clone(), ordinal);
+            }
+            schedule_rule(&mut batches, path.clone(), rule_index[path].clone());
+            continue;
+        }
         let Some(selector) = rule
             .selector
             .as_deref()
@@ -3845,9 +4101,6 @@ fn expand_selector_rules(
         else {
             continue;
         };
-        if rule.path.as_ref().is_some_and(|path| !path.is_empty()) {
-            continue;
-        }
         let each = is_per_parent_rule(&rule.constraints);
         let counted = SELECTOR_COUNT_KEYS
             .iter()
@@ -3902,7 +4155,7 @@ fn expand_selector_rules(
         };
         let Some(resolved_paths) = resolved_paths else {
             if (parts.is_some() || candidate) && schema.world == "closed" {
-                expansion.planned_matches.insert(rule_index, Rc::default());
+                expansion.planned_matches.insert(ordinal, Rc::default());
             }
             continue;
         };
@@ -3948,7 +4201,7 @@ fn expand_selector_rules(
                     None,
                 );
                 expansion.incomplete_candidate = parts.is_some() || candidate;
-                return expanded;
+                return batches;
             }
             if require_field && !field_exists(&actual_path) {
                 emit_selector_diagnostic(ctx, &actual_path, "missing_required_field");
@@ -3959,35 +4212,19 @@ fn expand_selector_rules(
             if (parts.is_some() || candidate) && cached_fields.is_none() {
                 fields.push(actual_path.clone());
             }
-            match expanded.entry(actual_path) {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    if candidate {
-                        primary_candidates.insert(entry.key().clone());
-                    }
-                    entry.insert(rule.constraints.clone());
-                }
-                std::collections::btree_map::Entry::Occupied(mut entry) => {
-                    let path = entry.key();
-                    let additional = if !candidate && primary_candidates.remove(path) {
-                        let path = path.clone();
-                        Some((path, entry.insert(rule.constraints.clone())))
-                    } else if candidate || property_selector {
-                        Some((path.clone(), rule.constraints.clone()))
+            let first_ordinary = !candidate && ordinary.insert(actual_path.clone());
+            if candidate || first_ordinary || property_selector {
+                if !schema.datatype_rules.is_empty() {
+                    if first_ordinary {
+                        expansion.primary_rules.insert(actual_path.clone(), ordinal);
                     } else {
-                        None
-                    };
-                    if let Some((path, constraints)) = additional {
-                        let layer = identity_state
-                            .selector_rule_counts
-                            .entry(path.clone())
-                            .or_default();
-                        if *layer == identity_state.selector_rule_batches.len() {
-                            identity_state.selector_rule_batches.push(BTreeMap::new());
-                        }
-                        identity_state.selector_rule_batches[*layer].insert(path, constraints);
-                        *layer += 1;
+                        expansion
+                            .primary_rules
+                            .entry(actual_path.clone())
+                            .or_insert(ordinal);
                     }
                 }
+                schedule_rule(&mut batches, actual_path, rule.constraints.clone());
             }
         }
         if parts.is_some() || candidate {
@@ -3998,7 +4235,7 @@ fn expand_selector_rules(
             if schema.world == "closed" {
                 expansion
                     .planned_matches
-                    .insert(rule_index, Rc::new(matches.iter().cloned().collect()));
+                    .insert(ordinal, Rc::new(matches.iter().cloned().collect()));
             }
         }
         if counted
@@ -4010,94 +4247,79 @@ fn expand_selector_rules(
             identity_state.selector_check_errors += 1;
         }
     }
-    expanded
+    batches
 }
 
 fn candidate_matches(
     path: &str,
     candidate: &JsonValue,
     event: &EventInfo,
-    datatype_rules: &BTreeMap<String, JsonValue>,
-) -> bool {
+    checks: &mut AttributeChecks<'_>,
+) -> Option<BTreeSet<String>> {
     if !constraint_branch_matches_event(candidate, event) {
-        return false;
+        return None;
     }
+    let mut probe = DiagContext::default();
     if candidate.get("attributes").is_some()
         || candidate.get("closed_attributes") == Some(&JsonValue::Bool(true))
     {
-        let mut probe = DiagContext::default();
-        validate_attribute_map(
-            path,
-            &event.attributes,
-            candidate,
-            datatype_rules,
-            &mut probe,
-        );
+        validate_attribute_map(path, &event.attributes, candidate, checks, &mut probe);
         if !probe.errors.is_empty() {
-            return false;
+            return None;
         }
     }
-    candidate
-        .get("any_of")
-        .and_then(JsonValue::as_array)
-        .is_none_or(|children| {
-            children
-                .iter()
-                .any(|child| candidate_matches(path, child, event, datatype_rules))
-        })
-}
-
-fn select_any_of_rules(
-    rule_index: &BTreeMap<String, JsonValue>,
-    events_by_path: &BTreeMap<String, EventInfo>,
-    ctx: &mut DiagContext,
-    datatype_rules: &BTreeMap<String, JsonValue>,
-) -> BTreeMap<String, JsonValue> {
-    let mut selected = rule_index.clone();
-    for (path, constraints) in rule_index {
-        let Some(branches) = constraints.get("any_of").and_then(JsonValue::as_array) else {
-            continue;
-        };
-        let Some(event) = events_by_path.get(path) else {
-            continue;
-        };
-        let mut outer = constraints.clone();
-        if let JsonValue::Object(map) = &mut outer {
-            map.remove("any_of");
-        }
-        let Some(branch) = branches
+    if let Some(children) = candidate.get("any_of").and_then(JsonValue::as_array) {
+        let matched = children
             .iter()
-            .find(|branch| candidate_matches(path, branch, event, datatype_rules))
-        else {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("type_mismatch"),
-                    phase: String::from("schema_validation"),
-                    span: event.span,
-                },
-            );
-            selected.insert(path.clone(), outer);
-            continue;
-        };
-        selected.insert(path.clone(), merge_constraints(branch, &outer));
+            .find_map(|child| candidate_matches(path, child, event, checks))?;
+        probe.covered_attributes.extend(matched);
     }
-    selected
+    Some(probe.covered_attributes)
 }
 
-fn merge_constraints(outer: &JsonValue, branch: &JsonValue) -> JsonValue {
-    let mut merged = outer.as_object().cloned().unwrap_or_default();
-    if let Some(branch_map) = branch.as_object() {
-        for (key, value) in branch_map {
-            merged.insert(key.clone(), value.clone());
+fn select_alternative(
+    path: &str,
+    event: &EventInfo,
+    constraints: &mut JsonValue,
+    checks: &mut AttributeChecks<'_>,
+    ctx: &mut DiagContext,
+) {
+    let Some(shared) = constraints.as_object_mut() else {
+        return;
+    };
+    let Some(JsonValue::Array(branches)) = shared.remove("any_of") else {
+        return;
+    };
+    let Some((JsonValue::Object(branch), covered)) = branches.into_iter().find_map(|branch| {
+        let covered = candidate_matches(path, &branch, event, checks)?;
+        Some((branch, covered))
+    }) else {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: "kind_mismatch".into(),
+                phase: "schema_validation".into(),
+                span: event.span,
+            },
+        );
+        return;
+    };
+    ctx.covered_attributes.extend(covered);
+    for (key, value) in branch {
+        // The successful probe already validated the entire attribute subtree.
+        // Re-running it for every enclosing alternative doubles work per level.
+        if !matches!(key.as_str(), "attributes" | "closed_attributes" | "any_of") {
+            shared.entry(key).or_insert(value);
         }
     }
-    JsonValue::Object(merged)
 }
 
 fn constraint_branch_matches_event(constraints: &JsonValue, event: &EventInfo) -> bool {
-    if let Some(expected_container) = constraints.get("type_is").and_then(JsonValue::as_str) {
+    if let Some(expected_container) = constraints
+        .get("container_kind")
+        .and_then(JsonValue::as_str)
+    {
         let ok = match expected_container {
             "list" => matches!(event.value_type.as_str(), "ListLiteral" | "ListNode"),
             "tuple" => event.value_type == "TupleLiteral",
@@ -4107,8 +4329,8 @@ fn constraint_branch_matches_event(constraints: &JsonValue, event: &EventInfo) -
             return false;
         }
     }
-    if let Some(expected_type) = constraints.get("type").and_then(JsonValue::as_str)
-        && !type_matches(expected_type, &event.value_type, constraints)
+    if let Some(expected_kind) = constraints.get("kind").and_then(JsonValue::as_str)
+        && !kind_matches(expected_kind, &event.value_type, constraints)
     {
         return false;
     }
@@ -4164,6 +4386,12 @@ fn constraint_branch_matches_event(constraints: &JsonValue, event: &EventInfo) -
         {
             return false;
         }
+    }
+    if number_failures(&event.value_type, &event.raw, constraints)
+        .next()
+        .is_some()
+    {
+        return false;
     }
     if has_digit_form_constraints(constraints) && is_digit_form_literal(&event.value_type) {
         let digit_count = count_form_digits(&event.value_type, &event.raw);
@@ -4239,12 +4467,10 @@ struct SelectorPathMatches {
 
 impl SelectorPathMatches {
     fn new(paths: Rc<Vec<String>>, actual: impl Fn(&str) -> bool) -> Self {
-        let present = if paths.is_sorted() && paths.iter().all(|path| actual(path)) {
+        let present = if paths.iter().all(|path| actual(path)) {
             Rc::clone(&paths)
         } else {
-            let mut present: Vec<_> = paths.iter().filter(|path| actual(path)).cloned().collect();
-            present.sort_unstable();
-            Rc::new(present)
+            Rc::new(paths.iter().filter(|path| actual(path)).cloned().collect())
         };
         Self {
             actual: present,
@@ -4271,8 +4497,6 @@ struct IdentitySelectorState {
     portable_tags: BTreeMap<String, String>,
     property_limit: usize,
     property_selectors: BTreeSet<String>,
-    selector_rule_batches: Vec<BTreeMap<String, JsonValue>>,
-    selector_rule_counts: BTreeMap<String, usize>,
     selector_check_errors: usize,
 }
 impl IdentitySelectorState {
@@ -4301,8 +4525,6 @@ impl IdentitySelectorState {
                 .collect(),
             property_limit,
             property_selectors: BTreeSet::new(),
-            selector_rule_batches: Vec::new(),
-            selector_rule_counts: BTreeMap::new(),
             selector_check_errors: 0,
         }
     }
@@ -4509,7 +4731,7 @@ impl sansa_runtime::resolve::Namespace for IdentitySelectorNamespace {
 
 fn resolve_sansa_selector_path_set(
     selector: &str,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    events_by_path: &EventIndex,
     ctx: &mut DiagContext,
     identity_state: &mut IdentitySelectorState,
     diagnostic_path: &str,
@@ -4673,33 +4895,24 @@ fn resolve_sansa_selector_path_set(
         .bindings
         .iter()
         .filter_map(|binding| binding.address.as_deref());
-    if include_scaffolds {
-        Some(collect_selector_paths(paths))
-    } else {
-        let existing: BTreeSet<_> = paths
-            .filter(|path| events_by_path.contains_key(*path))
-            .collect();
-        Some(Rc::new(existing.into_iter().map(str::to_owned).collect()))
-    }
+    Some(collect_selector_paths(paths.filter(|path| {
+        include_scaffolds || events_by_path.contains_key(*path)
+    })))
 }
 
-fn create_aeos_sansa_resolve_namespace(
-    events_by_path: &BTreeMap<String, EventInfo>,
-) -> SansaResolveNamespace {
+fn create_aeos_sansa_resolve_namespace(events_by_path: &EventIndex) -> SansaResolveNamespace {
     let mut namespace = SansaResolveNamespace::new(build_aeos_sansa_resolve_tree(events_by_path));
     namespace.supports_attribute_space = true;
     namespace.supports_local_space = false;
     namespace
 }
 
-fn build_aeos_sansa_resolve_tree(
-    events_by_path: &BTreeMap<String, EventInfo>,
-) -> SansaResolveBinding {
+fn build_aeos_sansa_resolve_tree(events_by_path: &EventIndex) -> SansaResolveBinding {
     build_aeos_sansa_resolve_tree_with_source_limits(events_by_path, false, None)
 }
 
 fn build_aeos_sansa_resolve_tree_with_source_limits(
-    events_by_path: &BTreeMap<String, EventInfo>,
+    events_by_path: &EventIndex,
     portable: bool,
     original_paths: Option<&BTreeSet<String>>,
 ) -> SansaResolveBinding {
@@ -4708,13 +4921,10 @@ fn build_aeos_sansa_resolve_tree_with_source_limits(
         children: Vec::new(),
         ..SansaResolveBinding::default()
     };
-    let mut entries = events_by_path
-        .iter()
-        .filter(|(path, _)| original_paths.is_none_or(|paths| paths.contains(*path)))
-        .collect::<Vec<_>>();
-    entries.sort_by_key(|(path, _)| path.len());
-    for (path, info) in entries {
-        insert_aeos_sansa_resolve_path(&mut root, path, info, portable);
+    for (path, info) in events_by_path {
+        if original_paths.is_none_or(|paths| paths.contains(path)) {
+            insert_aeos_sansa_resolve_path(&mut root, path, info, portable);
+        }
     }
     root
 }
@@ -4851,7 +5061,7 @@ fn format_member_selector(name: &str) -> String {
 
 fn resolve_terminal_reference_event(
     event: &EventInfo,
-    events_by_path: &BTreeMap<String, EventInfo>,
+    events_by_path: &EventIndex,
     active_paths: &mut BTreeSet<String>,
     remaining_steps: usize,
     exhausted: &mut bool,
@@ -4860,7 +5070,7 @@ fn resolve_terminal_reference_event(
         *exhausted = true;
         return None;
     }
-    if !is_reference_type(&event.value_type) {
+    if !is_reference_kind(&event.value_type) {
         return Some(event.clone());
     }
     let target_path = format_reference_target_path(event.reference_path.as_ref()?);
@@ -4868,7 +5078,7 @@ fn resolve_terminal_reference_event(
         return None;
     }
     let resolved = events_by_path.get(&target_path).and_then(|target| {
-        if is_reference_type(&target.value_type) {
+        if is_reference_kind(&target.value_type) {
             resolve_terminal_reference_event(
                 target,
                 events_by_path,
@@ -4892,7 +5102,7 @@ fn emit_warning(ctx: &mut DiagContext, diag: ValidationDiagnostic) {
     ctx.warnings.push(diag);
 }
 
-fn type_matches(expected: &str, actual: &str, constraints: &JsonValue) -> bool {
+fn kind_matches(expected: &str, actual: &str, constraints: &JsonValue) -> bool {
     if constraints
         .get("nullable")
         .and_then(JsonValue::as_bool)
@@ -4906,7 +5116,7 @@ fn type_matches(expected: &str, actual: &str, constraints: &JsonValue) -> bool {
         .and_then(JsonValue::as_bool)
         .unwrap_or(false)
         && actual == "InfinityLiteral"
-        && is_numeric_expected_type(expected)
+        && expected == "NumberLiteral"
     {
         return true;
     }
@@ -4915,30 +5125,19 @@ fn type_matches(expected: &str, actual: &str, constraints: &JsonValue) -> bool {
         .and_then(JsonValue::as_bool)
         .unwrap_or(false)
         && actual == "NaNLiteral"
-        && is_numeric_expected_type(expected)
+        && expected == "NumberLiteral"
     {
         return true;
     }
     match actual {
-        "NumberLiteral" => matches!(
-            expected,
-            "NumberLiteral" | "IntegerLiteral" | "FloatLiteral"
-        ),
         "ListLiteral" | "ListNode" => matches!(expected, "ListLiteral" | "ListNode"),
         _ => expected == actual,
     }
 }
 
-fn is_numeric_expected_type(expected: &str) -> bool {
-    matches!(
-        expected,
-        "NumberLiteral" | "IntegerLiteral" | "FloatLiteral"
-    )
-}
-
 fn check_attribute_lexical_constraints(
     path: &str,
-    entry: &AttributeInfo,
+    entry: &EventInfo,
     constraints: &JsonValue,
     ctx: &mut DiagContext,
 ) {
@@ -4985,11 +5184,11 @@ fn check_attribute_lexical_constraints(
     }
 }
 
-fn is_reference_type(value_type: &str) -> bool {
+fn is_reference_kind(value_type: &str) -> bool {
     matches!(value_type, "CloneReference" | "PointerReference")
 }
 
-fn is_tuple_element_path(path: &str, events_by_path: &BTreeMap<String, EventInfo>) -> bool {
+fn is_tuple_element_path(path: &str, events_by_path: &EventIndex) -> bool {
     let Some(index_start) = path.rfind('[') else {
         return false;
     };
@@ -5017,10 +5216,7 @@ fn count_integer_digits(raw: &str) -> usize {
 }
 
 fn is_digit_form_literal(value_type: &str) -> bool {
-    matches!(
-        value_type,
-        "NumberLiteral" | "IntegerLiteral" | "FloatLiteral" | "HexLiteral" | "RadixLiteral"
-    )
+    matches!(value_type, "NumberLiteral" | "HexLiteral" | "RadixLiteral")
 }
 
 fn is_string_like_literal(value_type: &str) -> bool {
@@ -5055,10 +5251,7 @@ fn has_digit_form_constraints(constraints: &JsonValue) -> bool {
 }
 
 fn count_form_digits(value_type: &str, raw: &str) -> usize {
-    if matches!(
-        value_type,
-        "NumberLiteral" | "IntegerLiteral" | "FloatLiteral"
-    ) {
+    if value_type == "NumberLiteral" {
         return count_integer_digits(raw);
     }
     let body = raw
@@ -5476,6 +5669,20 @@ fn escape_quoted_key(key: &str) -> String {
     quoted[1..quoted.len() - 1].to_owned()
 }
 
+impl EventValue {
+    fn constraint_raw(&self) -> String {
+        if self.value_type == "NumberLiteral" && self.raw.as_deref().is_none_or(str::is_empty) {
+            return self
+                .value
+                .as_ref()
+                .and_then(JsonValue::as_str)
+                .unwrap_or_default()
+                .to_owned();
+        }
+        self.raw.clone().unwrap_or_default()
+    }
+}
+
 impl AesEvent {
     fn span_pair(&self) -> Option<[usize; 2]> {
         self.span.as_ref().map(SpanInput::pair)
@@ -5494,6 +5701,128 @@ impl SpanInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    thread_local! {
+        pub(super) static ATTRIBUTE_VISITS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[test]
+    fn successful_alternatives_check_each_attribute_once() {
+        for depth in [4, 8] {
+            let mut attributes = json!({});
+            let mut constraints = json!({});
+            for _ in 0..depth {
+                attributes = json!({"a":{"annotations":attributes,"value":{"type":"NumberLiteral","raw":"1"}}});
+                constraints = json!({"any_of":[{"attributes":{"a":constraints}}]});
+            }
+            let envelope = serde_json::from_value(json!({
+                "aes":[{"key":"n","path":{"segments":[{"type":"root"},{"type":"member","key":"n"}]},
+                    "value":{"type":"NumberLiteral","raw":"1"}, "annotations":attributes}],
+                "schema":{"rules":[{"path":"$.n","constraints":constraints}],
+                    "resource_policy":{"max_any_of_cases":1,"max_schema_depth":24}}
+            }))
+            .expect("envelope");
+            ATTRIBUTE_VISITS.set(0);
+            assert!(validate(&envelope).ok);
+            assert_eq!(ATTRIBUTE_VISITS.get(), depth);
+        }
+    }
+
+    #[test]
+    fn repeated_default_probes_check_each_attribute_once() {
+        let shared = json!({"attributes":{"a":{}},"any_of":[{"attributes":{"a":{}}}]});
+        let failed = json!({"attributes":{"a":{},"z":{"required":true}}});
+        let retries = json!({"any_of":[failed,failed,failed,{"attributes":{"a":{}}}]});
+        for (rule, width) in [(shared, 1), (retries, 4)] {
+            let schema = serde_json::from_value(json!({
+                "rules":[], "datatype_rules":{"number":rule},
+                "resource_policy":{"max_any_of_cases":width,"max_schema_depth":3}
+            }))
+            .expect("schema");
+            for depth in [4, 8, 10] {
+                let source = format!(
+                    "n{}{}:number=1",
+                    "@{a".repeat(depth),
+                    ":number=1}".repeat(depth)
+                );
+                ATTRIBUTE_VISITS.set(0);
+                let result = validate_document(
+                    &source,
+                    &schema,
+                    aeon_core::CompileOptions {
+                        max_attribute_depth: 16,
+                        ..Default::default()
+                    },
+                    &Default::default(),
+                )
+                .expect("document");
+                assert!(result.ok, "{result:?}");
+                assert_eq!(ATTRIBUTE_VISITS.get(), depth);
+            }
+        }
+    }
+
+    #[test]
+    fn cached_probes_preserve_branch_specific_diagnostics_and_coverage() {
+        let inherited = json!({"attributes":{"a":{}}});
+        let override_rule = json!({"attributes":{"a":{"integral":false}}});
+        for (rule, expected_errors) in [
+            (json!({"any_of":[inherited, inherited, override_rule]}), 0),
+            (
+                json!({"any_of":[inherited, inherited, {}], "attributes":{"a":{}}}),
+                1,
+            ),
+            (
+                json!({"any_of":[{"attributes":{"a":{"integral":false},"z":{"required":true}}},{}]}),
+                1,
+            ),
+        ] {
+            let schema = serde_json::from_value(json!({
+                "rules":[{"path":"$.n", "constraints":rule}],
+                "datatype_rules":{"number":{"integral":true}}
+            }))
+            .expect("schema");
+            let result = validate_document(
+                "n@{a:number=1.5}=0",
+                &schema,
+                Default::default(),
+                &Default::default(),
+            )
+            .expect("document");
+            assert_eq!(result.errors.len(), expected_errors, "{rule} {result:?}");
+            for error in result.errors {
+                assert_eq!(error.code, "numeric_form_violation");
+                assert_eq!(error.path.as_deref(), Some("$.n.@.a"));
+            }
+        }
+    }
+
+    #[test]
+    fn unresolved_references_do_not_disturb_later_rule_order() {
+        let mut aes = Vec::new();
+        let mut rules = Vec::new();
+        for i in 0..32 {
+            let key = format!("a{i}");
+            let value = if i % 8 == 0 {
+                json!({"type":"StringLiteral","value":"text"})
+            } else {
+                json!({"type":"CloneReference","path":["absent"]})
+            };
+            aes.push(json!({"key":key,"path":{"segments":[{"type":"root"},{"type":"member","key":key}]},"value":value}));
+            rules.push(json!({"path":format!("$.{key}"),"constraints":{"resolve_reference_form":true,"kind":"NumberLiteral"}}));
+        }
+        let result = validate(
+            &serde_json::from_value(json!({"aes":aes,"schema":{"rules":rules}})).expect("envelope"),
+        );
+        assert_eq!(
+            result
+                .errors
+                .iter()
+                .filter_map(|e| e.path.as_deref())
+                .collect::<Vec<_>>(),
+            ["$.a0", "$.a8", "$.a16", "$.a24"]
+        );
+    }
 
     #[test]
     fn cts_json_payload_does_not_round_fractional_counts() {
@@ -5587,7 +5916,7 @@ mod tests {
         let envelope: ResultEnvelope = serde_json::from_str(&parsed).expect("result JSON");
         assert!(!envelope.ok);
         assert!(envelope.errors.iter().any(|error| {
-            error.path.as_deref() == Some("$.id") && error.code == "type_mismatch"
+            error.path.as_deref() == Some("$.id") && error.code == "datatype_mismatch"
         }));
     }
 
@@ -5699,8 +6028,8 @@ mod tests {
         let parsed = validate_cts_payload(payload).expect("payload should validate");
         let envelope: ResultEnvelope = serde_json::from_str(&parsed).expect("result JSON");
         assert_eq!(envelope.errors.len(), 2);
-        assert_eq!(envelope.errors[0].path.as_deref(), Some("$.leap"));
-        assert_eq!(envelope.errors[1].path.as_deref(), Some("$.too_precise"));
+        assert_eq!(envelope.errors[0].path.as_deref(), Some("$.too_precise"));
+        assert_eq!(envelope.errors[1].path.as_deref(), Some("$.leap"));
         assert!(
             envelope
                 .errors
@@ -5737,8 +6066,8 @@ mod tests {
                 .map(|error| (error.path.as_deref(), error.code.as_str()))
                 .collect::<Vec<_>>(),
             vec![
-                (Some("$.offset"), "temporal_context_conflict"),
-                (Some("$.z"), "temporal_context_conflict")
+                (Some("$.z"), "temporal_context_conflict"),
+                (Some("$.offset"), "temporal_context_conflict")
             ]
         );
 
@@ -5776,7 +6105,7 @@ mod tests {
             "rules": [
               {
                 "path": "$.bits",
-                "constraints": { "type": "RadixLiteral", "radix": 2 }
+                "constraints": { "kind": "RadixLiteral", "radix": 2 }
               }
             ]
           },
@@ -5833,7 +6162,7 @@ mod tests {
             ],
             "datatype_rules": {
               "kadot": {
-                "type": "SeparatorLiteral",
+                "kind": "SeparatorLiteral",
                 "pattern": "^[0-9.]+$"
               }
             }
@@ -5869,7 +6198,7 @@ mod tests {
             "rules": [
               {
                 "path": "$.reason",
-                "constraints": { "type": "StringLiteral", "nullable": true, "null_values": ["none", "notApplicable"] }
+                "constraints": { "kind": "StringLiteral", "nullable": true, "null_values": ["none", "notApplicable"] }
               }
             ]
           },
@@ -5878,6 +6207,96 @@ mod tests {
         let parsed = validate_cts_payload(payload).expect("payload should validate");
         let envelope: ResultEnvelope = serde_json::from_str(&parsed).expect("result JSON");
         assert!(envelope.ok);
+    }
+
+    #[test]
+    fn constraint_families_preserve_rule_and_match_order() {
+        let mut input = json!({
+            "aes": [
+                {"path":{"segments":[{"type":"root"},{"type":"member","key":"area"}]},"key":"area","value":{"type":"StringLiteral","value":"y","raw":"\"y\""}},
+                {"path":{"segments":[{"type":"root"},{"type":"member","key":"zone"}]},"key":"zone","value":{"type":"StringLiteral","value":"x","raw":"\"x\""}}
+            ],
+            "schema":{"rules":[
+                {"path":"$.zone","constraints":{"pattern":"^[A-Z]+$","min_length":3}},
+                {"path":"$.area","constraints":{"min_length":3,"pattern":"^[A-Z]+$"}},
+                {"selector":"$.*","constraints":{"find_at_least":1,"kind":"NumberLiteral"}}
+            ]},
+            "options":{}
+        });
+        for paths in [vec!["$.zone", "$.area"], vec!["$.area"]] {
+            let parsed = validate_cts_payload(&input.to_string()).expect("valid CTS payload");
+            let result: ResultEnvelope = serde_json::from_str(&parsed).expect("result JSON");
+            let mut expected = vec![("kind_mismatch", "$.area"), ("kind_mismatch", "$.zone")];
+            for code in ["string_length_violation", "pattern_mismatch"] {
+                expected.extend(paths.iter().map(|path| (code, *path)));
+            }
+            assert_eq!(
+                result
+                    .errors
+                    .iter()
+                    .map(|d| (d.code.as_str(), d.path.as_deref().expect("path")))
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            input["schema"]["rules"]
+                .as_array_mut()
+                .expect("rules")
+                .remove(0);
+        }
+    }
+
+    #[test]
+    fn overlapping_rules_share_phase_order() {
+        let input = json!({
+            "aes": [
+                {"path":{"segments":[{"type":"root"},{"type":"member","key":"a"}]},"key":"a","value":{"type":"StringLiteral","value":"x","raw":"\"x\""}},
+                {"path":{"segments":[{"type":"root"},{"type":"member","key":"b"}]},"key":"b","value":{"type":"StringLiteral","value":"y","raw":"\"y\""}}
+            ],
+            "schema":{"world":"closed","rules":[
+                {"path":"$.a","constraints":{"min_length":3}},
+                {"selector":"$.a","constraints":{"find_at_least":1,"kind":"NumberLiteral"}}
+            ]},
+            "options":{}
+        });
+        let parsed = validate_cts_payload(&input.to_string()).expect("valid CTS payload");
+        let result: ResultEnvelope = serde_json::from_str(&parsed).expect("result JSON");
+        let codes: Vec<_> = result.errors.iter().map(|d| d.code.as_str()).collect();
+        assert_eq!(
+            codes,
+            [
+                "kind_mismatch",
+                "string_length_violation",
+                "unexpected_binding"
+            ]
+        );
+    }
+
+    #[test]
+    fn required_children_charge_the_first_sibling_before_the_budget_expires() {
+        let payload = r#"{
+          "aes": [
+            {"path":{"segments":[{"type":"root"},{"type":"member","key":"profile"}]},"key":"profile","value":{"type":"ObjectNode","bindings":[]}},
+            {"path":{"segments":[{"type":"root"},{"type":"member","key":"a"}]},"key":"a","value":{"type":"ObjectNode","bindings":[]}}
+          ],
+          "schema":{"rules":[{"selector":"$.*.contact","constraints":{"required":true}}],
+                    "resource_policy":{"max_selector_expansions":1}},
+          "options":{}
+        }"#;
+        let result: ResultEnvelope =
+            serde_json::from_str(&validate_cts_payload(payload).expect("valid CTS payload"))
+                .expect("result JSON");
+        let errors: Vec<_> = result
+            .errors
+            .iter()
+            .map(|d| (d.code.as_str(), d.path.as_deref()))
+            .collect();
+        assert_eq!(
+            errors,
+            [
+                ("missing_required_field", Some("$.profile.contact")),
+                ("invalid_schema_policy", Some("$.*.contact")),
+            ]
+        );
     }
 
     #[test]
@@ -5901,7 +6320,7 @@ mod tests {
             "rules": [
               {
                 "selector": "$.contact.measurements.*",
-                "constraints": { "find_at_least": 1, "type": "NumberLiteral" }
+                "constraints": { "find_at_least": 1, "kind": "NumberLiteral" }
               }
             ]
           },
@@ -5913,15 +6332,15 @@ mod tests {
         assert!(envelope.errors.is_empty());
 
         let failing_payload = payload.replace(
-            "\"constraints\": { \"find_at_least\": 1, \"type\": \"NumberLiteral\" }",
-            "\"constraints\": { \"find_at_least\": 1, \"type\": \"StringLiteral\" }",
+            "\"constraints\": { \"find_at_least\": 1, \"kind\": \"NumberLiteral\" }",
+            "\"constraints\": { \"find_at_least\": 1, \"kind\": \"StringLiteral\" }",
         );
         let failing_parsed =
             validate_cts_payload(&failing_payload).expect("failing payload should validate");
         let failing: ResultEnvelope =
             serde_json::from_str(&failing_parsed).expect("failing result JSON");
         assert!(failing.errors.iter().any(|error| {
-            error.code == "type_mismatch"
+            error.code == "kind_mismatch"
                 && error.path.as_deref() == Some("$.contact.measurements[0]")
         }));
         assert!(!failing.errors.iter().any(|error| {
@@ -5945,7 +6364,7 @@ mod tests {
             "rules": [
               {
                 "path": "$.contact.measurements[*]",
-                "constraints": { "required": true, "type": "NumberLiteral" }
+                "constraints": { "required": true, "kind": "NumberLiteral" }
               }
             ]
           },
@@ -6024,14 +6443,14 @@ mod tests {
           ],
           "schema": {
             "rules": [
-              { "path": "$.numbers", "constraints": { "type": "ListNode", "datatype": "list<number>" } },
-              { "selector": "$.numbers.*", "constraints": { "type": "NumberLiteral" } },
-              { "path": "$.point", "constraints": { "type": "TupleLiteral", "datatype": "tuple<number>" } },
-              { "selector": "$.point.*", "constraints": { "type": "NumberLiteral" } },
-              { "path": "$.scores", "constraints": { "type": "ObjectNode", "datatype": "object<number>" } },
-              { "selector": "$.scores.*", "constraints": { "type": "NumberLiteral" } },
-              { "path": "$.group", "constraints": { "type": "NodeLiteral" } },
-              { "selector": "$.group.*", "constraints": { "type": "NodeLiteral" } }
+              { "path": "$.numbers", "constraints": { "kind": "ListNode", "datatype": "list<number>" } },
+              { "selector": "$.numbers.*", "constraints": { "kind": "NumberLiteral" } },
+              { "path": "$.point", "constraints": { "kind": "TupleLiteral", "datatype": "tuple<number>" } },
+              { "selector": "$.point.*", "constraints": { "kind": "NumberLiteral" } },
+              { "path": "$.scores", "constraints": { "kind": "ObjectNode", "datatype": "object<number>" } },
+              { "selector": "$.scores.*", "constraints": { "kind": "NumberLiteral" } },
+              { "path": "$.group", "constraints": { "kind": "NodeLiteral" } },
+              { "selector": "$.group.*", "constraints": { "kind": "NodeLiteral" } }
             ]
           },
           "options": {}
@@ -6039,18 +6458,18 @@ mod tests {
         let parsed = validate_cts_payload(payload).expect("payload should validate");
         let envelope: ResultEnvelope = serde_json::from_str(&parsed).expect("result JSON");
         assert!(!envelope.ok);
-        for (path, codes) in [
-            ("$.numbers[0]", ["type_mismatch", "type_mismatch"]),
-            (
-                "$.point[1]",
-                ["type_mismatch", "TUPLE_ELEMENT_TYPE_MISMATCH"],
-            ),
-            ("$.scores.bob", ["type_mismatch", "type_mismatch"]),
-            ("$.group[1]", ["type_mismatch", "type_mismatch"]),
+        for (path, code) in [
+            ("$.numbers[0]", "kind_mismatch"),
+            ("$.point[1]", "tuple_element_kind_mismatch"),
+            ("$.scores.bob", "kind_mismatch"),
+            ("$.group[1]", "kind_mismatch"),
         ] {
-            assert!(envelope.errors.iter().any(|error| {
-                codes.contains(&error.code.as_str()) && error.path.as_deref() == Some(path)
-            }));
+            assert!(
+                envelope
+                    .errors
+                    .iter()
+                    .any(|error| { error.code == code && error.path.as_deref() == Some(path) })
+            );
         }
     }
 
@@ -6362,7 +6781,7 @@ mod tests {
                 rules: vec![SchemaRule {
                     path: Some(String::from("$.postcode")),
                     selector: None,
-                    constraints: json!({ "type": "IntegerLiteral", "min_value": "1000", "max_value": "9999", "resolve_reference_form": true }),
+                    constraints: json!({ "kind": "NumberLiteral", "number_form": "integer", "min_value": "1000", "max_value": "9999", "resolve_reference_form": true }),
                 }],
                 datatype_rules: BTreeMap::new(),
                 datatype_allowlist: Vec::new(),
@@ -6415,7 +6834,7 @@ mod tests {
                 rules: vec![SchemaRule {
                     path: Some(String::from("$.postcode")),
                     selector: None,
-                    constraints: json!({ "type": "IntegerLiteral", "min_value": "1000", "max_value": "9999", "resolve_reference_form": true }),
+                    constraints: json!({ "kind": "NumberLiteral", "number_form": "integer", "min_value": "1000", "max_value": "9999", "resolve_reference_form": true }),
                 }],
                 datatype_rules: BTreeMap::new(),
                 datatype_allowlist: Vec::new(),
@@ -6507,12 +6926,12 @@ mod tests {
                     SchemaRule {
                         path: Some(String::from("$.page")),
                         selector: None,
-                        constraints: json!({ "type": "NodeLiteral" }),
+                        constraints: json!({ "kind": "NodeLiteral" }),
                     },
                     SchemaRule {
                         path: Some(String::from("$.page[0]")),
                         selector: None,
-                        constraints: json!({ "type": "NumberLiteral" }),
+                        constraints: json!({ "kind": "NumberLiteral" }),
                     },
                 ],
                 datatype_rules: BTreeMap::new(),
@@ -6530,7 +6949,7 @@ mod tests {
     }
 
     #[test]
-    fn rejects_indexed_node_child_type_mismatch() {
+    fn rejects_indexed_node_child_kind_mismatch() {
         let envelope = ValidationEnvelope {
             aes: vec![AesEvent {
                 path: EventPath {
@@ -6572,7 +6991,7 @@ mod tests {
                 rules: vec![SchemaRule {
                     path: Some(String::from("$.page[0]")),
                     selector: None,
-                    constraints: json!({ "type": "StringLiteral" }),
+                    constraints: json!({ "kind": "StringLiteral" }),
                 }],
                 datatype_rules: BTreeMap::new(),
                 datatype_allowlist: Vec::new(),
@@ -6585,7 +7004,7 @@ mod tests {
 
         let result = validate(&envelope);
         assert!(!result.ok);
-        assert_eq!(result.errors[0].code, "type_mismatch");
+        assert_eq!(result.errors[0].code, "kind_mismatch");
         assert_eq!(result.errors[0].path, Some(String::from("$.page[0]")));
     }
 
@@ -6628,9 +7047,9 @@ mod tests {
                     path: Some(String::from("$.value")),
                     selector: None,
                     constraints: json!({
-                        "type": "NumberLiteral",
+                        "kind": "NumberLiteral",
                         "attributes": {
-                            "unit": { "required": true, "type": "StringLiteral", "datatype": "string" }
+                            "unit": { "required": true, "kind": "StringLiteral", "datatype": "string" }
                         }
                     }),
                 }],
@@ -6725,7 +7144,7 @@ mod tests {
                     selector: None,
                     constraints: json!({
                         "attributes": {
-                            "unit": { "type": "StringLiteral" }
+                            "unit": { "kind": "StringLiteral" }
                         },
                         "closed_attributes": true
                     }),
@@ -6774,7 +7193,7 @@ mod tests {
         let mut datatype_rules = BTreeMap::new();
         datatype_rules.insert(
             String::from("uint"),
-            json!({ "type": "NumberLiteral", "sign": "unsigned" }),
+            json!({ "kind": "NumberLiteral", "sign": "unsigned" }),
         );
 
         let envelope = ValidationEnvelope {
@@ -6876,10 +7295,10 @@ mod tests {
           ],
           "schema": {
             "rules": [
-              { "path": "$.app", "constraints": { "type": "ObjectNode", "max_children": 1 } },
-              { "path": "$.name", "constraints": { "type": "StringLiteral", "nullable": true, "null_value": "none" } },
-              { "path": "$.visible", "constraints": { "type": "ToggleLiteral", "toggle_pair": "yes_no" } },
-              { "path": "$.score", "constraints": { "type": "NumberLiteral", "allow_infinity": true } }
+              { "path": "$.app", "constraints": { "kind": "ObjectNode", "max_children": 1 } },
+              { "path": "$.name", "constraints": { "kind": "StringLiteral", "nullable": true, "null_value": "none" } },
+              { "path": "$.visible", "constraints": { "kind": "ToggleLiteral", "toggle_pair": "yes_no" } },
+              { "path": "$.score", "constraints": { "kind": "NumberLiteral", "allow_infinity": true } }
             ]
           },
           "options": {}
@@ -6911,8 +7330,8 @@ mod tests {
                 path: Some("$.value".to_owned()),
                 selector: None,
                 constraints: json!({
-                    "type": "NumberLiteral",
-                    "attributes": {"unit": {"type": "StringLiteral"}},
+                    "kind": "NumberLiteral",
+                    "attributes": {"unit": {"kind": "StringLiteral"}},
                     "closed_attributes": true
                 }),
             }],
@@ -6948,18 +7367,24 @@ mod tests {
 
         let attributes = build_attribute_info_map(&event.annotations);
         let info = EventInfo {
-            fallback: false,
-            identity: event.structural_id.clone(),
-            value_type: event.value.value_type.clone(),
-            datatype: event.datatype.clone(),
-            raw: event.value.raw.clone().unwrap_or_default(),
-            value: event.value.value.clone(),
             span: event.span_pair(),
-            attributes,
-            reference_path: event.value.path.clone(),
+            data: Rc::new(EventData {
+                fallback: false,
+                identity: event.structural_id.clone(),
+                value_type: event.value.value_type.clone(),
+                datatype: event.datatype.clone(),
+                raw: event.value.constraint_raw(),
+                value: event.value.value.clone(),
+                attributes,
+                reference_path: event.value.path.clone(),
+            }),
         };
-        let mut events_by_path = BTreeMap::from([(String::from("$.value"), info.clone())]);
+        let mut events_by_path = EventIndex::from([(String::from("$.value"), info.clone())]);
         hydrate_attribute_info_events("$.value", &info.attributes, &mut events_by_path);
+        assert!(Rc::ptr_eq(
+            &info.attributes["unit"].data,
+            &events_by_path["$.value.@.unit"].data
+        ));
         let namespace = create_aeos_sansa_resolve_namespace(&events_by_path);
         let binding = resolve_sansa_address("$.value", &namespace, &SansaResolveOptions::default());
         assert!(binding.ok);
@@ -6980,7 +7405,7 @@ mod tests {
             rules: vec![SchemaRule {
                 path: Some("$.value.@.settings.enabled".to_owned()),
                 selector: None,
-                constraints: json!({"required": true, "type": "BooleanLiteral"}),
+                constraints: json!({"required": true, "kind": "BooleanLiteral"}),
             }],
             datatype_rules: BTreeMap::new(),
             datatype_allowlist: Vec::new(),
@@ -7005,7 +7430,7 @@ mod tests {
             rules: vec![SchemaRule {
                 path: Some("$.values".to_owned()),
                 selector: None,
-                constraints: json!({"type": "ListNode", "max_children": 1}),
+                constraints: json!({"kind": "ListNode", "max_children": 1}),
             }],
             datatype_rules: BTreeMap::new(),
             datatype_allowlist: Vec::new(),
@@ -7034,12 +7459,12 @@ mod tests {
                 SchemaRule {
                     path: Some("$.items".to_owned()),
                     selector: None,
-                    constraints: json!({"type": "ListNode", "datatype": "list<int>"}),
+                    constraints: json!({"kind": "ListNode", "datatype": "list<int>"}),
                 },
                 SchemaRule {
                     path: Some("$.items[0]".to_owned()),
                     selector: None,
-                    constraints: json!({"type": "NumberLiteral", "datatype": "int"}),
+                    constraints: json!({"kind": "NumberLiteral", "datatype": "int"}),
                 },
             ],
             datatype_rules: BTreeMap::new(),
@@ -7065,7 +7490,7 @@ mod tests {
             rules: vec![SchemaRule {
                 path: Some("$.node".to_owned()),
                 selector: None,
-                constraints: json!({"type": "NodeLiteral", "min_children": 2, "max_children": 2}),
+                constraints: json!({"kind": "NodeLiteral", "min_children": 2, "max_children": 2}),
             }],
             datatype_rules: BTreeMap::new(),
             datatype_allowlist: Vec::new(),
@@ -7090,7 +7515,7 @@ mod tests {
             rules: vec![SchemaRule {
                 path: Some("$.when".to_owned()),
                 selector: None,
-                constraints: json!({"type": "WTCDateTimeLiteral", "datatype": "wtc"}),
+                constraints: json!({"kind": "WTCDateTimeLiteral", "datatype": "wtc"}),
             }],
             datatype_rules: BTreeMap::new(),
             datatype_allowlist: Vec::new(),

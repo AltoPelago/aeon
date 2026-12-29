@@ -38,19 +38,19 @@ test('source, portable and Telex identity selection preserves the same target',a
  const {validateTelex}=await import('./telex.js');
  const source='items=[\\first\\={name\\label\\="hello"}]';
  const compiled=compile(source);assert.deepEqual(compiled.errors,[]);
- const schema:SchemaV1={rules:[{selector:'$.items.\\first\\.\\label\\',constraints:{find_at_least:1,type:'StringLiteral'}}]};
+ const schema:SchemaV1={rules:[{selector:'$.items.\\first\\.\\label\\',constraints:{find_at_least:1,kind:'StringLiteral'}}]};
  const portable=projectPortableEvents(compiled.events);
  assert.equal(validate(compiled.events as unknown as AES,schema).ok,true);
  assert.equal(validateTelex(encodeTelex(portable),schema).ok,true);
- const bad:SchemaV1={rules:[{selector:schema.rules[0]!.selector!,constraints:{type:'NumberLiteral'}}]};
+ const bad:SchemaV1={rules:[{selector:schema.rules[0]!.selector!,constraints:{kind:'NumberLiteral'}}]};
  for(const result of [validate(compiled.events as unknown as AES,bad),validateTelex(encodeTelex(portable),bad)]) {
-  assert.equal(result.ok,false);assert.ok(result.errors.some(e=>e.path==='$.items[0].name'&&e.code==='type_mismatch'));
+  assert.equal(result.ok,false);assert.ok(result.errors.some(e=>e.path==='$.items[0].name'&&e.code==='kind_mismatch'));
  }
 });
 
 test('illustrative schema projection explicitly omits identity selectors',async()=>{
  const {projectSchemaToAeon}=await import('./schema-tools.js');
  const selector='$.items.\\first\\';
- const result=projectSchemaToAeon({rules:[{selector,constraints:{type:'StringLiteral'}}]});
+ const result=projectSchemaToAeon({rules:[{selector,constraints:{kind:'StringLiteral'}}]});
  assert.deepEqual(result.omittedRules,[selector]);
 });

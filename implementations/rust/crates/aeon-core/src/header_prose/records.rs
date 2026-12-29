@@ -116,6 +116,14 @@ fn valid_scalar(kind: &str, text: &str) -> bool {
 /// Validate portable values and plane ancestry, without applying AEON
 /// declarations or header field constraints. Partiality is body-only.
 pub fn validate_records(records: &[Record], partial_body: bool) -> Result<(), Diagnostic> {
+    validate_records_with_limits(records, partial_body, &TelexLimits::default())
+}
+
+pub(super) fn validate_records_with_limits(
+    records: &[Record],
+    partial_body: bool,
+    limits: &TelexLimits,
+) -> Result<(), Diagnostic> {
     // Completeness is a property of the full plane. Forward references are
     // meaningful AES even when they are not reconstructible as AEON.
     let index = records
@@ -211,12 +219,9 @@ pub fn validate_records(records: &[Record], partial_body: bool) -> Result<(), Di
             if descriptor.datatype.is_empty() {
                 return Err(record.error("AES_EMPTY_FIELD"));
             }
-            if parse_datatype_descriptor(
-                &format_datatype_descriptor(descriptor),
-                &TelexLimits::default(),
-            )
-            .as_ref()
-            .ok()
+            if parse_datatype_descriptor(&format_datatype_descriptor(descriptor), limits)
+                .as_ref()
+                .ok()
                 != Some(descriptor)
             {
                 return Err(record.error("AES_INVALID_DATATYPE"));

@@ -15,6 +15,8 @@ import type {
     SchemaRule,
     SchemaV1,
 } from './types/schema.js';
+import { invalidKindOrNumberPolicy } from './types/schema.js';
+import { ErrorCodes } from './diag/codes.js';
 import { SELECTOR_COUNT_MAX } from './rules/selectorRequired.js';
 import { compareNumericValues, normalizeNumericBound } from './util/numericBounds.js';
 
@@ -27,7 +29,7 @@ export interface SchemaCodecOptions {
 }
 
 export class SchemaCodecError extends Error {
-    constructor(message: string) {
+    constructor(message: string, readonly code?: string) {
         super(message);
         this.name = 'SchemaCodecError';
     }
@@ -48,11 +50,46 @@ export function parseSchemaSource(source: string, options: SchemaCodecOptions = 
         throw new SchemaCodecError(formatErrors(compiled.errors));
     }
 
-    const invalidBounds = new Map<string, string>();
-    const finalized = finalizeJson(prepareNumericBoundEvents(compiled.events), {
-        mode: 'strict',
+    return normalizeSchemaObject(finalizeSchemaDocument(compiled.events, {
         scope: 'payload',
         ...options.finalizeOptions,
+        ...(compiled.header ? { header: compiled.header } : {}),
+    }));
+}
+
+/** Shared source boundary for the schema codec and consumers that also need contract metadata. */
+export function finalizeSchemaDocument(
+    events: readonly AssignmentEvent[], options: FinalizeOptions = {},
+): Record<string, unknown> {
+    const invalidBounds = new Map<string, string>();
+    const invalidKinds = new Map<string, string>();
+    // Match scalar bounds at the receiving path. An attribute or datatype
+    // named min_value or max_value owns an object of constraints instead.
+    const boundPath = /^(\$(?:\.payload)?(?:\.(?:aeos|schema))?)\.(?:rules|datatype_rules)(?=[.\[]).*\.(min_value|max_value)$/s;
+    const finalized = finalizeJson(events, {
+        mode: 'strict',
+        ...options,
+        preserveNumberLiteral(path) {
+            // A cloned constraint object can originate outside the schema root.
+            return path.endsWith('.min_value') || path.endsWith('.max_value')
+                || options.preserveNumberLiteral?.(path) === true;
+        },
+        observeValueKind(path, kind) {
+            // Check the receiving path after resolving clones, before JSON
+            // erases the distinction between toggles and booleans or prose and strings.
+            if (kind !== 'ObjectNode') {
+                const bound = boundPath.exec(path);
+                if (bound && kind !== 'NumberLiteral') {
+                    invalidKinds.set(bound[1]!, `${bound[2]} in AEOS source must be an AEON number literal, not a string`);
+                }
+                const field = /^(\$(?:\.payload)?(?:\.(?:aeos|schema))?)\.(?:rules|datatype_rules)(?=[.\[]).*\.(integral|kind|number_form|container_kind)$/s.exec(path);
+                if (field && !invalidKinds.has(field[1]!)) {
+                    const required = field[2] === 'integral' ? 'BooleanLiteral' : 'StringLiteral';
+                    if (kind !== required) invalidKinds.set(field[1]!, `${path} requires ${required}`);
+                }
+            }
+            options.observeValueKind?.(path, kind);
+        },
         observeNumberLiteral(path, literal) {
             const bound = /^(\$(?:\.payload)?(?:\.(?:aeos|schema))?)\.rules\[\d+\]\.constraints\.(find_at_least|find_at_most)$/.exec(path);
             if (bound) {
@@ -64,9 +101,8 @@ export function parseSchemaSource(source: string, options: SchemaCodecOptions = 
                     invalidBounds.set(root, key);
                 }
             }
-            options.finalizeOptions?.observeNumberLiteral?.(path, literal);
+            options.observeNumberLiteral?.(path, literal);
         },
-        ...(compiled.header ? { header: compiled.header } : {}),
     });
     const errors = finalized.meta?.errors ?? [];
     if (errors.length > 0) {
@@ -77,9 +113,12 @@ export function parseSchemaSource(source: string, options: SchemaCodecOptions = 
     const wrapped = isRecord(document.payload);
     const payload = wrapped ? document.payload as UnknownRecord : document;
     const root = isRecord(payload.aeos) ? '.aeos' : isRecord(payload.schema) ? '.schema' : '';
-    const invalidBound = invalidBounds.get(`$${wrapped ? '.payload' : ''}${root}`);
+    const schemaPath = `$${wrapped ? '.payload' : ''}${root}`;
+    const invalidKind = invalidKinds.get(schemaPath);
+    if (invalidKind) throw new SchemaCodecError(invalidKind, ErrorCodes.INVALID_SCHEMA_POLICY);
+    const invalidBound = invalidBounds.get(schemaPath);
     if (invalidBound) throw new SchemaCodecError(selectorCountMessage(invalidBound));
-    return normalizeSchemaObject(document);
+    return document;
 }
 
 export function normalizeSchemaObject(input: unknown): SchemaV1 {
@@ -383,6 +422,11 @@ function normalizeConstraintMap(input: UnknownRecord, label: string): Readonly<R
 }
 
 function normalizeConstraints(input: UnknownRecord, label: string): ConstraintsV1 {
+    if (Object.hasOwn(input, 'type') || Object.hasOwn(input, 'type_is')) {
+        throw new SchemaCodecError(`Unknown constraint key in ${label}`, ErrorCodes.UNKNOWN_CONSTRAINT_KEY);
+    }
+    const invalid = invalidKindOrNumberPolicy(input);
+    if (invalid) throw new SchemaCodecError(`Invalid ${label}.${invalid} constraint`, ErrorCodes.INVALID_SCHEMA_POLICY);
     const result = cloneJsonObject(input);
     if (Array.isArray(input.any_of)) {
         const branches: ConstraintsV1[] = [];
@@ -522,56 +566,4 @@ function formatErrors(errors: readonly unknown[]): string {
         if (isRecord(error) && typeof error.message === 'string') return error.message;
         return String(error);
     }).join('\n');
-}
-
-type AeonValue = AssignmentEvent['value'];
-
-/**
- * JSON has no lossless arbitrary-precision number type. At the source boundary,
- * require native AEON NumberLiteral bounds and temporarily project those leaves
- * as strings before JSON materialization. The portable SchemaV1 model therefore
- * remains exact while authored `.aeos` stays naturally numeric.
- */
-function prepareNumericBoundEvents(events: readonly AssignmentEvent[]): readonly AssignmentEvent[] {
-    return events.map((event) => ({ ...event, value: prepareNumericBoundValue(event.value) }));
-}
-
-function prepareNumericBoundValue(value: AeonValue): AeonValue {
-    switch (value.type) {
-        case 'TypedValue':
-            return { ...value, value: prepareNumericBoundValue(value.value) };
-        case 'ObjectNode':
-            return {
-                ...value,
-                bindings: value.bindings.map((binding) => {
-                    if (binding.key !== 'min_value' && binding.key !== 'max_value') {
-                        return { ...binding, value: prepareNumericBoundValue(binding.value) };
-                    }
-                    if (binding.value.type !== 'NumberLiteral') {
-                        throw new SchemaCodecError(`${binding.key} in AEOS source must be an AEON number literal, not a string`);
-                    }
-                    const normalized = normalizeNumericBound(binding.value.value);
-                    if (normalized === null) {
-                        throw new SchemaCodecError(`${binding.key} in AEOS source must be a valid finite AEON number literal`);
-                    }
-                    return {
-                        ...binding,
-                        value: {
-                            ...binding.value,
-                            type: 'StringLiteral' as const,
-                            value: normalized,
-                            raw: JSON.stringify(normalized),
-                            delimiter: '"' as const,
-                        },
-                    };
-                }),
-            };
-        case 'ListNode':
-        case 'TupleLiteral':
-            return { ...value, elements: value.elements.map(prepareNumericBoundValue) };
-        case 'NodeLiteral':
-            return { ...value, children: value.children.map(prepareNumericBoundValue) };
-        default:
-            return value;
-    }
 }

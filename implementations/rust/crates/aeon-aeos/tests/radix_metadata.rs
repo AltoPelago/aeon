@@ -86,7 +86,7 @@ fn aeos_uses_the_case_sensitive_radix_alphabet() {
 #[test]
 fn attribute_and_any_of_constraints_do_not_bypass_exact_radix_checks() {
     for literal in ["2.00", "2e0", "2.0000000000000001"] {
-        let constraints = json!({"type":"RadixLiteral", "radix":2, "allow_unspecified_radix":true});
+        let constraints = json!({"kind":"RadixLiteral", "radix":2, "allow_unspecified_radix":true});
         for (source, schema) in [
             (
                 format!("x@{{mask:radix[{literal}]=%1}}=0"),

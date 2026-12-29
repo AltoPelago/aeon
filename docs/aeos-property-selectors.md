@@ -34,7 +34,7 @@ Project source events explicitly to portable AES before using this profile:
 const compiled = compile('<book("yes")>');
 const records = projectPortableEvents(compiled.events);
 const result = validateTelexRecords(records, {
-  rules: [{selector: '$.book&tag("book")[0]', constraints: {type: 'StringLiteral'}}]
+  rules: [{selector: '$.book&tag("book")[0]', constraints: {kind: 'StringLiteral'}}]
 });
 ```
 

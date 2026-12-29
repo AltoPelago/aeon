@@ -42,7 +42,7 @@ with TemporaryDirectory(prefix="aeon-consumer-") as temp:
 import sys
 sys.path.insert(0, "installed")
 import aeon
-schema = {"rules": [{"path": "$.msg", "constraints": {"required": True, "type": "ProseLiteral"}}]}
+schema = {"rules": [{"path": "$.msg", "constraints": {"required": True, "kind": "ProseLiteral"}}]}
 result = aeon.validate_aeos_document(':mode=|transport|\\nmsg=>`  hi`', schema)
 assert result["validation"]["ok"], result
 failed = aeon.validate_aeos_document(':mode=|strict|\\nmsg=>`hi`', schema, mode="transport")

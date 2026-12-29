@@ -25,7 +25,10 @@ function feed(reader, fixture) {
 }
 
 function read(fixture) {
-    const options = { mode: fixture.mode, maxValueNestingDepth: fixture.max_value_nesting_depth };
+    const options = { mode: fixture.mode, datatypePolicy: fixture.datatype_policy, profile: fixture.profile };
+    for (const [key, value] of Object.entries(fixture)) {
+        if (key.startsWith('max_')) options[key.replace(/_([a-z])/g, (_, c) => c.toUpperCase())] = value;
+    }
     if (fixture.chunk_ends) return feed(new AeonFrameReader(options), fixture);
     if (fixture.bytes_hex !== undefined) return compileBytes(Buffer.from(fixture.bytes_hex, 'hex'), options);
     if (fixture.utf16_units) return inspectAeon(fixture.utf16_units.map(unit => String.fromCharCode(unit)).join(''), options);
@@ -124,7 +127,7 @@ function digest(makeBytes) {
 
 export function exchange({ operation, fixture, capability, lane = capability?.split('.')[0] }) {
     if (['events', 'telex', 'film'].includes(lane)) return carrier(lane, operation, fixture);
-    if (operation === 'aes') return digest(() => aesIntegrityBytes(fixture.stream, fixture));
+    if (operation === 'aes') return digest(() => aesIntegrityBytes(fixture.stream, fixture, {nodes: fixture.nodes}));
     switch (operation) {
         case 'reconstruct':
         case 'gp':

@@ -1181,16 +1181,7 @@ fn project_value(value: &Value) -> (&'static str, Option<String>) {
         Value::NullLiteral { value, .. } => ("NullLiteral", Some(value.clone())),
         Value::BooleanLiteral { raw } => ("BooleanLiteral", Some(raw.clone())),
         Value::ToggleLiteral { raw } => ("ToggleLiteral", Some(raw.clone())),
-        Value::HexLiteral { raw } => (
-            "HexLiteral",
-            Some(
-                raw.trim_start_matches('#')
-                    .bytes()
-                    .filter(|byte| *byte != b'_')
-                    .map(|byte| char::from(byte.to_ascii_lowercase()))
-                    .collect(),
-            ),
-        ),
+        Value::HexLiteral { value, .. } => ("HexLiteral", Some(value.clone())),
         Value::RadixLiteral { raw } => {
             ("RadixLiteral", Some(raw.trim_start_matches('%').to_owned()))
         }
@@ -1259,19 +1250,7 @@ fn project_taken_value(
         }
         Value::BooleanLiteral { raw } => (AesValueKind::BooleanLiteral, Some(std::mem::take(raw))),
         Value::ToggleLiteral { raw } => (AesValueKind::ToggleLiteral, Some(std::mem::take(raw))),
-        Value::HexLiteral { raw } => {
-            let raw = std::mem::take(raw);
-            (
-                AesValueKind::HexLiteral,
-                Some(
-                    raw.trim_start_matches('#')
-                        .bytes()
-                        .filter(|byte| *byte != b'_')
-                        .map(|byte| char::from(byte.to_ascii_lowercase()))
-                        .collect(),
-                ),
-            )
-        }
+        Value::HexLiteral { value, .. } => (AesValueKind::HexLiteral, Some(std::mem::take(value))),
         Value::RadixLiteral { raw } => {
             let raw = std::mem::take(raw);
             (

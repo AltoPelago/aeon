@@ -16,6 +16,8 @@ class TypeAnnotation:
     clarifiers: list[str | int | float | NumberLiteral]
     span: Span
     intrinsic: bool = False
+    # Source-only name tokens in preorder, independent of rendered arguments.
+    generic_names: tuple[tuple[str, Span], ...] = ()
 
 
 @dataclass(slots=True)

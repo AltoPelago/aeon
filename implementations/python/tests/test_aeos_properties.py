@@ -6,7 +6,6 @@ import unittest
 from aeon.aeos import validate, validate_events, validate_telex, validate_telex_records
 from aeon.core import CompileOptions, compile_source
 from aeon.portable import project_telex_records
-from aeon.sansa import parse_address
 from aeon.telex import encode_telex, validate_telex_records as validate_portable
 
 FIXTURES = Path(__file__).resolve().parents[3] / 'test-fixtures/aeos-property-selectors.json'
@@ -36,31 +35,7 @@ class AeosPropertyTests(unittest.TestCase):
             with self.subTest(case=case['id']):
                 records, schema, options = copy.deepcopy(case['records']), copy.deepcopy(case['schema']), copy.deepcopy(case.get('options'))
                 expected = copy.deepcopy(case["expected"])
-                if any(r.get("kind") == "NodeHead" and r.get("path") == "$.items[0][0]" for r in records):
-                    records = [r for r in records if r.get("kind") != "NodeHead"]
-                    for record in records:
-                        path = record.get("path")
-                        if path in {"$.items[0]", "$.items[1]"}:
-                            record["tag"] = "book" if path == "$.items[0]" else "chapter"
-                        elif path in {"$.items[0][0][0]", "$.items[1][0][0]"}:
-                            record["path"] = path[:-3]
-                    limits = {
-                        "tag-needs-container-and-head": 0, "tag-exact-budget": 1,
-                        "repeated-predicate-shares-budget": 1, "distinct-rules-budget-3": 1,
-                        "identical-rule-cache": 1, "stop-property-work-after-expansion-failure": 1,
-                        "closed-world-reuses-resolution": 1, "repeated-predicate-exact-budget": 2,
-                        "distinct-rules-budget-4": 2,
-                    }
-                    if case["id"] in limits:
-                        schema["resource_policy"]["max_property_inspections"] = limits[case["id"]]
-                    for rule in schema["rules"]:
-                        selector = rule.get("selector")
-                        if selector:
-                            parsed = parse_address(selector)
-                            if not parsed["ok"] and parsed["errors"][0]["code"] == "SANSA_UNKNOWN_PROPERTY_SELECTOR":
-                                expected = {"ok": False, "errors": [{"code": "invalid_schema_policy", "path": selector}]}
-                                break
-                elif any(r.get("kind") == "NodeHead" or (r.get("kind") == "NodeLiteral" and "tag" not in r) for r in records):
+                if any(r.get("kind") == "NodeHead" or (r.get("kind") == "NodeLiteral" and "tag" not in r) for r in records):
                     # Historical wire coverage remains on the frozen checkout.
                     rejected = validate_portable(records, profile="aes.partial.v1", limits={"max_attribute_depth": 4})
                     self.assertTrue({"AES_UNKNOWN_KIND", "AES_INVALID_TAG"} & {item["code"] for item in rejected["diagnostics"]})

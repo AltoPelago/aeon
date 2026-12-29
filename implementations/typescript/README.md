@@ -178,7 +178,7 @@ const compiled = compile('port = 8080');
 if (compiled.errors.length > 0) throw new Error('compile failed');
 
 const validation = validate(compiled.events, {
-  rules: [{ path: '$.port', constraints: { type: 'IntegerLiteral' } }],
+  rules: [{ path: '$.port', constraints: { kind: 'NumberLiteral', integral: true } }],
 });
 
 console.log(validation.ok);

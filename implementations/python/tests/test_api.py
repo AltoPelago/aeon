@@ -36,7 +36,7 @@ class ApiConvenienceTests(unittest.TestCase):
             LoadOptions(
                 schema={
                     "rules": [
-                        {"path": "$.port", "constraints": {"required": True, "type": "IntegerLiteral"}},
+                        {"path": "$.port", "constraints": {"required": True, "kind": "NumberLiteral", "integral": True}},
                     ]
                 }
             ),
@@ -51,13 +51,13 @@ class ApiConvenienceTests(unittest.TestCase):
             LoadOptions(
                 schema={
                     "rules": [
-                        {"path": "$.port", "constraints": {"required": True, "type": "IntegerLiteral"}},
+                        {"path": "$.port", "constraints": {"required": True, "kind": "NumberLiteral", "integral": True}},
                     ]
                 }
             ),
         )
         self.assertFalse(loaded.ok)
-        self.assertEqual(["type_mismatch"], [error["code"] for error in loaded.validation_errors])
+        self.assertEqual(["kind_mismatch"], [error["code"] for error in loaded.validation_errors])
         with self.assertRaises(AeonLoadError):
             loaded.require_ok()
 
@@ -83,7 +83,7 @@ class ApiConvenienceTests(unittest.TestCase):
                         "    {",
                         "      selector:sansa = $.ages.*",
                         "      constraints:object = {",
-                        '        type:string = "IntegerLiteral"',
+                        '        kind:string = "NumberLiteral", integral:boolean = true',
                         '        reference_target_pattern:string = "^\\\\$\\\\.people\\\\[\\\\d+\\\\]\\\\.age$"',
                         "      }",
                         "    }",
@@ -112,7 +112,7 @@ class ApiConvenienceTests(unittest.TestCase):
                         '  id = "com.example.port"',
                         '  version = "1"',
                         "  rules = {",
-                        '    "$.port" = { required = true, type = "IntegerLiteral" }',
+                        '    "$.port" = { required = true, kind = "NumberLiteral", integral = true }',
                         "  }",
                         "}",
                     ]

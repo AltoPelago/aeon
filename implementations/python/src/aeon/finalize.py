@@ -29,6 +29,7 @@ class FinalizeOptions:
 def finalize_json(
     aes: object, options: FinalizeOptions | None = None,
     *, observe_number: Callable[[str, str], None] | None = None,
+    observe_value_kind: Callable[[str, str], None] | None = None,
 ) -> dict[str, object]:
     opts = options or FinalizeOptions()
     header = opts.header if opts.header is not None else infer_header(aes)
@@ -59,6 +60,7 @@ def finalize_json(
         active_clone_paths=[],
         active_paths=[],
         observe_number=observe_number,
+        observe_value_kind=observe_value_kind,
     )
 
     payload = payload_to_json(aes, ctx, opts.scope, header)
@@ -149,6 +151,7 @@ class JsonContext:
     active_clone_paths: list[str]
     active_paths: list[str]
     observe_number: Callable[[str, str], None] | None = None
+    observe_value_kind: Callable[[str, str], None] | None = None
 
     def emit(self, level: str, code: str, message: str, path: str | None = None, span: object = None) -> None:
         target = self.errors if level == "error" else self.warnings
@@ -241,6 +244,8 @@ def value_to_json(value: object, ctx: JsonContext, path: str, datatype: object =
         value_type = value.get("type")
         if value_type == "TypedValue":
             return value_to_json(value.get("value"), ctx, path, value.get("datatype"))
+        if ctx.observe_value_kind is not None and value_type != "CloneReference":
+            ctx.observe_value_kind(path, value_type)
         if value_type in {"StringLiteral", "ProseLiteral"}:
             return value.get("value")
         if value_type == "SymbolicLiteral":
@@ -258,7 +263,10 @@ def value_to_json(value: object, ctx: JsonContext, path: str, datatype: object =
         if value_type == "ToggleLiteral":
             return value.get("value") in {"yes", "on"}
         if value_type == "HexLiteral":
-            return str(value.get("value", "")).replace("_", "")
+            # Source JSON retains authored case. Portable inputs have only the payload.
+            raw = value.get("raw")
+            payload = raw[1:] if isinstance(raw, str) and raw.startswith("#") else str(value.get("value", ""))
+            return payload.replace("_", "")
         if value_type == "RadixLiteral":
             return radix_to_json(value, ctx, path, datatype)
         if value_type == "SansaAddressLiteral":

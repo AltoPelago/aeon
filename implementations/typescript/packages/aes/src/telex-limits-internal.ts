@@ -25,7 +25,7 @@ export const DEFAULT_TELEX_LIMITS = Object.freeze({
   maxKeySegmentCodepoints: 1_024,
   maxListItems: 65_536,
   maxTupleItems: 65_536,
-  maxGenericDepth: 1,
+  maxGenericDepth: 2,
   maxGenericArguments: 32,
   maxClarifierValues: 1,
   maxDatatypeComponents: 64,

@@ -159,7 +159,7 @@ function canonicalParserOptions(options: CanonicalizeAesOptions) {
     return {
         maxAttributeDepth: options.maxAttributeDepth ?? 1,
         maxClarifierValues: options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1,
-        maxGenericDepth: options.maxGenericDepth ?? 1,
+        maxGenericDepth: options.maxGenericDepth ?? 2,
         maxGenericArguments: options.maxGenericArguments ?? 32,
         maxDatatypeComponents: options.maxDatatypeComponents ?? 64,
         maxValueNestingDepth: options.maxValueNestingDepth ?? 256,

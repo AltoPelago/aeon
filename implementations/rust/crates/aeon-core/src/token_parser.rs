@@ -711,6 +711,9 @@ impl<'a> TokenParser<'a> {
 
     fn parse_binding(&mut self, position: BindingPosition) -> Result<Binding, Diagnostic> {
         let key_span = self.peek().span;
+        if let Some(trace) = &self.trace {
+            trace.check_event(key_span)?;
+        }
         let parent_len = self.trace.as_ref().map_or(0, |t| t.path.len());
         if self.check(TokenKind::LeftAngle) {
             if let Some(trace) = &mut self.trace {
@@ -828,6 +831,7 @@ impl<'a> TokenParser<'a> {
 
     fn parse_simple_datatype(&mut self) -> Result<String, Diagnostic> {
         let mut component_count = 0;
+        let outer = self.current;
         let start = self.peek().span.start;
         let datatype = self.parse_datatype_annotation(0, &mut component_count)?;
         let end = self.previous_non_newline().span.end;
@@ -837,6 +841,10 @@ impl<'a> TokenParser<'a> {
                 .get_mut(&trace.path)
                 .expect("admitted occurrence");
             record.datatype = Some(Span { start, end });
+            // The outer label is checked first by datatype_value_error_for.
+            if !crate::header_prose::is_reserved_datatype_name(&self.tokens[outer].text) {
+                record.custom_argument = None;
+            }
         }
         Ok(datatype)
     }
@@ -861,11 +869,24 @@ impl<'a> TokenParser<'a> {
         if !is_bare_key_kind(self.peek().kind) {
             return Err(self.error_at_current("Expected datatype annotation"));
         }
+        // Keep the first custom argument for both effective and declared policy.
+        // Use the original token so quoted clarifier text cannot look like a type.
+        if generic_depth > 0
+            && let Some(trace) = &mut self.trace
+            && !crate::header_prose::is_reserved_datatype_name(&self.tokens[start].text)
+        {
+            trace
+                .locations
+                .get_mut(&trace.path)
+                .expect("admitted occurrence")
+                .custom_argument
+                .get_or_insert(self.tokens[start].span);
+        }
         self.advance();
         self.skip_newlines();
 
         if self.match_kind(TokenKind::LeftAngle) {
-            if generic_depth > self.max_generic_depth {
+            if generic_depth + 1 > self.max_generic_depth {
                 return Err(Diagnostic {
                     code: String::from("GENERIC_DEPTH_EXCEEDED"),
                     path: Some(String::from("$")),
@@ -873,7 +894,8 @@ impl<'a> TokenParser<'a> {
                     phase: None,
                     message: format!(
                         "Generic depth {} exceeds max_generic_depth {}",
-                        generic_depth, self.max_generic_depth
+                        generic_depth + 1,
+                        self.max_generic_depth
                     ),
                 });
             }
@@ -944,6 +966,9 @@ impl<'a> TokenParser<'a> {
                             });
                         }
                         self.count_datatype_component(component_count, token.span)?;
+                        if let Some(trace) = &self.trace {
+                            trace.check_number(&token.text, token.span)?;
+                        }
                     }
                     TokenKind::String => {
                         self.advance();
@@ -961,6 +986,9 @@ impl<'a> TokenParser<'a> {
                             });
                         }
                         self.count_datatype_component(component_count, token.span)?;
+                        if let Some(trace) = &self.trace {
+                            trace.check_string(&decode_quoted_token(&token)?, token.span)?;
+                        }
                     }
                     TokenKind::RightBracket if clarifier_count == 0 => {
                         return Err(self.error_at_current(
@@ -1061,9 +1089,24 @@ impl<'a> TokenParser<'a> {
         if counts_toward_nesting {
             self.enter_container()?;
         }
+        let start = self.peek().span.start;
         let result = self.do_parse_value(node_attribute_depth);
         if counts_toward_nesting {
             self.current_nesting_depth -= 1;
+        } else if let Some(trace) = &self.trace
+            && let Ok(
+                Value::StringLiteral { value, .. }
+                | Value::SymbolicLiteral { value, .. }
+                | Value::ProseLiteral { value },
+            ) = &result
+        {
+            trace.check_string(
+                value,
+                Span {
+                    start,
+                    end: self.previous().span.end,
+                },
+            )?;
         }
         result
     }
@@ -1235,6 +1278,9 @@ impl<'a> TokenParser<'a> {
                         message: format!("Number literal `{raw}` is not valid"),
                     });
                 }
+                if let Some(trace) = &self.trace {
+                    trace.check_number(&raw, self.previous().span)?;
+                }
                 Ok(Value::NumberLiteral { raw })
             }
             TokenKind::Identifier if token.text == "Infinity" => {
@@ -1284,9 +1330,7 @@ impl<'a> TokenParser<'a> {
                     raw: self.advance().text.clone(),
                 })
             }
-            TokenKind::HexLiteral => Ok(Value::HexLiteral {
-                raw: self.advance().text.clone(),
-            }),
+            TokenKind::HexLiteral => Ok(Value::hex_literal(self.advance().text.clone())),
             TokenKind::RadixLiteral => Ok(Value::RadixLiteral {
                 raw: self.advance().text.clone(),
             }),
@@ -1448,7 +1492,7 @@ impl<'a> TokenParser<'a> {
         self.consume(TokenKind::LeftParen, "Expected `(`")?;
         let mut items = Vec::new();
         self.skip_newlines();
-        while !self.check(TokenKind::RightParen) {
+        while !(self.check(TokenKind::RightParen) || self.trace.is_some() && self.is_at_end()) {
             items.push(self.parse_item(items.len(), TokenKind::LeftParen)?);
             if self.match_kind(TokenKind::Comma) {
                 self.skip_newlines();
@@ -1490,6 +1534,51 @@ impl<'a> TokenParser<'a> {
             false
         };
 
+        if self.trace.is_some() {
+            self.skip_newlines();
+        }
+        let first = self.current;
+        let path = self.parse_reference_segments();
+        if self.trace.is_some() {
+            // Include the unexpected token when a required segment was missing.
+            // A newline token can represent just the LF inside a block comment.
+            let mut stop = self.current;
+            if path.is_err() {
+                while self.tokens[stop].kind == TokenKind::Newline {
+                    stop += 1;
+                }
+                stop += 1;
+            }
+            let mut previous = None;
+            for token in &self.tokens[first..stop] {
+                if token.kind == TokenKind::Newline {
+                    continue;
+                }
+                if let Some(start) = previous {
+                    let end = token.span.start;
+                    if start != end {
+                        return Err(Diagnostic::new(
+                            "SYNTAX_ERROR",
+                            "Reference addresses must be contiguous",
+                        )
+                        .with_span(Span { start, end }));
+                    }
+                }
+                previous = Some(token.span.end);
+            }
+        }
+        let segments = path?;
+        let end = self.previous().span.end;
+        let span = Span { start, end };
+
+        Ok(if is_pointer {
+            Value::PointerReference { segments, span }
+        } else {
+            Value::CloneReference { segments, span }
+        })
+    }
+
+    fn parse_reference_segments(&mut self) -> Result<Vec<ReferenceSegment>, Diagnostic> {
         let mut segments = Vec::new();
         if self.match_kind(TokenKind::Dollar) {
             self.consume(TokenKind::Dot, "Expected `.` after `$`")?;
@@ -1555,14 +1644,7 @@ impl<'a> TokenParser<'a> {
             break;
         }
 
-        let end = self.previous().span.end;
-        let span = Span { start, end };
-
-        Ok(if is_pointer {
-            Value::PointerReference { segments, span }
-        } else {
-            Value::CloneReference { segments, span }
-        })
+        Ok(segments)
     }
 
     fn parse_reference_key(&mut self) -> Result<String, Diagnostic> {
@@ -1600,6 +1682,10 @@ impl<'a> TokenParser<'a> {
         self.skip_newlines();
         let head_start = self.peek().span.start;
         let tag = self.parse_node_tag()?;
+        // Indexed nodes have no member key, but their tag still has a segment limit.
+        if let Some(trace) = &self.trace {
+            trace.check_key(&tag, self.previous().span)?;
+        }
         let mut head_end = self.previous().span.end;
         self.skip_newlines();
         let structural_id = self.parse_optional_structural_identity()?;
@@ -1762,7 +1848,7 @@ impl<'a> TokenParser<'a> {
     ) -> Result<Vec<Value>, Diagnostic> {
         let mut items = Vec::new();
         self.skip_newlines();
-        while !self.check(terminator) {
+        while !(self.check(terminator) || self.trace.is_some() && self.is_at_end()) {
             let container = if terminator == TokenKind::RightBracket {
                 TokenKind::LeftBracket
             } else {
@@ -1781,7 +1867,7 @@ impl<'a> TokenParser<'a> {
     ) -> Result<Vec<Binding>, Diagnostic> {
         let mut bindings = Vec::new();
         self.skip_newlines();
-        while !self.check(terminator) {
+        while !(self.check(terminator) || self.trace.is_some() && self.is_at_end()) {
             bindings.push(self.parse_binding(BindingPosition::Nested)?);
             self.consume_member_delimiter(terminator, delimiter_message)?;
         }
@@ -1798,7 +1884,10 @@ impl<'a> TokenParser<'a> {
         let mut members = BTreeMap::new();
         let mut member_order = Vec::new();
         self.skip_newlines();
-        while !self.check(terminator) {
+        while !(self.check(terminator) || self.trace.is_some() && self.is_at_end()) {
+            if let Some(trace) = &self.trace {
+                trace.check_event(self.peek().span)?;
+            }
             let parent_len = self.trace.as_ref().map_or(0, |t| t.path.len());
             if self.check(TokenKind::LeftAngle) {
                 if let Some(trace) = &mut self.trace {
@@ -3802,7 +3891,7 @@ context = ?.name"#;
     #[test]
     fn honors_configured_generic_depth_limit() {
         let source = "v:tuple<tuple<number>> = ((1))\n";
-        let bindings = parse_document_from_tokens(source, 256, 1, 1, 1, 32, 64)
+        let bindings = parse_document_from_tokens(source, 256, 1, 1, 2, 32, 64)
             .expect("expected generic depth pass");
         assert_eq!(
             bindings[0].datatype.as_deref(),
@@ -3813,10 +3902,10 @@ context = ?.name"#;
     #[test]
     fn reports_generic_depth_without_off_by_one_message() {
         let source = "v:tuple<tuple<tuple<number>>> = (((1)))\n";
-        let error = parse_document_from_tokens(source, 256, 1, 1, 1, 32, 64)
+        let error = parse_document_from_tokens(source, 256, 1, 1, 2, 32, 64)
             .expect_err("expected depth error");
         assert_eq!(error.code, "GENERIC_DEPTH_EXCEEDED");
-        assert_eq!(error.message, "Generic depth 2 exceeds max_generic_depth 1");
+        assert_eq!(error.message, "Generic depth 3 exceeds max_generic_depth 2");
     }
 
     #[test]

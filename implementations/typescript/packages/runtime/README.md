@@ -25,7 +25,7 @@ const result = runRuntime('name = "AEON"\ncopy = ~name', {
   output: 'json',
   schema: {
     rules: [
-      { path: '$.copy', constraints: { type: 'CloneReference' } }
+      { path: '$.copy', constraints: { kind: 'CloneReference' } }
     ]
   }
 });

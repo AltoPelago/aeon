@@ -47,17 +47,17 @@ test('one-shot and incremental Film select the header plane independently of pat
     }
 });
 
-test('Film logical depth zero accepts leaf arguments and preserves exact clarifiers', () => {
+test('Film logical depth one accepts leaf arguments and preserves exact clarifiers', () => {
     for (const [bytes, generic] of [
         [LEAF_GENERIC, { datatype: 'int', generics: [], clarifiers: [] }],
         [CLARIFIED_LEAF, { datatype: 'custom', generics: [], clarifiers: [
             { kind: 'NumberLiteral', value: '9007199254740993' },
         ] }],
     ] as const) {
-        const expected = decodeFilm(bytes, { maxGenericDepth: 0 });
+        const expected = decodeFilm(bytes, { maxGenericDepth: 1 });
         assert.deepEqual(expected.records[0]?.generics, [generic]);
         for (let split = 0; split <= bytes.length; split += 1) {
-            const decoder = new IncrementalFilmDecoder({ aesLimits: { maxGenericDepth: 0 } });
+            const decoder = new IncrementalFilmDecoder({ aesLimits: { maxGenericDepth: 1 } });
             assert.notEqual(decoder.push(bytes.subarray(0, split)).status, 'complete');
             const result = decoder.push(bytes.subarray(split), { final: true });
             assert.equal(result.status, 'complete');
@@ -68,9 +68,10 @@ test('Film logical depth zero accepts leaf arguments and preserves exact clarifi
 
 test('Film checks generic-bearing depth before descent without bypassing independent limits', () => {
     const cases: readonly [Uint8Array, FilmDecodeOptions, string, number, number][] = [
-        [MISSING_NESTED_ARGUMENT, { maxGenericDepth: 0 }, 'max_generic_depth', 1, 0],
-        [LEAF_GENERIC, { maxGenericDepth: 0, maxDatatypeComponents: 1 }, 'max_datatype_components', 2, 1],
-        [CLARIFIED_LEAF, { maxGenericDepth: 0, maxClarifierValues: 0 }, 'max_clarifier_values', 1, 0],
+        [LEAF_GENERIC, { maxGenericDepth: 0 }, 'max_generic_depth', 1, 0],
+        [MISSING_NESTED_ARGUMENT, { maxGenericDepth: 1 }, 'max_generic_depth', 2, 1],
+        [LEAF_GENERIC, { maxGenericDepth: 1, maxDatatypeComponents: 1 }, 'max_datatype_components', 2, 1],
+        [CLARIFIED_LEAF, { maxGenericDepth: 1, maxClarifierValues: 0 }, 'max_clarifier_values', 1, 0],
     ];
     for (const [bytes, options, counter, observed, limit] of cases) {
         assert.throws(() => decodeFilm(bytes, options), (error: unknown) => {
@@ -88,7 +89,7 @@ test('Film logical-depth acceptance does not suppress malformed leaf or argument
     const trailingLeaf = fromHex('4f5f5fff010010020203242e610703696e740000000130');
     for (const [bytes, depth, code] of [
         [trailingLeaf, 0, 'FILM_NONCANONICAL'],
-        [MISSING_NESTED_ARGUMENT, 1, 'FILM_TRUNCATED'],
+        [MISSING_NESTED_ARGUMENT, 2, 'FILM_TRUNCATED'],
     ] as const) {
         assert.throws(() => decodeFilm(bytes, { maxGenericDepth: depth }),
             (error: unknown) => error instanceof FilmDecodeError && error.code === code);

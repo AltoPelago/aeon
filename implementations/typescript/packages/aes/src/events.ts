@@ -33,6 +33,7 @@ export interface AssignmentEvent {
     readonly span: Span;
     /** Datatype hint if present (e.g., "int32") */
     readonly datatype?: string;
+    readonly genericNames?: TypeAnnotation['genericNames'];
     readonly datatypeSpan?: Span;
     readonly intrinsicDatatype?: true;
     /** Attributes if present */
@@ -46,7 +47,9 @@ export interface AttributeEntry {
     readonly structuralId?: string | null;
     readonly value: Value;
     readonly datatype?: string;
+    readonly genericNames?: TypeAnnotation['genericNames'];
     readonly annotations?: ReadonlyMap<string, AttributeEntry>;
+    readonly datatypeSpan?: Span;
     /** Native UTF-16 source range retained for explicit portable conversion. */
     readonly span?: Span;
 }
@@ -145,6 +148,7 @@ function createEvent(cb: CanonicalBinding): AssignmentEvent {
         sourcePlane: cb.sourcePlane,
         ...(metadata.structuralId !== null ? { structuralId: metadata.structuralId } : {}),
         value: binding.value,
+        ...(metadata.datatype?.genericNames && { genericNames: metadata.datatype.genericNames }),
         ...(metadata.datatype?.intrinsic ? { intrinsicDatatype: true as const }
             : binding.keySpan && metadata.datatype ? { datatypeSpan: metadata.datatype.span } : {}),
         span: cb.span,
@@ -182,6 +186,8 @@ export function buildAnnotations(
             const attrEntry: AttributeEntry = {
                 ...(metadata.structuralId !== null ? { structuralId: metadata.structuralId } : {}),
                 value: entry.value,
+                ...(metadata.datatype?.genericNames && { genericNames: metadata.datatype.genericNames }),
+                ...(metadata.datatype && !metadata.datatype.intrinsic ? { datatypeSpan: metadata.datatype.span } : {}),
                 ...(entry.span !== undefined ? { span: entry.span } : {}),
             };
             if (metadata.datatype) {

@@ -296,7 +296,7 @@ impl Default for CompileOptions {
             max_attribute_depth: 1,
             max_clarifier_values: None,
             max_separator_depth: 1,
-            max_generic_depth: 1,
+            max_generic_depth: 2,
             max_generic_arguments: 32,
             max_datatype_components: 64,
             max_value_nesting_depth: None,
@@ -395,6 +395,9 @@ pub enum Value {
         raw: String,
     },
     HexLiteral {
+        /// Lowercase hexadecimal payload, preserving leading zeros.
+        value: String,
+        /// Original sigiled token, including case and visual separators.
         raw: String,
     },
     SeparatorLiteral {
@@ -527,6 +530,17 @@ pub fn normalize_number_literal(raw: &str) -> String {
 }
 
 impl Value {
+    fn hex_literal(raw: String) -> Self {
+        let value = raw
+            .strip_prefix('#')
+            .unwrap_or(&raw)
+            .bytes()
+            .filter(|byte| *byte != b'_')
+            .map(|byte| char::from(byte.to_ascii_lowercase()))
+            .collect();
+        Self::HexLiteral { value, raw }
+    }
+
     #[must_use]
     pub fn value_kind(&self) -> &'static str {
         match self {
@@ -2179,9 +2193,10 @@ mod tests {
             .first()
             .unwrap_or_else(|| panic!("{name} must reject one unit beyond its boundary"));
         assert_eq!(diagnostic.code, expected_code, "code drift for {name}");
+        let expected_path = (name != "max_structured_comment_characters").then_some("$");
         assert_eq!(
             diagnostic.path.as_deref(),
-            Some("$"),
+            expected_path,
             "path drift for {name}"
         );
         assert_eq!(diagnostic.phase, expected_phase, "phase drift for {name}");
@@ -2249,8 +2264,8 @@ mod tests {
             (
                 "max_generic_depth",
                 "value:list<list<int32>> = [[1]]",
+                configured_options(|options| options.max_generic_depth = 2),
                 configured_options(|options| options.max_generic_depth = 1),
-                configured_options(|options| options.max_generic_depth = 0),
                 "GENERIC_DEPTH_EXCEEDED",
                 None,
             ),
@@ -3497,7 +3512,7 @@ z = 7"###,
         assert_eq!(result.errors[0].code, "CUSTOM_DATATYPE_NOT_ALLOWED");
         assert_eq!(
             result.errors[0].message,
-            "Custom datatype not allowed in typed mode at '$.stroke': ':myColor' requires --datatype-policy allow_custom"
+            "Custom datatype not allowed under reserved_only at '$.stroke': ':myColor' requires --datatype-policy allow_custom"
         );
         assert_eq!(result.errors[0].path.as_deref(), Some("$.stroke"));
         assert!(result.errors[0].span.is_some());

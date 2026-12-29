@@ -152,7 +152,9 @@ def execute(operation, fixture, capability=None):
 
     options = aeon.CompileOptions(
         target="header-prose", mode=fixture.get("mode"),
-        max_value_nesting_depth=fixture.get("max_value_nesting_depth"),
+        datatype_policy=fixture.get("datatype_policy"),
+        profile=fixture.get("profile"),
+        **{key: value for key, value in fixture.items() if key.startswith("max_")},
     )
     if operation == "inspect-frames":
         reader = aeon.ByteReader(options)

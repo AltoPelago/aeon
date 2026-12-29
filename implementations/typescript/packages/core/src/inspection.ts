@@ -133,8 +133,8 @@ export class InspectionState implements CoreInspection {
         const code = error.code;
         let stage: CoreDiagnostic['stage'] = 'syntax';
         if (error instanceof SourceInputError || code === 'INPUT_SIZE_EXCEEDED') stage = 'input';
-        else if ('sourcePath' in error) stage = 'reference';
         else if (code.startsWith('DUPLICATE_') || code.endsWith('_EXCEEDED') || code === 'HEADER_CONFLICT') stage = 'structure';
+        else if ('sourcePath' in error) stage = 'reference';
         else if (code === 'INVALID_MODE' || (path === '$.<"aeon">.mode' && code === 'DATATYPE_LITERAL_MISMATCH')) stage = 'declaration';
         else if (code.startsWith('UNTYPED_')) stage = 'presence';
         else if (code === 'INVALID_VERSION' || code === 'INVALID_PROFILE') stage = 'value';

@@ -40,6 +40,20 @@ export class InvalidSeparatorCharError extends ParserError {
     }
 }
 
+export class ParserLimitExceededError extends ParserError {
+    constructor(
+        readonly counter: 'max_string_codepoints' | 'max_key_segment_codepoints' | 'max_list_items' | 'max_tuple_items'
+            | 'max_path_characters' | 'max_numeric_literal_characters',
+        readonly observed: number,
+        readonly limit: number,
+        span: Span,
+    ) {
+        super(`${counter} observed value ${observed} exceeds configured limit ${limit}`,
+            span, `${counter.toUpperCase()}_EXCEEDED`);
+        this.name = 'ParserLimitExceededError';
+    }
+}
+
 export class ClarifierValuesExceededError extends ParserError {
     readonly observedValues: number;
     readonly limit: number;

@@ -39,7 +39,8 @@ class Inspection:
         return [self._offsets[span.start.offset], self._offsets[span.end.offset]]
 
     def diagnostic(self, error: AeonError) -> dict[str, object]:
-        return dict(stage=error.stage, code=error.code, path=error.path, span=self.byte_span(error.span))
+        span = self.byte_span(error.span) if error.span is not None else None
+        return dict(stage=error.stage, code=error.code, path=error.path, span=span)
 
     def metadata(self) -> dict[str, object]:
         return dict(
@@ -112,8 +113,7 @@ class ByteReader:
         try:
             limit = self.options.max_input_bytes
             if limit is not None and self._count > limit:
-                zero = Position(1, 1, 0)
-                error = InputSizeExceededError(self._count, limit, Span(zero, zero))
+                error = InputSizeExceededError(self._count, limit)
                 return CompileResult([], [error], inspection=Inspection())
             if self._invalid:
                 return input_error("INVALID_UTF8", *self._invalid[:2])

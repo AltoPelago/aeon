@@ -82,7 +82,7 @@ function eventSignature(event) {
 function buildCompileOptions(options = {}) {
     const maxSepDepth = options.maxSepDepth ?? 8;
     const maxAttrDepth = options.maxAttrDepth ?? 1;
-    const maxGenericDepth = options.maxGenericDepth ?? 1;
+    const maxGenericDepth = options.maxGenericDepth ?? 2;
     const needsCustomDatatypes = options.needsCustomDatatypes ?? false;
 
     const compileOpts = {
@@ -395,7 +395,7 @@ export function checkResourceLimits(source, options = {}) {
             ...options,
             maxSepDepth: Math.max(options.maxSepDepth ?? 1, 8),
             maxAttrDepth: Math.max(options.maxAttrDepth ?? 1, 8),
-            maxGenericDepth: Math.max(options.maxGenericDepth ?? 1, 8),
+            maxGenericDepth: Math.max(options.maxGenericDepth ?? 2, 8),
         });
 
         // Test with restrictive limits

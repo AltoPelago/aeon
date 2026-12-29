@@ -15,19 +15,25 @@ export interface ConstraintsV1 {
     readonly find_at_least?: number;
     readonly find_at_most?: number;
 
-    /** Expected literal kind (StringLiteral, IntegerLiteral, etc.) */
-    readonly type?: string;
+    /** Expected representation kind, independent of a declared datatype */
+    readonly kind?: string;
+
+    /** Syntactic family of a finite NumberLiteral. */
+    readonly number_form?: 'integer' | 'decimal' | 'exponent';
+
+    /** Require an exact integral (true) or non-integral (false) numeric value. */
+    readonly integral?: boolean;
 
     /** Accept when any listed constraint branch matches */
     readonly any_of?: readonly ConstraintsV1[];
 
-    /** Allow NullLiteral to satisfy this type constraint */
+    /** Allow NullLiteral to satisfy this kind constraint */
     readonly nullable?: boolean;
 
-    /** Allow InfinityLiteral to satisfy numeric type constraints */
+    /** Allow InfinityLiteral to satisfy numeric kind constraints */
     readonly allow_infinity?: boolean;
 
-    /** Allow NaNLiteral to satisfy numeric type constraints */
+    /** Allow NaNLiteral to satisfy numeric kind constraints */
     readonly allow_nan?: boolean;
 
     /** Required null sentinel value when the accepted value is NullLiteral */
@@ -48,11 +54,11 @@ export interface ConstraintsV1 {
     /** AEOS portable pattern matched against the canonicalized reference target path */
     readonly reference_target_pattern?: string;
 
-    /** Resolve reference chains before applying form/type constraints on this path */
+    /** Resolve reference chains before applying form/kind constraints on this path */
     readonly resolve_reference_form?: boolean;
 
     /** Core v1 container kind check: list | tuple */
-    readonly type_is?: 'list' | 'tuple';
+    readonly container_kind?: 'list' | 'tuple';
 
     /** Core v1 exact container arity constraint */
     readonly length_exact?: number;
@@ -216,7 +222,9 @@ export const KNOWN_CONSTRAINT_KEYS: ReadonlySet<string> = new Set([
     'required',
     'find_at_least',
     'find_at_most',
-    'type',
+    'kind',
+    'number_form',
+    'integral',
     'any_of',
     'nullable',
     'allow_infinity',
@@ -228,7 +236,7 @@ export const KNOWN_CONSTRAINT_KEYS: ReadonlySet<string> = new Set([
     'reference_kind',
     'reference_target_pattern',
     'resolve_reference_form',
-    'type_is',
+    'container_kind',
     'length_exact',
     'min_children',
     'max_children',
@@ -262,4 +270,15 @@ export function hasUnknownConstraintKeys(constraints: Record<string, unknown>): 
         }
     }
     return false;
+}
+
+/** Shared by schema source ingestion and validation of native schema objects. */
+export function invalidKindOrNumberPolicy(c: Record<string, unknown>): string | undefined {
+    if (c.kind !== undefined && (typeof c.kind !== 'string' || !c.kind
+        || c.kind === 'IntegerLiteral' || c.kind === 'FloatLiteral')) return 'kind';
+    if (c.container_kind !== undefined && c.container_kind !== 'list' && c.container_kind !== 'tuple') return 'container_kind';
+    if (c.number_form !== undefined && c.number_form !== 'integer'
+        && c.number_form !== 'decimal' && c.number_form !== 'exponent') return 'number_form';
+    if (c.integral !== undefined && typeof c.integral !== 'boolean') return 'integral';
+    return undefined;
 }

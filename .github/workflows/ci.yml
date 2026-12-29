@@ -94,7 +94,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-cts
-          ref: 0ee32e52bcc31b75f25cee0e08744ee29f0a03c8 # Merged AEOS 0.19 selector presence CTS
+          ref: c73c2e9838a8c3bd1a4b4e2815dc47b3b8200331 # AEOS kind, datatype and number predicates
           path: aeos-candidate-cts
           persist-credentials: false
 
@@ -348,7 +348,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: aeonite-org/aeonite-specs
-          ref: ed6639b38bcffb1b538f9715c0a696c0172e4a8a
+          ref: 5fa2e306fa45fde2903959b3016f961730855a4b # GP schema 1.2.0
           path: aeonite-specs
           persist-credentials: false
 

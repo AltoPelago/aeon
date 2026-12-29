@@ -338,7 +338,7 @@ fn convert_value(value: &aeon_core::Value) -> Value {
         | Native::NaNLiteral { raw, .. }
         | Native::ToggleLiteral { raw }
         | Native::BooleanLiteral { raw }
-        | Native::HexLiteral { raw }
+        | Native::HexLiteral { raw, .. }
         | Native::EncodingLiteral { raw }
         | Native::RadixLiteral { raw }
         | Native::DateLiteral { raw }

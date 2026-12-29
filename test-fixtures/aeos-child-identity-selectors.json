@@ -155,7 +155,7 @@
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -317,14 +317,14 @@
           {
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
       },
       "expected": {
         "ok": false,
-        "error": "type_mismatch",
+        "error": "kind_mismatch",
         "errorPath": "$.items[0].name"
       }
     },
@@ -514,7 +514,7 @@
             "selector": "$.\\first\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -679,7 +679,7 @@
             "selector": "$.items.\\absent\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -842,7 +842,7 @@
           {
             "selector": "$.items.\\absent\\",
             "constraints": {
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -1045,7 +1045,7 @@
             "path": "$.[\"\\\\first\\\\\"]",
             "constraints": {
               "required": true,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -1228,7 +1228,7 @@
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -2182,7 +2182,7 @@
             "selector": "$.\\none\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -2226,7 +2226,7 @@
             "selector": "$.\\none\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -2557,7 +2557,7 @@
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -2620,7 +2620,7 @@
             "selector": "$.value.@.\\unitId\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -2683,7 +2683,7 @@
             "selector": "$.value.@.\\unitId\\.@.\\metaId\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -2746,7 +2746,7 @@
             "selector": "$.value.\\unitId\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -2850,7 +2850,7 @@
             "selector": "$.\\nodeId\\.\\headId\\.\\childId\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -3012,7 +3012,7 @@
           {
             "selector": "$.items.*.\\label\\",
             "constraints": {
-              "type": "StringLiteral",
+              "kind": "StringLiteral",
               "find_at_least": 1
             }
           }
@@ -3340,7 +3340,7 @@
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -4313,7 +4313,7 @@
             "selector": "$.items.<\"private\">.\\x\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -4499,7 +4499,7 @@
           {
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -4662,14 +4662,14 @@
             "selector": "$.items.\\first\\.\\label\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
       },
       "expected": {
         "ok": false,
-        "error": "type_mismatch",
+        "error": "kind_mismatch",
         "errorPath": "$.items[1].name"
       }
     },
@@ -4711,7 +4711,7 @@
           {
             "selector": "$.items.\\inlineId\\",
             "constraints": {
-              "type": "StringLiteral",
+              "kind": "StringLiteral",
               "find_at_least": 1
             }
           }
@@ -4876,7 +4876,7 @@
             "selector": "$.items.\\first\\.\\label\\#string",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -5040,7 +5040,7 @@
             "selector": "$.items.\\first\\.\\label\\%stringLiteral",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -5203,7 +5203,7 @@
             "selector": "$.**.\\label\\",
             "constraints": {
               "find_at_least": 1,
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]

@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import aeon
 from aeon.ast import ProseLiteral
+from aeon.lexer import tokenize
 
 OPTIONS = aeon.CompileOptions(target="header-prose")
 
@@ -20,6 +21,59 @@ OPTIONS = aeon.CompileOptions(target="header-prose")
 class HeaderProseTests(unittest.TestCase):
     def compile(self, source, **kwargs):
         return aeon.compile_source(source, aeon.CompileOptions(target="header-prose", **kwargs))
+
+    def test_eof_does_not_consume_an_occurrence(self):
+        for source, count in (("x@{", 1), ("x@{p=1,", 2), ("<x(", 1), ("<x(1,", 2),
+                              ("x={p=1,", 2), ("x=[1,", 2), ("x=(1,", 2)):
+            with self.subTest(source=source):
+                error = self.compile(source, max_events=count).errors[0]
+                self.assertEqual(error.code, "SYNTAX_ERROR")
+                if count == 1:
+                    self.assertEqual(self.compile(source, max_path_depth=1).errors[0].code, "SYNTAX_ERROR")
+        for source in ("x@{p=1}=2", "<x(1)>"):
+            self.assertEqual(self.compile(source, max_events=1).errors[0].code, "EVENT_COUNT_EXCEEDED")
+            self.assertEqual(self.compile(source, max_path_depth=1).errors[0].code, "MAX_PATH_DEPTH_EXCEEDED")
+
+    def test_hex_payload_and_original_spelling(self):
+        result = self.compile("a:hex = #00_Ff_0A\nb:hex = #00ff0a\nc:hex = #ff0a")
+        self.assertEqual(result.errors, [])
+        literal = result.document.bindings[0].value
+        self.assertEqual((literal.raw, literal.value), ("#00_Ff_0A", "00ff0a"))
+        for rows in (aeon.native_aes(result), aeon.project_aes(result)):
+            self.assertEqual([row["value"] for row in rows], ["00ff0a", "00ff0a", "ff0a"])
+
+    def test_attribute_depth_precedes_mode_and_target_legality(self):
+        head = self.compile("a@{b@{c=3}=2}=1").errors[0]
+        self.assertEqual((head.stage, head.code, head.path), ("structure", "ATTRIBUTE_DEPTH_EXCEEDED", None))
+        self.assertEqual((head.span.start.offset, head.span.end.offset), (4, 5))
+        for op in ("~", "~>"):
+            source = f"v={op}a.@.b.@.c"
+            depth = self.compile(source, mode="strict").errors[0]
+            self.assertEqual((depth.stage, depth.code, depth.path), ("structure", "ATTRIBUTE_DEPTH_EXCEEDED", "$.v"))
+            self.assertEqual((depth.span.start.offset, depth.span.end.offset), (2, len(source)))
+            missing = self.compile(source, max_attribute_depth=2).errors[0]
+            self.assertEqual((missing.stage, missing.code), ("reference", "MISSING_REFERENCE_TARGET"))
+
+    def test_source_datatype_limits_reach_projection_and_export_only(self):
+        datatype = 'grid<a<b<c>>' + ',t' * 63 + '>["|",">"]'
+        source = f":h:{datatype}=^1|2>3\nx:{datatype}=^1|2>3\ny@{{z:{datatype}=^1|2>3}}=1"
+        options = aeon.CompileOptions(
+            target="header-prose", max_generic_depth=3, max_generic_arguments=64,
+            max_clarifier_values=2, max_datatype_components=69,
+        )
+        result = aeon.compile_source(source, options)
+        self.assertEqual(result.errors, [])
+        for rows in (aeon.native_aes(result), aeon.project_aes(result)):
+            self.assertEqual(len(rows), 4)
+            for index in (0, 1, 3):
+                self.assertEqual(len(rows[index]["generics"]), 64)
+                self.assertEqual([c["value"] for c in rows[index]["clarifiers"]], ["|", ">"])
+        self.assertEqual(len(aeon.project_aes(result, include_headers=False)), 3)
+        self.assertTrue(aeon.aeon_to_telex(source, options, include_headers=True))
+        with self.assertRaisesRegex(aeon.TelexSyntaxError, "max_clarifier_values"):
+            aeon.aeon_to_telex(source, options, limits={"max_clarifier_values": 1})
+        with self.assertRaisesRegex(ValueError, "max_generic_depth"):
+            aeon.project_portable_events(result.events)
 
     def test_explicit_target_keeps_legacy_selection_separate(self):
         source = 'aeon:mode = "strict"\nx=1'
@@ -31,6 +85,32 @@ class HeaderProseTests(unittest.TestCase):
         self.assertTrue(aeon.compile_source(":x=1").errors)
         with self.assertRaises(ValueError):
             aeon.compile_source("x=1", aeon.CompileOptions(target="unknown"))
+
+    def test_unterminated_literal_span_excludes_raw_line_break(self):
+        for quote in ('"', "'", "|"):
+            for end in ("\n", "\r", "\r\n", ""):
+                with self.subTest(quote=quote, end=end):
+                    prefix = "v = " + quote + "café"
+                    error = tokenize(prefix + end, header_prose=True).errors[0]
+                    code = "UNTERMINATED_SYMBOLIC_LITERAL" if quote == "|" else "UNTERMINATED_STRING"
+                    self.assertEqual(error.code, code)
+                    self.assertEqual((error.span.start.offset, error.span.end.offset), (4, len(prefix)))
+                    self.assertEqual(error.span.end.line, 1)
+
+    def test_malformed_datetime_span_stops_at_structural_or_comment_boundary(self):
+        for literal, boundary in (
+            ("2025-01-01t09:30z", ","),
+            ("2025-01-01T09:30z", "// comment"),
+            ("2025-01-01t09Z&Area/City", "]"),
+            ("2025-01-01T09:30Z&Area/City!", "\r\n"),
+            ("2025-01-01T09Z&Area!/City", ")"),
+        ):
+            with self.subTest(literal=literal):
+                result = tokenize("dt = " + literal + boundary, header_prose=True)
+                self.assertEqual([error.code for error in result.errors], ["SYNTAX_ERROR"])
+                span = result.errors[0].span
+                self.assertEqual((span.start.offset, span.end.offset), (5, 5 + len(literal)))
+        self.assertFalse(tokenize("2025-01-01T09Z&Area/City,", header_prose=True).errors)
 
     def test_initial_root_and_key_tag_grammar(self):
         source = ':\n/*a*/ "aeon"=1/*\n*/:<"aeon:a">\n"aeon:a"=3'
@@ -89,6 +169,18 @@ class HeaderProseTests(unittest.TestCase):
         self.assertEqual(self.compile(':profile=>`Hello`').errors[0].stage, "family")
         self.assertEqual(self.compile(':profile="\u0085\u3000"').errors[0].stage, "value")
         self.assertFalse(self.compile(':profile="\\u001c"').errors)
+
+    def test_reference_operator_layout_is_outside_the_address(self):
+        head = 'a@{lang="en"}=1\nv='
+        for operator in ("~", "~>"):
+            for gap in (" ", "\t", "\n", "\r\n", "/* gap */", "/*\n*/"):
+                with self.subTest(operator=operator, gap=gap):
+                    self.assertFalse(self.compile(head + operator + gap + "$.a.@.lang").errors)
+                    prefix = head + operator + "a.@"
+                    error = self.compile(prefix + gap + ".lang").errors[0]
+                    self.assertEqual(error.code, "SYNTAX_ERROR")
+                    self.assertEqual((error.span.start.offset, error.span.end.offset),
+                                     (len(prefix), len(prefix + gap)))
 
     def test_nested_types_and_references(self):
         for source, expected in [
@@ -151,6 +243,22 @@ class HeaderProseTests(unittest.TestCase):
         reader.feed(raw)
         self.assertFalse(reader.finish().errors)
         self.assertEqual(self.compile(':x@{a=1}=1', max_events=1).errors[0].code, "EVENT_COUNT_EXCEEDED")
+
+    def test_input_budget_has_no_source_location(self):
+        source = 'x = "é"'
+        raw = source.encode()
+        opts = aeon.CompileOptions(target="header-prose", max_input_bytes=6)
+        reader = aeon.ByteReader(opts)
+        reader.feed(raw[:6])
+        reader.feed(raw[6:])
+        for result in (reader.finish(), self.compile(source, max_input_bytes=6)):
+            error = result.errors[0]
+            self.assertEqual(result.inspection.diagnostic(error), {
+                "stage": "input", "code": "INPUT_SIZE_EXCEEDED", "path": None, "span": None,
+            })
+            self.assertIsNone(error.to_json()["span"])
+            self.assertIsNone(error.to_json()["path"])
+            self.assertFalse(result.events)
 
     def test_construction_conversion_and_established_records(self):
         text = "\r  \tA  \r\n \t\n  \t B\r "
@@ -224,7 +332,11 @@ class HeaderProseTests(unittest.TestCase):
             for counter, limit in (("max_path_depth", depth), ("max_path_characters", len(path))):
                 self.assertFalse(self.compile(source, **{counter: limit}).errors)
                 error = self.compile(source, **{counter: limit - 1}).errors[0]
-                self.assertEqual((error.code, error.path), (counter.upper() + "_EXCEEDED", root + ".p.@.q.a"))
+                self.assertEqual(error.code, counter.upper() + "_EXCEEDED")
+                self.assertIsNone(error.path)
+                start = source.index("a=1")
+                end = start if counter == "max_path_depth" else start + 1
+                self.assertEqual((error.span.start.offset, error.span.end.offset), (start, end))
 
     def test_nested_metadata_at_portable_depth(self):
         for opening, closing in [("{a@{k=", "}=1}"), ("[@{k=", "}=1]")]:
@@ -311,10 +423,22 @@ class HeaderProseTests(unittest.TestCase):
                     self.assertEqual((error.code, error.path), (code, path))
                 self.assertFalse(self.compile("n=>`earlier`," + source).errors)
 
+    def test_recursive_generic_policy(self):
+        for source in ('x:list<list<page>>=[]', '<chapter:node<page>>',
+                       'x@{p:list<page>=[]}:n=1', 'x:list=[:list<page>=[]]'):
+            error = self.compile(source, mode="strict").errors[0]
+            self.assertEqual(error.code, "CUSTOM_DATATYPE_NOT_ALLOWED")
+            self.assertEqual(source[error.span.start.offset:error.span.end.offset], "page")
+            self.assertFalse(self.compile(source, mode="strict", datatype_policy="allow_custom").errors)
+        result = self.compile(':mode=|strict|,x:list<page>=[]', mode="transport")
+        self.assertFalse(result.errors)
+        self.assertEqual(result.inspection.claim, "failed")
+
     def test_metadata_family_policy_and_claim(self):
         for source in (':x@{p:q=on}:n=1', 'x@{p:list=[:trimtick=yes]}:n=1'):
-            error = self.compile(source, mode="strict", datatype_policy="allow_custom").errors[0]
-            self.assertEqual(error.code, "CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED")
+            self.assertFalse(self.compile(source, mode="strict", datatype_policy="allow_custom").errors)
+            error = self.compile(source, mode="transport", datatype_policy="reserved_only").errors[0]
+            self.assertEqual(error.code, "CUSTOM_DATATYPE_NOT_ALLOWED")
             self.assertFalse(self.compile(source, mode="custom").errors)
         self.assertFalse(self.compile(':x@{p:toggle=on}:n=1', mode="strict").errors)
         for items in ("list=[:prose=\"x\"]", "tuple=(:prose=\"x\",)", "list=[{n:prose=\"x\"}]"):
@@ -341,6 +465,11 @@ class HeaderProseTests(unittest.TestCase):
             result = self.compile("x=3 //@ a\r" + ending)
             record, = aeon.inspect_annotations(result)
             self.assertEqual((record["raw"], record["span"]), ("//@ a\r", [4, 10]))
+
+            rejected = self.compile("x=3 //@ a\r" + ending, max_structured_comment_characters=2)
+            error = rejected.inspection.diagnostic(rejected.errors[0])
+            self.assertEqual((error["code"], error["path"], error["span"]),
+                             ("MAX_STRUCTURED_COMMENT_CHARACTERS_EXCEEDED", None, [4, 10]))
 
     def test_duplicate_attribute_name_location(self):
         for source, start in ((":x@{a=1,a=2}=1", 8), (":x@{a=1,<a:node>}=1", 9)):

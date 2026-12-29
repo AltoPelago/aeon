@@ -4,7 +4,7 @@ use aeon_canonical::header_prose::{
     canonical_bytes, gp_covered_bytes, reconstruct_bytes, reconstruct_document_with_mode,
 };
 use aeon_core::{
-    BehaviorMode, CompileOptions,
+    BehaviorMode, CompileOptions, DatatypePolicy,
     header_prose::{self, Inspection, Reader, Record},
 };
 
@@ -38,16 +38,69 @@ fn frame(reader: &mut Reader, fixture: &Value) -> Inspection {
     reader.finish_frame()
 }
 fn read(f: &Value) -> Inspection {
-    let options = CompileOptions {
+    let mut options = CompileOptions {
         mode: f["mode"].as_str().map(|s| match s {
             "strict" => BehaviorMode::Strict,
             "custom" => BehaviorMode::Custom,
             "transport" => BehaviorMode::Transport,
             _ => panic!("mode"),
         }),
-        max_value_nesting_depth: f["max_value_nesting_depth"].as_u64().map(|n| n as usize),
+        datatype_policy: f["datatype_policy"].as_str().map(|s| match s {
+            "reserved_only" => DatatypePolicy::ReservedOnly,
+            "allow_custom" => DatatypePolicy::AllowCustom,
+            _ => panic!("unknown datatype policy"),
+        }),
+        profile: f["profile"].as_str().map(str::to_owned),
         ..Default::default()
     };
+    if let Some(n) = f["max_attribute_depth"].as_u64() {
+        options.max_attribute_depth = n as usize;
+    }
+    if let Some(n) = f["max_clarifier_values"].as_u64() {
+        options.max_clarifier_values = Some(n as usize);
+    }
+    if let Some(n) = f["max_datatype_components"].as_u64() {
+        options.max_datatype_components = n as usize;
+    }
+    if let Some(n) = f["max_events"].as_u64() {
+        options.max_events = Some(n as usize);
+    }
+    if let Some(n) = f["max_generic_arguments"].as_u64() {
+        options.max_generic_arguments = n as usize;
+    }
+    if let Some(n) = f["max_generic_depth"].as_u64() {
+        options.max_generic_depth = n as usize;
+    }
+    if let Some(n) = f["max_input_bytes"].as_u64() {
+        options.max_input_bytes = Some(n as usize);
+    }
+    if let Some(n) = f["max_key_segment_codepoints"].as_u64() {
+        options.max_key_segment_codepoints = n as usize;
+    }
+    if let Some(n) = f["max_list_items"].as_u64() {
+        options.max_list_items = n as usize;
+    }
+    if let Some(n) = f["max_numeric_literal_characters"].as_u64() {
+        options.max_numeric_literal_characters = n as usize;
+    }
+    if let Some(n) = f["max_path_characters"].as_u64() {
+        options.max_path_characters = n as usize;
+    }
+    if let Some(n) = f["max_path_depth"].as_u64() {
+        options.max_path_depth = n as usize;
+    }
+    if let Some(n) = f["max_string_codepoints"].as_u64() {
+        options.max_string_codepoints = n as usize;
+    }
+    if let Some(n) = f["max_structured_comment_characters"].as_u64() {
+        options.max_structured_comment_characters = n as usize;
+    }
+    if let Some(n) = f["max_tuple_items"].as_u64() {
+        options.max_tuple_items = n as usize;
+    }
+    if let Some(n) = f["max_value_nesting_depth"].as_u64() {
+        options.max_value_nesting_depth = Some(n as usize);
+    }
     if let Some(source) = f["source"].as_str() {
         header_prose::inspect(source, options)
     } else if let Some(units) = f["utf16_units"].as_array() {
@@ -70,13 +123,22 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn source_error(error: &header_prose::Failure) -> Value {
+    let mut diagnostic = aeon_cli::failure(error);
+    // The v2 syntax location is the source span. Keep parser context local.
+    if error.stage == "syntax" {
+        diagnostic["path"] = Value::Null;
+    }
+    diagnostic
+}
+
 fn canonical_response(
     output: Result<Vec<u8>, header_prose::Failure>,
     warnings: Vec<Value>,
 ) -> Value {
     match output {
         Ok(data) => response(vec![], warnings, json!({"canonical_hex":hex(&data)})),
-        Err(e) => response(vec![aeon_cli::failure(&e)], warnings, Value::Null),
+        Err(e) => response(vec![source_error(&e)], warnings, Value::Null),
     }
 }
 
@@ -215,7 +277,7 @@ fn run(op: &str, f: &Value) -> Value {
         _ => panic!("unsupported operation {op}"),
     };
     response(
-        error.into_iter().map(aeon_cli::failure).collect(),
+        error.into_iter().map(source_error).collect(),
         doc.warnings.iter().map(aeon_cli::failure).collect(),
         result,
     )
@@ -233,6 +295,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn syntax_uses_the_span_and_family_errors_keep_the_binding_path() {
+        let fixture = json!({"source":"a:number = 02","mode":"strict"});
+        for op in ["validate-core", "canonicalize"] {
+            let result = run(op, &fixture);
+            assert_eq!(
+                result["errors"],
+                json!([{"code":"INVALID_NUMBER","stage":"syntax","path":null,"span":[11,13]}])
+            );
+        }
+        let mismatch = run(
+            "validate-core",
+            &json!({"source":"a:number = \"yes\"","mode":"strict"}),
+        );
+        assert_eq!(mismatch["errors"][0]["code"], "DATATYPE_LITERAL_MISMATCH");
+        assert_eq!(mismatch["errors"][0]["path"], "$.a");
+    }
 
     #[test]
     fn gp_stream_validates_context_and_original_order_before_hashing() {

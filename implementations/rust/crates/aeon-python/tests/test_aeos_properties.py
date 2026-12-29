@@ -9,7 +9,7 @@ class NativeAeosPropertyTests(unittest.TestCase):
     def test_node_payload_resolves_at_direct_positions(self):
         for source in ['<book("x", "y")>', '<book("x", "y", "z")>']:
             schema = {'schema_id':'test.actual.targets', 'schema_version':'1', 'rules':[
-                {'selector':'$.book&tag("book")[1]', 'constraints':{'required':True, 'type':'StringLiteral'}}]}
+                {'selector':'$.book&tag("book")[1]', 'constraints':{'required':True, 'kind':'StringLiteral'}}]}
             result = aeon.load_telex_text(aeon.compile_to_telex(source).decode(), mode='loose', schema=json.dumps(schema))
             self.assertIsNotNone(result.validation, result.error)
             self.assertTrue(result.validation['ok'], result.validation_errors)
@@ -47,7 +47,7 @@ class NativeAeosPropertyTests(unittest.TestCase):
 
     def test_portable_keys_and_native_boundary(self):
         source = 'value=1'
-        schema = {'schema_id':'test.properties', 'schema_version':'1', 'rules':[{'selector':'$.*&key("value")', 'constraints':{'find_at_least':1, 'type':'NumberLiteral'}}]}
+        schema = {'schema_id':'test.properties', 'schema_version':'1', 'rules':[{'selector':'$.*&key("value")', 'constraints':{'find_at_least':1, 'kind':'NumberLiteral'}}]}
         wire = aeon.compile_to_telex(source).decode()
         loaded = aeon.load_telex_text(wire, schema=json.dumps(schema))
         self.assertTrue(loaded.ok, loaded.validation_errors)
@@ -67,13 +67,13 @@ class NativeAeosPropertyTests(unittest.TestCase):
     def test_portable_node_and_child_validation_targets(self):
         wire = aeon.compile_to_telex('<book("yes")>').decode()
         schema = {'schema_id':'test.property.nodes', 'schema_version':'1', 'rules':[
-            {'selector':'$.*&tag("book")', 'constraints':{'find_at_least':1, 'type':'NodeLiteral'}},
-            {'path':'$.book[0]', 'constraints':{'required':True, 'type':'StringLiteral'}},
+            {'selector':'$.*&tag("book")', 'constraints':{'find_at_least':1, 'kind':'NodeLiteral'}},
+            {'path':'$.book[0]', 'constraints':{'required':True, 'kind':'StringLiteral'}},
         ]}
         loaded = aeon.load_telex_text(wire, mode='loose', schema=json.dumps(schema))
         self.assertIsNotNone(loaded.validation)
         self.assertTrue(loaded.validation['ok'], loaded.validation_errors)
-        schema['rules'][1]['constraints']['type'] = 'NumberLiteral'
+        schema['rules'][1]['constraints']['kind'] = 'NumberLiteral'
         failed = aeon.load_telex_text(wire, mode='loose', schema=json.dumps(schema))
         self.assertFalse(failed.validation['ok'])
-        self.assertEqual([(error['code'], error['path']) for error in failed.validation_errors], [('type_mismatch','$.book[0]')])
+        self.assertEqual([(error['code'], error['path']) for error in failed.validation_errors], [('kind_mismatch','$.book[0]')])

@@ -24,6 +24,7 @@ version = "0.21.0"
 dependencies = [
  "aeon-annotations",
  "aeon-canonical",
+ "altopelago-aeon",
  "altopelago-aeon-aeos",
  "altopelago-aeon-core",
  "altopelago-aeon-finalize",
@@ -108,6 +109,7 @@ dependencies = [
  "altopelago-aeon-core",
  "altopelago-aes-telex 0.5.0",
  "altopelago-sansa-runtime",
+ "indexmap",
  "regex",
  "serde",
  "serde_json",

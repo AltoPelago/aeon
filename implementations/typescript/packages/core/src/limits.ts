@@ -206,7 +206,7 @@ export function aeonCompileLimits(limits: AeonicLimitsV1): AeonCompileLimits {
     return {
         maxAttributeDepth: bounded(limits.structure.maxAttributeDepth, 1, 64, 'max_attribute_depth'),
         maxClarifierValues: bounded(limits.structure.maxClarifierValues, 1, 4_096, 'max_clarifier_values'),
-        maxGenericDepth: bounded(limits.structure.maxGenericDepth, 1, 64, 'max_generic_depth'),
+        maxGenericDepth: bounded(limits.structure.maxGenericDepth, 2, 64, 'max_generic_depth'),
         maxGenericArguments: bounded(limits.structure.maxGenericArguments, 32, 4_096, 'max_generic_arguments'),
         maxDatatypeComponents: bounded(limits.structure.maxDatatypeComponents, 64, 4_096, 'max_datatype_components'),
         maxValueNestingDepth: bounded(limits.structure.maxValueNestingDepth, 256, 512, 'max_value_nesting_depth'),
@@ -254,7 +254,7 @@ export function aesStreamLimits(limits: AeonicLimitsV1): AeonAesStreamLimits {
         maxKeySegmentCodepoints: bounded(limits.structure.maxKeySegmentCodepoints, 1_024, 65_536, 'max_key_segment_codepoints'),
         maxListItems: bounded(limits.structure.maxListItems, 65_536, 1_000_000, 'max_list_items'),
         maxTupleItems: bounded(limits.structure.maxTupleItems, 65_536, 1_000_000, 'max_tuple_items'),
-        maxGenericDepth: bounded(limits.structure.maxGenericDepth, 1, 64, 'max_generic_depth'),
+        maxGenericDepth: bounded(limits.structure.maxGenericDepth, 2, 64, 'max_generic_depth'),
         maxGenericArguments: bounded(limits.structure.maxGenericArguments, 32, 4_096, 'max_generic_arguments'),
         maxClarifierValues: bounded(limits.structure.maxClarifierValues, 1, 4_096, 'max_clarifier_values'),
         maxDatatypeComponents: bounded(limits.structure.maxDatatypeComponents, 64, 4_096, 'max_datatype_components'),

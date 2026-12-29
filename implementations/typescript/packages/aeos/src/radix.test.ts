@@ -61,7 +61,7 @@ test('allow_unspecified_radix applies only to genuinely absent bases', () => {
 
 test('attribute and any_of radix constraints use the same exact interpretation', () => {
     for (const literal of ['2.00', '2e0', '2.0000000000000001']) {
-        const constraints = { type: 'RadixLiteral', radix: 2, allow_unspecified_radix: true };
+        const constraints = { kind: 'RadixLiteral', radix: 2, allow_unspecified_radix: true };
         const scalar = `path=$.mask\nkind=RadixLiteral\ndatatype=radix[${literal}]\nvalue=1\n`;
         const attribute = `telex.aes=1\n\npath=$.x\nkind=NumberLiteral\nvalue=0\n\n${scalar.replace('$.mask', '$.x.@.mask')}`;
         const attrs = validateTelex(attribute, { rules: [{ path: '$.x', constraints: { attributes: { mask: constraints } } }] });

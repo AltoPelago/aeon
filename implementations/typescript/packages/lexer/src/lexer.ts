@@ -418,9 +418,7 @@ export class Lexer {
             }
 
             if ((c === '\n' || c === '\r') && !isMultiline) {
-                const opening = this.options.target === 'header-prose' ? this.currentPosition() : start;
-                if (this.options.target === 'header-prose') this.advance();
-                this.errors.push(new UnterminatedStringError(delimiter, createSpan(opening, this.currentPosition())));
+                this.errors.push(new UnterminatedStringError(delimiter, createSpan(start, this.currentPosition())));
                 return;
             }
 
@@ -840,6 +838,20 @@ export class Lexer {
         this.errors.push(new InvalidTimeError(value, createSpan(start, this.currentPosition())));
     }
 
+    // A slash can begin a comment before '&', but belongs to a WTC context after it.
+    private rejectDateTimeTail(start: Position, inContext: boolean): boolean {
+        if (this.options.target !== 'header-prose') return false;
+        const tail = this.offset;
+        while (!this.isAtEnd() && !' \t\r\n,])}'.includes(this.peek())) {
+            if (this.peek() === '/' && !inContext) break;
+            if (this.peek() === '&') inContext = true;
+            this.advance();
+        }
+        if (this.offset === tail) return false;
+        this.errors.push(new LexerError('Invalid datetime literal', createSpan(start, this.currentPosition()), 'SYNTAX_ERROR'));
+        return true;
+    }
+
     private scanDateOrDateTime(year: string, start: Position): void {
         let value = year;
 
@@ -855,6 +867,7 @@ export class Lexer {
             }
         }
 
+        if (this.peek() === 't' && this.rejectDateTimeTail(start, false)) return;
         // Check for T (datetime)
         if (this.peek() === 'T') {
             value += this.advance();
@@ -871,6 +884,7 @@ export class Lexer {
                     value += this.advance();
                 }
             }
+            if (this.peek() === 'z' && this.rejectDateTimeTail(start, false)) return;
             // WTC temporal reference (& followed by reference id)
             if (this.peek() === '&') {
                 value += this.advance();
@@ -887,6 +901,7 @@ export class Lexer {
                     value += ch;
                     zone += ch;
                 }
+                if (this.rejectDateTimeTail(start, true)) return;
                 if (!isValidWtcReference(zone)) {
                     this.errors.push(new InvalidDateTimeError(value, createSpan(start, this.currentPosition())));
                     return;

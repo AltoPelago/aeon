@@ -13,7 +13,7 @@ describe('buildRuleIndex()', () => {
     it('builds index from valid schema', () => {
         const schema: SchemaV1 = {
             rules: [
-                { path: '$.a', constraints: { type: 'IntegerLiteral' } },
+                { path: '$.a', constraints: { kind: 'NumberLiteral', integral: true } },
                 { path: '$.b', constraints: { required: true } },
             ],
         };
@@ -22,7 +22,7 @@ describe('buildRuleIndex()', () => {
         const index = buildRuleIndex(schema, ctx);
 
         assert.strictEqual(index.size, 2);
-        assert.strictEqual(index.get('$.a')?.constraints.type, 'IntegerLiteral');
+        assert.strictEqual(index.get('$.a')?.constraints.kind, 'NumberLiteral');
         assert.strictEqual(index.get('$.b')?.constraints.required, true);
         assert.strictEqual(ctx.errors.length, 0);
     });
@@ -40,7 +40,7 @@ describe('buildRuleIndex()', () => {
     it('emits error for missing path', () => {
         const schema = {
             rules: [
-                { constraints: { type: 'StringLiteral' } } as any,
+                { constraints: { kind: 'StringLiteral' } } as any,
             ],
         } as unknown as SchemaV1;
         const ctx = createDiagContext();
@@ -55,8 +55,8 @@ describe('buildRuleIndex()', () => {
     it('emits error for duplicate rule paths', () => {
         const schema: SchemaV1 = {
             rules: [
-                { path: '$.a', constraints: { type: 'IntegerLiteral' } },
-                { path: '$.a', constraints: { type: 'StringLiteral' } },
+                { path: '$.a', constraints: { kind: 'NumberLiteral', integral: true } },
+                { path: '$.a', constraints: { kind: 'StringLiteral' } },
             ],
         };
         const ctx = createDiagContext();
@@ -89,8 +89,8 @@ describe('buildRuleIndex()', () => {
             reference_policy: 'allow',
             rules: [
                 { path: '$.ref', constraints: { reference: 'require', reference_kind: 'either' } },
-                { path: '$.ptr', constraints: { reference: 'require', reference_kind: 'pointer', type: 'PointerReference' } },
-                { path: '$.literal', constraints: { reference: 'forbid', type: 'StringLiteral' } },
+                { path: '$.ptr', constraints: { reference: 'require', reference_kind: 'pointer', kind: 'PointerReference' } },
+                { path: '$.literal', constraints: { reference: 'forbid', kind: 'StringLiteral' } },
             ],
         };
         const ctx = createDiagContext();
@@ -118,7 +118,7 @@ describe('buildRuleIndex()', () => {
     it('rejects contradictory reference constraints', () => {
         const schema: SchemaV1 = {
             rules: [
-                { path: '$.a', constraints: { reference: 'forbid', type: 'CloneReference' } },
+                { path: '$.a', constraints: { reference: 'forbid', kind: 'CloneReference' } },
             ],
         };
         const ctx = createDiagContext();
@@ -150,17 +150,17 @@ describe('buildRuleIndex()', () => {
                 {
                     path: '$.value',
                     constraints: {
-                        type: 'NumberLiteral',
+                        kind: 'NumberLiteral',
                         attributes: {
                             unit: {
                                 required: true,
-                                type: 'StringLiteral',
+                                kind: 'StringLiteral',
                                 datatype: 'string',
                             },
                             meta: {
                                 attributes: {
                                     label: {
-                                        type: 'StringLiteral',
+                                        kind: 'StringLiteral',
                                     },
                                 },
                             },
@@ -193,7 +193,7 @@ describe('buildRuleIndex()', () => {
     it('rejects legacy indexed wildcard selectors because selectors are SANSA-only', () => {
         const schema: SchemaV1 = {
             rules: [
-                { selector: '$.items[*]', constraints: { type: 'StringLiteral' } },
+                { selector: '$.items[*]', constraints: { kind: 'StringLiteral' } },
             ],
         };
         const ctx = createDiagContext();
@@ -207,7 +207,7 @@ describe('buildRuleIndex()', () => {
     it('rejects legacy indexed wildcard paths because paths are exact only', () => {
         const schema: SchemaV1 = {
             rules: [
-                { path: '$.items[*]', constraints: { type: 'StringLiteral' } },
+                { path: '$.items[*]', constraints: { kind: 'StringLiteral' } },
             ],
         };
         const ctx = createDiagContext();
@@ -308,7 +308,7 @@ describe('buildRuleIndex()', () => {
                 {
                     path: '$.name',
                     constraints: {
-                        type: 'StringLiteral',
+                        kind: 'StringLiteral',
                         pattern: '[',
                     },
                 },
@@ -328,7 +328,7 @@ describe('buildRuleIndex()', () => {
                 {
                     path: '$.code',
                     constraints: {
-                        type: 'StringLiteral',
+                        kind: 'StringLiteral',
                         pattern: '^(?:[A-Z]{2}|\\d{3})-[\\w\\s]+$',
                     },
                 },
@@ -348,7 +348,7 @@ describe('buildRuleIndex()', () => {
                 {
                     path: '$.name',
                     constraints: {
-                        type: 'StringLiteral',
+                        kind: 'StringLiteral',
                         pattern: '^(?=safe).+$',
                     },
                 },
@@ -368,7 +368,7 @@ describe('buildRuleIndex()', () => {
                 {
                     path: '$.name',
                     constraints: {
-                        type: 'StringLiteral',
+                        kind: 'StringLiteral',
                         pattern: '^(a)\\1$',
                     },
                 },
@@ -388,7 +388,7 @@ describe('buildRuleIndex()', () => {
                 {
                     path: '$.name',
                     constraints: {
-                        type: 'StringLiteral',
+                        kind: 'StringLiteral',
                         pattern: '^\\p{Letter}+$',
                     },
                 },
@@ -408,7 +408,7 @@ describe('buildRuleIndex()', () => {
                 {
                     path: '$.name',
                     constraints: {
-                        type: 'StringLiteral',
+                        kind: 'StringLiteral',
                         pattern: '^\\h+$',
                     },
                 },
@@ -428,7 +428,7 @@ describe('buildRuleIndex()', () => {
                 {
                     path: '$.name',
                     constraints: {
-                        type: 'StringLiteral',
+                        kind: 'StringLiteral',
                         pattern: 'a'.repeat(513),
                     },
                 },
@@ -448,7 +448,7 @@ describe('buildRuleIndex()', () => {
                 {
                     path: '$.name',
                     constraints: {
-                        type: 'StringLiteral',
+                        kind: 'StringLiteral',
                         pattern: '^(a+)+$',
                     },
                 },

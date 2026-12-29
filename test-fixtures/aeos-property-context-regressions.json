@@ -24,7 +24,7 @@
           {
             "selector": "$.n&key(\"n\").*",
             "constraints": {
-              "type": "NodeHead",
+              "kind": "NodeHead",
               "find_at_least": 1
             }
           }
@@ -59,7 +59,7 @@
           {
             "selector": "$.n&key(\"n\")[1]",
             "constraints": {
-              "type": "StringLiteral",
+              "kind": "StringLiteral",
               "find_at_least": 1
             }
           }
@@ -104,7 +104,7 @@
           {
             "selector": "$.n&key(\"n\").*",
             "constraints": {
-              "type": "NodeHead",
+              "kind": "NodeHead",
               "find_at_least": 1
             }
           }
@@ -144,7 +144,7 @@
           {
             "selector": "$.n&key(\"n\")[1]",
             "constraints": {
-              "type": "StringLiteral",
+              "kind": "StringLiteral",
               "find_at_least": 1
             }
           }
@@ -194,7 +194,7 @@
           {
             "selector": "$.n&key(\"n\").*",
             "constraints": {
-              "type": "NodeHead",
+              "kind": "NodeHead",
               "find_at_least": 1
             }
           }
@@ -239,7 +239,7 @@
           {
             "selector": "$.n&key(\"n\")[1]",
             "constraints": {
-              "type": "StringLiteral",
+              "kind": "StringLiteral",
               "find_at_least": 1
             }
           }
@@ -284,7 +284,7 @@
           {
             "selector": "$.n&key(\"n\")[0].*",
             "constraints": {
-              "type": "NumberLiteral",
+              "kind": "NumberLiteral",
               "find_at_least": 1
             }
           }
@@ -294,11 +294,11 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.n[0][0]"
           },
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.n[0][1]"
           }
         ]
@@ -328,7 +328,7 @@
           {
             "selector": "$.n&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral",
+              "kind": "NodeLiteral",
               "find_at_least": 1
             }
           }
@@ -369,7 +369,7 @@
           {
             "selector": "$.n&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral",
+              "kind": "NodeLiteral",
               "find_at_least": 1
             }
           }
@@ -404,7 +404,7 @@
           {
             "selector": "$.n&key(\"n\")[0][0]",
             "constraints": {
-              "type": "StringLiteral",
+              "kind": "StringLiteral",
               "find_at_least": 1
             }
           }
@@ -480,7 +480,7 @@
           {
             "selector": "$.n&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral",
+              "kind": "NodeLiteral",
               "find_at_least": 1
             }
           }
@@ -586,7 +586,7 @@
           {
             "selector": "$.items&key(\"items\")[2]",
             "constraints": {
-              "type": "StringLiteral",
+              "kind": "StringLiteral",
               "find_at_least": 1
             }
           }
@@ -617,7 +617,7 @@
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -626,7 +626,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "TUPLE_ELEMENT_TYPE_MISMATCH",
+            "code": "tuple_element_kind_mismatch",
             "path": "$.t[0]"
           }
         ]
@@ -651,13 +651,13 @@
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           },
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -666,7 +666,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "TUPLE_ELEMENT_TYPE_MISMATCH",
+            "code": "tuple_element_kind_mismatch",
             "path": "$.t[0]"
           }
         ]
@@ -691,13 +691,13 @@
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           },
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -706,7 +706,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "TUPLE_ELEMENT_TYPE_MISMATCH",
+            "code": "tuple_element_kind_mismatch",
             "path": "$.t[0]"
           }
         ]
@@ -731,13 +731,13 @@
           {
             "selector": "$.*&key(\"t\")[0]",
             "constraints": {
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           },
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -746,7 +746,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "TUPLE_ELEMENT_TYPE_MISMATCH",
+            "code": "tuple_element_kind_mismatch",
             "path": "$.t[0]"
           }
         ]
@@ -771,7 +771,7 @@
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -780,7 +780,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.t[0]"
           }
         ]
@@ -805,13 +805,13 @@
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           },
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           }
         ]
@@ -820,7 +820,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.t[0]"
           }
         ]
@@ -845,13 +845,13 @@
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           },
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -860,7 +860,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.t[0]"
           }
         ]
@@ -885,13 +885,13 @@
           {
             "selector": "$.*&key(\"t\")[0]",
             "constraints": {
-              "type": "StringLiteral"
+              "kind": "StringLiteral"
             }
           },
           {
             "selector": "$.t&key(\"t\")[0]",
             "constraints": {
-              "type": "NumberLiteral"
+              "kind": "NumberLiteral"
             }
           }
         ]
@@ -900,7 +900,7 @@
         "ok": false,
         "errors": [
           {
-            "code": "type_mismatch",
+            "code": "kind_mismatch",
             "path": "$.t[0]"
           }
         ]
@@ -965,7 +965,7 @@
           {
             "selector": "$.n&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral",
+              "kind": "NodeLiteral",
               "find_at_least": 1
             }
           }
@@ -1079,7 +1079,7 @@
           {
             "selector": "$.n&tag(\"book\")",
             "constraints": {
-              "type": "NodeLiteral",
+              "kind": "NodeLiteral",
               "find_at_least": 1
             }
           }

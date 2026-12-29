@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import replace
 import json
 from pathlib import Path
@@ -357,6 +358,9 @@ def aeon_to_telex(
         if source_bytes is not None and bytes(source_bytes) != source.encode("utf-8"):
             raise AeonLoadError("Source provenance requires the original UTF-8 bytes")
         records = project_aes(compiled, include_headers=include_headers, source_provenance=source_bytes is not None)
+        # Explicit carrier controls override the source defaults, including aliases.
+        if limits is None or isinstance(limits, Mapping):
+            limits = {**compiled._datatype_limits, **(limits or {})}
         return encode_telex(
             records, version=2, profile=profile, limits=limits,
             projection=AEON_DOCUMENT_PROJECTION if include_headers else None,
@@ -410,12 +414,27 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
     root = r"\$\.aeos" if root_event is not None else r"\$"
     count_path = re.compile(root + r"\.rules\[\d+\]\.constraints\.(find_at_least|find_at_most)")
 
+    # Check the receiving path after clone resolution, before JSON coercion.
+    # Attribute and datatype names may themselves name a constraint object.
+    rule_path = re.compile(root + r"\.(?:rules|datatype_rules)(?:\.|\[)")
+
+    def check_kind(path: str, kind: str) -> None:
+        if kind == "ObjectNode" or not rule_path.match(path):
+            return
+        field = path.rsplit(".", 1)[-1]
+        if field == "integral" and kind != "BooleanLiteral":
+            raise AeonLoadError(f"integral must be boolean at {path}: {file_label}")
+        if field in {"number_form", "kind", "container_kind"} and kind != "StringLiteral":
+            raise AeonLoadError(f"{field} must be a string at {path}: {file_label}")
+
     def check_number(path: str, raw: str) -> None:
         match = count_path.fullmatch(path)
         if match is not None and not is_selector_count_literal(raw):
             raise AeonLoadError(f"{match[1]} must be an integer from 0 through {SELECTOR_COUNT_MAX}: {file_label}")
 
-    finalized = finalize_json(compile_result.events, FinalizeOptions(mode="strict"), observe_number=check_number)
+    finalized = finalize_json(
+        compile_result.events, FinalizeOptions(mode="strict"), observe_number=check_number, observe_value_kind=check_kind,
+    )
     errors = finalized.get("meta", {}).get("errors", [])
     if isinstance(errors, list) and errors:
         raise AeonLoadError(f"Schema contract AEON file failed to finalize: {file_label}")

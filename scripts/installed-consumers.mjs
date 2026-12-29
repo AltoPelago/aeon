@@ -43,7 +43,7 @@ for (const entry of contracts) {
         }
     }
 }
-const schema = { rules: [{ path: '$.msg', constraints: { type: 'ProseLiteral', required: true } }] };
+const schema = { rules: [{ path: '$.msg', constraints: { kind: 'ProseLiteral', required: true } }] };
 const generated = generateTypes(schema, { rootName: 'Article', emitRuntimeBinder: true });
 assert.deepEqual(generated.diagnostics, []);
 writeFileSync('article.ts', generated.code);
@@ -92,7 +92,7 @@ for (const [carrier, encode, wrong] of [['film2', encodeFilm2, 'telex2'], ['tele
     const persisted = readFileSync(carrier);
     const accepted = validateCarrier(persisted, carrier, schema);
     assert.deepEqual(accepted.stream.events, events);
-    const mismatch = { rules: [{ path: '$.msg', constraints: { type: 'StringLiteral' } }] };
+    const mismatch = { rules: [{ path: '$.msg', constraints: { kind: 'StringLiteral' } }] };
     assert.equal(validateCarrier(persisted, carrier, mismatch).stream, undefined);
     assert.throws(() => validateCarrier(persisted, wrong, schema));
     assert.throws(() => validateCarrier(persisted.subarray(0, 4), carrier, schema));

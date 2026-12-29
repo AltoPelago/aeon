@@ -198,8 +198,9 @@ AEON Composer, and stay in the current browser tab. **Reset limits** restores
 the parser defaults. Value nesting counts containers in each header field and
 body value. The braces around a structured header group its fields.
 
-For example, with **set.to.eleven.v1** and **Custom** selected, set **Generic
-nesting depth** to `2` to validate `a:a<b<c<d[3]>[3]>[3]>[3] = |yes|`
+Generic nesting depth counts each nested pair of angle brackets. The default
+is `2`. With **set.to.eleven.v1** and **Custom** selected, raise **Generic
+nesting depth** to `3` to validate `a:a<b<c<d[3]>[3]>[3]>[3] = |yes|`
 in the **AES** view.
 
 ## Highlight themes

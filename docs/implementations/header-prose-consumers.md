@@ -67,8 +67,8 @@ import { validateDocument, addAlternative } from '@altopelago/aeos-core';
 
 const rule = addAlternative({
     path: '$.contact.occupation',
-    constraints: { required: true, type: 'StringLiteral', datatype: 'string' },
-}, { type: 'ProseLiteral' });
+    constraints: { required: true, kind: 'StringLiteral', datatype: 'string' },
+}, { kind: 'ProseLiteral' });
 const result = validateDocument(source, { rules: [rule] }, { mode: 'transport' });
 if (!result.schemaChecked) throw new Error(result.diagnostic.code);
 if (!result.validation.ok) throw new Error(result.validation.errors[0]?.message);

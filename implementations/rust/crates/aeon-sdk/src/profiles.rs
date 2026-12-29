@@ -191,6 +191,7 @@ struct Admission {
 const LITERAL_KINDS: &[&str] = &[
     "StringLiteral",
     "TrimtickStringLiteral",
+    "ProseLiteral",
     "NumberLiteral",
     "InfinityLiteral",
     "NaNLiteral",
