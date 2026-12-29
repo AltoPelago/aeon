@@ -750,3 +750,13 @@ it('links selected metadata in both index spaces and inside copied containers', 
             : { '@sourceItems': { 1: { x: 77 } } } });
     }
 });
+
+it('distinguishes a named node metadata shell from a linkable value', () => {
+    const result = finalizeLinkedJson(compileToEvents('<tag@{id=123}("abc")>,p=~>tag,alias=~p,id=~>tag.@.id'), {
+        materialization: 'projected', includePaths: ['$.tag.@.id', '$.alias', '$.id'],
+    });
+    assert.deepEqual(result.meta?.errors?.map(e => [e.code, e.path]), [['POINTER_TARGET_NOT_MATERIALIZED', '$.alias']]);
+    result.document.alias = 9;
+    result.document.id = 456;
+    assert.deepEqual(result.document.tag, { '@': { id: 456 } });
+});

@@ -285,7 +285,12 @@ function writeEntry(
     if (output instanceof ProjectedNode) {
         if (Object.keys(output.fields).length) document[key] = output.fields;
     } else if (output !== undefined) document[key] = output;
-    if (ctx.links && Object.hasOwn(document, key)) ctx.links.endpoints.set(path, { owner: document, key });
+    // A named node may keep just an attribute shell. Its metadata has
+    // addressable slots, but the omitted owner cannot be replaced via a link.
+    if (ctx.links && Object.hasOwn(document, key)
+        && (!(output instanceof ProjectedNode) || output.fields.$children !== undefined)) {
+        ctx.links.endpoints.set(path, { owner: document, key });
+    }
     if (Object.keys(metadata).length) annotations[key] = metadata;
 }
 
