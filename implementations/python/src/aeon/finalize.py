@@ -153,20 +153,19 @@ def finalize_map(aes: object, options: FinalizeOptions | None = None) -> dict[st
                 entries[address] = entry
 
     events = normalize_aes_input(aes)
-    # Prefer the complete assignment plane over parser fields alone. It
-    # retains top-level declarations and already has separate child events.
-    if opts.scope != "payload" and header is not None and header_keys and not header.get("bindings"):
-        roots = {
-            event["key"] for event in events
-            if isinstance(event, dict) and event.get("sourcePlane") == "header"
-            and isinstance(event.get("key"), str)
-            and event.get("path") == append_member(HEADER_ROOT, event["key"])
-        }
-        if roots == header_keys:
-            header = None
-
     if opts.scope != "payload" and header is not None:
         bindings = {b["key"]: b for b in header.get("bindings", [])}
+        # Parser fields carry the authored value (including a node's tag).
+        # Direct assignments can supply missing declarations, but their
+        # legacy node tags may contain a synthetic namespace prefix.
+        declarations = {}
+        if not bindings:
+            for event in events:
+                if not isinstance(event, dict) or event.get("sourcePlane") != "header":
+                    continue
+                key = event.get("key")
+                if isinstance(key, str) and key in header_keys and event.get("path") == append_member(HEADER_ROOT, key):
+                    declarations[key] = event
         for key, field in header_field_items(header):
             path = append_member("$.header" if opts.scope == "full" else "$", key)
             if not projection.includes(path):
@@ -175,7 +174,8 @@ def finalize_map(aes: object, options: FinalizeOptions | None = None) -> dict[st
             if binding is None:
                 # Preserve Core's field names for nested identities, generic
                 # arguments, typed items and attribute blocks in a parsed AST.
-                binding = {"key": key, "value": encode_ast_value(field) if is_dataclass(field) else field}
+                value = encode_ast_value(field) if is_dataclass(field) else field
+                binding = {**declarations.get(key, {}), "key": key, "value": value}
             collect(path, binding, flat=False)
 
     for event in events:

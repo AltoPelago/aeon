@@ -511,6 +511,27 @@ class FinalizeJsonTests(unittest.TestCase):
         self.assertEqual(entries.get("$.header.x.@.lang")["value"]["value"], "en")
         self.assertEqual(entries.get("$.payload.x")["value"]["value"], "2")
 
+    def test_map_parser_header_node_keeps_authored_tag(self) -> None:
+        for source, target, key, tag in [
+            ('aeon:header={<x@{id="i"}("child")>}', None, "x", "x"),
+            ('aeon:header={<"aeon:x"@{id="i"}("child")>}', None, "x", "aeon:x"),
+            (':<"aeon:x"@{id="i"}("child")>', "header-prose", '["aeon:x"]', "aeon:x"),
+        ]:
+            compiled = compile_source(source, CompileOptions(target=target) if target else CompileOptions())
+            self.assertEqual(compiled.conformance_errors(), [])
+            header = {"fields": compiled.header["fields"]}
+            for events in (compiled.events, compiled.internal_events, []):
+                for scope, root in (("header", "$."), ("full", "$.header.")):
+                    path = root + key
+                    with self.subTest(source=source, path=path, events=len(events)):
+                        options = FinalizeOptions(scope=scope, header=header,
+                                                  materialization="projected", include_paths=[path])
+                        result = finalize_map(events, options)
+                        self.assertNotIn("meta", result)
+                        entries = result["document"]["entries"]
+                        self.assertEqual(entries.get(path)["value"]["tag"], tag)
+                        self.assertEqual([e["path"] for e in entries], [path, path + ".@.id", path + "[0]"])
+
     def test_map_validates_the_entire_source_before_projection(self) -> None:
         rejected = compile_source(':mode=|strict|\nok:number=1\nother=2', CompileOptions(
             target="header-prose", mode="transport",
