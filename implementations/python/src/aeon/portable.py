@@ -274,10 +274,10 @@ def project_value_tree(
     )
     # Attribute bodies can alternate with objects at every permitted value
     # level. Resume each sibling iterator after its child's entire subtree.
-    pending = [_project_children(path, value, mapped_attributes, parser_attributes)]
+    pending = [assignment_children(path, value, mapped_attributes, parser_attributes)]
     while pending:
         try:
-            child_path, entry = next(pending[-1])
+            child_path, _, entry = next(pending[-1])
         except StopIteration:
             pending.pop()
             continue
@@ -287,15 +287,17 @@ def project_value_tree(
             datatype=format_datatype(entry.get("datatype")), span=entry.get("span"),
             datatype_limits=datatype_limits,
         ))
-        pending.append(_project_children(child_path, child, entry.get("annotations"), entry.get("attributes")))
+        pending.append(assignment_children(child_path, child, entry.get("annotations"), entry.get("attributes")))
 
 
-def _project_children(path: str, value: object, mapped_attributes: object, parser_attributes: object):
+def assignment_children(path: str, value: object, mapped_attributes: object, parser_attributes: object,
+                        *, flat_assignment: bool = False):
+    """Yield (address, local key, entry) for attributes, then any embedded children."""
     def attributes(entries: object):
         if isinstance(entries, dict):
             for key, entry in entries.items():
                 if isinstance(entry, dict):
-                    yield append_attribute(path, str(key)), entry
+                    yield append_attribute(path, str(key)), str(key), entry
 
     def blocks(items: object):
         if isinstance(items, list):
@@ -308,23 +310,25 @@ def _project_children(path: str, value: object, mapped_attributes: object, parse
     if not isinstance(value, dict):
         return
     kind = value_type(value)
+    if kind == "NodeLiteral":
+        yield from blocks(value.get("attributes"))
+    if flat_assignment:
+        return
     if kind == "ObjectNode":
         bindings = value.get("bindings")
         if isinstance(bindings, list):
             for binding in bindings:
                 if isinstance(binding, dict) and isinstance(binding.get("key"), str):
-                    yield append_member(path, binding["key"]), binding
+                    yield append_member(path, binding["key"]), binding["key"], binding
     elif kind in {"ListNode", "TupleLiteral", "NodeLiteral"}:
-        if kind == "NodeLiteral":
-            yield from blocks(value.get("attributes"))
         items = value.get("children" if kind == "NodeLiteral" else "elements")
         if isinstance(items, list):
             for index, item in enumerate(items):
                 if value_type(item) == "TypedValue":
-                    yield f"{path}[{index}]", item
+                    yield f"{path}[{index}]", str(index), item
                 else:
                     span = item.get("span") if isinstance(item, dict) else None
-                    yield f"{path}[{index}]", {"value": item, "span": span}
+                    yield f"{path}[{index}]", str(index), {"value": item, "span": span}
 
 
 def project_value(value: object) -> tuple[str, str | None]:

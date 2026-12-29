@@ -255,6 +255,29 @@ test('runtime enforces transitive depth even after resolving earlier events', ()
     assert.equal(accepted.aes.at(-1)?.value.type, 'NumberLiteral');
 });
 
+test('a projected map requires a valid source even in loose mode', () => {
+    const result = runRuntime('a={b=1}\nbad:number="invalid"', {
+        output: 'map', mode: 'loose', materialization: 'projected', includePaths: ['$.a.b'],
+    });
+    assert.equal(result.meta.errors[0]?.code, 'DATATYPE_LITERAL_MISMATCH');
+    assert.equal(result.document, undefined);
+});
+
+test('maps preserve symbolic references to omitted targets without reserving clone weight', () => {
+    const source = 'base={n=1}\ncopy=~base\npointer=~>base';
+    const result = runRuntime(source, {
+        output: 'map', materialization: 'projected',
+        includePaths: ['$.copy', '$.pointer'], maxMaterializedWeight: 0,
+    });
+    assert.deepEqual(result.meta.errors, []);
+    assert.ok(result.document && 'entries' in result.document);
+    const { entries } = result.document;
+    assert.ok(entries instanceof Map);
+    assert.deepEqual([...entries.keys()], ['$.copy', '$.pointer']);
+    assert.equal(entries.get('$.copy').value.type, 'CloneReference');
+    assert.equal(entries.get('$.pointer').value.type, 'PointerReference');
+});
+
 test('runtime reserves JSON clone weight at the receiving path before expansion', () => {
     for (const output of ['json', 'linked-json'] as const) {
         const source = 'a=1\nb=[~a,~a]\nc=[~b,~b]';

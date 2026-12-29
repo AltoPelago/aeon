@@ -4,3 +4,17 @@
 values, JSON, and projection-aware document forms.
 
 Most applications should depend on the `altopelago-aeon` facade instead.
+
+## Path maps
+
+`finalize_map` retains each selected entry and its descendants at their
+canonical source paths. Selecting `$.card.label.@.lang` returns the attribute
+alone. Selecting `$.card.label` also includes its attributes and children.
+The result keeps source order and original indices. Overlapping selectors
+visit an occurrence once.
+
+Use `result.document.get(path)` for exact lookup and
+`result.document.subtree(path)` to iterate the retained entries at and below
+a path. Each structural value carries only its own metadata. Empty native
+child vectors represent separately indexed children. References remain
+symbolic even when the target lies outside the result.

@@ -33,16 +33,16 @@ export function shouldIncludeProjectedPath(path: string, projection: ProjectionS
         candidate === normalizedPath || isDescendantPath(candidate, normalizedPath));
 }
 
-// A selected JSON value includes its entire subtree. An implicit ancestor is
+// A selected value includes its entire subtree. An implicit ancestor is
 // traversed as well, but only materialized when needed to carry selected data.
-export function isJsonValueSelected(path: string, projection: ProjectionState): boolean {
+export function isValueSelected(path: string, projection: ProjectionState): boolean {
     if (!projection.projected) return true;
     const normalizedPath = normalizeProjectionPath(path);
     return projection.includePaths.some(candidate =>
         candidate === normalizedPath || isDescendantPath(normalizedPath, candidate));
 }
 
-export function shouldVisitJsonPath(path: string, projection: ProjectionState): boolean {
+export function shouldVisitPath(path: string, projection: ProjectionState): boolean {
     if (!projection.projected) return true;
     const normalizedPath = normalizeProjectionPath(path);
     return projection.includePaths.some(candidate =>

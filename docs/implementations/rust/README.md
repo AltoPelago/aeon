@@ -83,7 +83,7 @@ Finalization/materialization:
 - crate: `aeon-finalize`
 - primary entry points:
   - `finalize_json(events, options) -> FinalizeJsonResult`
-  - `finalize_map(events, options) -> FinalizeMapResult`
+  - `finalize_map(events, options) -> FinalizeMapResult` supports [exact lookup and subtree iteration](../implementation-guideline.md#finalize-map-selection) on the returned map.
   - `from_aeon_str<T>(source, options) -> Result<T, MaterializeError>`
   - `finalize_into<T>(events, options) -> Result<T, MaterializeError>`
 

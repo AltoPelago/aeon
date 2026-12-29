@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -422,7 +423,132 @@ class FinalizeJsonTests(unittest.TestCase):
             result["document"],
         )
 
-    def test_projected_map_preserves_assignment_chain_for_attribute_paths(self) -> None:
+    def test_map_subtrees_are_flat_ordered_and_symbolic(self) -> None:
+        result = compile_result('a={b@{meta={k:number=2}}=[1,2], other=3}\ncopy=~$.a')
+        def project(*paths):
+            return finalize_map(result, FinalizeOptions(materialization="projected", include_paths=list(paths)))
+        selected = project("$.a.b[1]", "$.copy", "$.a.b", "$.a.b")
+        entries = {entry["path"]: entry for entry in selected["document"]["entries"]}
+        self.assertNotIn("meta", selected)
+        self.assertEqual(list(entries), ["$.a.b", "$.a.b.@.meta", "$.a.b.@.meta.k", "$.a.b[0]", "$.a.b[1]", "$.copy"])
+        self.assertNotIn("annotations", entries["$.a.b"])
+        self.assertNotIn("elements", entries["$.a.b"]["value"])
+        self.assertNotIn("bindings", entries["$.a.b.@.meta"]["value"])
+        self.assertIsNone(entries["$.a.b"]["datatype"])
+        self.assertEqual(entries["$.a.b.@.meta.k"]["datatype"], "number")
+        self.assertEqual(entries["$.copy"]["value"]["type"], "CloneReference")
+        self.assertEqual(project("$.a.missing")["document"]["entries"], [])
+
+    def test_map_embedded_occurrences_and_lookup(self) -> None:
+        source = (
+            r'a\ROOT\@{meta\META\@{flag\FLAG\:string="x"}:list=['
+            r':string="txt", <pill\PILL\@{id="main"}:node("news")> ]}=("hidden",2)'
+            '\nabc=0'
+        )
+        result = compile_source(source, CompileOptions(target="header-prose", max_attribute_depth=4))
+        self.assertEqual(result.conformance_errors(), [])
+        entries = finalize_map(result)["document"]["entries"]
+        self.assertEqual(json.loads(json.dumps(entries)), entries)
+        self.assertNotIn("raw", entries.get("$.a")["value"])
+        self.assertEqual(entries.get("$.a")["structuralId"], "ROOT")
+        self.assertEqual(entries.get("$.a.@.meta")["structuralId"], "META")
+        self.assertEqual(entries.get("$.a.@.meta.@.flag")["structuralId"], "FLAG")
+        self.assertEqual(entries.get("$.a.@.meta[0]")["datatype"], "string")
+        node = entries.get("$.a.@.meta[1]")
+        self.assertEqual((node["structuralId"], node["datatype"], node["key"]), ("PILL", "node", "1"))
+        self.assertEqual(node["value"]["tag"], "pill")
+        self.assertTrue({"attributes", "children", "raw"}.isdisjoint(node["value"]))
+        self.assertEqual([e["path"] for e in entries.subtree("$.a")], [
+            "$.a", "$.a.@.meta", "$.a.@.meta.@.flag", "$.a.@.meta[0]",
+            "$.a.@.meta[1]", "$.a.@.meta[1].@.id", "$.a.@.meta[1][0]", "$.a[0]", "$.a[1]",
+        ])
+        path = "$.a.@.meta[1].@.id"
+        options = FinalizeOptions(materialization="projected", include_paths=[path])
+        subset = finalize_map(result, options)["document"]["entries"]
+        self.assertIsNone(subset.get("$.a"))
+        self.assertEqual(list(subset.subtree("$.a")), [entries.get(path)])
+        self.assertEqual(subset.get(path)["value"]["value"], "main")
+
+    def test_map_preserves_header_and_payload_paths_in_scoped_views(self) -> None:
+        source = ':x@{id=1}={"x.y"=2}\nx={"x.y"=3}'
+        result = compile_source(source, CompileOptions(target="header-prose"))
+        self.assertEqual(result.conformance_errors(), [])
+        entries = finalize_map(result, FinalizeOptions(scope="full"))["document"]["entries"]
+        self.assertEqual([entry["path"] for entry in entries], [
+            "$.header.x", "$.header.x.@.id", '$.header.x.["x.y"]', "$.payload.x", '$.payload.x.["x.y"]',
+        ])
+        self.assertEqual(entries.get('$.header.x.["x.y"]')["key"], "x.y")
+        payload = finalize_map(result)["document"]["entries"]
+        self.assertEqual(payload.get('$.x.["x.y"]')["value"]["value"], "3")
+        self.assertIsNone(payload.get("$.x.@.id"))
+
+    def test_map_parser_fields_preserve_nested_header_metadata(self) -> None:
+        source = r'aeon:x={a\M\:list<number>=[1]}' + '\nx=2'
+        compiled = compile_result(source)
+        header = compile_header(source)
+        for events in (compiled.internal_events, compiled.events, []):
+            for scope, path in (("header", "$.x.a"), ("full", "$.header.x.a")):
+                with self.subTest(scope=scope, path=path, events=len(events)):
+                    result = finalize_map(events, FinalizeOptions(
+                        scope=scope, header=header, materialization="projected", include_paths=[path],
+                    ))
+                    entries = result["document"]["entries"]
+                    self.assertEqual([entry["path"] for entry in entries], [path, path + "[0]"])
+                    self.assertEqual(entries.get(path)["datatype"], "list<number>")
+                    self.assertEqual(entries.get(path)["structuralId"], "M")
+                    self.assertNotIn("elements", entries.get(path)["value"])
+
+    def test_map_parser_fields_do_not_hide_header_plane_declarations(self) -> None:
+        compiled = compile_source(
+            r':x\F\@{lang="en"}:object={a=1}' + '\nx=2', CompileOptions(target="header-prose"),
+        )
+        self.assertEqual(compiled.conformance_errors(), [])
+        fields = {"fields": compiled.header["fields"]}
+        result = finalize_map(compiled.internal_events, FinalizeOptions(scope="full", header=fields))
+        entries = result["document"]["entries"]
+        self.assertEqual(entries.get("$.header.x")["structuralId"], "F")
+        self.assertEqual(entries.get("$.header.x")["datatype"], "object")
+        self.assertEqual(entries.get("$.header.x.@.lang")["value"]["value"], "en")
+        self.assertEqual(entries.get("$.payload.x")["value"]["value"], "2")
+
+    def test_map_parser_header_node_keeps_authored_tag(self) -> None:
+        for source, target, key, tag in [
+            ('aeon:header={<x@{id="i"}("child")>}', None, "x", "x"),
+            ('aeon:header={<"aeon:x"@{id="i"}("child")>}', None, "x", "aeon:x"),
+            (':<"aeon:x"@{id="i"}("child")>', "header-prose", '["aeon:x"]', "aeon:x"),
+        ]:
+            compiled = compile_source(source, CompileOptions(target=target) if target else CompileOptions())
+            self.assertEqual(compiled.conformance_errors(), [])
+            header = {"fields": compiled.header["fields"]}
+            for events in (compiled.events, compiled.internal_events, []):
+                for scope, root in (("header", "$."), ("full", "$.header.")):
+                    path = root + key
+                    with self.subTest(source=source, path=path, events=len(events)):
+                        options = FinalizeOptions(scope=scope, header=header,
+                                                  materialization="projected", include_paths=[path])
+                        result = finalize_map(events, options)
+                        self.assertNotIn("meta", result)
+                        entries = result["document"]["entries"]
+                        self.assertEqual(entries.get(path)["value"]["tag"], tag)
+                        self.assertEqual([e["path"] for e in entries], [path, path + ".@.id", path + "[0]"])
+
+    def test_map_validates_the_entire_source_before_projection(self) -> None:
+        rejected = compile_source(':mode=|strict|\nok:number=1\nother=2', CompileOptions(
+            target="header-prose", mode="transport",
+        ))
+        self.assertEqual(rejected.errors, [])
+        output = finalize_map(rejected, FinalizeOptions(materialization="projected", include_paths=["$.ok"]))
+        self.assertIsNone(output["document"])
+        self.assertEqual(output["meta"]["errors"][0]["code"], "UNTYPED_VALUE_IN_STRICT_MODE")
+
+    def test_map_checks_duplicates_only_after_selection(self) -> None:
+        events = compile_events("a=1") + compile_events("a=2")
+        self.assertNotIn("meta", finalize_map(events, FinalizeOptions(materialization="projected", include_paths=["$.b"])))
+        result = finalize_map(events)
+        self.assertEqual(result["meta"]["errors"][0]["code"], "FINALIZE_DUPLICATE_PATH")
+        self.assertEqual(len(result["document"]["entries"]), 1)
+
+    def test_projected_map_has_independent_attribute_paths(self) -> None:
         result = compile_result(
             'title@{lang = "en", meta = { keep = 2 }} = "Hello"\n'
             'card = { label@{meta = { keep = 3, "x.y" = 4 }} = "Hi" }\n'
@@ -436,7 +562,7 @@ class FinalizeJsonTests(unittest.TestCase):
                 include_paths=["$.title.@.lang", "$.title.@.meta.keep"],
             ),
         )
-        self.assertEqual(["$.title"], [entry["path"] for entry in top_level["document"]["entries"]])
+        self.assertEqual(["$.title.@.lang", "$.title.@.meta.keep"], [entry["path"] for entry in top_level["document"]["entries"]])
 
         nested = finalize_map(
             result,
@@ -446,7 +572,7 @@ class FinalizeJsonTests(unittest.TestCase):
             ),
         )
         self.assertEqual(
-            ["$.card", "$.card.label"],
+            ['$.card.label.@.meta.keep', '$.card.label.@.meta.["x.y"]'],
             [entry["path"] for entry in nested["document"]["entries"]],
         )
 
@@ -457,7 +583,7 @@ class FinalizeJsonTests(unittest.TestCase):
                 include_paths=["$.rich.@.id", "$.rich.@.meta.keep"],
             ),
         )
-        self.assertEqual(["$.rich"], [entry["path"] for entry in node["document"]["entries"]])
+        self.assertEqual(["$.rich.@.id", "$.rich.@.meta.keep"], [entry["path"] for entry in node["document"]["entries"]])
 
     def test_preserves_legal_quoted_top_level_keys_in_json_finalization(self) -> None:
         result = finalize_json(compile_result('"a.b" = 2\n"two words" = 3'))

@@ -1,119 +1,118 @@
-import type {
-    Diagnostic,
-    FinalizeHeader,
-    FinalizeInput,
-    FinalizeMeta,
-    FinalizeOptions,
-    FinalizeResult,
-    FinalizedEntry,
-    FinalizedMap,
-} from './types.js';
-import { isHeaderPath, formatPath } from '@altopelago/aeon-aes';
-import { createProjectionState, shouldIncludeProjectedPath } from './projection.js';
+import { buildAnnotations, formatPath, isHeaderPath, type AttributeEntry } from '@altopelago/aeon-aes';
+import type { Diagnostic, FinalizeInput, FinalizeOptions, FinalizeResult, FinalizedEntry, FinalizedMap } from './types.js';
+import { createProjectionState, isValueSelected, shouldVisitPath } from './projection.js';
+import { formatDatatypeAnnotation } from './datatype.js';
 
-function toDiagnostic(level: 'error' | 'warning', message: string, path?: string, span?: unknown): Diagnostic {
-    return {
-        level,
-        message,
-        ...(path !== undefined ? { path } : {}),
-        ...(span !== undefined ? { span: span as any } : {}),
-    };
+type Value = FinalizeInput[number]['value'];
+type Binding = Extract<Value, { type: 'ObjectNode' }>['bindings'][number];
+
+function member(parent: string, key: string): string {
+    return parent + formatPath({ segments: [{ type: 'root' }, { type: 'member', key }] }).slice(1);
 }
 
-export function finalizeMap(
-    aes: FinalizeInput,
-    options: FinalizeOptions = {}
-): FinalizeResult {
-    const strict = (options.mode ?? 'strict') === 'strict';
+function ownValue(value: Value): FinalizedEntry['value'] {
+    switch (value.type) {
+        case 'ObjectNode':
+        case 'ListNode':
+        case 'TupleLiteral':
+            return { type: value.type, span: value.span };
+        case 'NodeLiteral':
+            return { type: value.type, tag: value.tag, span: value.span };
+        case 'TypedValue':
+            return ownValue(value.value);
+        default:
+            return value;
+    }
+}
+
+/** Iterate only entries already present in this map, in their original order. */
+export function* mapSubtree(document: FinalizedMap, root: string): IterableIterator<FinalizedEntry> {
+    const projection = createProjectionState([root], 'projected');
+    for (const entry of document.entries.values()) {
+        if (isValueSelected(entry.path, projection)) yield entry;
+    }
+}
+
+export function finalizeMap(aes: FinalizeInput, options: FinalizeOptions = {}): FinalizeResult {
+    const strict = options.mode !== 'loose';
     const scope = options.scope ?? 'payload';
-    const errors: Diagnostic[] = [];
-    const warnings: Diagnostic[] = [];
+    const diagnostics: Diagnostic[] = [];
     const entries = new Map<string, FinalizedEntry>();
     const projection = createProjectionState(options.includePaths, options.materialization);
 
-    if (scope !== 'payload' && options.header) {
-        appendHeaderEntries(entries, options.header, projection, scope);
+    // Assignments already have events for their children. Embedded attributes
+    // and separately supplied header bindings need their own tree traversal.
+    function visit(path: string, entry: AttributeEntry, flat = false): void {
+        if (!shouldVisitPath(path, projection)) return;
+        const { value, datatype, structuralId } = entry;
+        const span = entry.span ?? value.span;
+        if (isValueSelected(path, projection)) {
+            if (entries.has(path)) {
+                diagnostics.push({
+                    code: 'FINALIZE_DUPLICATE_PATH', level: strict ? 'error' : 'warning',
+                    message: `Duplicate path during finalization: ${path}`, path, span,
+                });
+            } else {
+                entries.set(path, {
+                    path, value: ownValue(value), span,
+                    ...(structuralId != null ? { structuralId } : {}),
+                    ...(datatype !== undefined ? { datatype } : {}),
+                });
+            }
+        }
+        const attributes = entry.annotations ?? (value.type === 'NodeLiteral' ? buildAnnotations(value.attributes) : undefined);
+        if (attributes) {
+            for (const [key, attr] of attributes) visit(member(path + '.@', key), attr);
+        }
+        if (flat) return;
+        if (value.type === 'ObjectNode') {
+            for (const binding of value.bindings) embedded(member(path, binding.key), binding.value, binding);
+        } else if (value.type === 'ListNode' || value.type === 'TupleLiteral' || value.type === 'NodeLiteral') {
+            const children = value.type === 'NodeLiteral' ? value.children : value.elements;
+            children.forEach((child, i) => embedded(`${path}[${i}]`, child));
+        }
     }
 
-    if (scope === 'payload' || scope === 'full') {
-        for (const event of aes) {
-        const topLevelKey = topLevelMemberKey(event);
-        if (event.sourcePlane === 'header' || isHeaderPath(event.path)
-            || (topLevelKey !== null && isHeaderEvent(event, topLevelKey, options.header))) {
-            continue;
-        }
-        const basePath = formatPath(event.path);
-        const path = scope === 'full' ? `$.payload${basePath.slice(1)}` : basePath;
-        if (!shouldIncludeProjectedPath(path, projection)) {
-            continue;
-        }
-        if (entries.has(path)) {
-            const diag = toDiagnostic(
-                strict ? 'error' : 'warning',
-                `Duplicate path during finalization: ${path}`,
-                path,
-                event.span
-            );
-            if (strict) errors.push(diag);
-            else warnings.push(diag);
-            if (strict) continue;
-        }
-
-        const entry: FinalizedEntry = {
-            path,
-            ...(event.structuralId !== undefined ? { structuralId: event.structuralId } : {}),
-            value: event.value,
-            span: event.span,
-            ...(event.datatype ? { datatype: event.datatype } : {}),
-            ...(event.annotations ? { annotations: event.annotations } : {}),
-        };
-        if (!entries.has(path)) entries.set(path, entry);
-    }
-    }
-
-    const document: FinalizedMap = { entries };
-    const meta: FinalizeMeta = {
-        ...(errors.length > 0 ? { errors } : {}),
-        ...(warnings.length > 0 ? { warnings } : {}),
-    };
-
-    if (strict && errors.length > 0) {
-        return Object.keys(meta).length > 0 ? { document, meta } : { document };
-    }
-
-    return Object.keys(meta).length > 0 ? { document, meta } : { document };
-}
-
-function appendHeaderEntries(
-    entries: Map<string, FinalizedEntry>,
-    header: FinalizeHeader,
-    projection: ReturnType<typeof createProjectionState>,
-    scope: 'full' | 'header' | 'payload'
-): void {
-    for (const [key, value] of header.fields) {
-        const path = scope === 'full' ? `$.header.${key}` : `$.${key}`;
-        if (!shouldIncludeProjectedPath(path, projection)) {
-            continue;
-        }
-        entries.set(path, {
-            path,
-            value,
-            span: value.span,
+    function embedded(path: string, raw: Value, binding?: Binding): void {
+        if (!shouldVisitPath(path, projection)) return;
+        const metadata = raw.type === 'TypedValue' || raw.type === 'NodeLiteral' ? raw : binding;
+        visit(path, {
+            value: raw.type === 'TypedValue' ? raw.value : raw,
+            span: binding?.span ?? raw.span,
+            ...(metadata?.structuralId != null ? { structuralId: metadata.structuralId } : {}),
+            ...(metadata?.datatype ? { datatype: formatDatatypeAnnotation(metadata.datatype) } : {}),
+            ...(metadata?.attributes.length ? { annotations: buildAnnotations(metadata.attributes) } : {}),
         });
     }
-}
 
-function topLevelMemberKey(event: FinalizeInput[number]): string | null {
-    const segment = event.path.segments[1];
-    if (event.path.segments.length !== 2 || event.path.segments[0]?.type !== 'root' || !segment || segment.type !== 'member') {
-        return null;
+    if (scope !== 'payload') {
+        const root = scope === 'full' ? '$.header' : '$';
+        const supplied = new Set<string>();
+        // Header-plane events retain declarations and attributes missing from
+        // header.fields. Keep the fields fallback for payload-only AES input.
+        for (const event of aes) {
+            if (!isHeaderPath(event.path)) continue;
+            const field = event.path.segments[2];
+            if (field?.type !== 'member') continue;
+            supplied.add(field.key);
+            const relative = formatPath({ segments: event.path.segments.slice(2) });
+            visit(root + relative, event, true);
+        }
+        if (options.header) {
+            const bindings = new Map(options.header.bindings?.map(binding => [binding.key, binding]));
+            for (const [key, value] of options.header.fields) {
+                if (!supplied.has(key)) embedded(member(root, key), value, bindings.get(key));
+            }
+        }
     }
-    return segment.key;
-}
-
-function isHeaderEvent(event: FinalizeInput[number], key: string, header: FinalizeHeader | undefined): boolean {
-    if (event.sourcePlane !== undefined) return event.sourcePlane === 'header';
-    if (key === 'aeon:header') return true;
-    if (!header || !key.startsWith('aeon:')) return false;
-    return header.fields.has(key.slice('aeon:'.length));
+    if (scope !== 'header') {
+        for (const event of aes) {
+            if (event.sourcePlane === 'header' || isHeaderPath(event.path)) continue;
+            const base = formatPath(event.path);
+            visit(scope === 'full' ? '$.payload' + base.slice(1) : base, event, true);
+        }
+    }
+    const document = { entries };
+    if (!diagnostics.length) return { document };
+    return { document, meta: strict ? { errors: diagnostics } : { warnings: diagnostics } };
 }

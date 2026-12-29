@@ -8,8 +8,8 @@ from typing import Callable, Generator, Iterable
 from ._compat import dataclass
 from ._numbers import format_clarifier
 from ._radix import radix_digit_value, resolve_radix_base_from_datatype
-from .core import HEADER_ROOT
-from .portable import format_reference_target
+from .core import HEADER_ROOT, CompileResult, value_to_json as encode_ast_value
+from .portable import append_member, assignment_children, format_datatype, format_reference_target, unwrap_typed_value
 from .telex import parse_canonical_path
 
 # Distinguish an omitted projected branch from a selected JSON null.
@@ -83,41 +83,122 @@ def finalize_json(
     return result
 
 
+class MapEntries(list[dict[str, object]]):
+    """Source-ordered map entries with the same JSON representation as a list."""
+
+    def get(self, path: str) -> dict[str, object] | None:
+        """Find one exact canonical address within this result."""
+        return next((entry for entry in self if entry["path"] == path), None)
+
+    def subtree(self, path: str) -> Iterable[dict[str, object]]:
+        """Visit only entries in this result at or below the canonical address."""
+        for entry in self:
+            address = entry["path"]
+            if isinstance(address, str) and (address == path or is_descendant_path(address, path)):
+                yield entry
+
+
+def _map_occurrences(path: str, event: dict, projection: Projection, *, flat: bool):
+    # Ordinary assignments already include their child events. Only metadata
+    # and header fields supplied separately need a complete tree walk.
+    pending = [iter([(path, event["key"], event)])]
+    while pending:
+        try:
+            address, key, entry = next(pending[-1])
+        except StopIteration:
+            pending.pop()
+            continue
+        if not projection.includes(address):
+            continue
+        value = unwrap_typed_value(entry.get("value"))
+        if not isinstance(value, dict):
+            continue
+        if projection.selected(address):
+            own = {k: v for k, v in value.items() if k not in ("bindings", "children", "elements", "attributes")}
+            if value.get("type") in {"NodeLiteral", "TupleLiteral"}:
+                own.pop("raw", None)
+            identity = entry.get("structuralId") or value.get("structuralId")
+            yield {
+                "path": address,
+                "key": key,
+                "datatype": format_datatype(entry.get("datatype") or value.get("datatype")),
+                **({"structuralId": identity} if identity is not None else {}),
+                "value": normalize_value(own),
+                "span": normalize_value(entry.get("span", value.get("span"))),
+            }
+        pending.append(assignment_children(
+            address, value, entry.get("annotations"), entry.get("attributes"),
+            flat_assignment=flat and len(pending) == 1,
+        ))
+
+
 def finalize_map(aes: object, options: FinalizeOptions | None = None) -> dict[str, object]:
+    """Project validated assignments, checking source diagnostics when available."""
+    if isinstance(aes, CompileResult) and (errors := aes.conformance_errors()):
+        return {"document": None, "meta": {"errors": [error.to_json() for error in errors]}}
     opts = options or FinalizeOptions()
     header = opts.header if opts.header is not None else infer_header(aes)
-    aes_events = normalize_aes_input(aes)
     projection = Projection(opts.materialization, opts.include_paths)
-    entries: list[dict[str, object]] = []
+    entries: dict[str, dict] = {}
+    diagnostics = []
     header_keys = set(extract_header_keys(header))
 
-    for event in aes_events:
-        if not isinstance(event, dict):
-            continue
-        key = event.get("key")
-        path = event.get("path")
-        if not isinstance(key, str) or not isinstance(path, str):
-            continue
-        header_event = is_header_event(event, header_keys)
-        if opts.scope == "payload" and header_event:
-            continue
-        if opts.scope == "header" and not header_event:
-            continue
-        if not projection.includes(path):
-            continue
-        entries.append(
-            {
-                "path": path,
-                "key": key,
-                "datatype": event.get("datatype"),
-                "value": normalize_value(event.get("value")),
-                "span": normalize_value(event.get("span")),
-                "annotations": normalize_value(event.get("annotations")) if event.get("annotations") else None,
-            }
-        )
+    def collect(path: str, event: dict, *, flat: bool) -> None:
+        for entry in _map_occurrences(path, event, projection, flat=flat):
+            address = entry["path"]
+            if address in entries:
+                diagnostics.append({"code": "FINALIZE_DUPLICATE_PATH", "path": address,
+                                    "message": f"Duplicate path during finalization: {address}"})
+            else:
+                entries[address] = entry
 
-    document: dict[str, object] = {"entries": entries}
-    return {"document": document}
+    events = normalize_aes_input(aes)
+    if opts.scope != "payload" and header is not None:
+        bindings = {b["key"]: b for b in header.get("bindings", [])}
+        # Parser fields carry the authored value (including a node's tag).
+        # Direct assignments can supply missing declarations, but their
+        # legacy node tags may contain a synthetic namespace prefix.
+        declarations = {}
+        if not bindings:
+            for event in events:
+                if not isinstance(event, dict) or event.get("sourcePlane") != "header":
+                    continue
+                key = event.get("key")
+                if isinstance(key, str) and key in header_keys and event.get("path") == append_member(HEADER_ROOT, key):
+                    declarations[key] = event
+        for key, field in header_field_items(header):
+            path = append_member("$.header" if opts.scope == "full" else "$", key)
+            if not projection.includes(path):
+                continue
+            binding = bindings.get(key)
+            if binding is None:
+                # Preserve Core's field names for nested identities, generic
+                # arguments, typed items and attribute blocks in a parsed AST.
+                value = encode_ast_value(field) if is_dataclass(field) else field
+                binding = {**declarations.get(key, {}), "key": key, "value": value}
+            collect(path, binding, flat=False)
+
+    for event in events:
+        if not isinstance(event, dict) or not isinstance(event.get("key"), str) or not isinstance(event.get("path"), str):
+            continue
+        path = event["path"]
+        if is_header_event(event, header_keys):
+            if header is not None or opts.scope == "payload":
+                continue
+            if path.startswith(HEADER_ROOT + "."):
+                path = "$" + path[len(HEADER_ROOT):]
+            if opts.scope == "full":
+                path = "$.header" + path[1:]
+        elif opts.scope == "header":
+            continue
+        elif opts.scope == "full":
+            path = "$.payload" + path[1:]
+        collect(path, event, flat=True)
+
+    result: dict[str, object] = {"document": {"entries": MapEntries(entries.values())}}
+    if diagnostics:
+        result["meta"] = {"errors" if opts.mode == "strict" else "warnings": diagnostics}
+    return result
 
 
 @dataclass(slots=True)

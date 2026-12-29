@@ -183,6 +183,33 @@ print(loaded.document)
 PY
 ```
 
+Finalize Map selects complete subtrees in source order. Entries have their own
+canonical addresses, including original list indices and independent attributes.
+Selecting a nested field omits its ancestors. References stay symbolic.
+
+```python
+from aeon import CompileOptions, FinalizeOptions, compile_source, finalize_map
+
+compiled = compile_source(
+    'contact = { name = "Ada", address = { city = "Ghent" } }',
+    CompileOptions(target="header-prose"),
+)
+output = finalize_map(compiled, FinalizeOptions(
+    materialization="projected", include_paths=["$.contact.address"],
+))
+entries = output["document"]["entries"]
+assert entries.get("$.contact") is None
+assert entries.get("$.contact.address.city")["value"]["value"] == "Ghent"
+assert [e["path"] for e in entries.subtree("$.contact.address")] == [
+    "$.contact.address", "$.contact.address.city",
+]
+```
+
+Pass the compile result to check the entire source before selection. A failed
+check returns `document=None` and diagnostics in `meta["errors"]`. The event-list
+form assumes the caller already validated its source. Exact and subtree lookups
+scan the returned entries only. They preserve the JSON array representation.
+
 Cap clone expansion during materialization:
 
 ```bash

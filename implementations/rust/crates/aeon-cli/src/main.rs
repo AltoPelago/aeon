@@ -1069,7 +1069,12 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
     };
 
     let has_finalize_errors;
-    let output = if args.iter().any(|arg| arg == "--map") {
+    let map_output = args.iter().any(|arg| arg == "--map");
+    let output = if map_output && !result.errors.is_empty() {
+        // No selection, including a missing path, can mask invalid input.
+        has_finalize_errors = false;
+        json!({"document": null, "meta": merged_meta_json(&result.errors, &[], &result.warnings)})
+    } else if map_output {
         let finalized = finalize_map(&result.events, options);
         has_finalize_errors = !finalized.meta.errors.is_empty();
         let mut top = Map::new();
@@ -1085,7 +1090,7 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
                         .map(|entry| {
                             let mut obj = Map::new();
                             obj.insert(String::from("path"), JsonValue::String(entry.path.clone()));
-                            obj.insert(String::from("value"), value_to_ast_json(&entry.value));
+                            obj.insert(String::from("value"), map_value_to_json(&entry.value));
                             obj.insert(String::from("span"), span_to_json(&entry.span));
                             if let Some(datatype) = &entry.datatype {
                                 obj.insert(
@@ -1093,10 +1098,10 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
                                     JsonValue::String(datatype.clone()),
                                 );
                             }
-                            if !entry.annotations.is_empty() {
+                            if let Some(id) = &entry.structural_id {
                                 obj.insert(
-                                    String::from("annotations"),
-                                    finalize_attributes_to_json(&entry.annotations),
+                                    String::from("structuralId"),
+                                    JsonValue::String(id.clone()),
                                 );
                             }
                             JsonValue::Object(obj)
@@ -3900,39 +3905,21 @@ fn merged_meta_json(
     Some(JsonValue::Object(obj))
 }
 
-fn finalize_attributes_to_json(
-    attributes: &std::collections::BTreeMap<String, aeon_core::AttributeValue>,
-) -> JsonValue {
-    let mut object = Map::new();
-    let mut nested = Map::new();
-    for (key, entry) in attributes {
-        object.insert(key.clone(), finalize_attribute_entry_to_json(entry));
-        if !entry.nested_attrs.is_empty() {
-            nested.insert(
-                key.clone(),
-                finalize_attributes_to_json(&entry.nested_attrs),
-            );
-        }
+// Structural entries carry only their own metadata. Empty native vectors
+// in a shallow value say nothing about the presence of child entries.
+fn map_value_to_json(value: &Value) -> JsonValue {
+    match value {
+        Value::ObjectNode { .. } => json!({"type": "ObjectNode"}),
+        Value::ListNode { .. } => json!({"type": "ListNode"}),
+        Value::TupleLiteral { .. } => json!({"type": "TupleLiteral"}),
+        Value::NodeLiteral { tag, .. } => json!({"type": "NodeLiteral", "tag": tag}),
+        _ => value_to_ast_json(value),
     }
-    if !nested.is_empty() {
-        object.insert(String::from("@"), JsonValue::Object(nested));
-    }
-    JsonValue::Object(object)
 }
 
 fn format_envelope_diagnostic_line(label: &str, diag: &EnvelopeDiagnostic) -> String {
     let message = diag.message.replace(['\r', '\n'], " ");
     format!("{label} [{}] {message}", diag.code)
-}
-
-fn finalize_attribute_entry_to_json(entry: &aeon_core::AttributeValue) -> JsonValue {
-    if !entry.object_members.is_empty() {
-        return finalize_attributes_to_json(&entry.object_members);
-    }
-    if let Some(value) = &entry.value {
-        return value_to_ast_json(value);
-    }
-    JsonValue::Null
 }
 
 fn phase_label_from_number(phase: u8) -> Option<&'static str> {
@@ -6537,7 +6524,7 @@ mod tests {
                 "entries": finalized.document.entries.iter().map(|entry| {
                     let mut obj = Map::new();
                     obj.insert(String::from("path"), JsonValue::String(entry.path.clone()));
-                    obj.insert(String::from("value"), value_to_ast_json(&entry.value));
+                    obj.insert(String::from("value"), map_value_to_json(&entry.value));
                     obj.insert(String::from("span"), span_to_json(&entry.span));
                     if let Some(datatype) = &entry.datatype {
                         obj.insert(String::from("datatype"), JsonValue::String(datatype.clone()));

@@ -12,6 +12,7 @@ Informative status: implementation documentation for `@altopelago/aeon-finalize`
 - `finalizeJson(aes, options?)`
 - `finalizeLinkedJson(aes, options?)`
 - `finalizeMap(aes, options?)`
+- `mapSubtree(document, path)`
 - `finalizeNode(aes, options?)`
 
 These functions transform AES into deterministic downstream document shapes.
@@ -42,6 +43,14 @@ interface FinalizeOptions {
   Selects whether finalization returns payload only, header only, or `{ header, payload }`.
 - `header`
   Optional parsed header metadata used by `header` and `full` scopes.
+
+## Projected Map
+
+A [Map selection](../../implementation-guideline.md#finalize-map-selection)
+includes the requested paths and their descendants in source order.
+Use `document.entries.get(path)` for a single occurrence or iterate
+`mapSubtree(document, path)` for all retained entries at or below that path.
+For example, `document.entries.get("$.title.@.lang")` retrieves one attribute.
 
 ## Projected JSON
 
