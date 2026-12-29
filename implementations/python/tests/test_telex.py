@@ -241,12 +241,16 @@ class TelexConformanceTests(unittest.TestCase):
         source = "items=[1,2], a=3, b=~items, c=~a, d=~c"
         doc = compile_source(source)
         records = parse_telex(export_telex(doc.events)).records
-        limits = {"max_materialized_weight": 1, "max_reference_depth": 1}
-        for result in (finalize_json(doc, FinalizeOptions(**limits)),
-                       finalize_portable_json(records, PortableFinalizeOptions(**limits))):
-            self.assertEqual(result["document"], {"items": [1, 2], "a": 3, "b": "~items", "c": 3, "d": "~a"})
-            self.assertEqual([(issue["path"], issue["code"]) for issue in result["meta"]["errors"]],
-                             [("$.b", "FINALIZE_REFERENCE_BUDGET_EXCEEDED"), ("$.d", "FINALIZE_REFERENCE_DEPTH_EXCEEDED")])
+        for weight, token, error in (
+            (1, "~c", "FINALIZE_REFERENCE_BUDGET_EXCEEDED"),
+            (2, "~a", "FINALIZE_REFERENCE_DEPTH_EXCEEDED"),
+        ):
+            limits = {"max_materialized_weight": weight, "max_reference_depth": 1}
+            for result in (finalize_json(doc, FinalizeOptions(**limits)),
+                           finalize_portable_json(records, PortableFinalizeOptions(**limits))):
+                self.assertEqual(result["document"], {"items": [1, 2], "a": 3, "b": "~items", "c": 3, "d": token})
+                self.assertEqual([(issue["path"], issue["code"]) for issue in result["meta"]["errors"]],
+                                 [("$.b", "FINALIZE_REFERENCE_BUDGET_EXCEEDED"), ("$.d", error)])
 
     def test_nested_node_metadata_at_portable_depth(self):
         depth = 256
