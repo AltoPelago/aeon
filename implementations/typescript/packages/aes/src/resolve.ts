@@ -113,6 +113,9 @@ export function resolveRefs(
     // Share Core's exact-path, source-plane and metadata availability rules.
     // Attributes have no independent AssignmentEvents, but are real targets.
     const { targets, claims } = indexReferenceOrder(aes);
+    // Compatibility lookup can synthesize indexed targets. Only emitted
+    // paths tell us which list topology the caller actually supplied.
+    const emitted = new Set(aes.map(event => formatPath(event.path)));
     const claimByPath = new Map(claims.map(claim => [claim.sourcePath, claim]));
 
     const reserve = options.maxMaterializedWeight === undefined ? undefined : createCloneMeter(
@@ -230,7 +233,11 @@ export function resolveRefs(
         if (!resolved || observedDepth + resolved.depth > maxReferenceDepth) {
             const frame = { path: targetPath, depth: 0 };
             const diagnostics = errors.length + warnings.length;
-            const value = resolveValue(cloneTargetValue(target.value), targetPath, targetIndex, [...stack, frame]);
+            // A compatibility subpath can resolve to an object inside an
+            // unindexed list. Its emitted members still belong to the owner.
+            const owner = !emitted.has(targetPath) && typeof ref.path.at(-1) === 'number'
+                ? formatPath(aes[targetIndex]!.path) : undefined;
+            const value = resolveValue(cloneTargetValue(target.value), targetPath, targetIndex, [...stack, frame], owner);
             resolved = { value, depth: frame.depth };
             if (errors.length + warnings.length === diagnostics) resolvedCache.set(targetPath, resolved);
         }
@@ -261,7 +268,7 @@ export function resolveRefs(
                     const suffix = formatMemberSegment(binding.key);
                     // Legacy lists emit object members directly under the list.
                     // Keep actual item coordinates for unrepresented occurrences.
-                    const path = listOwner && targets.has(listOwner + suffix) ? listOwner + suffix : sourcePath + suffix;
+                    const path = listOwner && emitted.has(listOwner + suffix) ? listOwner + suffix : sourcePath + suffix;
                     const next = resolveBinding(binding, path, sourceIndex, stack);
                     changed ||= next !== binding;
                     return next;
@@ -277,7 +284,7 @@ export function resolveRefs(
                 let changed = false;
                 const elements = value.elements.map((element, index) => {
                     const itemPath = sourcePath + '[' + index + ']';
-                    const owner = targets.has(itemPath) ? undefined : listOwner ?? sourcePath;
+                    const owner = emitted.has(itemPath) ? undefined : listOwner ?? sourcePath;
                     const next = resolveValue(element, itemPath, sourceIndex, stack, owner);
                     changed ||= next !== element;
                     return next;

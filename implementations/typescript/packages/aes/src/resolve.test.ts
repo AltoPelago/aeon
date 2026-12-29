@@ -264,6 +264,7 @@ it('reconciles flattened member events without merging unrepresented list occurr
     for (const [source, budget] of [
         ['a=1,b=[{x=~a}]', 1], ['a=1,b=[[{x@{q=~a}=1}]]', 1],
         ['b=[{x=1,y=~b.x}]', 1], ['a=1,b=[~a,~a]', 2],
+        ['a=1,b=[{x=~a}],z=~b[0]', 3], ['b=[{x=1,y=~b.x}],z=~b[0]', 4],
     ] as const) {
         const ast = parse(tokenize(source).tokens);
         assert.ok(ast.document);
