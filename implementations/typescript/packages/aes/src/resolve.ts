@@ -240,10 +240,13 @@ export function resolveRefs(
         return withoutStructuralIdentities(resolved.value);
     }
 
-    function resolveValue(value: Value, sourcePath: string, sourceIndex: number, stack: readonly ResolutionFrame[]): Value {
+    function resolveValue(
+        value: Value, sourcePath: string, sourceIndex: number, stack: readonly ResolutionFrame[],
+        listOwner?: string,
+    ): Value {
         switch (value.type) {
             case 'TypedValue': {
-                const next = resolveValue(value.value, sourcePath, sourceIndex, stack);
+                const next = resolveValue(value.value, sourcePath, sourceIndex, stack, listOwner);
                 const attributes = value.attributes.map(attr => resolveAttribute(attr, sourcePath, sourceIndex, stack));
                 return next === value.value && attributes.every((attr, i) => attr === value.attributes[i])
                     ? value : { ...value, attributes, value: next };
@@ -255,7 +258,11 @@ export function resolveRefs(
             case 'ObjectNode': {
                 let changed = false;
                 const bindings = value.bindings.map((binding) => {
-                    const next = resolveBinding(binding, sourcePath + formatMemberSegment(binding.key), sourceIndex, stack);
+                    const suffix = formatMemberSegment(binding.key);
+                    // Legacy lists emit object members directly under the list.
+                    // Keep actual item coordinates for unrepresented occurrences.
+                    const path = listOwner && targets.has(listOwner + suffix) ? listOwner + suffix : sourcePath + suffix;
+                    const next = resolveBinding(binding, path, sourceIndex, stack);
                     changed ||= next !== binding;
                     return next;
                 });
@@ -269,7 +276,9 @@ export function resolveRefs(
             case 'ListNode': {
                 let changed = false;
                 const elements = value.elements.map((element, index) => {
-                    const next = resolveValue(element, sourcePath + '[' + index + ']', sourceIndex, stack);
+                    const itemPath = sourcePath + '[' + index + ']';
+                    const owner = targets.has(itemPath) ? undefined : listOwner ?? sourcePath;
+                    const next = resolveValue(element, itemPath, sourceIndex, stack, owner);
                     changed ||= next !== element;
                     return next;
                 });

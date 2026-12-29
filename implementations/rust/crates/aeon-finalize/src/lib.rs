@@ -119,6 +119,7 @@ struct MaterializationTracker {
     max_reference_depth: Option<usize>,
     materialized_weight: usize,
     materialized_weight_cache: BTreeMap<(String, Option<usize>), usize>,
+    oversized_targets: BTreeSet<String>,
     active_clone_paths: Vec<String>,
 }
 
@@ -131,6 +132,7 @@ impl MaterializationTracker {
             max_reference_depth,
             materialized_weight: 0,
             materialized_weight_cache: BTreeMap::new(),
+            oversized_targets: BTreeSet::new(),
             active_clone_paths: Vec::new(),
         }
     }
@@ -1213,7 +1215,19 @@ fn consume_clone_budget(
         cache: &mut tracker.materialized_weight_cache,
         remaining: limit - tracker.materialized_weight,
     };
-    let error = match plan.target(target_path, path, tracker.max_reference_depth) {
+    // Only whole top-level reservations have a monotonically decreasing
+    // allowance and the same selection and depth at every destination.
+    let full = projection.selected(path);
+    let measured = if full && tracker.oversized_targets.contains(target_path) {
+        Err(WeightError::Budget)
+    } else {
+        let result = plan.target(target_path, path, tracker.max_reference_depth);
+        if full && matches!(result, Err(WeightError::Budget)) {
+            tracker.oversized_targets.insert(target_path.to_owned());
+        }
+        result
+    };
+    let error = match measured {
         Ok(weight) => {
             tracker.materialized_weight += weight.units;
             return true;

@@ -72,7 +72,7 @@ struct Context<'a> {
     max_reference_depth: Option<usize>,
     active_clone_paths: Vec<String>,
     active_records: BTreeSet<usize>,
-    materialized_weight_cache: BTreeMap<(usize, bool, Option<usize>), usize>,
+    materialized_weight_cache: BTreeMap<(usize, bool, Option<usize>), Measured>,
     materialized_weight: usize,
 }
 
@@ -536,6 +536,12 @@ fn materialize_clone(
     value
 }
 
+#[derive(Clone, Copy)]
+enum Measured {
+    Exact(usize),
+    Exceeds(usize),
+}
+
 /// Count records directly in the complete portable stream. Only the
 /// reference target itself loses its binding metadata at each clone hop.
 fn measure_weight(
@@ -550,14 +556,40 @@ fn measure_weight(
         return Err(WeightError::Cycle);
     }
     let cache_key = (indexed.record, include_metadata, depth);
-    if let Some(&weight) = ctx.materialized_weight_cache.get(&cache_key) {
-        stack.remove(&indexed.record);
-        return if weight <= remaining {
-            Ok(weight)
-        } else {
-            Err(WeightError::Budget)
-        };
-    }
+    // A rejected subtree may be revisited with more room in another
+    // enclosing copy. Retain the failed allowance as a lower bound only.
+    let result = match ctx.materialized_weight_cache.get(&cache_key) {
+        Some(Measured::Exact(weight)) if *weight <= remaining => Ok(*weight),
+        Some(Measured::Exact(_)) => Err(WeightError::Budget),
+        Some(Measured::Exceeds(limit)) if remaining <= *limit => Err(WeightError::Budget),
+        _ => {
+            let result = measure_uncached(indexed, ctx, stack, include_metadata, depth, remaining);
+            match result {
+                Ok(weight) => {
+                    ctx.materialized_weight_cache
+                        .insert(cache_key, Measured::Exact(weight));
+                }
+                Err(WeightError::Budget) => {
+                    ctx.materialized_weight_cache
+                        .insert(cache_key, Measured::Exceeds(remaining));
+                }
+                Err(WeightError::Cycle) => {}
+            }
+            result
+        }
+    };
+    stack.remove(&indexed.record);
+    result
+}
+
+fn measure_uncached(
+    indexed: &IndexedRecord,
+    ctx: &mut Context<'_>,
+    stack: &mut BTreeSet<usize>,
+    include_metadata: bool,
+    depth: Option<usize>,
+    remaining: usize,
+) -> Result<usize, WeightError> {
     let record = &ctx.records[indexed.record];
     // At the depth boundary the retained symbolic record still costs one.
     let mut weight = if record.get("kind") == Some("CloneReference") && depth != Some(0) {
@@ -590,8 +622,6 @@ fn measure_weight(
         }
         weight += measure_weight(&child.clone(), ctx, stack, true, depth, remaining - weight)?;
     }
-    stack.remove(&indexed.record);
-    ctx.materialized_weight_cache.insert(cache_key, weight);
     Ok(weight)
 }
 

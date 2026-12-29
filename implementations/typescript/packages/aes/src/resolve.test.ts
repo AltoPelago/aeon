@@ -259,3 +259,18 @@ it('reserves by logical destination independent of reference object identity', (
         { maxMaterializedWeight: 3 });
     assert.deepStrictEqual(result.meta?.errors?.map(e => [e.code, e.path]), [['FINALIZE_REFERENCE_BUDGET_EXCEEDED', '$.c']]);
 });
+
+it('reconciles flattened member events without merging unrepresented list occurrences', () => {
+    for (const [source, budget] of [
+        ['a=1,b=[{x=~a}]', 1], ['a=1,b=[[{x@{q=~a}=1}]]', 1],
+        ['b=[{x=1,y=~b.x}]', 1], ['a=1,b=[~a,~a]', 2],
+    ] as const) {
+        const ast = parse(tokenize(source).tokens);
+        assert.ok(ast.document);
+        const events = emitEvents(resolvePaths(ast.document)).events.map(event => structuredClone(event));
+        assert.deepStrictEqual(validateReferences(events).errors, []);
+        const result = resolveRefs(events, { maxMaterializedWeight: budget });
+        assert.deepStrictEqual(result.meta?.errors ?? [], []);
+        assert.ok(resolveRefs(events, { maxMaterializedWeight: budget - 1 }).meta?.errors?.length);
+    }
+});

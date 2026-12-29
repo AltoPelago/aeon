@@ -273,3 +273,16 @@ fn depth_failure_retains_a_charged_symbolic_record_in_the_copy() {
     assert_eq!(short.document, json!({"a":1,"b":[1],"c":"~b","d":1}));
     rejected(&short, "$.c");
 }
+
+#[test]
+fn failed_inner_allowance_is_not_an_exact_weight() {
+    let result = both("a=[1,2],b=[~a],c=~b,d=~a", 6, None);
+    assert_eq!(
+        result.document,
+        json!({"a":[1,2],"b":[[1,2]],"c":"~b","d":[1,2]})
+    );
+    rejected(&result, "$.c");
+    let result = project("a=[1,2],b=~a,c=~a,d=~a", &["$.b", "$.c", "$.d[0]"], 2);
+    assert_eq!(result.document, json!({"b":"~a","c":"~a","d":[1]}));
+    assert_eq!(result.meta.errors.len(), 2);
+}
