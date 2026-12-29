@@ -736,3 +736,17 @@ describe('symbolic JSON materialization', () => {
         assert.equal(loose.meta?.warnings?.[0]?.code, 'FINALIZE_JSON_PROFILE_SYMBOL');
     });
 });
+
+it('links selected metadata in both index spaces and inside copied containers', () => {
+    const source = 'a=[0,@{x=2}=3],c=~>a[1].@.x,d=[~>a[1].@.x],e=~d';
+    for (const whole of [true, false]) {
+        const result = finalizeLinkedJson(compileToEvents(source), {
+            materialization: 'projected', includePaths: ['$.c', '$.e', whole ? '$.a[1]' : '$.a[1].@.x'],
+        });
+        assert.deepEqual(result.meta?.errors ?? [], []);
+        result.document.c = 77;
+        assert.deepEqual(result.document.e, [77]);
+        assert.deepEqual(result.document['@'], { a: whole ? { '@items': { 0: { x: 77 } } }
+            : { '@sourceItems': { 1: { x: 77 } } } });
+    }
+});

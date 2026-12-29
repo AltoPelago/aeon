@@ -45,6 +45,12 @@ def compile_header(source: str) -> dict[str, object]:
 
 
 class FinalizeJsonTests(unittest.TestCase):
+    def test_nested_depth_failure_leaves_a_charged_token(self) -> None:
+        events = compile_events("a=1,b=[~a],c=~b,d=~a")
+        result = finalize_json(events, FinalizeOptions(max_reference_depth=1, max_materialized_weight=3))
+        self.assertEqual(result["document"], {"a": 1, "b": [1], "c": ["~a"], "d": "~a"})
+        self.assertEqual([e["path"] for e in result["meta"]["errors"]], ["$.c[0]", "$.d"])
+
     def test_builds_json_output_from_top_level_bindings(self) -> None:
         events = compile_events(
             '\n'.join([

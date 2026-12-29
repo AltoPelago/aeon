@@ -722,7 +722,8 @@ def measure_materialized_weight(
         target = reference_target_path(value.get("path"))
         if (target in stack or target in ctx.active_paths
                 or ctx.max_reference_depth is not None and len(stack) >= ctx.max_reference_depth):
-            return 0, selected
+            # The nested diagnostic token occupies one slot in the copy.
+            return 1, True
         key = (target, len(stack) if ctx.max_reference_depth is not None else 0)
         if selected and key in ctx.materialized_weight_cache:
             return ctx.materialized_weight_cache[key]

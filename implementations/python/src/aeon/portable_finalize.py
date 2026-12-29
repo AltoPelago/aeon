@@ -344,7 +344,7 @@ def _measure_weight(
     weight = 1
     if kind == "CloneReference":
         target = ctx.body.by_address.get(str(ctx.records[indexed.record].get("value", "")))
-        weight = 0
+        # Keep the symbolic record charge if the next hop is denied.
         if target and (ctx.max_reference_depth is None or depth < ctx.max_reference_depth):
             weight = yield _measure_weight(target, ctx, stack, depth + 1)
     else:

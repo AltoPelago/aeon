@@ -247,3 +247,15 @@ copy\COPY\ = ~original`);
         assert.ok(result.meta?.errors?.some((error) => error.code === 'RESOLVE_REFERENCE_DEPTH_EXCEEDED'));
     });
 });
+
+it('reserves by logical destination independent of reference object identity', () => {
+    for (const source of ['a=1,b=[~a]', 'a=1,b={one=~a}', 'a=1,b=[@{id=~a}=0]']) {
+        const events = compileToEvents(source).map(event => structuredClone(event));
+        assert.deepStrictEqual(resolveRefs(events, { maxMaterializedWeight: 1 }).meta?.errors ?? [], []);
+    }
+    const events = compileToEvents('a=[1,2],b=~a,c=~a');
+    const shared = events.at(-1)!.value;
+    const result = resolveRefs(events.map(e => e.value.type === 'CloneReference' ? { ...e, value: shared } : e),
+        { maxMaterializedWeight: 3 });
+    assert.deepStrictEqual(result.meta?.errors?.map(e => [e.code, e.path]), [['FINALIZE_REFERENCE_BUDGET_EXCEEDED', '$.c']]);
+});

@@ -94,6 +94,7 @@ test('loads and normalizes the closed v1 limits file under bootstrap policy', ()
         telex: telexLimits(loaded.limits),
         finalization: finalizationLimits(loaded.limits),
         overridesApplied: false,
+        materializedWeightModel: 'aes-occurrences-v1',
     });
     assert.notStrictEqual(effectiveTelex.profileClaims, loaded.limits.profileClaims);
     const effectiveAes = effectiveAesConfiguration(loaded.limits);
@@ -104,6 +105,7 @@ test('loads and normalizes the closed v1 limits file under bootstrap policy', ()
         aes: aesStreamLimits(loaded.limits),
         finalization: finalizationLimits(loaded.limits),
         overridesApplied: false,
+        materializedWeightModel: 'aes-occurrences-v1',
     });
     assert.strictEqual('maxInputBytes' in effectiveAes.aes, false);
 });

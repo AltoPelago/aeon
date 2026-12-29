@@ -257,3 +257,19 @@ fn spending_follows_source_order_at_each_attribute_level() {
     );
     rejected(&result, "$.b.@.a");
 }
+
+#[test]
+fn depth_failure_retains_a_charged_symbolic_record_in_the_copy() {
+    let source = "a=1\nb=[~a]\nc=~b\nd=~a";
+    let result = both(source, 3, Some(1));
+    assert_eq!(result.document, json!({"a":1,"b":[1],"c":["~a"],"d":"~a"}));
+    assert_eq!(result.meta.errors[0].path.as_deref(), Some("$.c[0]"));
+    assert_eq!(
+        result.meta.errors[0].code,
+        "FINALIZE_REFERENCE_DEPTH_EXCEEDED"
+    );
+    assert_eq!(result.meta.errors[1].path.as_deref(), Some("$.d"));
+    let short = both(source, 2, Some(1));
+    assert_eq!(short.document, json!({"a":1,"b":[1],"c":"~b","d":1}));
+    rejected(&short, "$.c");
+}

@@ -195,6 +195,8 @@ pub struct EffectiveTelexConfiguration {
     pub telex: TelexLimits,
     pub finalization: FinalizationLimits,
     pub overrides_applied: bool,
+    /// Processing rule, independent of the input file's numeric limits.
+    pub materialized_weight_model: &'static str,
 }
 
 pub fn load_aeonic_limits(source: &str) -> Result<AeonicLimitsV1, Vec<LimitsDiagnostic>> {
@@ -484,6 +486,7 @@ pub fn effective_telex_configuration(
         telex: telex_limits(limits)?,
         finalization: finalization_limits(limits),
         overrides_applied: false,
+        materialized_weight_model: "aes-occurrences-v1",
     })
 }
 
@@ -845,6 +848,10 @@ transport = { max_frame_bytes = 16777216, max_buffer_bytes = 33554432, max_heade
         assert_eq!(effective_telex.telex, telex);
         assert_eq!(effective_telex.finalization, finalize);
         assert!(!effective_telex.overrides_applied);
+        assert_eq!(
+            effective_telex.materialized_weight_model,
+            "aes-occurrences-v1"
+        );
     }
 
     #[test]

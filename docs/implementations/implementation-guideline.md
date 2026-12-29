@@ -373,6 +373,15 @@ both names in attribute blocks and allow them as ordinary member names.
 
 ### Clones in finalized JSON
 
+This is a breaking change to the weight counter. The effective Telex configuration
+in TypeScript, Rust and Python and the TypeScript Film configuration identify
+the calculation as `aes-occurrences-v1` in `materialized_weight_model`
+(TypeScript `materializedWeightModel`). The file version continues to identify
+the supplied numeric limits. Loading a 1.0.0 file does not restore leaf counting.
+Review existing limits before upgrading. For example, copying an empty list
+now requires one unit and copying a single-element scalar list requires two.
+
+
 Copy the target value, leaving its binding attributes at the source. Keep
 the receiver's own attributes. Bindings inside a copied container retain
 their attributes. An indexed item follows the same rule as a named binding.

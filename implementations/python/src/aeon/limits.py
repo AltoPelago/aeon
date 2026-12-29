@@ -62,6 +62,7 @@ class EffectiveTelexConfiguration:
     telex: dict[str, int]
     finalization: dict[str, int]
     overrides_applied: bool
+    materialized_weight_model: str = "aes-occurrences-v1"
 
 
 def load_aeonic_limits(source: str) -> LimitsLoadResult:

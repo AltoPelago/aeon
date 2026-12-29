@@ -520,10 +520,6 @@ fn materialize_clone(
                             "Reference materialization budget exceeded for '{target_path}' (budget=maxMaterializedWeight, limit={limit})"
                         ),
                     ),
-                    WeightError::Depth => (
-                        "FINALIZE_REFERENCE_DEPTH_EXCEEDED",
-                        format!("Reference depth exceeded while measuring '{target_path}'"),
-                    ),
                     WeightError::Cycle => (
                         "REFERENCE_CYCLE",
                         format!("Reference cycle while measuring '{target_path}'"),
@@ -563,10 +559,8 @@ fn measure_weight(
         };
     }
     let record = &ctx.records[indexed.record];
-    let mut weight = if record.get("kind") == Some("CloneReference") {
-        if depth == Some(0) {
-            return Err(WeightError::Depth);
-        }
+    // At the depth boundary the retained symbolic record still costs one.
+    let mut weight = if record.get("kind") == Some("CloneReference") && depth != Some(0) {
         let target = record.get("value").unwrap_or("");
         if let Some(target) = ctx.body.by_address.get(target).cloned() {
             measure_weight(&target, ctx, stack, false, depth.map(|n| n - 1), remaining)?
@@ -579,17 +573,22 @@ fn measure_weight(
     if weight > remaining {
         return Err(WeightError::Budget);
     }
-    let children = plane_for(indexed, ctx)
+    // Visit only the prefix needed to decide the reservation. Cloning a
+    // whole sibling vector here multiplies its width by every failed copy.
+    let mut index = 0;
+    while let Some(child) = plane_for(indexed, ctx)
         .by_parent
         .get(&indexed.address)
-        .cloned()
-        .unwrap_or_default();
-    for child in children {
+        .and_then(|children| children.get(index))
+    {
+        index += 1;
         if !include_metadata && matches!(child.segment, Segment::Attribute(_)) {
             continue;
         }
-        // The recursive contract bounds the result by remaining - weight.
-        weight += measure_weight(&child, ctx, stack, true, depth, remaining - weight)?;
+        if weight == remaining {
+            return Err(WeightError::Budget);
+        }
+        weight += measure_weight(&child.clone(), ctx, stack, true, depth, remaining - weight)?;
     }
     stack.remove(&indexed.record);
     ctx.materialized_weight_cache.insert(cache_key, weight);

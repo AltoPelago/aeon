@@ -63,7 +63,11 @@ type JsonContext = {
     maxReferenceDepth: number;
     reserve?: ReturnType<typeof createCloneMeter>;
     projection: ProjectionState;
-    projectedArrayIndices?: WeakMap<JsonValue[], ReadonlyMap<number, number>>;
+    links?: {
+        endpoints: Map<string, JsonEndpoint>;
+        pointers: Map<string, Extract<Value, { type: 'PointerReference' }>>;
+        moved: WeakMap<JsonObject, JsonObject>;
+    };
     activeClonePaths: string[];
     observeValueKind?: FinalizeOptions['observeValueKind'];
     preserveNumberLiteral?: FinalizeOptions['preserveNumberLiteral'];
@@ -135,8 +139,8 @@ function finalizeJsonInternal(
         ...(options.maxMaterializedWeight !== undefined ? { maxMaterializedWeight: options.maxMaterializedWeight } : {}),
         maxReferenceDepth: options.maxReferenceDepth ?? 64,
         projection,
-        ...(projection.projected && referenceStrategy === 'link-pointers'
-            ? { projectedArrayIndices: new WeakMap<JsonValue[], ReadonlyMap<number, number>>() } : {}),
+        ...(referenceStrategy === 'link-pointers' && scope !== 'header'
+            ? { links: { endpoints: new Map(), pointers: new Map(), moved: new WeakMap() } } : {}),
         activeClonePaths: [],
         ...(options.observeValueKind ? { observeValueKind: options.observeValueKind } : {}),
         ...(options.preserveNumberLiteral ? { preserveNumberLiteral: options.preserveNumberLiteral } : {}),
@@ -151,12 +155,12 @@ function finalizeJsonInternal(
             } : undefined);
     }
     const payload = payloadToJson(aes, ctx, projection, scope, options.header);
+    if (ctx.links) {
+        linkPointerReferences(ctx, scope);
+        delete ctx.links;
+    }
     const header = headerToJson(options.header, ctx, projection, scope);
     const document = scopeToJsonDocument(scope, header, payload);
-
-    if (referenceStrategy === 'link-pointers') {
-        linkPointerReferences(document, aes, ctx, projection, scope, options.header);
-    }
 
     const meta: FinalizeMeta = {
         ...(errors.length > 0 ? { errors } : {}),
@@ -260,6 +264,15 @@ function isTopLevel(path: AssignmentEvent['path']): boolean {
     return path.segments.length === 2 && path.segments[0]?.type === 'root';
 }
 
+// Keep endpoints on the final metadata object when a receiver combines its
+// own attributes with indexed metadata or moves them to @sourceItems.
+function placeAttributes(
+    ctx: JsonContext, output: JsonValue | ProjectedNode | undefined, attrs: JsonObject | null, metadata: JsonObject,
+): void {
+    if (attrs && !(output instanceof ProjectedNode)) ctx.links?.moved.set(attrs, metadata);
+    attachAttributes(output, attrs, metadata);
+}
+
 function writeEntry(
     document: JsonObject, annotations: JsonObject, key: string, attrs: () => JsonObject | null,
     value: Value, ctx: JsonContext, path: string, projection: ProjectionState, datatype?: string,
@@ -268,10 +281,11 @@ function writeEntry(
     const output = valueToJson(value, ctx, path, projection, metadata, datatype);
     // A receiver's attributes expand independently after its payload has
     // reserved budget and left the target's active reference chain.
-    attachAttributes(output, attrs(), metadata);
+    placeAttributes(ctx, output, attrs(), metadata);
     if (output instanceof ProjectedNode) {
         if (Object.keys(output.fields).length) document[key] = output.fields;
     } else if (output !== undefined) document[key] = output;
+    if (ctx.links && Object.hasOwn(document, key)) ctx.links.endpoints.set(path, { owner: document, key });
     if (Object.keys(metadata).length) annotations[key] = metadata;
 }
 
@@ -304,7 +318,7 @@ function valueToJson(
                 value.datatype ? formatDatatypeAnnotation(value.datatype) : datatype,
                 indexed,
             );
-            if (indexed) attachAttributes(output, attributesToJson(value.attributes, ctx, path, projection), metadata);
+            if (indexed) placeAttributes(ctx, output, attributesToJson(value.attributes, ctx, path, projection), metadata);
             return output;
         }
         case 'ProseLiteral':
@@ -478,6 +492,7 @@ function valueToJson(
             return referenceToJson('~', value.path, ctx, path, value.span);
         }
         case 'PointerReference':
+            ctx.links?.pointers.set(path, value);
             return referenceToJson('~>', value.path, ctx, path, value.span, ctx.referenceStrategy === 'tokens');
         default:
             return null;
@@ -488,7 +503,6 @@ function indexedValuesToJson(
     values: readonly Value[], ctx: JsonContext, path: string, projection: ProjectionState, metadata: JsonObject,
 ): JsonValue[] {
     const result: JsonValue[] = [];
-    const indices = ctx.projectedArrayIndices ? new Map<number, number>() : undefined;
     for (const [index, value] of values.entries()) {
         const childPath = `${path}[${index}]`;
         if (!shouldVisitJsonPath(childPath, projection)) continue;
@@ -497,7 +511,7 @@ function indexedValuesToJson(
         let item: JsonValue | undefined;
         if (output instanceof ProjectedNode) {
             if (output.fields.$children !== undefined) item = output.fields;
-            else Object.assign(attrs, output.fields['@']);
+            else placeAttributes(ctx, undefined, output.fields['@'] as JsonObject | null, attrs);
         } else item = output;
         if (Object.keys(attrs).length) {
             const group = item === undefined ? '@sourceItems' : '@items';
@@ -505,11 +519,10 @@ function indexedValuesToJson(
             items[item === undefined ? index : result.length] = attrs;
         }
         if (item !== undefined) {
-            indices?.set(index, result.length);
+            ctx.links?.endpoints.set(childPath, { owner: result, key: result.length });
             result.push(item);
         }
     }
-    if (indices) ctx.projectedArrayIndices?.set(result, indices);
     return result;
 }
 
@@ -761,59 +774,30 @@ function isHeaderEvent(event: AssignmentEvent, key: string, header: FinalizeHead
     return header.fields.has(key.slice('aeon:'.length));
 }
 
-function linkPointerReferences(
-    document: JsonObject,
-    aes: readonly AssignmentEvent[],
-    ctx: JsonContext,
-    projection: ProjectionState,
-    scope: FinalizeScope,
-    header: FinalizeHeader | undefined
-): void {
-    if (scope === 'header') {
-        return;
+// Record actual emitted slots, including pointers produced by cloning.
+// No second traversal through the input, compacted arrays or live getters.
+function linkPointerReferences(ctx: JsonContext, scope: FinalizeScope): void {
+    if (!ctx.links) return;
+    const { endpoints, pointers, moved } = ctx.links;
+    function endpoint(path: string): JsonEndpoint | undefined {
+        const found = endpoints.get(path);
+        if (!found) return undefined;
+        let owner = found.owner;
+        while (!Array.isArray(owner) && moved.has(owner)) owner = moved.get(owner)!;
+        return { owner, key: found.key };
     }
-
-    const payloadRoot = scope === 'full' ? document.payload : document;
-    if (!isContainer(payloadRoot)) {
-        return;
-    }
-
-    for (const event of aes) {
-        if (event.value.type !== 'PointerReference') continue;
-
-        const topLevelKey = topLevelPayloadMemberKey(event);
-        if (topLevelKey && isHeaderEvent(event, topLevelKey, header)) {
-            continue;
-        }
-
-        const sourcePath = scope === 'full'
-            ? `$.payload${formatPath(event.path).slice(1)}`
-            : formatPath(event.path);
-        if (!isJsonValueSelected(sourcePath, projection)) {
-            continue;
-        }
-
-        const sourceEndpoint = endpointFromCanonicalPath(payloadRoot, event.path.segments.slice(1), ctx);
+    for (const [sourcePath, pointer] of pointers) {
+        const sourceEndpoint = endpoint(sourcePath);
         if (!sourceEndpoint) {
-            pushLinkDiagnostic(
-                ctx,
-                `Pointer source path could not be materialized: ${sourcePath}`,
-                'POINTER_SOURCE_NOT_MATERIALIZED',
-                sourcePath,
-                event.span
-            );
+            pushLinkDiagnostic(ctx, `Pointer source path could not be materialized: ${sourcePath}`,
+                'POINTER_SOURCE_NOT_MATERIALIZED', sourcePath, pointer.span);
             continue;
         }
-
-        const targetEndpoint = endpointFromReferencePath(payloadRoot, event.value.path, ctx);
+        const targetPath = formatCloneTargetPath(pointer.path);
+        const targetEndpoint = endpoint(scope === 'full' ? '$.payload' + targetPath.slice(1) : targetPath);
         if (!targetEndpoint) {
-            pushLinkDiagnostic(
-                ctx,
-                `Pointer target could not be materialized: ~>${formatReferencePath(event.value.path)}`,
-                'POINTER_TARGET_NOT_MATERIALIZED',
-                sourcePath,
-                event.span
-            );
+            pushLinkDiagnostic(ctx, `Pointer target could not be materialized: ~>${formatReferencePath(pointer.path)}`,
+                'POINTER_TARGET_NOT_MATERIALIZED', sourcePath, pointer.span);
             continue;
         }
 
@@ -849,91 +833,6 @@ function topLevelPayloadMemberKey(event: AssignmentEvent): string | null {
     const segment = event.path.segments[1];
     if (!segment || segment.type !== 'member') return null;
     return segment.key;
-}
-
-function endpointFromCanonicalPath(
-    root: JsonValue,
-    segments: readonly AssignmentEvent['path']['segments'][number][],
-    ctx: JsonContext,
-): JsonEndpoint | null {
-    if (segments.length === 0) return null;
-    const parentSegments = segments.slice(0, -1);
-    const last = segments[segments.length - 1];
-    if (!last || last.type === 'root' || last.type === 'header') return null;
-    const owner = traverseCanonicalSegments(root, parentSegments, ctx);
-    if (!owner) return null;
-    return locateJsonEndpoint(owner, last.type === 'member' ? last.key : last.index, ctx);
-}
-
-function endpointFromReferencePath(
-    root: JsonValue,
-    pathParts: readonly ReferencePathPart[],
-    ctx: JsonContext,
-): JsonEndpoint | null {
-    if (pathParts.length === 0) return null;
-    const parentParts = pathParts.slice(0, -1);
-    const last = pathParts[pathParts.length - 1];
-    if (last === undefined || typeof last === 'object') {
-        return null;
-    }
-    const owner = traverseReferenceParts(root, parentParts, ctx);
-    return owner ? locateJsonEndpoint(owner, last, ctx) : null;
-}
-
-function traverseCanonicalSegments(
-    current: JsonValue,
-    segments: readonly AssignmentEvent['path']['segments'][number][],
-    ctx: JsonContext,
-): JsonContainer | null {
-    let node: JsonValue = current;
-    for (const segment of segments) {
-        if (segment.type === 'root') continue;
-        if (segment.type === 'header' || !isContainer(node)) return null;
-        const next: JsonValue | undefined = segment.type === 'member'
-            ? readContainerValue(node, segment.key, ctx)
-            : readContainerValue(node, segment.index, ctx);
-        if (next === undefined) return null;
-        node = next;
-    }
-    return isContainer(node) ? node : null;
-}
-
-function traverseReferenceParts(
-    current: JsonValue,
-    parts: readonly ReferencePathPart[],
-    ctx: JsonContext,
-): JsonContainer | null {
-    let node: JsonValue = current;
-    for (const part of parts) {
-        if (typeof part === 'object') {
-            return null;
-        }
-        if (!isContainer(node)) return null;
-        const next = readContainerValue(node, part, ctx);
-        if (next === undefined) return null;
-        node = next;
-    }
-    return isContainer(node) ? node : null;
-}
-
-function isContainer(value: JsonValue | undefined): value is JsonContainer {
-    return Array.isArray(value) || (!!value && typeof value === 'object');
-}
-
-function locateJsonEndpoint(owner: JsonContainer, key: string | number, ctx: JsonContext): JsonEndpoint | null {
-    if (typeof key === 'string') {
-        return hasSafeOwnProperty(owner as JsonObject, key) ? { owner, key } : null;
-    }
-    const items = Array.isArray(owner) ? owner : owner.$children;
-    if (!Array.isArray(items)) return null;
-    const projected = ctx.projectedArrayIndices?.get(items);
-    const index = projected ? projected.get(key) : key;
-    return index !== undefined && Object.hasOwn(items, index) ? { owner: items, key: index } : null;
-}
-
-function readContainerValue(container: JsonContainer, key: string | number, ctx: JsonContext): JsonValue | undefined {
-    const endpoint = locateJsonEndpoint(container, key, ctx);
-    return endpoint ? readJsonEndpoint(endpoint) : undefined;
 }
 
 function readJsonEndpoint({ owner, key }: JsonEndpoint): JsonValue | undefined {

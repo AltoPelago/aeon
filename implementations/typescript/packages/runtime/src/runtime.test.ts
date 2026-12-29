@@ -572,3 +572,17 @@ test('runtime preset rich enables allow_custom datatype policy', () => {
     assert.equal(result.meta.errors.length, 0);
     assert.equal((result.document as Record<string, unknown>).stroke, 'ff00ff');
 });
+
+test('linked JSON registers pointers produced by admitted clones at their actual destinations', () => {
+    const source = 'a=1,b=~>a,c=~b';
+    for (const options of [{ maxMaterializedWeight: 1 }, { materialization: 'projected' as const, includePaths: ['$'] }]) {
+        const result = runRuntime(source, { output: 'linked-json', target: 'header-prose', ...options });
+        assert.deepEqual(result.meta.errors, []);
+        const doc = result.document as Record<string, unknown>;
+        doc.c = 77;
+        assert.deepEqual(doc, { a: 77, b: 77, c: 77 });
+    }
+    const omitted = runRuntime(source, { output: 'linked-json', target: 'header-prose',
+        materialization: 'projected', includePaths: ['$.c'] });
+    assert.deepEqual(omitted.meta.errors.map(e => [e.code, e.path]), [['POINTER_TARGET_NOT_MATERIALIZED', '$.c']]);
+});

@@ -1224,10 +1224,6 @@ fn consume_clone_budget(
                 "Reference materialization budget exceeded for '{target_path}' (budget=maxMaterializedWeight, limit={limit})"
             ),
         ),
-        Err(WeightError::Depth) => Diagnostic::new(
-            "FINALIZE_REFERENCE_DEPTH_EXCEEDED",
-            format!("Reference depth exceeded while measuring '{target_path}'"),
-        ),
         Err(WeightError::Cycle) => Diagnostic::new(
             "FINALIZE_REFERENCE_CYCLE",
             format!("Reference cycle while measuring '{target_path}'"),
@@ -1240,7 +1236,6 @@ fn consume_clone_budget(
 #[derive(Clone, Copy)]
 enum WeightError {
     Budget,
-    Depth,
     Cycle,
 }
 
@@ -1276,7 +1271,12 @@ impl WeightPlan<'_, '_> {
         depth: Option<usize>,
     ) -> Result<Weight, WeightError> {
         if depth == Some(0) {
-            return Err(WeightError::Depth);
+            // This edge survives as a diagnostic token. Charge that
+            // occurrence and let traversal report depth at the edge itself.
+            return Ok(Weight {
+                units: 1,
+                emitted: true,
+            });
         }
         if !self.active.insert(target.to_owned()) {
             return Err(WeightError::Cycle);
