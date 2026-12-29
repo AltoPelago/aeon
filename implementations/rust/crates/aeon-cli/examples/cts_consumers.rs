@@ -28,6 +28,9 @@ fn options(f: &Value) -> CompileOptions {
     if let Some(count) = f["max_string_codepoints"].as_u64() {
         options.max_string_codepoints = usize::try_from(count).expect("limit");
     }
+    if let Some(count) = f["max_attribute_depth"].as_u64() {
+        options.max_attribute_depth = usize::try_from(count).expect("attribute depth");
+    }
     options
 }
 fn schema(rules: &Value) -> Schema {
@@ -205,18 +208,18 @@ fn run(lane: &str, op: &str, f: &Value) -> Value {
         };
         return response(Value::Null, Some(code.into()));
     }
-    let events = aeon_cli::projection(&doc, true).expect("projection");
+    let events = || aeon_cli::projection(&doc, true).expect("projection");
     let result = match lane {
-        "inspect" if op == "modes" => json!({"events":events,
+        "inspect" if op == "modes" => json!({"events":events(),
             "declared_mode":doc.declared_mode.map(|m|format!("{m:?}").to_lowercase()),
             "effective_mode":doc.effective_mode.map(|m|format!("{m:?}").to_lowercase())}),
-        "profile" if op == "admission" => json!({"events":events}),
+        "profile" if op == "admission" => json!({"events":events()}),
         "inspect" => {
-            json!({"events":events,"declared_mode":doc.declared_mode.map(|m|format!("{m:?}").to_lowercase())})
+            json!({"events":events(),"declared_mode":doc.declared_mode.map(|m|format!("{m:?}").to_lowercase())})
         }
-        "limits" => json!({"events":events}),
+        "limits" => json!({"events":events()}),
         "profile" => {
-            let bindings: Vec<_> = events
+            let bindings: Vec<_> = events()
                 .as_array()
                 .expect("rows")
                 .iter()
@@ -237,6 +240,9 @@ fn run(lane: &str, op: &str, f: &Value) -> Value {
                 },
                 scope: FinalizeScope::Payload,
                 materialization: Materialization::Projected,
+                max_materialized_weight: opts["max_materialized_weight"]
+                    .as_u64()
+                    .map(|n| usize::try_from(n).expect("weight")),
                 include_paths: serde_json::from_value(opts["include_paths"].clone())
                     .expect("paths"),
                 ..Default::default()

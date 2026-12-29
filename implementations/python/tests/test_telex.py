@@ -28,6 +28,7 @@ from aeon.telex import (
 from aeon.aeos import portable_records_to_aeos, validate_telex as validate_aeos_telex
 from aeon.core import CompileOptions, compile_source
 from aeon.portable import export_telex, project_telex_records
+from aeon.finalize import FinalizeOptions, finalize_json
 from aeon.portable_finalize import PortableFinalizeOptions, finalize_portable_json
 from aeon.api import TelexLoadOptions, aeon_to_telex, load_telex_file, load_telex_text, write_telex_file
 
@@ -186,6 +187,88 @@ class TelexConformanceTests(unittest.TestCase):
             projection="aeon.document.v1",
         )
         self.assertIn("AES_INVALID_HEADER_PATH", [item["code"] for item in invalid["diagnostics"]])
+
+    def test_indexed_attributes_follow_nested_values_and_clones_within_budget(self):
+        source = 'rows = [[@{x=1} = 2], <tag@{id=2}(@{x=1} = 3)>]\ncopy=~rows'
+        doc = compile_source(source)
+        self.assertEqual(doc.errors, [])
+        records = parse_telex(export_telex(doc.events)).records
+        attributes = {"@items": {key: {"@items": {"0": {"x": 1}}} for key in ("0", "1")}}
+        for budget in (7, 8):
+            native = finalize_json(doc, FinalizeOptions(max_materialized_weight=budget))
+            portable = finalize_portable_json(records, PortableFinalizeOptions(max_materialized_weight=budget))
+            self.assertEqual(native["document"], portable["document"])
+            for result in (native, portable):
+                if budget == 7:
+                    self.assertEqual(result["document"]["copy"], "~rows")
+                    self.assertEqual(result["meta"]["errors"][0]["code"], "FINALIZE_REFERENCE_BUDGET_EXCEEDED")
+                    self.assertEqual(result["document"]["@"], {"rows": attributes})
+                else:
+                    self.assertNotIn("meta", result)
+                    self.assertEqual(result["document"]["@"], {"rows": attributes, "copy": attributes})
+
+    def test_materialized_weight_counts_expanded_records_once_at_each_destination(self):
+        for source, budget, rejected_at in [
+            ("a=1,b=~a,c=~b", 2, "$.c"),
+            ("a=1,b=[~a,~a],c=[~b,~b]", 8, "$.c[1]"),
+            ("a=[{}, [], (1,2)], b=~a", 6, "$.b"),
+            ('<pill@{id="primary"}("Go")>\ncopy@{id="secondary"}=~pill', 2, "$.copy"),
+            ('a=3\n<pill@{id="primary"}("Go")>\ncopy@{id=~a}=~pill', 3, "$.copy.@.id"),
+            ('buttons=[<pill@{id="primary"}("Go")>]\ncopy=~buttons', 4, "$.copy"),
+            ('buttons=[<pill@{id="primary"}("Go")>]\ncopy=[@{id="secondary"}=~buttons[0]]', 2, "$.copy[0]"),
+        ]:
+            doc = compile_source(source, CompileOptions(target="header-prose"))
+            self.assertFalse(doc.conformance_errors())
+            records = parse_telex(export_telex(doc.events)).records
+            for limit in (budget, budget - 1):
+                with self.subTest(source=source, limit=limit):
+                    native = finalize_json(doc, FinalizeOptions(max_materialized_weight=limit))
+                    portable = finalize_portable_json(records, PortableFinalizeOptions(max_materialized_weight=limit))
+                    self.assertEqual(native["document"], portable["document"])
+                    for result in (native, portable):
+                        if limit == budget:
+                            self.assertNotIn("meta", result)
+                            if 'id="secondary"' in source:
+                                copy = result["document"]["copy"]
+                                node = copy[0] if isinstance(copy, list) else copy
+                                self.assertEqual(node, {"$node": "pill", "$children": ["Go"], "@": {"id": "secondary"}})
+                                self.assertNotIn("@", result["document"])
+                        else:
+                            self.assertEqual([(issue["code"], issue["path"]) for issue in result["meta"]["errors"]],
+                                             [("FINALIZE_REFERENCE_BUDGET_EXCEEDED", rejected_at)])
+
+    def test_rejected_reservations_do_not_spend_weight_or_reset_depth(self):
+        source = "items=[1,2], a=3, b=~items, c=~a, d=~c"
+        doc = compile_source(source)
+        records = parse_telex(export_telex(doc.events)).records
+        for weight, token, error in (
+            (1, "~c", "FINALIZE_REFERENCE_BUDGET_EXCEEDED"),
+            (2, "~a", "FINALIZE_REFERENCE_DEPTH_EXCEEDED"),
+        ):
+            limits = {"max_materialized_weight": weight, "max_reference_depth": 1}
+            for result in (finalize_json(doc, FinalizeOptions(**limits)),
+                           finalize_portable_json(records, PortableFinalizeOptions(**limits))):
+                self.assertEqual(result["document"], {"items": [1, 2], "a": 3, "b": "~items", "c": 3, "d": token})
+                self.assertEqual([(issue["path"], issue["code"]) for issue in result["meta"]["errors"]],
+                                 [("$.b", "FINALIZE_REFERENCE_BUDGET_EXCEEDED"), ("$.d", error)])
+
+    def test_nested_node_metadata_at_portable_depth(self):
+        depth = 256
+        records = [
+            {"path": "$.x" + "[0]" * i, "kind": "NodeLiteral", "tag": "x"} for i in range(depth)
+        ]
+        records.extend([
+            {"path": "$.x" + "[0]" * depth, "kind": "NumberLiteral", "value": "1"},
+            {"path": "$.x" + "[0]" * depth + ".@.id", "kind": "NumberLiteral", "value": "2"},
+            {"path": "$.copy", "kind": "CloneReference", "value": "$.x"},
+        ])
+        result = finalize_portable_json(records, PortableFinalizeOptions(max_materialized_weight=depth + 2))
+        self.assertNotIn("meta", result)
+        for key in ("x", "copy"):
+            attrs = result["document"]["@"][key]
+            for _ in range(depth):
+                attrs = attrs["@items"]["0"]
+            self.assertEqual(attrs, {"id": 2})
 
     def test_nodes_and_nested_attributes_keep_portable_structure(self) -> None:
         source = '<a@{x=2}(@{z=3}=0, <kid>)>\nb@{a={x=1, y@{deep=yes}=2}}=0'

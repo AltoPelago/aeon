@@ -1001,7 +1001,7 @@ fn core_value_to_aeos(value: &Value) -> EventValue {
         Value::RadixLiteral { raw } => scalar_value(
             "RadixLiteral",
             raw.clone(),
-            JsonValue::String(raw.trim_start_matches('%').to_string()),
+            JsonValue::String(aeon_core::normalize_radix_literal(raw)),
         ),
         Value::DateLiteral { raw } => {
             scalar_value("DateLiteral", raw.clone(), JsonValue::String(raw.clone()))
@@ -1310,7 +1310,7 @@ mod tests {
         assert_eq!(by_key["radix"].raw, Some(String::from("%+A_!_&z")));
         assert_eq!(
             by_key["radix"].value,
-            Some(JsonValue::String(String::from("+A_!_&z")))
+            Some(JsonValue::String(String::from("+A!&z")))
         );
     }
 

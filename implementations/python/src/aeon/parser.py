@@ -67,7 +67,7 @@ from .prose import normalize_prose
 
 STANDARD_FIELDS = {"mode": "symbol", "version": "kadot", "profile": "string"}
 
-RESERVED_ATTRIBUTE_KEYS = {"@", "@items", "__proto__", "constructor", "prototype"}
+RESERVED_ATTRIBUTE_KEYS = {"@", "@items", "@sourceItems", "__proto__", "constructor", "prototype"}
 
 RESERVED_NULL_SENTINELS = {"none", "notSet", "notApplicable", "tombstone"}
 BARE_KEY_TOKEN_KINDS = {"IDENT", "TRUE", "FALSE", "YES", "NO", "ON", "OFF"}
@@ -1010,7 +1010,7 @@ class Parser:
             return HexLiteral(value=token.value[1:].replace("_", "").lower(), raw=token.value, span=token.span)
         if token.kind == "RADIX":
             self.advance()
-            return RadixLiteral(value=token.value[1:], raw=token.value, span=token.span)
+            return RadixLiteral(value=token.value[1:].replace("_", ""), raw=token.value, span=token.span)
         if token.kind == "ENCODING":
             self.advance()
             return EncodingLiteral(value=token.value[1:], raw=token.value, span=token.span)

@@ -61,6 +61,7 @@ class LimitsTests(unittest.TestCase):
         self.assertEqual(telex_limits(loaded.limits), effective_telex.telex)  # type: ignore[arg-type]
         self.assertEqual(finalization_limits(loaded.limits), effective_telex.finalization)  # type: ignore[arg-type]
         self.assertFalse(effective_telex.overrides_applied)
+        self.assertEqual(effective_telex.materialized_weight_model, "aes-occurrences-v1")
         self.assertIsNot(loaded.limits.profile_claims, effective_telex.profile_claims)  # type: ignore[union-attr]
 
     def test_rejects_unknown_fields_and_supports_sentinels(self) -> None:

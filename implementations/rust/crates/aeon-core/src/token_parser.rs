@@ -21,10 +21,7 @@ fn node_binding(value: Value) -> Binding {
     }
 }
 
-fn node_attribute(
-    value: Value,
-    metadata_key: bool,
-) -> Result<(String, Span, AttributeValue), Diagnostic> {
+fn node_attribute(value: Value) -> (String, Span, AttributeValue) {
     let Value::NodeLiteral {
         tag,
         span,
@@ -34,19 +31,12 @@ fn node_attribute(
     else {
         unreachable!("node attribute requires a node");
     };
-    if metadata_key && RESERVED_ATTRIBUTE_KEYS.contains(&tag.as_str()) {
-        return Err(
-            Diagnostic::new("SYNTAX_ERROR", format!("Reserved attribute key: {tag}"))
-                .at_path("$")
-                .with_span(*head_span),
-        );
-    }
     let key = tag.clone();
     let key_span = *head_span;
     let mut attribute = AttributeValue::leaf();
     attribute.span = Some(*span);
     attribute.value = Some(value);
-    Ok((key, key_span, attribute))
+    (key, key_span, attribute)
 }
 use crate::sansa_path::{
     MemberContext, StructuralCursor, StructuralStep, parse_dot_step, parse_member_step,
@@ -66,7 +56,20 @@ use crate::{
     ReferenceSegment, Span, Token, TokenKind, TrimtickMetadata, Value, tokenize,
 };
 
-const RESERVED_ATTRIBUTE_KEYS: &[&str] = &["@", "@items", "__proto__", "constructor", "prototype"];
+fn reserved_attribute_key(key: &str, span: Span) -> Diagnostic {
+    Diagnostic::new("SYNTAX_ERROR", format!("Reserved attribute key: {key}"))
+        .at_path("$")
+        .with_span(span)
+}
+
+const RESERVED_ATTRIBUTE_KEYS: &[&str] = &[
+    "@",
+    "@items",
+    "@sourceItems",
+    "__proto__",
+    "constructor",
+    "prototype",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ParserImplementation {
@@ -1686,6 +1689,9 @@ impl<'a> TokenParser<'a> {
         if let Some(trace) = &self.trace {
             trace.check_key(&tag, self.previous().span)?;
         }
+        if attribute_depth > 1 && RESERVED_ATTRIBUTE_KEYS.contains(&tag.as_str()) {
+            return Err(reserved_attribute_key(&tag, self.previous().span));
+        }
         let mut head_end = self.previous().span.end;
         self.skip_newlines();
         let structural_id = self.parse_optional_structural_identity()?;
@@ -1903,7 +1909,7 @@ impl<'a> TokenParser<'a> {
                     trace.enter(&key, token.span, depth > 0)?;
                 }
                 let node = self.parse_value_at_attribute_depth(depth + 1)?;
-                let (key, key_span, entry) = node_attribute(node, depth > 0)?;
+                let (key, key_span, entry) = node_attribute(node);
                 if let Some(trace) = &mut self.trace {
                     trace.leave(parent_len, entry.span.expect("node span"));
                 }
@@ -1927,7 +1933,7 @@ impl<'a> TokenParser<'a> {
                 trace.enter(&key, key_span, depth > 0)?;
             }
             if depth > 0 && RESERVED_ATTRIBUTE_KEYS.contains(&key.as_str()) {
-                return Err(self.error_at_current(&format!("Reserved attribute key: {}", key)));
+                return Err(reserved_attribute_key(&key, key_span));
             }
             self.skip_newlines();
             let structural_id = self.parse_optional_structural_identity()?;
@@ -3327,9 +3333,33 @@ group:object = {
     }
 
     #[test]
+    fn reserved_indexed_metadata_reports_the_key_token() {
+        for implementation in [ParserImplementation::Baseline, ParserImplementation::Sofia] {
+            for key in ["@items", "@sourceItems"] {
+                let ordinary = format!(r#""{key}"=1"#);
+                assert!(parse_with(&ordinary, implementation).is_ok());
+                for source in [
+                    format!(r#"x@{{"{key}"=0}}=1"#),
+                    format!(r#"x@{{<"{key}":node>}}=1"#),
+                ] {
+                    let err =
+                        parse_with(&source, implementation).expect_err("reserved attribute key");
+                    let span = err.span.expect("key span");
+                    assert_eq!(
+                        &source[span.start.offset..span.end.offset],
+                        format!(r#""{key}""#)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn rejects_reserved_attribute_keys_from_tokens() {
         for source in [
             "a@{\"@items\":n=0}:list = [1]",
+            "a@{\"@sourceItems\":n=0}:list = [1]",
+            "a:list = [@{\"@sourceItems\":n=0}:n = 4]",
             "a:list = [@{\"@items\":n=0}:n = 4]",
             "a@{\"@\":n=0} = 1",
             "a@{\"__proto__\":n=0} = 1",

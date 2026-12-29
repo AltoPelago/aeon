@@ -12,7 +12,7 @@ use aes_telex::{
 };
 use serde_json::{Map, Number, Value as JsonValue};
 
-use crate::{FinalizeJsonResult, FinalizeMeta, FinalizeMode, FinalizeScope};
+use crate::{FinalizeJsonResult, FinalizeMeta, FinalizeMode, FinalizeScope, WeightError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FinalizePortableJsonOptions {
@@ -71,7 +71,8 @@ struct Context<'a> {
     max_materialized_weight: Option<usize>,
     max_reference_depth: Option<usize>,
     active_clone_paths: Vec<String>,
-    materialized_weight_cache: BTreeMap<(String, bool), usize>,
+    active_records: BTreeSet<usize>,
+    materialized_weight_cache: BTreeMap<(usize, bool, Option<usize>), Measured>,
     materialized_weight: usize,
 }
 
@@ -144,6 +145,7 @@ pub fn finalize_portable_json(
         max_materialized_weight: options.max_materialized_weight,
         max_reference_depth: options.max_reference_depth,
         active_clone_paths: Vec::new(),
+        active_records: BTreeSet::new(),
         materialized_weight_cache: BTreeMap::new(),
         materialized_weight: 0,
     };
@@ -216,13 +218,11 @@ fn materialize_root(header: bool, ctx: &mut Context<'_>) -> JsonValue {
         let Segment::Member(key) = child.segment.clone() else {
             continue;
         };
-        if !safe_member(&key, &child.address, ctx) {
+        if !safe_member(&key, &child.address, ctx, false) {
             continue;
         }
-        object.insert(key.clone(), materialize_record(&child, ctx, &child.address));
-        if let Some(metadata) = record_metadata(&child, ctx, &child.address) {
-            attributes.insert(key, metadata);
-        }
+        let value = materialize_record(&child, ctx, &child.address, &mut attributes, &key);
+        object.insert(key, value);
     }
     if !attributes.is_empty() {
         object.insert("@".to_owned(), JsonValue::Object(attributes));
@@ -234,8 +234,31 @@ fn materialize_record(
     indexed: &IndexedRecord,
     ctx: &mut Context<'_>,
     output_path: &str,
+    attributes: &mut Map<String, JsonValue>,
+    key: &str,
 ) -> JsonValue {
-    materialize_record_with_receiver(indexed, ctx, output_path, indexed.record)
+    // Accumulate metadata at the receiver as we walk the value. This also
+    // carries nested indexed attributes through a clone exactly once.
+    let mut metadata = Map::new();
+    ctx.active_records.insert(indexed.record);
+    let mut value =
+        materialize_record_with_receiver(indexed, ctx, output_path, indexed.record, &mut metadata);
+    if ctx.records[indexed.record].get("kind") != Some("NodeLiteral")
+        && let Some(JsonValue::Object(own)) = attributes_to_json(indexed, ctx, output_path)
+    {
+        if let JsonValue::Object(node) = &mut value
+            && node.contains_key("$node")
+        {
+            node.insert("@".into(), JsonValue::Object(own));
+        } else {
+            metadata.extend(own);
+        }
+    }
+    ctx.active_records.remove(&indexed.record);
+    if !metadata.is_empty() {
+        attributes.insert(key.to_owned(), JsonValue::Object(metadata));
+    }
+    value
 }
 
 fn materialize_record_with_receiver(
@@ -243,6 +266,7 @@ fn materialize_record_with_receiver(
     ctx: &mut Context<'_>,
     output_path: &str,
     receiver: usize,
+    metadata: &mut Map<String, JsonValue>,
 ) -> JsonValue {
     let record = &ctx.records[indexed.record];
     let kind = record.get("kind").unwrap_or("");
@@ -290,9 +314,15 @@ fn materialize_record_with_receiver(
         | "WTCDateTimeLiteral" => JsonValue::String(value.to_owned()),
         "RadixLiteral" => radix_value(&ctx.records[receiver], value, output_path, ctx),
         "ObjectNode" => materialize_object(indexed, ctx, output_path),
-        "ListNode" | "TupleLiteral" => materialize_indexed(indexed, ctx, output_path),
-        "NodeLiteral" => materialize_node(indexed, ctx, output_path),
-        "CloneReference" => materialize_clone(indexed, ctx, output_path, receiver),
+        "ListNode" | "TupleLiteral" => materialize_indexed(indexed, ctx, output_path, metadata),
+        "NodeLiteral" => materialize_node(
+            indexed,
+            ctx,
+            output_path,
+            metadata,
+            receiver == indexed.record,
+        ),
+        "CloneReference" => materialize_clone(indexed, ctx, output_path, receiver, metadata),
         "PointerReference" => {
             report(
                 ctx,
@@ -332,13 +362,11 @@ fn materialize_object(
             continue;
         };
         let child_path = descendant_path(indexed, &child, output_path);
-        if !safe_member(&key, &child_path, ctx) {
+        if !safe_member(&key, &child_path, ctx, false) {
             continue;
         }
-        object.insert(key.clone(), materialize_record(&child, ctx, &child_path));
-        if let Some(metadata) = record_metadata(&child, ctx, &child_path) {
-            attributes.insert(key, metadata);
-        }
+        let value = materialize_record(&child, ctx, &child_path, &mut attributes, &key);
+        object.insert(key, value);
     }
     if !attributes.is_empty() {
         object.insert("@".to_owned(), JsonValue::Object(attributes));
@@ -350,6 +378,7 @@ fn materialize_indexed(
     indexed: &IndexedRecord,
     ctx: &mut Context<'_>,
     output_path: &str,
+    metadata: &mut Map<String, JsonValue>,
 ) -> JsonValue {
     let mut children = structural_children(plane_for(indexed, ctx), &indexed.address)
         .into_iter()
@@ -357,6 +386,7 @@ fn materialize_indexed(
         .collect::<Vec<_>>();
     children.sort_by(|left, right| index_cmp(&left.segment, &right.segment));
     let mut values = Vec::new();
+    let mut items = Map::new();
     for child in children {
         let Segment::Index(index) = &child.segment else {
             continue;
@@ -372,7 +402,16 @@ fn materialize_indexed(
             continue;
         }
         let child_path = descendant_path(indexed, &child, output_path);
-        values.push(materialize_record(&child, ctx, &child_path));
+        values.push(materialize_record(
+            &child,
+            ctx,
+            &child_path,
+            &mut items,
+            index,
+        ));
+    }
+    if !items.is_empty() {
+        metadata.insert("@items".into(), JsonValue::Object(items));
     }
     JsonValue::Array(values)
 }
@@ -381,6 +420,8 @@ fn materialize_node(
     indexed: &IndexedRecord,
     ctx: &mut Context<'_>,
     output_path: &str,
+    metadata: &mut Map<String, JsonValue>,
+    include_head: bool,
 ) -> JsonValue {
     let mut object = Map::new();
     let Some(tag) = ctx.records[indexed.record].get("tag") else {
@@ -394,12 +435,12 @@ fn materialize_node(
         return JsonValue::Null;
     };
     object.insert("$node".to_owned(), JsonValue::String(tag.to_owned()));
-    if let Some(attributes) = attributes_to_json(indexed, ctx, output_path) {
+    if include_head && let Some(attributes) = attributes_to_json(indexed, ctx, output_path) {
         object.insert("@".to_owned(), attributes);
     }
     object.insert(
         "$children".to_owned(),
-        materialize_indexed(indexed, ctx, output_path),
+        materialize_indexed(indexed, ctx, output_path, metadata),
     );
     JsonValue::Object(object)
 }
@@ -409,6 +450,7 @@ fn materialize_clone(
     ctx: &mut Context<'_>,
     output_path: &str,
     receiver: usize,
+    metadata: &mut Map<String, JsonValue>,
 ) -> JsonValue {
     let target_path = ctx.records[indexed.record]
         .get("value")
@@ -427,7 +469,8 @@ fn materialize_clone(
         );
         return JsonValue::String(reference_token("~", &target_path));
     };
-    if ctx.active_clone_paths.contains(&target_path) {
+    if ctx.active_records.contains(&target.record) || ctx.active_clone_paths.contains(&target_path)
+    {
         report(
             ctx,
             format!("Reference cycle detected during JSON materialization: '{target_path}'"),
@@ -454,114 +497,132 @@ fn materialize_clone(
         );
         return JsonValue::String(reference_token("~", &target_path));
     }
-    if let Some(limit) = ctx.max_materialized_weight {
-        let weight = measure_weight(&target, ctx, &mut BTreeSet::new(), false);
-        let observed = ctx.materialized_weight.saturating_add(weight);
-        if observed > limit {
-            report(
-                ctx,
-                format!(
-                    "Reference materialization budget exceeded for '{target_path}' (budget=maxMaterializedWeight, observed={observed}, limit={limit})"
-                ),
-                "FINALIZE_REFERENCE_BUDGET_EXCEEDED",
-                output_path,
-                true,
-            );
-            return JsonValue::String(reference_token("~", &target_path));
+    // Reserve each expanded tree once. Nested hops still check depth and
+    // cycles, but the receiving occurrence already paid for their outputs.
+    if ctx.active_clone_paths.is_empty()
+        && let Some(limit) = ctx.max_materialized_weight
+    {
+        let remaining = limit - ctx.materialized_weight;
+        match measure_weight(
+            &target,
+            ctx,
+            &mut BTreeSet::new(),
+            false,
+            ctx.max_reference_depth.map(|depth| depth - 1),
+            remaining,
+        ) {
+            Ok(weight) => ctx.materialized_weight += weight,
+            Err(error) => {
+                let (code, message) = match error {
+                    WeightError::Budget => (
+                        "FINALIZE_REFERENCE_BUDGET_EXCEEDED",
+                        format!(
+                            "Reference materialization budget exceeded for '{target_path}' (budget=maxMaterializedWeight, limit={limit})"
+                        ),
+                    ),
+                    WeightError::Cycle => (
+                        "REFERENCE_CYCLE",
+                        format!("Reference cycle while measuring '{target_path}'"),
+                    ),
+                };
+                report(ctx, message, code, output_path, true);
+                return JsonValue::String(reference_token("~", &target_path));
+            }
         }
-        ctx.materialized_weight = observed;
     }
     ctx.active_clone_paths.push(target_path);
-    let value = materialize_record_with_receiver(&target, ctx, output_path, receiver);
+    let value = materialize_record_with_receiver(&target, ctx, output_path, receiver, metadata);
     ctx.active_clone_paths.pop();
     value
 }
 
+#[derive(Clone, Copy)]
+enum Measured {
+    Exact(usize),
+    Exceeds(usize),
+}
+
+/// Count records directly in the complete portable stream. Only the
+/// reference target itself loses its binding metadata at each clone hop.
 fn measure_weight(
     indexed: &IndexedRecord,
     ctx: &mut Context<'_>,
-    stack: &mut BTreeSet<String>,
+    stack: &mut BTreeSet<usize>,
     include_metadata: bool,
-) -> usize {
-    let cache_key = (indexed.address.clone(), include_metadata);
-    if let Some(weight) = ctx.materialized_weight_cache.get(&cache_key) {
-        return *weight;
+    depth: Option<usize>,
+    remaining: usize,
+) -> Result<usize, WeightError> {
+    if ctx.active_records.contains(&indexed.record) || !stack.insert(indexed.record) {
+        return Err(WeightError::Cycle);
     }
-    if !stack.insert(indexed.address.clone()) {
-        return 1;
-    }
-    let kind = ctx.records[indexed.record].get("kind").unwrap_or("");
-    let mut weight = match kind {
-        "ObjectNode" => structural_children(plane_for(indexed, ctx), &indexed.address)
-            .iter()
-            .fold(0usize, |sum, child| {
-                sum.saturating_add(measure_weight(child, ctx, stack, true))
-            }),
-        "ListNode" | "TupleLiteral" | "NodeLiteral" => {
-            let mut weight = usize::from(kind == "NodeLiteral");
-            for child in structural_children(plane_for(indexed, ctx), &indexed.address) {
-                weight = weight.saturating_add(measure_weight(&child, ctx, stack, false));
-                if include_metadata
-                    && matches!(child.segment, Segment::Index(_))
-                    && ctx.records[child.record].get("kind") != Some("NodeLiteral")
-                {
-                    weight = weight.saturating_add(measure_attribute_weight(&child, ctx, stack));
+    let cache_key = (indexed.record, include_metadata, depth);
+    // A rejected subtree may be revisited with more room in another
+    // enclosing copy. Retain the failed allowance as a lower bound only.
+    let result = match ctx.materialized_weight_cache.get(&cache_key) {
+        Some(Measured::Exact(weight)) if *weight <= remaining => Ok(*weight),
+        Some(Measured::Exact(_)) => Err(WeightError::Budget),
+        Some(Measured::Exceeds(limit)) if remaining <= *limit => Err(WeightError::Budget),
+        _ => {
+            let result = measure_uncached(indexed, ctx, stack, include_metadata, depth, remaining);
+            match result {
+                Ok(weight) => {
+                    ctx.materialized_weight_cache
+                        .insert(cache_key, Measured::Exact(weight));
                 }
+                Err(WeightError::Budget) => {
+                    ctx.materialized_weight_cache
+                        .insert(cache_key, Measured::Exceeds(remaining));
+                }
+                Err(WeightError::Cycle) => {}
             }
-            weight
+            result
         }
-        "CloneReference" => {
-            let target = ctx.records[indexed.record].get("value").unwrap_or("");
-            ctx.body
-                .by_address
-                .get(target)
-                .cloned()
-                .map_or(1, |target| measure_weight(&target, ctx, stack, false))
-        }
-        _ => 1,
     };
-    if include_metadata || kind == "NodeLiteral" {
-        weight = weight.saturating_add(measure_attribute_weight(indexed, ctx, stack));
-    }
-    stack.remove(&indexed.address);
-    ctx.materialized_weight_cache.insert(cache_key, weight);
-    weight
+    stack.remove(&indexed.record);
+    result
 }
 
-fn measure_attribute_weight(
+fn measure_uncached(
     indexed: &IndexedRecord,
     ctx: &mut Context<'_>,
-    stack: &mut BTreeSet<String>,
-) -> usize {
-    attribute_children(plane_for(indexed, ctx), &indexed.address)
-        .iter()
-        .fold(0usize, |sum, child| {
-            sum.saturating_add(measure_weight(child, ctx, stack, true))
-        })
-}
-
-fn record_metadata(
-    indexed: &IndexedRecord,
-    ctx: &mut Context<'_>,
-    output_path: &str,
-) -> Option<JsonValue> {
-    let own = (ctx.records[indexed.record].get("kind") != Some("NodeLiteral"))
-        .then(|| attributes_to_json(indexed, ctx, output_path))
-        .flatten();
-    let items = indexed_item_attributes(indexed, ctx, output_path);
-    match (own, items) {
-        (None, None) => None,
-        (Some(JsonValue::Object(mut own)), Some(items)) => {
-            own.insert("@items".to_owned(), items);
-            Some(JsonValue::Object(own))
+    stack: &mut BTreeSet<usize>,
+    include_metadata: bool,
+    depth: Option<usize>,
+    remaining: usize,
+) -> Result<usize, WeightError> {
+    let record = &ctx.records[indexed.record];
+    // At the depth boundary the retained symbolic record still costs one.
+    let mut weight = if record.get("kind") == Some("CloneReference") && depth != Some(0) {
+        let target = record.get("value").unwrap_or("");
+        if let Some(target) = ctx.body.by_address.get(target).cloned() {
+            measure_weight(&target, ctx, stack, false, depth.map(|n| n - 1), remaining)?
+        } else {
+            1
         }
-        (Some(own), None) => Some(own),
-        (None, Some(items)) => Some(JsonValue::Object(Map::from_iter([(
-            "@items".to_owned(),
-            items,
-        )]))),
-        _ => None,
+    } else {
+        1
+    };
+    if weight > remaining {
+        return Err(WeightError::Budget);
     }
+    // Visit only the prefix needed to decide the reservation. Cloning a
+    // whole sibling vector here multiplies its width by every failed copy.
+    let mut index = 0;
+    while let Some(child) = plane_for(indexed, ctx)
+        .by_parent
+        .get(&indexed.address)
+        .and_then(|children| children.get(index))
+    {
+        index += 1;
+        if !include_metadata && matches!(child.segment, Segment::Attribute(_)) {
+            continue;
+        }
+        if weight == remaining {
+            return Err(WeightError::Budget);
+        }
+        weight += measure_weight(&child.clone(), ctx, stack, true, depth, remaining - weight)?;
+    }
+    Ok(weight)
 }
 
 fn attributes_to_json(
@@ -577,43 +638,14 @@ fn attributes_to_json(
             continue;
         };
         let child_path = descendant_path(indexed, &child, output_path);
-        if !safe_member(&key, &child_path, ctx) {
+        if !safe_member(&key, &child_path, ctx, true) {
             continue;
         }
-        object.insert(key.clone(), materialize_record(&child, ctx, &child_path));
-        if let Some(metadata) = record_metadata(&child, ctx, &child_path) {
-            nested.insert(key, metadata);
-        }
+        let value = materialize_record(&child, ctx, &child_path, &mut nested, &key);
+        object.insert(key, value);
     }
     if !nested.is_empty() {
         object.insert("@".to_owned(), JsonValue::Object(nested));
-    }
-    (!object.is_empty()).then(|| JsonValue::Object(object))
-}
-
-fn indexed_item_attributes(
-    indexed: &IndexedRecord,
-    ctx: &mut Context<'_>,
-    output_path: &str,
-) -> Option<JsonValue> {
-    let kind = ctx.records[indexed.record].get("kind").unwrap_or("");
-    let owners = if matches!(kind, "NodeLiteral" | "ListNode" | "TupleLiteral") {
-        structural_children(plane_for(indexed, ctx), &indexed.address)
-    } else {
-        Vec::new()
-    };
-    let mut object = Map::new();
-    for owner in owners {
-        let Segment::Index(index) = &owner.segment else {
-            continue;
-        };
-        if ctx.records[owner.record].get("kind") == Some("NodeLiteral") {
-            continue;
-        }
-        let owner_path = descendant_path(indexed, &owner, output_path);
-        if let Some(attributes) = attributes_to_json(&owner, ctx, &owner_path) {
-            object.insert(index.clone(), attributes);
-        }
     }
     (!object.is_empty()).then(|| JsonValue::Object(object))
 }
@@ -757,8 +789,10 @@ fn report(ctx: &mut Context<'_>, message: String, code: &str, path: &str, always
     }
 }
 
-fn safe_member(key: &str, path: &str, ctx: &mut Context<'_>) -> bool {
-    if !RESERVED_OBJECT_KEYS.contains(&key) {
+fn safe_member(key: &str, path: &str, ctx: &mut Context<'_>, attribute: bool) -> bool {
+    if !(RESERVED_OBJECT_KEYS.contains(&key)
+        || attribute && matches!(key, "@items" | "@sourceItems"))
+    {
         return true;
     }
     report(
@@ -1039,6 +1073,40 @@ value=$.box
                 .errors
                 .iter()
                 .any(|error| error.code == "FINALIZE_UNSAFE_NUMBER")
+        );
+    }
+
+    #[test]
+    fn indexed_attributes_are_preserved_across_nested_arrays_and_clones() {
+        let compiled = compile("rows=[[@{x=1}=2]]\ncopy=~rows", CompileOptions::default());
+        assert!(compiled.errors.is_empty(), "{:?}", compiled.errors);
+        let records = project_telex_records(&compiled.events, &ExportTelexOptions::default())
+            .expect("portable records");
+        let native = crate::finalize_json(&compiled.events, Default::default());
+        let portable = finalize_portable_json(&records, Default::default());
+        assert!(
+            portable.meta.errors.is_empty(),
+            "{:?}",
+            portable.meta.errors
+        );
+        let attrs = serde_json::json!({"@items":{"0":{"@items":{"0":{"x":1}}}}});
+        assert_eq!(
+            portable.document,
+            serde_json::json!({
+                "rows":[[2]],"copy":[[2]],"@":{"rows":attrs,"copy":attrs}
+            })
+        );
+        assert_eq!(portable.document, native.document);
+        let limited = finalize_portable_json(
+            &records,
+            FinalizePortableJsonOptions {
+                max_materialized_weight: Some(1),
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            limited.meta.errors[0].code,
+            "FINALIZE_REFERENCE_BUDGET_EXCEEDED"
         );
     }
 

@@ -52,7 +52,7 @@ describe('Tagged node JSON finalization', () => {
             ['POINTER_TARGET_NOT_MATERIALIZED', '$.excluded'],
         ]);
         result.document.kept = 'updated';
-        assert.deepEqual(result.document.tag, { $node: 'tag', $children: ['updated'] });
+        assert.deepEqual(result.document.tag, { $children: ['updated'] });
         assert.equal(result.document.excluded, '~>tag[0]');
     });
 
@@ -84,14 +84,38 @@ describe('Tagged node JSON finalization', () => {
         assert.deepEqual(finalizeJson(resolveRefs(ordinary).aes).document, finalizeJson(ordinary).document);
     });
 
-    it('charges indexed child annotation leaves emitted inside a cloned node attribute', () => {
-        const events = compileToEvents('<outer@{<tag(@{x=1}=2)>}>\ncopy = ~outer');
-        const limited = finalizeJson(events, { maxMaterializedWeight: 3 });
-        assert.equal(limited.document.copy, '~outer');
-        assert.ok(limited.meta?.errors?.some(error => error.code === 'FINALIZE_REFERENCE_BUDGET_EXCEEDED'));
-        const complete = finalizeJson(events, { maxMaterializedWeight: 4 });
-        assert.deepEqual(complete.meta?.errors ?? [], []);
-        assert.deepEqual(complete.document.copy, complete.document.outer);
+    it('omits the target binding attributes and places receiver metadata inline after resolution', () => {
+        const events = compileToEvents('<pill@{id="primary"}("Go")>\ncopy@{id="secondary"}=~pill\nplain=~pill');
+        for (const aes of [events, resolveRefs(events).aes]) {
+            assert.deepEqual(finalizeJson(aes, { maxMaterializedWeight: 4 }).document, {
+                pill: { $node: 'pill', '@': { id: 'primary' }, $children: ['Go'] },
+                copy: { $node: 'pill', '@': { id: 'secondary' }, $children: ['Go'] },
+                plain: { $node: 'pill', $children: ['Go'] },
+            });
+            assert.deepEqual(finalizeJson(aes, { materialization: 'projected', maxMaterializedWeight: 0,
+                includePaths: ['$.copy.@.id', '$.plain.@.id'] }), { document: { copy: { '@': { id: 'secondary' } } } });
+        }
+    });
+
+    it('charges only emitted owners when selecting nested attributes', () => {
+        const events = compileToEvents('product={weight@{measure@{verified=true}={unit="kg", precision=2}}=3}\ncopy=~product', false, 2);
+        for (const [path, weight] of [['$.copy.weight.@.measure', 5], ['$.copy.weight.@.measure.@.verified', 2]] as const) {
+            const selection = { materialization: 'projected', includePaths: [path, path] } as const;
+            const limited = finalizeJson(events, { ...selection, maxMaterializedWeight: weight - 1 });
+            assert.equal(limited.document.copy, '~product');
+            assert.equal(limited.meta?.errors?.[0]?.path, '$.copy');
+            assert.equal(finalizeJson(events, { ...selection, maxMaterializedWeight: weight }).meta, undefined);
+        }
+    });
+
+    it('does not spend rejected reservations or charge omitted indexed owners', () => {
+        const events = compileToEvents('items=[1,@{unit="kg"}=3]\nbig=~items\nsmall=~items');
+        const result = finalizeJson(events, { materialization: 'projected', maxMaterializedWeight: 1,
+            includePaths: ['$.big', '$.small[1].@.unit'] });
+        assert.deepEqual(result.meta?.errors?.map(e => [e.code, e.path]), [
+            ['FINALIZE_REFERENCE_BUDGET_EXCEEDED', '$.big'],
+        ]);
+        assert.deepEqual(result.document, { big: '~items', '@': { small: { '@sourceItems': { 1: { unit: 'kg' } } } } });
     });
 
     it('charges the materialized children of a projected node clone', () => {
@@ -100,9 +124,87 @@ describe('Tagged node JSON finalization', () => {
             materialization: 'projected', includePaths: ['$.copy[0]'], maxMaterializedWeight: 2,
         });
         assert.deepEqual(result.meta?.errors ?? [], []);
-        assert.deepEqual(result.document, { copy: { $node: 'big', $children: [1] } });
+        assert.deepEqual(result.document, { copy: { $children: [1] } });
         assert.ok(finalizeJson(events, { maxMaterializedWeight: 2 }).meta?.errors?.some(
             error => error.code === 'FINALIZE_REFERENCE_BUDGET_EXCEEDED'));
+    });
+});
+
+
+describe('Projected JSON selections', () => {
+    function project(source: string, ...includePaths: string[]) {
+        const result = finalizeJson(compileToEvents(source), { materialization: 'projected', includePaths });
+        assert.deepStrictEqual(result.meta?.errors ?? [], []);
+        return result.document;
+    }
+
+    it('keeps complete selected subtrees and only necessary implicit ancestors', () => {
+        const source = '<pill@{id="main",class="hero"}("new","sale")>';
+        assert.deepStrictEqual(project(source, '$.pill.@.id'), { pill: { '@': { id: 'main' } } });
+        assert.deepStrictEqual(project(source, '$.pill[1]'), { pill: { $children: ['sale'] } });
+        assert.deepStrictEqual(project(source, '$.pill[1]', '$.pill'), {
+            pill: { $node: 'pill', '@': { id: 'main', class: 'hero' }, $children: ['new', 'sale'] },
+        });
+        assert.deepStrictEqual(project('box={label@{lang="en"}="hi"}', '$.box.label.@.lang'), {
+            box: { '@': { label: { lang: 'en' } } },
+        });
+        assert.deepStrictEqual(project('box={list=[1,2]}', '$.box.list[99]'), {});
+    });
+
+    it('matches whole-document materialization when selecting the root', () => {
+        const source = 'rows = [0, [1, @{x=3}=2]]\n<pill@{id="main"}("sale")>\ncopy=~rows';
+        assert.deepStrictEqual(project(source, '$', '$.rows[1]'), finalizeJson(compileToEvents(source)).document);
+    });
+
+    it('compacts in source order and treats repeated or overlapping selections as one', () => {
+        const items = '"S", @{stock=2} = "M", "L", @{stock=4} = "XL"';
+        for (const source of [`sizes = [${items}]`, `sizes = (${items})`, `<sizes(${items})>`]) {
+            const values = source.startsWith('<') ? { $children: ['M', 'XL'] } : ['M', 'XL'];
+            assert.deepStrictEqual(project(source, '$.sizes[3]', '$.sizes[1]', '$.sizes[3]', '$.sizes[1].@.stock'), {
+                sizes: values, '@': { sizes: { '@items': { '0': { stock: 2 }, '1': { stock: 4 } } } },
+            });
+            assert.deepStrictEqual(project(source, '$.sizes[1].@.stock'), {
+                '@': { sizes: { '@sourceItems': { '1': { stock: 2 } } } },
+            });
+            assert.deepStrictEqual(project(source, '$.sizes[1].@.stock', '$.sizes[3]'), {
+                sizes: source.startsWith('<') ? { $children: ['XL'] } : ['XL'],
+                '@': { sizes: { '@items': { '0': { stock: 4 } }, '@sourceItems': { '1': { stock: 2 } } } },
+            });
+        }
+    });
+
+    it('distinguishes nested omitted owners from emitted items, including literal nulls', () => {
+        const source = 'rows = [0, [1, @{x=2}=!none], [2, @{x=3}=!none]]';
+        assert.deepStrictEqual(project(source, '$.rows[2][1]', '$.rows[1][1].@.x'), {
+            rows: [[null]],
+            '@': { rows: {
+                '@sourceItems': { '1': { '@sourceItems': { '1': { x: 2 } } } },
+                '@items': { '0': { '@items': { '0': { x: 3 } } } },
+            } },
+        });
+    });
+
+    it('keeps an indexed node head inline only when its owner is emitted', () => {
+        const source = 'rows = [0, <pill@{id="main"}("sale")>]';
+        assert.deepStrictEqual(project(source, '$.rows[1].@.id'), {
+            '@': { rows: { '@sourceItems': { '1': { id: 'main' } } } },
+        });
+        assert.deepStrictEqual(project(source, '$.rows[1].@.id', '$.rows[1][0]'), {
+            rows: [{ '@': { id: 'main' }, $children: ['sale'] }],
+        });
+    });
+
+    it('links compacted values using authored indices even when another item contributes only metadata', () => {
+        const events = compileToEvents('sizes = [@{x=1}=1, 2]\nkept=~>sizes[1]\nexcluded=~>sizes[0]');
+        const result = finalizeLinkedJson(events, {
+            materialization: 'projected', includePaths: ['$.sizes[0].@.x', '$.sizes[1]', '$.kept', '$.excluded'],
+        });
+        assert.deepStrictEqual(result.meta?.errors?.map(error => [error.code, error.path]), [
+            ['POINTER_TARGET_NOT_MATERIALIZED', '$.excluded'],
+        ]);
+        assert.equal(result.document.kept, 2);
+        result.document.kept = 3;
+        assert.deepStrictEqual(result.document.sizes, [3]);
     });
 });
 
@@ -512,7 +614,6 @@ describe('Finalization (JSON)', { concurrency: false }, () => {
         });
 
         assert.deepStrictEqual(result.document, {
-            title: 'Hello',
             '@': {
                 title: {
                     'x.y': 'en',
@@ -634,4 +735,39 @@ describe('symbolic JSON materialization', () => {
         assert.equal(loose.document.stage, 'in review');
         assert.equal(loose.meta?.warnings?.[0]?.code, 'FINALIZE_JSON_PROFILE_SYMBOL');
     });
+});
+
+it('links selected metadata in both index spaces and inside copied containers', () => {
+    const source = 'a=[0,@{x=2}=3],c=~>a[1].@.x,d=[~>a[1].@.x],e=~d';
+    for (const whole of [true, false]) {
+        const result = finalizeLinkedJson(compileToEvents(source), {
+            materialization: 'projected', includePaths: ['$.c', '$.e', whole ? '$.a[1]' : '$.a[1].@.x'],
+        });
+        assert.deepEqual(result.meta?.errors ?? [], []);
+        result.document.c = 77;
+        assert.deepEqual(result.document.e, [77]);
+        assert.deepEqual(result.document['@'], { a: whole ? { '@items': { 0: { x: 77 } } }
+            : { '@sourceItems': { 1: { x: 77 } } } });
+    }
+});
+
+it('distinguishes a named node metadata shell from a linkable value', () => {
+    const result = finalizeLinkedJson(compileToEvents('<tag@{id=123}("abc")>,p=~>tag,alias=~p,id=~>tag.@.id'), {
+        materialization: 'projected', includePaths: ['$.tag.@.id', '$.alias', '$.id'],
+    });
+    assert.deepEqual(result.meta?.errors?.map(e => [e.code, e.path]), [['POINTER_TARGET_NOT_MATERIALIZED', '$.alias']]);
+    result.document.alias = 9;
+    result.document.id = 456;
+    assert.deepEqual(result.document.tag, { '@': { id: 456 } });
+});
+
+it('charges cached pointer hops in selected attributes before installing aliases', () => {
+    const events = compileToEvents('a@{x=1,y=~>a.@.x,z=~>a.@.y}=0');
+    const limited = finalizeLinkedJson(events, { maxReferenceDepth: 1 });
+    assert.deepEqual(limited.meta?.errors?.map(e => [e.code, e.path]), [['FINALIZE_REFERENCE_DEPTH_EXCEEDED', '$.a.@.z']]);
+    assert.deepEqual(limited.document['@'], { a: { x: 1, y: 1, z: '~>a.@.y' } });
+    const allowed = finalizeLinkedJson(events, { maxReferenceDepth: 2 });
+    assert.deepEqual(allowed.document['@'], { a: { x: 1, y: 1, z: 1 } });
+    const denied = finalizeLinkedJson(events, { maxReferenceDepth: 0 });
+    assert.equal(denied.meta?.errors?.length, 2);
 });

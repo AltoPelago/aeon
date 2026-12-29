@@ -233,6 +233,8 @@ class CoreCompileTests(unittest.TestCase):
     def test_rejects_reserved_attribute_keys(self) -> None:
         for source in [
             'a@{"@items":n=0}:list = [1]',
+            'a@{"@sourceItems":n=0}:list = [1]',
+            'a:list = [@{"@sourceItems":n=0}:n = 4]',
             'a:list = [@{"@items":n=0}:n = 4]',
             'a@{"@":n=0} = 1',
             'a@{"__proto__":n=0} = 1',

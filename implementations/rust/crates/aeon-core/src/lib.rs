@@ -51,7 +51,7 @@ pub use profile_rules::{
     ClarifierRule, DatatypeSemantics, GenericAdmissionPolicy, ProfileDatatypeRules,
 };
 pub use radix::{
-    RadixBaseResolution, radix_base_from_number, radix_digit_value,
+    RadixBaseResolution, normalize_radix_literal, radix_base_from_number, radix_digit_value,
     resolve_radix_base_from_components, resolve_radix_base_from_datatype,
 };
 pub use sansa::{

@@ -118,7 +118,8 @@ struct MaterializationTracker {
     max_materialized_weight: Option<usize>,
     max_reference_depth: Option<usize>,
     materialized_weight: usize,
-    materialized_weight_cache: BTreeMap<String, usize>,
+    materialized_weight_cache: BTreeMap<(String, Option<usize>), usize>,
+    oversized_targets: BTreeSet<String>,
     active_clone_paths: Vec<String>,
 }
 
@@ -131,6 +132,7 @@ impl MaterializationTracker {
             max_reference_depth,
             materialized_weight: 0,
             materialized_weight_cache: BTreeMap::new(),
+            oversized_targets: BTreeSet::new(),
             active_clone_paths: Vec::new(),
         }
     }
@@ -444,7 +446,7 @@ pub fn value_to_ast_json(value: &Value) -> JsonValue {
         }),
         Value::RadixLiteral { raw } => json!({
             "type": "RadixLiteral",
-            "value": raw.trim_start_matches('%'),
+            "value": aeon_core::normalize_radix_literal(raw),
             "raw": raw,
         }),
         Value::SansaAddressLiteral {
@@ -540,6 +542,7 @@ fn header_to_json(
     tracker: &mut MaterializationTracker,
 ) -> JsonValue {
     let mut object = Map::new();
+    let mut attrs = Map::new();
     if let Some(header) = header {
         for (key, value) in ordered_header_fields(header) {
             let path = match scope {
@@ -557,23 +560,25 @@ fn header_to_json(
                 );
                 continue;
             }
-            object.insert(
-                key.to_owned(),
-                value_to_json(
-                    value,
-                    &path,
-                    projection,
-                    path_values,
-                    mode,
-                    errors,
-                    warnings,
-                    None,
-                    None,
-                    active_paths,
-                    tracker,
-                ),
-            );
+            value_to_json(
+                value,
+                &path,
+                false,
+                projection,
+                path_values,
+                mode,
+                errors,
+                warnings,
+                None,
+                None,
+                active_paths,
+                tracker,
+            )
+            .insert(key, &mut object, &mut attrs);
         }
+    }
+    if !attrs.is_empty() {
+        object.insert("@".into(), JsonValue::Object(attrs));
     }
     JsonValue::Object(object)
 }
@@ -606,40 +611,24 @@ fn payload_to_json(
             );
             continue;
         }
-        document.insert(
-            key.clone(),
-            value_to_json(
-                &event.value,
-                &path,
-                projection,
-                path_values,
-                mode,
-                errors,
-                warnings,
-                event.datatype.as_deref(),
-                Some(event.span),
-                active_paths,
-                tracker,
-            ),
+        let mut projected = value_to_json(
+            &event.value,
+            &path,
+            false,
+            projection,
+            path_values,
+            mode,
+            errors,
+            warnings,
+            event.datatype.as_deref(),
+            Some(event.span),
+            active_paths,
+            tracker,
         );
-        if let Some(attr_json) = merge_attribute_json(
-            if event.annotations.is_empty() {
-                None
-            } else {
-                Some(attributes_to_json(
-                    &event.annotations,
-                    &path,
-                    projection,
-                    path_values,
-                    mode,
-                    errors,
-                    warnings,
-                    active_paths,
-                    tracker,
-                ))
-            },
-            indexed_child_attributes_to_json(
-                &event.value,
+        projected.attach(
+            attributes_to_json(
+                &event.annotations,
+                &event.annotation_order,
                 &path,
                 projection,
                 path_values,
@@ -649,9 +638,9 @@ fn payload_to_json(
                 active_paths,
                 tracker,
             ),
-        ) {
-            attrs.insert(key.clone(), attr_json);
-        }
+            false,
+        );
+        projected.insert(key, &mut document, &mut attrs);
     }
     if !attrs.is_empty() {
         document.insert(String::from("@"), JsonValue::Object(attrs));
@@ -659,9 +648,56 @@ fn payload_to_json(
     JsonValue::Object(document)
 }
 
+/// Metadata can survive projection without its owner. Keep absence separate
+/// from a selected JSON null, including while compacting anonymous items.
+#[derive(Default)]
+struct ProjectedValue {
+    node: bool,
+    value: Option<JsonValue>,
+    attributes: Map<String, JsonValue>,
+}
+
+impl ProjectedValue {
+    /// Receiver annotations belong to the destination. Place them after
+    /// resolving the value so cloned nodes use the same inline form as nodes.
+    fn attach(&mut self, own: Map<String, JsonValue>, indexed: bool) {
+        if own.is_empty() {
+            return;
+        }
+        if self.node && (!indexed || self.value.is_some()) {
+            let node = self
+                .value
+                .get_or_insert_with(|| JsonValue::Object(Map::new()));
+            let head = node
+                .as_object_mut()
+                .expect("node object")
+                .entry("@")
+                .or_insert_with(|| JsonValue::Object(Map::new()));
+            merge_json_object(head.as_object_mut().expect("node attributes"), own);
+        } else {
+            self.attributes.extend(own);
+        }
+    }
+
+    fn insert(
+        self,
+        key: &str,
+        object: &mut Map<String, JsonValue>,
+        attrs: &mut Map<String, JsonValue>,
+    ) {
+        if let Some(value) = self.value {
+            object.insert(key.to_owned(), value);
+        }
+        if !self.attributes.is_empty() {
+            attrs.insert(key.to_owned(), JsonValue::Object(self.attributes));
+        }
+    }
+}
+
 fn value_to_json(
     value: &Value,
     path: &str,
+    indexed: bool,
     projection: &Projection,
     path_values: &ReferenceTargets<'_>,
     mode: FinalizeMode,
@@ -671,10 +707,13 @@ fn value_to_json(
     source_span: Option<Span>,
     active_paths: &mut BTreeSet<String>,
     tracker: &mut MaterializationTracker,
-) -> JsonValue {
-    value_to_json_with_active_key(
+) -> ProjectedValue {
+    let mut projected = ProjectedValue::default();
+    let whole = projection.selected(path);
+    let rendered = value_to_json_with_active_key(
         value,
         path,
+        indexed,
         path,
         projection,
         path_values,
@@ -685,12 +724,22 @@ fn value_to_json(
         source_span,
         active_paths,
         tracker,
-    )
+        &mut projected,
+    );
+    if whole
+        || rendered.is_string()
+        || rendered.as_object().is_some_and(|o| !o.is_empty())
+        || rendered.as_array().is_some_and(|a| !a.is_empty())
+    {
+        projected.value = Some(rendered);
+    }
+    projected
 }
 
 fn value_to_json_with_active_key(
     value: &Value,
     path: &str,
+    indexed: bool,
     active_key: &str,
     projection: &Projection,
     path_values: &ReferenceTargets<'_>,
@@ -701,6 +750,7 @@ fn value_to_json_with_active_key(
     source_span: Option<Span>,
     active_paths: &mut BTreeSet<String>,
     tracker: &mut MaterializationTracker,
+    projected: &mut ProjectedValue,
 ) -> JsonValue {
     if let Value::TypedValue {
         datatype, value, ..
@@ -709,6 +759,7 @@ fn value_to_json_with_active_key(
         return value_to_json_with_active_key(
             value,
             path,
+            indexed,
             active_key,
             projection,
             path_values,
@@ -719,7 +770,21 @@ fn value_to_json_with_active_key(
             source_span,
             active_paths,
             tracker,
+            projected,
         );
+    }
+
+    // A scalar cannot contribute an implicit ancestor, even through a clone.
+    if !matches!(
+        value,
+        Value::ObjectNode { .. }
+            | Value::ListNode { .. }
+            | Value::TupleLiteral { .. }
+            | Value::NodeLiteral { .. }
+            | Value::CloneReference { .. }
+    ) && !projection.selected(path)
+    {
+        return JsonValue::Null;
     }
 
     // A clone is checked when its target arrives at this same output path.
@@ -857,7 +922,7 @@ fn value_to_json_with_active_key(
         }
         Value::EncodingLiteral { raw } => JsonValue::String(raw.trim_start_matches('&').to_owned()),
         Value::RadixLiteral { raw } => {
-            let normalized = raw.trim_start_matches('%').replace('_', "");
+            let normalized = aeon_core::normalize_radix_literal(raw);
             let resolved = resolve_radix_base_from_datatype(datatype);
             let message = match resolved {
                 RadixBaseResolution::Invalid => Some(
@@ -893,73 +958,75 @@ fn value_to_json_with_active_key(
         Value::NodeLiteral {
             tag,
             attributes,
+            attribute_order,
             children,
             ..
         } => {
+            projected.node = true;
             let mut output = Map::new();
-            output.insert(String::from("$node"), JsonValue::String(tag.clone()));
-            let attr_json = node_attributes_to_json(
-                attributes,
+            let whole = projection.selected(path);
+            if whole {
+                output.insert("$node".into(), JsonValue::String(tag.clone()));
+            }
+            let mut head = Map::new();
+            // A clone retains the value's tag and children, never the target head's attributes.
+            if active_key == path {
+                for block in attributes {
+                    merge_json_object(
+                        &mut head,
+                        attributes_to_json(
+                            block,
+                            attribute_order,
+                            path,
+                            projection,
+                            path_values,
+                            mode,
+                            errors,
+                            warnings,
+                            active_paths,
+                            tracker,
+                        ),
+                    );
+                }
+            }
+            let rendered = indexed_to_json(
+                children,
                 path,
                 projection,
                 path_values,
                 mode,
                 errors,
                 warnings,
+                source_span,
                 active_paths,
                 tracker,
+                &mut projected.attributes,
             );
-            if matches!(&attr_json, JsonValue::Object(map) if !map.is_empty()) {
-                output.insert(String::from("@"), attr_json);
+            // A head-only attribute selection does not create an array slot.
+            if indexed && !whole && rendered.is_empty() {
+                projected.attributes.extend(head);
+            } else if !head.is_empty() {
+                output.insert("@".into(), JsonValue::Object(head));
             }
-            output.insert(
-                String::from("$children"),
-                JsonValue::Array(
-                    children
-                        .iter()
-                        .enumerate()
-                        .map(|(index, child)| {
-                            let child_path = format!("{path}[{index}]");
-                            value_to_json(
-                                child,
-                                &child_path,
-                                projection,
-                                path_values,
-                                mode,
-                                errors,
-                                warnings,
-                                None,
-                                source_span,
-                                active_paths,
-                                tracker,
-                            )
-                        })
-                        .collect(),
-                ),
-            );
+            if whole || !rendered.is_empty() {
+                output.insert("$children".into(), JsonValue::Array(rendered));
+            }
             JsonValue::Object(output)
         }
         Value::ListNode { items } | Value::TupleLiteral { items } => {
-            let mut output = Vec::new();
-            for (index, item) in items.iter().enumerate() {
-                let item_path = format!("{path}[{index}]");
-                if projection.includes(&item_path) {
-                    output.push(value_to_json(
-                        item,
-                        &item_path,
-                        projection,
-                        path_values,
-                        mode,
-                        errors,
-                        warnings,
-                        None,
-                        source_span,
-                        active_paths,
-                        tracker,
-                    ));
-                }
-            }
-            JsonValue::Array(output)
+            JsonValue::Array(indexed_to_json(
+                items,
+                path,
+                projection,
+                path_values,
+                mode,
+                errors,
+                warnings,
+                source_span,
+                active_paths,
+                tracker,
+                &mut projected.attributes,
+            ))
         }
         Value::ObjectNode { bindings } => {
             let mut output = Map::new();
@@ -977,40 +1044,24 @@ fn value_to_json_with_active_key(
                         );
                         continue;
                     }
-                    output.insert(
-                        binding.key.clone(),
-                        value_to_json(
-                            &binding.value,
-                            &child_path,
-                            projection,
-                            path_values,
-                            mode,
-                            errors,
-                            warnings,
-                            binding.datatype.as_deref(),
-                            Some(binding.span),
-                            active_paths,
-                            tracker,
-                        ),
+                    let mut projected = value_to_json(
+                        &binding.value,
+                        &child_path,
+                        false,
+                        projection,
+                        path_values,
+                        mode,
+                        errors,
+                        warnings,
+                        binding.datatype.as_deref(),
+                        Some(binding.span),
+                        active_paths,
+                        tracker,
                     );
-                    if let Some(attr_json) = merge_attribute_json(
-                        if binding.attributes.is_empty() {
-                            None
-                        } else {
-                            Some(attributes_to_json(
-                                &binding.attributes,
-                                &child_path,
-                                projection,
-                                path_values,
-                                mode,
-                                errors,
-                                warnings,
-                                active_paths,
-                                tracker,
-                            ))
-                        },
-                        indexed_child_attributes_to_json(
-                            &binding.value,
+                    projected.attach(
+                        attributes_to_json(
+                            &binding.attributes,
+                            &binding.attribute_order,
                             &child_path,
                             projection,
                             path_values,
@@ -1020,9 +1071,9 @@ fn value_to_json_with_active_key(
                             active_paths,
                             tracker,
                         ),
-                    ) {
-                        attrs.insert(binding.key.clone(), attr_json);
-                    }
+                        false,
+                    );
+                    projected.insert(&binding.key, &mut output, &mut attrs);
                 }
             }
             if !attrs.is_empty() {
@@ -1059,10 +1110,10 @@ fn value_to_json_with_active_key(
                     JsonValue::String(format!("~{}", render_reference_segments(segments)))
                 } else if !consume_clone_budget(
                     &target,
-                    resolved,
                     path,
-                    segments,
+                    projection,
                     path_values,
+                    active_paths,
                     errors,
                     tracker,
                 ) {
@@ -1072,6 +1123,7 @@ fn value_to_json_with_active_key(
                     let result = value_to_json_with_active_key(
                         resolved.value(),
                         path,
+                        indexed,
                         &target,
                         projection,
                         path_values,
@@ -1082,6 +1134,7 @@ fn value_to_json_with_active_key(
                         source_span,
                         active_paths,
                         tracker,
+                        projected,
                     );
                     tracker.active_clone_paths.pop();
                     result
@@ -1140,274 +1193,265 @@ fn push_unresolved_reference_diagnostic(
 
 fn consume_clone_budget(
     target_path: &str,
-    value: &IndexedTarget<'_>,
     path: &str,
-    _segments: &[ReferenceSegment],
+    projection: &Projection,
     path_values: &ReferenceTargets<'_>,
+    active_paths: &BTreeSet<String>,
     errors: &mut Vec<Diagnostic>,
     tracker: &mut MaterializationTracker,
 ) -> bool {
     let Some(limit) = tracker.max_materialized_weight else {
         return true;
     };
-
-    let weight = measure_indexed_target_weight(
-        value,
-        target_path,
-        path_values,
-        tracker,
-        &mut BTreeSet::new(),
-    );
-    let next_weight = tracker.materialized_weight.saturating_add(weight);
-    if next_weight <= limit {
-        tracker.materialized_weight = next_weight;
+    // The outermost clone reserves all copied descendants at this destination.
+    // Nested clones are still followed with depth and cycle checks at every hop.
+    if !tracker.active_clone_paths.is_empty() {
         return true;
     }
-
-    errors.push(
-        Diagnostic::new(
+    let mut plan = WeightPlan {
+        targets: path_values,
+        projection,
+        active: active_paths.clone(),
+        cache: &mut tracker.materialized_weight_cache,
+        remaining: limit - tracker.materialized_weight,
+    };
+    // Only whole top-level reservations have a monotonically decreasing
+    // allowance and the same selection and depth at every destination.
+    let full = projection.selected(path);
+    let measured = if full && tracker.oversized_targets.contains(target_path) {
+        Err(WeightError::Budget)
+    } else {
+        let result = plan.target(target_path, path, tracker.max_reference_depth);
+        if full && matches!(result, Err(WeightError::Budget)) {
+            tracker.oversized_targets.insert(target_path.to_owned());
+        }
+        result
+    };
+    let error = match measured {
+        Ok(weight) => {
+            tracker.materialized_weight += weight.units;
+            return true;
+        }
+        Err(WeightError::Budget) => Diagnostic::new(
             "FINALIZE_REFERENCE_BUDGET_EXCEEDED",
             format!(
-                "Reference materialization budget exceeded for '{target_path}' (budget=maxMaterializedWeight, observed={next_weight}, limit={limit})"
+                "Reference materialization budget exceeded for '{target_path}' (budget=maxMaterializedWeight, limit={limit})"
             ),
-        )
-        .at_path(path),
-    );
+        ),
+        Err(WeightError::Cycle) => Diagnostic::new(
+            "FINALIZE_REFERENCE_CYCLE",
+            format!("Reference cycle while measuring '{target_path}'"),
+        ),
+    };
+    errors.push(error.at_path(path));
     false
 }
 
-fn measure_indexed_target_weight(
-    target: &IndexedTarget<'_>,
-    path: &str,
-    path_values: &ReferenceTargets<'_>,
-    tracker: &mut MaterializationTracker,
-    stack: &mut BTreeSet<String>,
-) -> usize {
-    match target {
-        IndexedTarget::Owned(value) => {
-            measure_materialized_weight(value, path, path_values, tracker, stack)
-        }
-        IndexedTarget::Borrowed(value) => {
-            measure_materialized_weight(value, path, path_values, tracker, stack)
-        }
-        IndexedTarget::Attribute { attribute, .. } => {
-            measure_attribute_target_weight(attribute, path, path_values, tracker, stack)
-        }
-    }
+#[derive(Clone, Copy)]
+enum WeightError {
+    Budget,
+    Cycle,
 }
 
-fn measure_attribute_target_weight(
-    attribute: &AttributeValue,
-    path: &str,
-    path_values: &ReferenceTargets<'_>,
-    tracker: &mut MaterializationTracker,
-    stack: &mut BTreeSet<String>,
-) -> usize {
-    if let Some(value) = &attribute.value {
-        return measure_materialized_weight(value, path, path_values, tracker, stack);
+/// A projected item may contribute metadata without occupying an output slot.
+/// Its ancestors in an array then have no weight unless other values survive.
+#[derive(Default, Clone, Copy)]
+struct Weight {
+    units: usize,
+    emitted: bool,
+}
+
+struct WeightPlan<'a, 'v> {
+    targets: &'a ReferenceTargets<'v>,
+    projection: &'a Projection,
+    active: BTreeSet<String>,
+    cache: &'a mut BTreeMap<(String, Option<usize>), usize>,
+    remaining: usize,
+}
+
+impl WeightPlan<'_, '_> {
+    fn add(&self, current: &mut usize, units: usize) -> Result<(), WeightError> {
+        *current = current
+            .checked_add(units)
+            .filter(|&n| n <= self.remaining)
+            .ok_or(WeightError::Budget)?;
+        Ok(())
     }
-    if stack.contains(path) {
-        return 1;
-    }
-    let mut seen = BTreeSet::new();
-    attribute
-        .object_member_order
-        .iter()
-        .chain(attribute.object_members.keys())
-        .filter_map(|key| {
-            if !seen.insert(key.as_str()) {
-                return None;
+
+    fn target(
+        &mut self,
+        target: &str,
+        path: &str,
+        depth: Option<usize>,
+    ) -> Result<Weight, WeightError> {
+        if depth == Some(0) {
+            // This edge survives as a diagnostic token. Charge that
+            // occurrence and let traversal report depth at the edge itself.
+            return Ok(Weight {
+                units: 1,
+                emitted: true,
+            });
+        }
+        if !self.active.insert(target.to_owned()) {
+            return Err(WeightError::Cycle);
+        }
+        let depth = depth.map(|n| n - 1);
+        let full = self.projection.selected(path);
+        // Only a whole value is independent of its destination path. Reuse
+        // counts, not admissions, and keep the remaining logical depth in the key.
+        let key = (target.to_owned(), depth);
+        let weight = if full && let Some(&units) = self.cache.get(&key) {
+            Weight {
+                units,
+                emitted: true,
             }
-            let member = attribute.object_members.get(key)?;
-            let member_path = format!("{path}.{}", render_member_segment(key));
-            Some(
-                measure_attribute_target_weight(member, &member_path, path_values, tracker, stack)
-                    + measure_attribute_weight(
-                        &member.nested_attrs,
-                        &member_path,
-                        path_values,
-                        tracker,
-                        stack,
-                    ),
-            )
-        })
-        .sum()
-}
-
-fn measure_materialized_weight(
-    value: &Value,
-    current_path: &str,
-    path_values: &ReferenceTargets<'_>,
-    tracker: &mut MaterializationTracker,
-    stack: &mut BTreeSet<String>,
-) -> usize {
-    if stack.contains(current_path) {
-        return 1;
-    }
-
-    match value {
-        Value::TypedValue { value, .. } => {
-            measure_materialized_weight(value, current_path, path_values, tracker, stack)
-        }
-        Value::ProseLiteral { .. }
-        | Value::StringLiteral { .. }
-        | Value::NumberLiteral { .. }
-        | Value::InfinityLiteral { .. }
-        | Value::NaNLiteral { .. }
-        | Value::NullLiteral { .. }
-        | Value::ToggleLiteral { .. }
-        | Value::BooleanLiteral { .. }
-        | Value::HexLiteral { .. }
-        | Value::SeparatorLiteral { .. }
-        | Value::SymbolicLiteral { .. }
-        | Value::EncodingLiteral { .. }
-        | Value::RadixLiteral { .. }
-        | Value::DateLiteral { .. }
-        | Value::DateTimeLiteral { .. }
-        | Value::TimeLiteral { .. }
-        | Value::SansaAddressLiteral { .. }
-        | Value::PointerReference { .. } => 1,
-        Value::CloneReference { segments, .. } => {
-            let target_path = reference_target_path(segments);
-            if let Some(weight) = tracker.materialized_weight_cache.get(&target_path) {
-                return *weight;
+        } else {
+            let targets = self.targets;
+            match targets.get(target) {
+                Some(IndexedTarget::Borrowed(value)) => self.value(value, path, depth, false)?,
+                Some(IndexedTarget::Attribute { attribute, .. }) => {
+                    self.attribute(attribute, path, depth, false)?
+                }
+                None => Weight {
+                    units: usize::from(full),
+                    emitted: full,
+                },
             }
-            let Some(resolved) = path_values.get(&target_path) else {
-                return 1;
-            };
-            let mut next_stack = stack.clone();
-            next_stack.insert(String::from(current_path));
-            let weight = measure_indexed_target_weight(
-                resolved,
-                &target_path,
-                path_values,
-                tracker,
-                &mut next_stack,
-            );
-            tracker
-                .materialized_weight_cache
-                .insert(target_path, weight);
-            weight
+        };
+        self.active.remove(target);
+        if weight.units > self.remaining {
+            return Err(WeightError::Budget);
         }
-        Value::ObjectNode { bindings } => bindings
-            .iter()
-            .map(|binding| {
-                let child_path = format!("{current_path}.{}", render_member_segment(&binding.key));
-                measure_materialized_weight(
-                    &binding.value,
-                    &child_path,
-                    path_values,
-                    tracker,
-                    stack,
-                ) + measure_attribute_weight(
-                    &binding.attributes,
-                    &child_path,
-                    path_values,
-                    tracker,
-                    stack,
-                )
-            })
-            .sum(),
-        Value::ListNode { items } | Value::TupleLiteral { items } => items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| {
-                let child_path = format!("{current_path}[{index}]");
-                measure_materialized_weight(item, &child_path, path_values, tracker, stack)
-            })
-            .sum(),
-        Value::NodeLiteral {
-            attributes,
-            children,
-            ..
-        } => {
-            let attributes_weight: usize = attributes
-                .iter()
-                .map(|block| {
-                    measure_attribute_weight(block, current_path, path_values, tracker, stack)
-                })
-                .sum();
-            1 + attributes_weight
-                + children
-                    .iter()
-                    .enumerate()
-                    .map(|(index, child)| {
-                        let child_path = format!("{current_path}[{index}]");
-                        measure_materialized_weight(child, &child_path, path_values, tracker, stack)
-                    })
-                    .sum::<usize>()
+        if full {
+            self.cache.insert(key, weight.units);
         }
+        Ok(weight)
     }
-}
 
-fn measure_attribute_weight(
-    attributes: &BTreeMap<String, AttributeValue>,
-    path: &str,
-    path_values: &ReferenceTargets<'_>,
-    tracker: &mut MaterializationTracker,
-    stack: &mut BTreeSet<String>,
-) -> usize {
-    attributes
-        .iter()
-        .map(|(key, entry)| {
-            let entry_path = format!("{path}.@.{}", render_attribute_segment(key));
-            measure_attribute_value_weight(entry, &entry_path, path_values, tracker, stack)
-        })
-        .sum()
-}
+    fn attribute(
+        &mut self,
+        entry: &AttributeValue,
+        path: &str,
+        depth: Option<usize>,
+        own: bool,
+    ) -> Result<Weight, WeightError> {
+        let mut result = if let Some(value) = &entry.value {
+            self.value(value, path, depth, own)?
+        } else {
+            let units = self.members(&entry.object_members, path, depth)?;
+            let emitted = units != 0 || self.projection.selected(path);
+            Weight { units, emitted }
+        };
+        if entry.value.is_none() && result.emitted {
+            self.add(&mut result.units, 1)?;
+        }
+        if own {
+            self.annotations(&mut result, &entry.nested_attrs, path, depth)?;
+        }
+        Ok(result)
+    }
 
-fn measure_attribute_value_weight(
-    entry: &AttributeValue,
-    path: &str,
-    path_values: &ReferenceTargets<'_>,
-    tracker: &mut MaterializationTracker,
-    stack: &mut BTreeSet<String>,
-) -> usize {
-    let mut total = 0;
-    if let Some(value) = &entry.value {
-        total += measure_materialized_weight(value, path, path_values, tracker, stack);
+    fn members(
+        &mut self,
+        entries: &BTreeMap<String, AttributeValue>,
+        path: &str,
+        depth: Option<usize>,
+    ) -> Result<usize, WeightError> {
+        let mut units = 0;
+        for (key, entry) in entries {
+            let child = format!("{path}.{}", render_member_segment(key));
+            if !self.projection.includes(&child) {
+                continue;
+            }
+            let member = self.attribute(entry, &child, depth, true)?;
+            self.add(&mut units, member.units)?;
+        }
+        Ok(units)
     }
-    if !entry.nested_attrs.is_empty() {
-        total += measure_attribute_weight(&entry.nested_attrs, path, path_values, tracker, stack);
+
+    fn annotations(
+        &mut self,
+        weight: &mut Weight,
+        entries: &BTreeMap<String, AttributeValue>,
+        path: &str,
+        depth: Option<usize>,
+    ) -> Result<(), WeightError> {
+        if !entries.is_empty() {
+            let units = self.members(entries, &format!("{path}.@"), depth)?;
+            self.add(&mut weight.units, units)?;
+        }
+        Ok(())
     }
-    if !entry.object_members.is_empty() {
-        total += entry
-            .object_members
-            .iter()
-            .map(|(key, member)| {
-                let member_path = format!("{path}.{}", render_member_segment(key));
-                measure_attribute_value_weight(member, &member_path, path_values, tracker, stack)
-            })
-            .sum::<usize>();
+
+    fn value(
+        &mut self,
+        value: &Value,
+        path: &str,
+        depth: Option<usize>,
+        own: bool,
+    ) -> Result<Weight, WeightError> {
+        let mut result = Weight {
+            emitted: self.projection.selected(path),
+            units: 0,
+        };
+        match value {
+            Value::TypedValue {
+                value, attributes, ..
+            } => {
+                result = self.value(value, path, depth, own)?;
+                if own {
+                    self.annotations(&mut result, attributes, path, depth)?;
+                }
+                return Ok(result);
+            }
+            Value::CloneReference { segments, .. } => {
+                return self.target(&reference_target_path(segments), path, depth);
+            }
+            Value::ObjectNode { bindings } => {
+                for binding in bindings {
+                    let child = format!("{path}.{}", render_member_segment(&binding.key));
+                    if !self.projection.includes(&child) {
+                        continue;
+                    }
+                    let mut member = self.value(&binding.value, &child, depth, true)?;
+                    self.annotations(&mut member, &binding.attributes, &child, depth)?;
+                    self.add(&mut result.units, member.units)?;
+                }
+                // An object bearing only a copied member's metadata survives.
+                result.emitted |= result.units > 0;
+            }
+            Value::ListNode { items }
+            | Value::TupleLiteral { items }
+            | Value::NodeLiteral {
+                children: items, ..
+            } => {
+                if own && let Value::NodeLiteral { attributes, .. } = value {
+                    for block in attributes {
+                        self.annotations(&mut result, block, path, depth)?;
+                    }
+                }
+                for (index, item) in items.iter().enumerate() {
+                    let child = format!("{path}[{index}]");
+                    if !self.projection.includes(&child) {
+                        continue;
+                    }
+                    let member = self.value(item, &child, depth, true)?;
+                    self.add(&mut result.units, member.units)?;
+                    result.emitted |= member.emitted;
+                }
+            }
+            _ => {}
+        }
+        if result.emitted {
+            self.add(&mut result.units, 1)?;
+        }
+        Ok(result)
     }
-    total
 }
 
 fn render_reference_segments(segments: &[ReferenceSegment]) -> String {
-    let mut out = String::new();
-    for (index, segment) in segments.iter().enumerate() {
-        match segment {
-            ReferenceSegment::Key(key) => {
-                if index == 0 && is_identifier(key) {
-                    out.push_str(key);
-                } else if is_identifier(key) {
-                    out.push('.');
-                    out.push_str(key);
-                } else {
-                    out.push_str(&format!(
-                        "[\"{}\"]",
-                        key.replace('\\', "\\\\").replace('"', "\\\"")
-                    ));
-                }
-            }
-            ReferenceSegment::Index(index) => out.push_str(&format!("[{index}]")),
-            ReferenceSegment::Attr(key) => {
-                out.push_str(".@");
-                out.push_str(&render_member_segment(key));
-            }
-        }
-    }
-    out
+    let target = reference_target_path(segments);
+    target.strip_prefix("$.").unwrap_or(&target).to_owned()
 }
 
 fn reference_segments_json(segments: &[ReferenceSegment]) -> Vec<JsonValue> {
@@ -1464,20 +1508,11 @@ fn reference_target_path(segments: &[ReferenceSegment]) -> String {
     let mut output = String::from("$");
     for segment in segments {
         match segment {
-            ReferenceSegment::Key(key) => {
-                if is_identifier(key) {
-                    output.push('.');
-                    output.push_str(key);
-                } else {
-                    output.push_str(".[\"");
-                    output.push_str(&key.replace('\\', "\\\\").replace('"', "\\\""));
-                    output.push_str("\"]");
-                }
-            }
+            ReferenceSegment::Key(key) => output.push_str(&aeon_core::render_member_segment(key)),
             ReferenceSegment::Index(index) => output.push_str(&format!("[{index}]")),
             ReferenceSegment::Attr(key) => {
                 output.push_str(".@");
-                output.push_str(&render_member_segment(key));
+                output.push_str(&aeon_core::render_member_segment(key));
             }
         }
     }
@@ -1544,10 +1579,6 @@ fn render_member_segment(key: &str) -> String {
     }
 }
 
-fn render_attribute_segment(key: &str) -> String {
-    render_member_segment(key)
-}
-
 fn is_identifier(value: &str) -> bool {
     let mut chars = value.chars();
     match chars.next() {
@@ -1567,23 +1598,21 @@ fn is_reserved_key(key: &str) -> bool {
 type ReferenceTargets<'a> = BTreeMap<String, IndexedTarget<'a>>;
 
 enum IndexedTarget<'a> {
-    Owned(Value),
     Borrowed(&'a Value),
     Attribute {
         attribute: &'a AttributeValue,
-        materialized: std::cell::OnceCell<Value>,
+        materialized: std::cell::OnceCell<Box<Value>>,
     },
 }
 
 impl IndexedTarget<'_> {
     fn value(&self) -> &Value {
         match self {
-            Self::Owned(value) => value,
             Self::Borrowed(value) => value,
             Self::Attribute {
                 attribute,
                 materialized,
-            } => materialized.get_or_init(|| attribute_target_value(attribute)),
+            } => materialized.get_or_init(|| Box::new(attribute_target_value(attribute))),
         }
     }
 }
@@ -1596,11 +1625,11 @@ fn index_event_values(events: &[AssignmentEvent]) -> ReferenceTargets<'_> {
         }
         let _ = values.insert(
             format_path(&event.path),
-            IndexedTarget::Owned(event.value.clone()),
+            IndexedTarget::Borrowed(&event.value),
         );
     }
-    // Only attribute clone targets need the richer Core lookup. Ordinary
-    // references retain the existing map and allocate no additional index.
+    // Borrow ordinary targets, including branches that will never be
+    // materialized. Only attribute targets need the richer Core lookup.
     let mut targets = BTreeMap::new();
     for event in events {
         collect_attribute_clone_targets(&event.value, &mut targets);
@@ -1759,49 +1788,52 @@ fn push_map_entry(
     });
 }
 
-fn attributes_to_json(
-    attributes: &BTreeMap<String, AttributeValue>,
+fn indexed_to_json(
+    children: &[Value],
     path: &str,
     projection: &Projection,
     path_values: &ReferenceTargets<'_>,
     mode: FinalizeMode,
     errors: &mut Vec<Diagnostic>,
     warnings: &mut Vec<Diagnostic>,
+    source_span: Option<Span>,
     active_paths: &mut BTreeSet<String>,
     tracker: &mut MaterializationTracker,
-) -> JsonValue {
-    let mut object = Map::new();
-    let mut nested = Map::new();
-    for (key, entry) in attributes {
-        let entry_path = format!("{path}.@.{}", render_attribute_segment(key));
-        if !projection.includes(&entry_path) {
+    metadata: &mut Map<String, JsonValue>,
+) -> Vec<JsonValue> {
+    let mut output = Vec::new();
+    let mut items = Map::new();
+    let mut source_items = Map::new();
+    for (index, child) in children.iter().enumerate() {
+        let child_path = format!("{path}[{index}]");
+        if !projection.includes(&child_path) {
             continue;
         }
-        if is_reserved_key(key) {
-            errors.push(
-                Diagnostic::new("FINALIZE_RESERVED_KEY", format!("Reserved key: {key}"))
-                    .at_path(&entry_path),
-            );
-            continue;
-        }
-        let value = attribute_value_to_json(
-            entry,
-            &entry_path,
+        let mut projected = value_to_json(
+            child,
+            &child_path,
+            true,
             projection,
             path_values,
             mode,
             errors,
             warnings,
+            None,
+            source_span,
             active_paths,
             tracker,
         );
-        object.insert(key.clone(), value);
-        if !entry.nested_attrs.is_empty() {
-            nested.insert(
-                key.clone(),
+        if let Value::TypedValue {
+            attributes,
+            attribute_order,
+            ..
+        } = child
+        {
+            projected.attach(
                 attributes_to_json(
-                    &entry.nested_attrs,
-                    &entry_path,
+                    attributes,
+                    attribute_order,
+                    &child_path,
                     projection,
                     path_values,
                     mode,
@@ -1810,17 +1842,61 @@ fn attributes_to_json(
                     active_paths,
                     tracker,
                 ),
+                true,
+            );
+        }
+        // Select and diagnose using the original address. Assign output indices
+        // only after determining whether the child actually contributes a value.
+        let (target, position) = if let Some(value) = projected.value {
+            let position = output.len();
+            output.push(value);
+            (&mut items, position)
+        } else {
+            (&mut source_items, index)
+        };
+        if !projected.attributes.is_empty() {
+            target.insert(
+                position.to_string(),
+                JsonValue::Object(projected.attributes),
             );
         }
     }
-    if !nested.is_empty() {
-        object.insert(String::from("@"), JsonValue::Object(nested));
+    if !items.is_empty() {
+        metadata.insert("@items".into(), JsonValue::Object(items));
     }
-    JsonValue::Object(object)
+    if !source_items.is_empty() {
+        metadata.insert("@sourceItems".into(), JsonValue::Object(source_items));
+    }
+    output
 }
 
-fn node_attributes_to_json(
-    attributes: &[BTreeMap<String, AttributeValue>],
+/// A budget can admit an earlier attribute and reject a later one. Use
+/// authored order, falling back to source spans for incomplete event metadata.
+fn ordered_attributes<'a>(
+    entries: &'a BTreeMap<String, AttributeValue>,
+    order: &[String],
+) -> Vec<(&'a String, &'a AttributeValue)> {
+    let mut ordered = Vec::with_capacity(entries.len());
+    let mut seen = BTreeSet::new();
+    for key in order {
+        if let Some(pair) = entries.get_key_value(key)
+            && seen.insert(pair.0)
+        {
+            ordered.push(pair);
+        }
+    }
+    if ordered.len() < entries.len() {
+        let start = ordered.len();
+        ordered.extend(entries.iter().filter(|(key, _)| !seen.contains(key)));
+        ordered[start..]
+            .sort_by_key(|(_, entry)| entry.span.map_or(usize::MAX, |span| span.start.offset));
+    }
+    ordered
+}
+
+fn attributes_to_json(
+    attributes: &BTreeMap<String, AttributeValue>,
+    order: &[String],
     path: &str,
     projection: &Projection,
     path_values: &ReferenceTargets<'_>,
@@ -1829,104 +1905,107 @@ fn node_attributes_to_json(
     warnings: &mut Vec<Diagnostic>,
     active_paths: &mut BTreeSet<String>,
     tracker: &mut MaterializationTracker,
-) -> JsonValue {
-    let mut merged = Map::new();
-    for block in attributes {
-        let JsonValue::Object(current) = attributes_to_json(
-            block,
-            path,
-            projection,
-            path_values,
-            mode,
-            errors,
-            warnings,
-            active_paths,
-            tracker,
-        ) else {
+) -> Map<String, JsonValue> {
+    if attributes.is_empty() {
+        return Map::new();
+    }
+    attribute_members_to_json(
+        attributes,
+        order,
+        &format!("{path}.@"),
+        projection,
+        path_values,
+        mode,
+        errors,
+        warnings,
+        active_paths,
+        tracker,
+    )
+}
+
+fn attribute_members_to_json(
+    members: &BTreeMap<String, AttributeValue>,
+    order: &[String],
+    path: &str,
+    projection: &Projection,
+    path_values: &ReferenceTargets<'_>,
+    mode: FinalizeMode,
+    errors: &mut Vec<Diagnostic>,
+    warnings: &mut Vec<Diagnostic>,
+    active_paths: &mut BTreeSet<String>,
+    tracker: &mut MaterializationTracker,
+) -> Map<String, JsonValue> {
+    let mut object = Map::new();
+    let mut attrs = Map::new();
+    for (key, entry) in ordered_attributes(members, order) {
+        let child_path = format!("{path}.{}", render_member_segment(key));
+        if !projection.includes(&child_path) {
             continue;
+        }
+        if is_reserved_key(key)
+            || (path.ends_with(".@") && matches!(key.as_str(), "@items" | "@sourceItems"))
+        {
+            errors.push(
+                Diagnostic::new("FINALIZE_RESERVED_KEY", format!("Reserved key: {key}"))
+                    .at_path(&child_path),
+            );
+            continue;
+        }
+        let mut projected = if let Some(value) = &entry.value {
+            value_to_json(
+                value,
+                &child_path,
+                false,
+                projection,
+                path_values,
+                mode,
+                errors,
+                warnings,
+                entry.datatype.as_deref(),
+                None,
+                active_paths,
+                tracker,
+            )
+        } else {
+            let obj = attribute_members_to_json(
+                &entry.object_members,
+                &entry.object_member_order,
+                &child_path,
+                projection,
+                path_values,
+                mode,
+                errors,
+                warnings,
+                active_paths,
+                tracker,
+            );
+            ProjectedValue {
+                value: (projection.selected(&child_path) || !obj.is_empty())
+                    .then_some(JsonValue::Object(obj)),
+                ..Default::default()
+            }
         };
-        merge_json_object(&mut merged, current);
+        projected.attach(
+            attributes_to_json(
+                &entry.nested_attrs,
+                &entry.nested_attr_order,
+                &child_path,
+                projection,
+                path_values,
+                mode,
+                errors,
+                warnings,
+                active_paths,
+                tracker,
+            ),
+            false,
+        );
+        projected.insert(key, &mut object, &mut attrs);
     }
-    JsonValue::Object(merged)
-}
-
-fn indexed_child_attributes_to_json(
-    value: &Value,
-    path: &str,
-    projection: &Projection,
-    path_values: &ReferenceTargets<'_>,
-    mode: FinalizeMode,
-    errors: &mut Vec<Diagnostic>,
-    warnings: &mut Vec<Diagnostic>,
-    active_paths: &mut BTreeSet<String>,
-    tracker: &mut MaterializationTracker,
-) -> Option<JsonValue> {
-    let mut items = Map::new();
-    match value {
-        Value::ListNode { items: children } | Value::TupleLiteral { items: children } => {
-            for (index, child) in children.iter().enumerate() {
-                let Value::TypedValue { attributes, .. } = child else {
-                    continue;
-                };
-                if attributes.is_empty() {
-                    continue;
-                }
-                let child_path = format!("{path}[{index}]");
-                let JsonValue::Object(attr_json) = attributes_to_json(
-                    attributes,
-                    &child_path,
-                    projection,
-                    path_values,
-                    mode,
-                    errors,
-                    warnings,
-                    active_paths,
-                    tracker,
-                ) else {
-                    continue;
-                };
-                if !attr_json.is_empty() {
-                    items.insert(index.to_string(), JsonValue::Object(attr_json));
-                }
-            }
-        }
-        Value::NodeLiteral { children, .. } => {
-            for (index, child) in children.iter().enumerate() {
-                let Value::TypedValue { attributes, .. } = child else {
-                    continue;
-                };
-                if attributes.is_empty() {
-                    continue;
-                }
-                let child_path = format!("{path}[{index}]");
-                let JsonValue::Object(attr_json) = attributes_to_json(
-                    attributes,
-                    &child_path,
-                    projection,
-                    path_values,
-                    mode,
-                    errors,
-                    warnings,
-                    active_paths,
-                    tracker,
-                ) else {
-                    continue;
-                };
-                if !attr_json.is_empty() {
-                    items.insert(index.to_string(), JsonValue::Object(attr_json));
-                }
-            }
-        }
-        _ => return None,
+    if !attrs.is_empty() {
+        object.insert("@".into(), JsonValue::Object(attrs));
     }
-
-    if items.is_empty() {
-        None
-    } else {
-        let mut object = Map::new();
-        object.insert(String::from("@items"), JsonValue::Object(items));
-        Some(JsonValue::Object(object))
-    }
+    object
 }
 
 fn merge_json_object(target: &mut Map<String, JsonValue>, source: Map<String, JsonValue>) {
@@ -1940,123 +2019,6 @@ fn merge_json_object(target: &mut Map<String, JsonValue>, source: Map<String, Js
             }
         }
     }
-}
-
-fn merge_attribute_json(left: Option<JsonValue>, right: Option<JsonValue>) -> Option<JsonValue> {
-    match (left, right) {
-        (Some(JsonValue::Object(mut left_obj)), Some(JsonValue::Object(right_obj))) => {
-            merge_json_object(&mut left_obj, right_obj);
-            Some(JsonValue::Object(left_obj))
-        }
-        (Some(left), None) => Some(left),
-        (None, Some(right)) => Some(right),
-        (None, None) => None,
-        (Some(left), Some(_)) => Some(left),
-    }
-}
-
-fn attribute_value_to_json(
-    entry: &AttributeValue,
-    path: &str,
-    projection: &Projection,
-    path_values: &ReferenceTargets<'_>,
-    mode: FinalizeMode,
-    errors: &mut Vec<Diagnostic>,
-    warnings: &mut Vec<Diagnostic>,
-    active_paths: &mut BTreeSet<String>,
-    tracker: &mut MaterializationTracker,
-) -> JsonValue {
-    if !entry.object_members.is_empty() {
-        return object_attribute_members_to_json(
-            &entry.object_members,
-            path,
-            projection,
-            path_values,
-            mode,
-            errors,
-            warnings,
-            active_paths,
-            tracker,
-        );
-    }
-    if let Some(value) = &entry.value {
-        return value_to_json(
-            value,
-            path,
-            projection,
-            path_values,
-            mode,
-            errors,
-            warnings,
-            entry.datatype.as_deref(),
-            None,
-            active_paths,
-            tracker,
-        );
-    }
-    JsonValue::Object(Map::new())
-}
-
-fn object_attribute_members_to_json(
-    members: &BTreeMap<String, AttributeValue>,
-    path: &str,
-    projection: &Projection,
-    path_values: &ReferenceTargets<'_>,
-    mode: FinalizeMode,
-    errors: &mut Vec<Diagnostic>,
-    warnings: &mut Vec<Diagnostic>,
-    active_paths: &mut BTreeSet<String>,
-    tracker: &mut MaterializationTracker,
-) -> JsonValue {
-    let mut object = Map::new();
-    let mut attrs = Map::new();
-    for (key, entry) in members {
-        let child_path = format!("{path}.{}", render_member_segment(key));
-        if !projection.includes(&child_path) {
-            continue;
-        }
-        if is_reserved_key(key) {
-            errors.push(
-                Diagnostic::new("FINALIZE_RESERVED_KEY", format!("Reserved key: {key}"))
-                    .at_path(&child_path),
-            );
-            continue;
-        }
-        object.insert(
-            key.clone(),
-            attribute_value_to_json(
-                entry,
-                &child_path,
-                projection,
-                path_values,
-                mode,
-                errors,
-                warnings,
-                active_paths,
-                tracker,
-            ),
-        );
-        if !entry.nested_attrs.is_empty() {
-            attrs.insert(
-                key.clone(),
-                attributes_to_json(
-                    &entry.nested_attrs,
-                    &child_path,
-                    projection,
-                    path_values,
-                    mode,
-                    errors,
-                    warnings,
-                    active_paths,
-                    tracker,
-                ),
-            );
-        }
-    }
-    if !attrs.is_empty() {
-        object.insert(String::from("@"), JsonValue::Object(attrs));
-    }
-    JsonValue::Object(object)
 }
 
 fn exceeds_declared_radix(value: &str, base: usize) -> bool {
@@ -2076,21 +2038,34 @@ impl Projection {
     fn new(materialization: Materialization, include_paths: Vec<String>) -> Self {
         Self {
             materialization,
-            include_paths,
+            include_paths: include_paths
+                .iter()
+                .map(|path| normalize_projection_path(path))
+                .collect(),
         }
     }
 
-    fn includes(&self, candidate: &str) -> bool {
-        if matches!(self.materialization, Materialization::All) {
+    /// A selected path (or any descendant) includes its entire subtree.
+    fn selected(&self, candidate: &str) -> bool {
+        if self.materialization == Materialization::All {
             return true;
         }
-        let normalized_candidate = normalize_projection_path(candidate);
+        let candidate = normalize_projection_path(candidate);
+        self.include_paths
+            .iter()
+            .any(|include| candidate == *include || has_path_prefix(&candidate, include))
+    }
 
+    /// Ancestors must also be visited, even if only their metadata survives.
+    fn includes(&self, candidate: &str) -> bool {
+        if self.materialization == Materialization::All {
+            return true;
+        }
+        let candidate = normalize_projection_path(candidate);
         self.include_paths.iter().any(|include| {
-            let normalized_include = normalize_projection_path(include);
-            normalized_candidate == normalized_include
-                || has_path_prefix(&normalized_candidate, &normalized_include)
-                || has_path_prefix(&normalized_include, &normalized_candidate)
+            candidate == *include
+                || has_path_prefix(&candidate, include)
+                || has_path_prefix(include, &candidate)
         })
     }
 }
@@ -2253,7 +2228,6 @@ mod tests {
         assert_eq!(
             finalized.document,
             json!({
-                "title": "Hello",
                 "@": {
                     "title": {
                         "lang": "en"
@@ -2280,7 +2254,6 @@ mod tests {
             finalized.document,
             json!({
                 "card": {
-                    "title": "Hello",
                     "@": {
                         "title": {
                             "meta": {
@@ -2309,11 +2282,7 @@ mod tests {
             finalized.document,
             json!({
                 "badge": {
-                    "$node": "badge",
-                    "@": {
-                        "id": "main"
-                    },
-                    "$children": ["new"]
+                    "@": { "id": "main" }
                 }
             })
         );
@@ -2551,11 +2520,11 @@ mod tests {
             CompileOptions::default(),
         );
         assert!(compiled.errors.is_empty(), "{:?}", compiled.errors);
-        // Existing object weight is the sum of its leaves (two here).
+        // One object record and both attribute member records.
         let allowed = finalize_json(
             &compiled.events,
             FinalizeOptions {
-                max_materialized_weight: Some(2),
+                max_materialized_weight: Some(3),
                 ..FinalizeOptions::default()
             },
         );
@@ -2563,7 +2532,7 @@ mod tests {
         let result = finalize_json(
             &compiled.events,
             FinalizeOptions {
-                max_materialized_weight: Some(1),
+                max_materialized_weight: Some(2),
                 ..FinalizeOptions::default()
             },
         );
@@ -3340,7 +3309,7 @@ mod lazy_attribute_target_regressions {
                 &mut errors,
                 &mut Vec::new(),
                 &mut BTreeSet::new(),
-                &mut MaterializationTracker::new(Some(width), Some(1)),
+                &mut MaterializationTracker::new(Some(width + 1), Some(1)),
             );
             assert!(errors.is_empty(), "{errors:?}");
             assert_eq!(

@@ -5,9 +5,11 @@
  * pointer references (~>) as alias tokens. Output remains AES.
  */
 
+import { cloneTargetValue, createCloneMeter } from './materialization.js';
 import { buildAnnotations, type AssignmentEvent, type AttributeEntry } from './events.js';
 import type { Value, Attribute, AttributeValue, Binding, ReferencePathSegment } from '@altopelago/aeon-parser';
 import type { Span } from '@altopelago/aeon-lexer';
+import { formatMemberSegment } from './path-format.js';
 import { formatPath, isHeaderPath } from './paths.js';
 import { formatReferenceTargetPath } from './reference-target.js';
 import { indexReferenceOrder, isReferenceToSelf } from './reference-order.js';
@@ -28,7 +30,16 @@ export interface ResolveMeta {
 
 export interface ResolveOptions {
     readonly mode?: 'strict' | 'loose';
+    /** Inclusive logical clone depth. Defaults to 64 under Aeonic Limits v1. */
     readonly maxReferenceDepth?: number;
+    /** Cumulative portable AES occurrences copied during eager resolution. */
+    readonly maxMaterializedWeight?: number;
+}
+
+interface ResolutionFrame {
+    readonly path: string;
+    /** Longest chain below this value, excluding the hop to the value itself. */
+    depth: number;
 }
 
 export interface ResolveResult {
@@ -93,7 +104,7 @@ export function resolveRefs(
     options: ResolveOptions = {}
 ): ResolveResult {
     const strict = (options.mode ?? 'strict') === 'strict';
-    const maxReferenceDepth = options.maxReferenceDepth;
+    const maxReferenceDepth = options.maxReferenceDepth ?? 64;
     const errors: ResolveDiagnostic[] = [];
     const warnings: ResolveDiagnostic[] = [];
     const resolutionMap: Record<string, string> = {};
@@ -102,9 +113,19 @@ export function resolveRefs(
     // Share Core's exact-path, source-plane and metadata availability rules.
     // Attributes have no independent AssignmentEvents, but are real targets.
     const { targets, claims } = indexReferenceOrder(aes);
-    const claimByReference = new Map(claims.map(claim => [claim.reference, claim]));
+    // Compatibility lookup can synthesize indexed targets. Only emitted
+    // paths tell us which list topology the caller actually supplied.
+    const emitted = new Set(aes.map(event => formatPath(event.path)));
+    const claimByPath = new Map(claims.map(claim => [claim.sourcePath, claim]));
 
-    const resolvedCache = new Map<string, Value>();
+    const reserve = options.maxMaterializedWeight === undefined ? undefined : createCloneMeter(
+        options.maxMaterializedWeight, maxReferenceDepth,
+        path => targets.get(formatReferenceTargetPath(path))?.value,
+    );
+    // The same authored clone can be encountered in its enclosing AST and
+    // again in its own assignment event. Reserve for that occurrence once.
+    const authored = new Map<string, boolean>();
+    const resolvedCache = new Map<string, { value: Value; depth: number }>();
 
     function addDiag(
         target: 'error' | 'warning',
@@ -127,11 +148,10 @@ export function resolveRefs(
         ref: Extract<Value, { type: 'CloneReference' }>,
         sourcePath: string,
         sourceIndex: number,
-        stack: readonly string[]
+        stack: readonly ResolutionFrame[]
     ): Value {
         const targetPath = formatReferenceTargetPath(ref.path);
-        const claim = claimByReference.get(ref);
-        sourcePath = claim?.sourcePath ?? sourcePath;
+        const claim = claimByPath.get(sourcePath);
         const event = aes[sourceIndex];
         const header = claim?.header ?? (event !== undefined && (event.sourcePlane === 'header' || isHeaderPath(event.path)));
 
@@ -170,7 +190,7 @@ export function resolveRefs(
             return { ...ref, type: 'CloneReference' } as Value;
         }
 
-        if (stack.includes(targetPath)) {
+        if (stack.some(frame => frame.path === targetPath)) {
             cycles.push({ path: [...ref.path] });
             addDiag(
                 strict ? 'error' : 'warning',
@@ -183,7 +203,7 @@ export function resolveRefs(
         }
 
         const observedDepth = stack.length;
-        if (maxReferenceDepth !== undefined && observedDepth > maxReferenceDepth) {
+        if (observedDepth > maxReferenceDepth) {
             addDiag(
                 strict ? 'error' : 'warning',
                 `Reference resolution depth ${observedDepth} exceeds maxReferenceDepth ${maxReferenceDepth}`,
@@ -194,22 +214,49 @@ export function resolveRefs(
             return { ...ref, type: 'CloneReference' } as Value;
         }
 
-        if (resolvedCache.has(targetPath)) {
-            resolutionMap[`${sourcePath}::${targetPath}`] = targetPath;
-            return withoutStructuralIdentities(resolvedCache.get(targetPath)!);
+        if (reserve && stack.length === 1) {
+            if (!authored.has(sourcePath)) {
+                const { accepted, observed } = reserve(target.value, sourcePath);
+                authored.set(sourcePath, accepted);
+                if (!accepted) {
+                    addDiag('error',
+                        `Reference materialization budget exceeded (observed=${observed}, limit=${options.maxMaterializedWeight})`,
+                        'FINALIZE_REFERENCE_BUDGET_EXCEEDED', ref.span, sourcePath);
+                }
+            }
+            if (!authored.get(sourcePath)) return ref;
         }
 
-        const resolved = resolveValue(target.value, targetPath, targetIndex, [...stack, targetPath]);
-        resolvedCache.set(targetPath, resolved);
+        // A cache hit saves work, never logical hops. Walk an over-budget
+        // target normally to report the first failing reference in either mode.
+        let resolved = resolvedCache.get(targetPath);
+        if (!resolved || observedDepth + resolved.depth > maxReferenceDepth) {
+            const frame = { path: targetPath, depth: 0 };
+            const diagnostics = errors.length + warnings.length;
+            // A compatibility subpath can resolve to an object inside an
+            // unindexed list. Its emitted members still belong to the owner.
+            const owner = !emitted.has(targetPath) && typeof ref.path.at(-1) === 'number'
+                ? formatPath(aes[targetIndex]!.path) : undefined;
+            const value = resolveValue(cloneTargetValue(target.value), targetPath, targetIndex, [...stack, frame], owner);
+            resolved = { value, depth: frame.depth };
+            if (errors.length + warnings.length === diagnostics) resolvedCache.set(targetPath, resolved);
+        }
+        const parent = stack[stack.length - 1]!;
+        parent.depth = Math.max(parent.depth, 1 + resolved.depth);
         resolutionMap[`${sourcePath}::${targetPath}`] = targetPath;
-        return withoutStructuralIdentities(resolved);
+        return withoutStructuralIdentities(resolved.value);
     }
 
-    function resolveValue(value: Value, sourcePath: string, sourceIndex: number, stack: readonly string[]): Value {
+    function resolveValue(
+        value: Value, sourcePath: string, sourceIndex: number, stack: readonly ResolutionFrame[],
+        listOwner?: string,
+    ): Value {
         switch (value.type) {
             case 'TypedValue': {
-                const next = resolveValue(value.value, sourcePath, sourceIndex, stack);
-                return next !== value.value ? { ...value, value: next } : value;
+                const next = resolveValue(value.value, sourcePath, sourceIndex, stack, listOwner);
+                const attributes = value.attributes.map(attr => resolveAttribute(attr, sourcePath, sourceIndex, stack));
+                return next === value.value && attributes.every((attr, i) => attr === value.attributes[i])
+                    ? value : { ...value, attributes, value: next };
             }
             case 'CloneReference':
                 return resolveClone(value, sourcePath, sourceIndex, stack);
@@ -218,7 +265,11 @@ export function resolveRefs(
             case 'ObjectNode': {
                 let changed = false;
                 const bindings = value.bindings.map((binding) => {
-                    const next = resolveBinding(binding, sourcePath, sourceIndex, stack);
+                    const suffix = formatMemberSegment(binding.key);
+                    // Legacy lists emit object members directly under the list.
+                    // Keep actual item coordinates for unrepresented occurrences.
+                    const path = listOwner && emitted.has(listOwner + suffix) ? listOwner + suffix : sourcePath + suffix;
+                    const next = resolveBinding(binding, path, sourceIndex, stack);
                     changed ||= next !== binding;
                     return next;
                 });
@@ -231,8 +282,10 @@ export function resolveRefs(
             }
             case 'ListNode': {
                 let changed = false;
-                const elements = value.elements.map((element) => {
-                    const next = resolveValue(element, sourcePath, sourceIndex, stack);
+                const elements = value.elements.map((element, index) => {
+                    const itemPath = sourcePath + '[' + index + ']';
+                    const owner = emitted.has(itemPath) ? undefined : listOwner ?? sourcePath;
+                    const next = resolveValue(element, itemPath, sourceIndex, stack, owner);
                     changed ||= next !== element;
                     return next;
                 });
@@ -245,8 +298,8 @@ export function resolveRefs(
             }
             case 'TupleLiteral': {
                 let changed = false;
-                const elements = value.elements.map((element) => {
-                    const next = resolveValue(element, sourcePath, sourceIndex, stack);
+                const elements = value.elements.map((element, index) => {
+                    const next = resolveValue(element, sourcePath + '[' + index + ']', sourceIndex, stack);
                     changed ||= next !== element;
                     return next;
                 });
@@ -264,8 +317,8 @@ export function resolveRefs(
                     changed ||= next !== attr;
                     return next;
                 });
-                const children = value.children.map((child) => {
-                    const next = resolveValue(child, sourcePath, sourceIndex, stack);
+                const children = value.children.map((child, index) => {
+                    const next = resolveValue(child, sourcePath + '[' + index + ']', sourceIndex, stack);
                     changed ||= next !== child;
                     return next;
                 });
@@ -280,7 +333,7 @@ export function resolveRefs(
         binding: Binding,
         sourcePath: string,
         sourceIndex: number,
-        stack: readonly string[]
+        stack: readonly ResolutionFrame[]
     ): Binding {
         const nextValue = resolveValue(binding.value, sourcePath, sourceIndex, stack);
         let changed = nextValue !== binding.value;
@@ -296,14 +349,15 @@ export function resolveRefs(
         attr: Attribute,
         sourcePath: string,
         sourceIndex: number,
-        stack: readonly string[]
+        stack: readonly ResolutionFrame[]
     ): Attribute {
         let changed = false;
         const entries = new Map<string, AttributeValue>();
         for (const [key, entry] of attr.entries) {
-            const nextValue = resolveValue(entry.value, sourcePath, sourceIndex, stack);
+            const entryPath = sourcePath + '.@' + formatMemberSegment(key);
+            const nextValue = resolveValue(entry.value, entryPath, sourceIndex, stack);
             const nextAttributes = entry.attributes.map((nested) => {
-                const next = resolveAttribute(nested, sourcePath, sourceIndex, stack);
+                const next = resolveAttribute(nested, entryPath, sourceIndex, stack);
                 changed ||= next !== nested;
                 return next;
             });
@@ -320,20 +374,22 @@ export function resolveRefs(
     for (let i = 0; i < aes.length; i++) {
         const event = aes[i]!;
         const sourcePath = formatPath(event.path);
-        const nextValue = resolveValue(event.value, sourcePath, i, [sourcePath]);
+        const stack = [{ path: sourcePath, depth: 0 }];
+        const nextValue = resolveValue(event.value, sourcePath, i, stack);
 
         const resolveAnnotationEntries = (
-            entries: ReadonlyMap<string, AttributeEntry>
+            entries: ReadonlyMap<string, AttributeEntry>, parent = sourcePath
         ): ReadonlyMap<string, AttributeEntry> => {
             const updated = new Map<string, AttributeEntry>();
             for (const [key, entry] of entries) {
-                const nextValueEntry = resolveValue(entry.value, sourcePath, i, [sourcePath]);
+                const entryPath = parent + '.@' + formatMemberSegment(key);
+                const nextValueEntry = resolveValue(entry.value, entryPath, i, stack);
                 let nextAnnotationsEntry = entry.annotations;
                 if (entry.annotations) {
                     if (entry.value.type === 'NodeLiteral' && nextValueEntry.type === 'NodeLiteral') {
                         if (nextValueEntry !== entry.value) nextAnnotationsEntry = buildAnnotations(nextValueEntry.attributes, entry.value.attributes);
                     } else {
-                        nextAnnotationsEntry = resolveAnnotationEntries(entry.annotations);
+                        nextAnnotationsEntry = resolveAnnotationEntries(entry.annotations, entryPath);
                     }
                 }
                 const nextEntry = nextValueEntry === entry.value && nextAnnotationsEntry === entry.annotations

@@ -128,6 +128,8 @@ export interface EffectiveTelexConfiguration {
     readonly finalization: FinalizationLimits;
     /** True when a trusted caller has changed a normalized selected value. */
     readonly overridesApplied: boolean;
+    /** Processing rule, independent of the input file's numeric limits. */
+    readonly materializedWeightModel: 'aes-occurrences-v1';
 }
 
 /** Inspectable shared AES/finalization limits selected for a Film boundary. */
@@ -139,6 +141,8 @@ export interface EffectiveAesConfiguration {
     readonly finalization: FinalizationLimits;
     /** True when a trusted caller has changed a normalized selected value. */
     readonly overridesApplied: boolean;
+    /** Processing rule, independent of the input file's numeric limits. */
+    readonly materializedWeightModel: 'aes-occurrences-v1';
 }
 
 export interface AeonTransportLimits {
@@ -270,6 +274,7 @@ export function effectiveTelexConfiguration(limits: AeonicLimitsV1): EffectiveTe
         telex: telexLimits(limits),
         finalization: finalizationLimits(limits),
         overridesApplied: false,
+        materializedWeightModel: 'aes-occurrences-v1',
     };
 }
 
@@ -282,6 +287,7 @@ export function effectiveAesConfiguration(limits: AeonicLimitsV1): EffectiveAesC
         aes: aesStreamLimits(limits),
         finalization: finalizationLimits(limits),
         overridesApplied: false,
+        materializedWeightModel: 'aes-occurrences-v1',
     };
 }
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import fields, is_dataclass
 import json
 import re
-from typing import Callable, Iterable
+from typing import Callable, Generator, Iterable
 
 from ._compat import dataclass
 from ._numbers import format_clarifier
@@ -11,6 +11,9 @@ from ._radix import radix_digit_value, resolve_radix_base_from_datatype
 from .core import HEADER_ROOT
 from .portable import format_reference_target
 from .telex import parse_canonical_path
+
+# Distinguish an omitted projected branch from a selected JSON null.
+_OMITTED = object()
 MAX_SAFE_INTEGER = 9007199254740991
 RESERVED_OBJECT_KEYS = {"@", "$", "$node", "$children", "__proto__", "constructor", "prototype"}
 
@@ -122,19 +125,25 @@ class Projection:
     materialization: str
     include_paths: list[str] | None
 
-    def includes(self, path: str) -> bool:
-        if self.materialization != "projected" or not self.include_paths:
+    def __post_init__(self) -> None:
+        if self.materialization != "projected":
+            self.include_paths = None
+        else:
+            self.include_paths = [normalize_projection_path(path) for path in self.include_paths or ()]
+
+    def selected(self, path: str) -> bool:
+        """A selected root and all its descendants retain their full values."""
+        if self.include_paths is None:
             return True
-        canonical_path = normalize_projection_path(path)
-        for include_path in self.include_paths:
-            canonical_include = normalize_projection_path(include_path)
-            if canonical_path == canonical_include:
-                return True
-            if is_descendant_path(canonical_path, canonical_include):
-                return True
-            if is_descendant_path(canonical_include, canonical_path):
-                return True
-        return False
+        path = normalize_projection_path(path)
+        return any(path == root or is_descendant_path(path, root) for root in self.include_paths)
+
+    def includes(self, path: str) -> bool:
+        """Implicit ancestors are visited only to reach selected descendants."""
+        if self.selected(path):
+            return True
+        path = normalize_projection_path(path)
+        return any(is_descendant_path(root, path) for root in self.include_paths or ())
 
 
 @dataclass(slots=True)
@@ -147,7 +156,7 @@ class JsonContext:
     max_materialized_weight: int | None
     max_reference_depth: int | None
     materialized_weight: int
-    materialized_weight_cache: dict[str, int]
+    materialized_weight_cache: dict[tuple[str, int], tuple[int, bool]]
     active_clone_paths: list[str]
     active_paths: list[str]
     observe_number: Callable[[str, str], None] | None = None
@@ -195,10 +204,7 @@ def payload_to_json(
             ctx.emit("error" if ctx.strict else "warning", "FINALIZE_DUPLICATE_PATH", f"Duplicate top-level key during JSON finalization: {key}", scoped_path, event.get("span"))
             if ctx.strict:
                 continue
-        document[key] = value_to_json(event.get("value"), ctx, scoped_path, event.get("datatype"))
-        attr_json = annotation_entries_to_json(event.get("annotations"), ctx, scoped_path)
-        if attr_json:
-            document_attrs[key] = attr_json
+        materialize_root_entry(event, ctx, scoped_path, key, document, document_attrs)
 
     if document_attrs:
         document["@"] = document_attrs
@@ -210,6 +216,11 @@ def header_to_json(header: dict[str, object] | None, ctx: JsonContext, scope: st
         return {}
 
     result: dict[str, object] = {}
+    metadata: dict[str, object] = {}
+    bindings = {
+        entry["key"]: entry for entry in header.get("bindings", [])
+        if isinstance(entry, dict) and isinstance(entry.get("key"), str)
+    }
     for key, value in header_field_items(header):
         path = scoped_top_level_path(scope, "header", key)
         if not ctx.projection.includes(path):
@@ -222,7 +233,9 @@ def header_to_json(header: dict[str, object] | None, ctx: JsonContext, scope: st
                 path,
             )
             continue
-        result[key] = value_to_json(value, ctx, path)
+        materialize_root_entry(bindings.get(key, {"value": value}), ctx, path, key, result, metadata)
+    if metadata:
+        result["@"] = metadata
     return result
 
 
@@ -234,8 +247,75 @@ def scope_to_json_document(scope: str, header: dict[str, object], payload: dict[
     return payload
 
 
-def value_to_json(value: object, ctx: JsonContext, path: str, datatype: object = None) -> object:
-    value = normalize_value(value)
+def materialize_root_entry(
+    entry: dict[str, object], ctx: JsonContext, path: str, key: str,
+    output: dict[str, object], metadata: dict[str, object],
+) -> None:
+    visit(materialize_entry(normalize_value(entry), ctx, path, key, output, metadata))
+
+
+def visit(root: Generator):
+    # A single value level can include multiple attribute heads. Preserve
+    # their traversal order without exhausting the stack at portable depth.
+    stack = [root]
+    result = None
+    try:
+        while stack:
+            try:
+                child = stack[-1].send(result)
+            except StopIteration as done:
+                stack.pop()
+                result = done.value
+            else:
+                stack.append(child)
+                result = None
+        return result
+    finally:
+        for visitor in reversed(stack):
+            visitor.close()
+
+
+@dataclass(slots=True)
+class _NodeProjection:
+    # Even an empty node shell can acquire receiver metadata after a clone.
+    fields: dict[str, object]
+
+
+def materialize_entry(
+    entry: dict[str, object], ctx: JsonContext, path: str, key: str,
+    output: dict[str, object], metadata: dict[str, object],
+) -> Generator:
+    attrs: dict[str, object] = {}
+    value = yield materialize_occurrence(entry, ctx, path, attrs, indexed=False)
+    if value is not _OMITTED:
+        output[key] = value
+    if attrs:
+        metadata[key] = attrs
+
+
+def materialize_occurrence(
+    entry: dict[str, object], ctx: JsonContext, path: str, metadata: dict[str, object], *, indexed: bool,
+) -> Generator:
+    value = yield value_to_json(entry.get("value"), ctx, path, metadata, entry.get("datatype"))
+    # Receiver attributes are outside a clone's reference depth and budget.
+    # Their own expansions are independent unless an enclosing copy paid for them.
+    attributes = yield attributes_to_json(entry.get("annotations", entry.get("attributes")), ctx, path)
+    if isinstance(value, _NodeProjection):
+        fields = value.fields
+        if attributes:
+            fields["@"] = attributes
+        if indexed and "$children" not in fields:
+            metadata.update(fields.get("@", {}))
+            return _OMITTED
+        return fields or _OMITTED
+    metadata.update(attributes)
+    return value
+
+
+def value_to_json(
+    value: object, ctx: JsonContext, path: str, metadata: dict[str, object],
+    datatype: object = None, *, cloned: bool = False,
+) -> Generator:
     if not isinstance(value, dict):
         return None
 
@@ -243,7 +323,11 @@ def value_to_json(value: object, ctx: JsonContext, path: str, datatype: object =
     try:
         value_type = value.get("type")
         if value_type == "TypedValue":
-            return value_to_json(value.get("value"), ctx, path, value.get("datatype"))
+            # Indexed targets below metadata may still have their AST wrapper.
+            return (yield value_to_json(value["value"], ctx, path, metadata, datatype, cloned=cloned))
+        selected = ctx.projection.selected(path)
+        if not selected and value_type not in {"ObjectNode", "ListNode", "TupleLiteral", "NodeLiteral", "CloneReference"}:
+            return _OMITTED
         if ctx.observe_value_kind is not None and value_type != "CloneReference":
             ctx.observe_value_kind(path, value_type)
         if value_type in {"StringLiteral", "ProseLiteral"}:
@@ -275,19 +359,13 @@ def value_to_json(value: object, ctx: JsonContext, path: str, datatype: object =
             return value.get("value")
         if value_type == "ObjectNode":
             bindings = value.get("bindings")
-            return object_to_json(bindings if isinstance(bindings, list) else [], ctx, path)
+            obj = yield object_to_json(bindings if isinstance(bindings, list) else [], ctx, path)
+            return obj if selected or obj else _OMITTED
         if value_type in {"ListNode", "TupleLiteral"}:
-            elements = value.get("elements")
-            if not isinstance(elements, list):
-                return []
-            result = []
-            for index, element in enumerate(elements):
-                element_path = f"{path}[{index}]"
-                if ctx.projection.includes(element_path):
-                    result.append(value_to_json(element, ctx, element_path))
-            return result
+            items = yield indexed_to_json(value.get("elements"), ctx, path, metadata)
+            return items if selected or items else _OMITTED
         if value_type == "NodeLiteral":
-            return node_to_json(value, ctx, path)
+            return (yield node_to_json(value, ctx, path, metadata, selected, cloned))
         if value_type == "CloneReference":
             resolved = resolve_clone_reference(value, ctx)
             if resolved is not None:
@@ -315,7 +393,7 @@ def value_to_json(value: object, ctx: JsonContext, path: str, datatype: object =
                     return reference_to_json("~", value, ctx, path, emit_diagnostic=False)
                 ctx.active_clone_paths.append(target_path)
                 try:
-                    return value_to_json(target_value, ctx, path, datatype)
+                    return (yield value_to_json(target_value, ctx, path, metadata, datatype, cloned=True))
                 finally:
                     ctx.active_clone_paths.pop()
             return reference_to_json("~", value, ctx, path)
@@ -410,7 +488,7 @@ def radix_to_json(value: dict[str, object], ctx: JsonContext, path: str, datatyp
     return normalized
 
 
-def object_to_json(bindings: list[object], ctx: JsonContext, base_path: str) -> dict[str, object]:
+def object_to_json(bindings: list[object], ctx: JsonContext, base_path: str) -> Generator:
     obj: dict[str, object] = {}
     attr_entries: dict[str, object] = {}
 
@@ -430,57 +508,72 @@ def object_to_json(bindings: list[object], ctx: JsonContext, base_path: str) -> 
             ctx.emit("error" if ctx.strict else "warning", "FINALIZE_DUPLICATE_PATH", f"Duplicate object key during JSON finalization: {key}", entry_path, binding.get("span"))
             if ctx.strict:
                 continue
-        obj[key] = value_to_json(binding.get("value"), ctx, entry_path, binding.get("datatype"))
-        attr_json = attributes_to_json(binding.get("attributes"), ctx, entry_path)
-        if attr_json:
-            attr_entries[key] = attr_json
+        yield materialize_entry(binding, ctx, entry_path, key, obj, attr_entries)
 
     if attr_entries:
         obj["@"] = attr_entries
     return obj
 
 
-def node_to_json(node: dict[str, object], ctx: JsonContext, path: str) -> dict[str, object]:
-    result = {"$node": node.get("tag")}
-    attr_json = attributes_to_json(node.get("attributes"), ctx, path)
-    if attr_json:
-        result["@"] = attr_json
-    children = node.get("children")
-    if isinstance(children, list):
-        result["$children"] = [
-            value_to_json(child, ctx, f"{path}[{index}]")
-            for index, child in enumerate(children)
-        ]
-    else:
-        result["$children"] = []
+def indexed_to_json(
+    children: object, ctx: JsonContext, path: str, metadata: dict[str, object],
+) -> Generator:
+    result: list[object] = []
+    if not isinstance(children, list):
+        return result
+    items: dict[str, object] = {}
+    source_items: dict[str, object] = {}
+    # Visit once in source order, even for duplicate or overlapping selections.
+    for index, child in enumerate(children):
+        child_path = f"{path}[{index}]"
+        if not ctx.projection.includes(child_path):
+            continue
+        attrs: dict[str, object] = {}
+        entry = child if isinstance(child, dict) and child.get("type") == "TypedValue" else {"value": child}
+        item = yield materialize_occurrence(entry, ctx, child_path, attrs, indexed=True)
+        if item is _OMITTED:
+            if attrs:
+                source_items[str(index)] = attrs
+            continue
+        if attrs:
+            items[str(len(result))] = attrs
+        result.append(item)
+    if items:
+        metadata["@items"] = items
+    if source_items:
+        metadata["@sourceItems"] = source_items
     return result
 
 
-def annotation_entries_to_json(annotations: object, ctx: JsonContext, path: str) -> dict[str, object] | None:
-    if not isinstance(annotations, dict):
-        return None
+def node_to_json(
+    node: dict[str, object], ctx: JsonContext, path: str, metadata: dict[str, object],
+    selected: bool, cloned: bool,
+) -> Generator:
     result: dict[str, object] = {}
-    for key, entry in annotations.items():
-        if not isinstance(key, str) or not isinstance(entry, dict):
-            continue
-        entry_path = f"{path}.@.{format_annotation_key(key)}"
-        if not ctx.projection.includes(entry_path):
-            continue
-        if key in RESERVED_OBJECT_KEYS:
-            ctx.emit("error", "FINALIZE_RESERVED_KEY", f"Reserved key cannot be materialized in JSON output: {key}", entry_path, entry.get("span"))
-            continue
-        result[key] = value_to_json(entry.get("value"), ctx, entry_path, entry.get("datatype"))
-    return result or None
+    if selected:
+        result["$node"] = node.get("tag")
+    if not cloned:
+        attributes = yield attributes_to_json(node.get("attributes"), ctx, path)
+        if attributes:
+            result["@"] = attributes
+    children = yield indexed_to_json(node.get("children"), ctx, path, metadata)
+    if selected or children:
+        result["$children"] = children
+    return _NodeProjection(result)
 
 
-def attributes_to_json(attributes: object, ctx: JsonContext, path: str) -> dict[str, object] | None:
-    if not isinstance(attributes, list):
-        return None
+def attributes_to_json(attributes: object, ctx: JsonContext, path: str) -> Generator:
+    # Compiled assignments hold an annotations map. Nested source values
+    # retain the parser's attribute blocks, including nested annotations.
+    if isinstance(attributes, dict):
+        blocks = [attributes]
+    elif isinstance(attributes, list):
+        blocks = [block.get("entries") for block in attributes if isinstance(block, dict)]
+    else:
+        return {}
     result: dict[str, object] = {}
-    for attribute in attributes:
-        if not isinstance(attribute, dict):
-            continue
-        entries = attribute.get("entries")
+    nested: dict[str, object] = {}
+    for entries in blocks:
         if not isinstance(entries, dict):
             continue
         for key, entry in entries.items():
@@ -489,11 +582,13 @@ def attributes_to_json(attributes: object, ctx: JsonContext, path: str) -> dict[
             entry_path = f"{path}.@.{format_annotation_key(key)}"
             if not ctx.projection.includes(entry_path):
                 continue
-            if key in RESERVED_OBJECT_KEYS:
+            if key in RESERVED_OBJECT_KEYS or key in {"@items", "@sourceItems"}:
                 ctx.emit("error", "FINALIZE_RESERVED_KEY", f"Reserved key cannot be materialized in JSON output: {key}", entry_path, entry.get("span"))
                 continue
-            result[key] = value_to_json(entry.get("value"), ctx, entry_path, entry.get("datatype"))
-    return result or None
+            yield materialize_entry(entry, ctx, entry_path, key, result, nested)
+    if nested:
+        result["@"] = nested
+    return result
 
 
 def reference_to_json(prefix: str, value: dict[str, object], ctx: JsonContext, path: str, emit_diagnostic: bool = True) -> str:
@@ -592,10 +687,11 @@ def consume_clone_budget(
     path: str,
     span: object,
 ) -> bool:
-    if ctx.max_materialized_weight is None:
+    # The outer reservation already includes every nested expansion.
+    if ctx.max_materialized_weight is None or ctx.active_clone_paths:
         return True
 
-    weight = measure_materialized_weight(value, ctx, target_path, set())
+    weight, _ = visit(measure_materialized_weight(value, ctx, path, {target_path}, cloned=True))
     next_weight = ctx.materialized_weight + weight
     if next_weight <= ctx.max_materialized_weight:
         ctx.materialized_weight = next_weight
@@ -612,113 +708,74 @@ def consume_clone_budget(
 
 
 def measure_materialized_weight(
-    value: dict[str, object],
-    ctx: JsonContext,
-    current_path: str,
-    stack: set[str],
-) -> int:
-    if current_path in stack:
-        return 1
+    value: dict[str, object], ctx: JsonContext, path: str, stack: set[str], *, cloned: bool = False,
+) -> Generator:
+    """Return (AES occurrences, value present) at the receiving source path.
 
-    value_type = value.get("type")
-    if value_type in {
-        "StringLiteral",
-        "ProseLiteral",
-        "NumberLiteral",
-        "InfinityLiteral",
-        "NaNLiteral",
-        "NullLiteral",
-        "BooleanLiteral",
-        "ToggleLiteral",
-        "HexLiteral",
-        "RadixLiteral",
-        "EncodingLiteral",
-        "SeparatorLiteral",
-        "SymbolicLiteral",
-        "DateLiteral",
-        "DateTimeLiteral",
-        "TimeLiteral",
-        "PointerReference",
-    }:
-        return 1
-
-    if value_type == "CloneReference":
-        target_path = reference_target_path(value.get("path"))
-        cached = ctx.materialized_weight_cache.get(target_path)
-        if cached is not None:
-            return cached
-        resolved = reference_target_value(target_path, ctx)
-        if not isinstance(resolved, dict):
-            return 1
-        next_stack = set(stack)
-        next_stack.add(current_path)
-        weight = measure_materialized_weight(resolved, ctx, target_path, next_stack)
-        ctx.materialized_weight_cache[target_path] = weight
-        return weight
-
-    if value_type == "ObjectNode":
-        bindings = value.get("bindings")
-        if not isinstance(bindings, list):
-            return 0
-        return sum(
-            measure_binding_weight(binding, ctx, format_child_path(current_path, str(binding.get("key", ""))), stack)
-            for binding in bindings
-            if isinstance(binding, dict)
-        )
-
-    if value_type in {"ListNode", "TupleLiteral"}:
-        elements = value.get("elements")
-        if not isinstance(elements, list):
-            return 0
-        return sum(
-            measure_materialized_weight(element, ctx, f"{current_path}[{index}]", stack)
-            for index, element in enumerate(elements)
-            if isinstance(element, dict)
-        )
-
-    if value_type == "NodeLiteral":
-        children = value.get("children")
-        attributes = value.get("attributes")
-        attributes_weight = measure_attributes_weight(attributes, ctx, current_path, stack)
-        children_weight = 0
-        if isinstance(children, list):
-            children_weight = sum(
-                measure_materialized_weight(child, ctx, f"{current_path}[{index}]", stack)
-                for index, child in enumerate(children)
-                if isinstance(child, dict)
-            )
-        return 1 + attributes_weight + children_weight
-
-    return 1
-
-
-def measure_binding_weight(binding: dict[str, object], ctx: JsonContext, path: str, stack: set[str]) -> int:
-    value = binding.get("value")
+    Metadata can contribute weight without producing an array element. Object
+    ancestors carry member metadata, whereas an array of omitted items does
+    not survive. Only whole subtrees are reusable at other destinations.
+    """
+    kind = value.get("type")
+    selected = ctx.projection.selected(path)
+    if kind == "CloneReference":
+        target = reference_target_path(value.get("path"))
+        if (target in stack or target in ctx.active_paths
+                or ctx.max_reference_depth is not None and len(stack) >= ctx.max_reference_depth):
+            # The nested diagnostic token occupies one slot in the copy.
+            return 1, True
+        key = (target, len(stack) if ctx.max_reference_depth is not None else 0)
+        if selected and key in ctx.materialized_weight_cache:
+            return ctx.materialized_weight_cache[key]
+        resolved = reference_target_value(target, ctx)
+        if resolved is None:
+            return 0, selected
+        stack.add(target)
+        result = yield measure_materialized_weight(resolved, ctx, path, stack, cloned=True)
+        stack.remove(target)
+        if selected:
+            ctx.materialized_weight_cache[key] = result
+        return result
+    if kind == "TypedValue":
+        if cloned:
+            return (yield measure_materialized_weight(value["value"], ctx, path, stack, cloned=True))
+        return (yield measure_binding_weight(value, ctx, path, stack))
     total = 0
-    if isinstance(value, dict):
-        total += measure_materialized_weight(value, ctx, path, stack)
-    total += measure_attributes_weight(binding.get("attributes"), ctx, path, stack)
-    return total
+    present = selected
+    if kind == "ObjectNode":
+        for binding in value.get("bindings", []):
+            child = format_child_path(path, binding["key"])
+            if binding["key"] not in RESERVED_OBJECT_KEYS and ctx.projection.includes(child):
+                weight, emitted = yield measure_binding_weight(binding, ctx, child, stack)
+                total += weight
+                present |= emitted or weight > 0
+    elif kind in {"ListNode", "TupleLiteral", "NodeLiteral"}:
+        if kind == "NodeLiteral" and not cloned:
+            total += yield measure_attributes_weight(value.get("attributes"), ctx, path, stack)
+        for index, child in enumerate(value.get("children" if kind == "NodeLiteral" else "elements", [])):
+            child_path = f"{path}[{index}]"
+            if ctx.projection.includes(child_path):
+                weight, emitted = yield measure_materialized_weight(child, ctx, child_path, stack)
+                total += weight
+                present |= emitted
+    return min(total + int(present), ctx.max_materialized_weight + 1), present
 
 
-def measure_attributes_weight(attributes: object, ctx: JsonContext, path: str, stack: set[str]) -> int:
-    if not isinstance(attributes, list):
-        return 0
+def measure_binding_weight(binding: dict[str, object], ctx: JsonContext, path: str, stack: set[str]) -> Generator:
+    total, present = yield measure_materialized_weight(binding["value"], ctx, path, stack)
+    total += yield measure_attributes_weight(binding.get("attributes"), ctx, path, stack)
+    return total, present
+
+
+def measure_attributes_weight(attributes: object, ctx: JsonContext, path: str, stack: set[str]) -> Generator:
     total = 0
-    for attribute in attributes:
-        if not isinstance(attribute, dict):
-            continue
-        entries = attribute.get("entries")
-        if not isinstance(entries, dict):
-            continue
-        for key, entry in entries.items():
-            if not isinstance(key, str) or not isinstance(entry, dict):
-                continue
-            entry_path = f"{path}.@.{format_annotation_key(key)}"
-            value = entry.get("value")
-            if isinstance(value, dict):
-                total += measure_materialized_weight(value, ctx, entry_path, stack)
-            total += measure_attributes_weight(entry.get("attributes"), ctx, entry_path, stack)
+    if isinstance(attributes, list):
+        for block in attributes:
+            for key, entry in block.get("entries", {}).items():
+                entry_path = f"{path}.@.{format_annotation_key(key)}"
+                if ctx.projection.includes(entry_path):
+                    weight, _ = yield measure_binding_weight(entry, ctx, entry_path, stack)
+                    total += weight
     return total
 
 
@@ -776,8 +833,13 @@ def infer_header(aes: object) -> dict[str, object] | None:
 
 
 def is_top_level_path(path: str) -> bool:
-    if path.startswith('$.["') and path.endswith('"]'):
-        return True
+    if path.startswith('$.["'):
+        # A quoted descendant can end in the same delimiter.
+        try:
+            _, end = json.JSONDecoder().raw_decode(path, 3)
+        except ValueError:
+            return False
+        return path[end:] == "]"
     if not path.startswith("$."):
         return False
     suffix = path[2:]

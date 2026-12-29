@@ -257,7 +257,7 @@ For example:
 ```aeon
 values:list = [@{unit:string = "cm"}:int32 = 3]
 pair:tuple = (:float64 = 10.5, :float64 = 2.0)
-page:node = <page(@{role:string = "title"}:string = "Hello")>
+<page:node(@{role:string = "title"}:string = "Hello")>
 ```
 
 Reserved attribute keys now matter at parse time, not only during projection.
@@ -265,6 +265,7 @@ Implementations should reject metadata-reserved names such as:
 
 - `@`
 - `@items`
+- `@sourceItems`
 - `__proto__`
 - `constructor`
 - `prototype`
@@ -292,6 +293,13 @@ Important rule:
 Node children remain distinct in the value model, but implementations should not
 invent a second path sigil for node-child indexing.
 
+## Inspecting radix values
+
+After lexical validation, strip the leading `%` and visual underscores from
+the logical value. Preserve sign, case, point placement and zeros. Both
+`%+00_FF.0_0` and `%+00FF.00` yield `+00FF.00`. Keep the complete spelling in
+raw token metadata where available. Encoding payloads retain their underscores.
+
 ## Finalized Metadata Projection
 
 Default JSON finalization should preserve payload shape and keep attributes in
@@ -310,7 +318,7 @@ Binding-level attributes project under `@.<binding>`:
 }
 ```
 
-Indexed child attributes project under `@items` keyed by index:
+Indexed child attributes use the output index under `@items`.
 
 ```json
 {
@@ -333,8 +341,78 @@ The same `@items` projection applies to:
 - tuples
 - node children
 
-Implementations should reject user-authored attribute keys that would collide
-with this metadata namespace rather than silently dropping or shadowing them.
+In projected JSON, each selected path includes its complete subtree. Implicit
+ancestors carry only requested data. For example, selecting `$.pill.@.id`
+on a named node omits the tag and children. Selecting a scalar attribute
+leaves the scalar value out of the document.
+
+Compact arrays in source order. Repeated paths and overlapping subtrees
+contribute each item once. Keep selection, diagnostic and reference paths
+in source coordinates. Linked projections map a selected target to its
+output position and report an omitted target.
+
+Use `@sourceItems` for independently selected attributes whose owning
+items are omitted. Each index in this namespace refers to the source.
+For example, selecting `$.sizes[3]` and `$.sizes[1].@.stock` from
+`sizes = ["S", @{stock=2}="M", "L", @{stock=5}="XL"]` gives
+
+```json
+{
+  "sizes": ["XL"],
+  "@": {
+    "sizes": {
+      "@items": {"0": {"stock": 5}},
+      "@sourceItems": {"1": {"stock": 2}}
+    }
+  }
+}
+```
+
+Apply these rules recursively. Omit empty metadata namespaces. Reserve
+both names in attribute blocks and allow them as ordinary member names.
+
+### Clones in finalized JSON
+
+This is a breaking change to the weight counter. The effective Telex configuration
+in TypeScript, Rust and Python and the TypeScript Film configuration identify
+the calculation as `aes-occurrences-v1` in `materialized_weight_model`
+(TypeScript `materializedWeightModel`). The file version continues to identify
+the supplied numeric limits. Loading a 1.0.0 file does not restore leaf counting.
+Review existing limits before upgrading. For example, copying an empty list
+now requires one unit and copying a single-element scalar list requires two.
+
+
+Copy the target value, leaving its binding attributes at the source. Keep
+the receiver's own attributes. Bindings inside a copied container retain
+their attributes. An indexed item follows the same rule as a named binding.
+Cloning a node directly copies its tag and ordered children. Place attributes
+according to the resulting kind, including when the target is another clone.
+
+```aeon
+<pill@{id="primary"}("Go")>
+copy@{id="secondary"} = ~pill
+```
+
+Selecting `$.copy` yields the following document.
+
+```json
+{"copy":{"$node":"pill","@":{"id":"secondary"},"$children":["Go"]}}
+```
+
+Selecting only `$.copy.@.id` yields `{"copy":{"@":{"id":"secondary"}}}`.
+The first projection costs two units of materialized weight (node and
+child). The second costs zero because the receiver supplied the id.
+
+When configured, `max_materialized_weight` counts one unit for each
+portable AES occurrence produced by expansion. Count empty containers,
+copied attributes and required structural ancestors in the projection.
+Omitted owners, JSON wrappers, unselected siblings and the replaced token
+cost zero. Apply this recursively inside attributes. Reserve each outer
+copy before expansion and charge its descendants once per destination.
+Reusing cached values must preserve both logical depth and weight.
+For `a=1, b=[~a,~a], c=[~b,~b]`, full expansion costs eight units.
+On exhaustion report `FINALIZE_REFERENCE_BUDGET_EXCEEDED` at the receiver
+and retain the clone token in diagnostic output.
 
 ## AEOS Attribute Constraints
 

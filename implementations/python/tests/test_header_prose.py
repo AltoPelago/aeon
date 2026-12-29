@@ -367,7 +367,19 @@ class HeaderProseTests(unittest.TestCase):
                     continue
                 self.assertTrue(loaded.ok)
                 plane = "header" if prefix.startswith(":") else "payload"
-                self.assertEqual(loaded.document[plane], {"x": [1]})
+                # Indexed metadata is preserved throughout the full portable
+                # depth. Walk iteratively so the check has no host stack limit.
+                self.assertEqual(loaded.document[plane]["x"], [1])
+                owner = loaded.document[plane]["@"]["x"]
+                for level in range(depth):
+                    item = owner["@items"]["0"]
+                    self.assertEqual(item["k"], 1)
+                    nested = item["@"]["k"]
+                    if level == depth - 1:
+                        self.assertEqual(nested, {"k": "x"})
+                    else:
+                        self.assertEqual(nested["k"], [1])
+                        owner = nested["@"]["k"]
                 events = aeon.project_aes(loaded.compile)
                 self.assertEqual(len(events), 3 * depth + 1)
                 self.assertEqual(events[-1]["value"], "x")

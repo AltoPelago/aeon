@@ -9,6 +9,7 @@ import {
     type TelexRecord,
     type TelexValidationOptions,
 } from '@altopelago/aeon-aes';
+import { attachAttributes, ProjectedNode } from './projection.js';
 import type { Diagnostic, FinalizeJsonResult, FinalizeMeta, FinalizeScope, JsonObject, JsonValue } from './types.js';
 
 export interface FinalizePortableJsonOptions extends TelexValidationOptions {
@@ -45,7 +46,7 @@ interface MaterializeContext {
     readonly body: PlaneIndex;
     readonly header: PlaneIndex;
     readonly maxMaterializedWeight?: number;
-    readonly maxReferenceDepth?: number;
+    readonly maxReferenceDepth: number;
     readonly activeClonePaths: string[];
     readonly materializedWeightCache: Map<string, number>;
     materializedWeight: number;
@@ -96,9 +97,7 @@ export function finalizePortableJson(
         ...(options.maxMaterializedWeight !== undefined
             ? { maxMaterializedWeight: options.maxMaterializedWeight }
             : {}),
-        ...(options.maxReferenceDepth !== undefined
-            ? { maxReferenceDepth: options.maxReferenceDepth }
-            : {}),
+        maxReferenceDepth: options.maxReferenceDepth ?? 64,
         activeClonePaths: [],
         materializedWeightCache: new Map(),
         materializedWeight: 0,
@@ -169,21 +168,34 @@ function materializeRoot(index: PlaneIndex, ctx: MaterializeContext): JsonObject
         // The plane is already selected. A decoded "aeon:" prefix is literal data.
         const key = child.segment.key;
         if (!safeMember(key, child.address, ctx)) continue;
-        object[key] = materializeRecord(child, ctx);
-        const metadata = recordMetadata(child, ctx);
-        if (metadata !== null) attributes[key] = metadata;
+        object[key] = materializeEntry(child, ctx, child.address, attributes, key);
     }
 
     if (Object.keys(attributes).length > 0) object['@'] = attributes;
     return object;
 }
 
+function materializeEntry(
+    indexed: IndexedRecord, ctx: MaterializeContext, outputPath: string, annotations: JsonObject, key: string,
+): JsonValue {
+    // Authored node heads precede their children. Clone receivers expand
+    // their attributes independently after the payload's reservation.
+    const metadata: JsonObject = {};
+    const node = indexed.record.kind === 'NodeLiteral';
+    const head = node ? attributesToJson(indexed, ctx, outputPath) : null;
+    const value = materializeRecord(indexed, ctx, outputPath, metadata);
+    attachAttributes(value, node ? head : attributesToJson(indexed, ctx, outputPath), metadata);
+    if (Object.keys(metadata).length) annotations[key] = metadata;
+    return value instanceof ProjectedNode ? value.fields : value;
+}
+
 function materializeRecord(
     indexed: IndexedRecord,
     ctx: MaterializeContext,
-    outputPath = indexed.address,
+    outputPath: string,
+    metadata: JsonObject,
     receiver = indexed.record,
-): JsonValue {
+): JsonValue | ProjectedNode {
     const { record } = indexed;
     switch (record.kind) {
         case 'ProseLiteral':
@@ -219,11 +231,11 @@ function materializeRecord(
             return materializeObject(indexed, ctx, outputPath);
         case 'ListNode':
         case 'TupleLiteral':
-            return materializeIndexed(indexed, ctx, outputPath);
+            return materializeIndexed(indexed, ctx, outputPath, metadata);
         case 'NodeLiteral':
-            return materializeNode(indexed, ctx, outputPath);
+            return materializeNode(indexed, ctx, outputPath, metadata);
         case 'CloneReference':
-            return materializeClone(indexed, ctx, outputPath, receiver);
+            return materializeClone(indexed, ctx, outputPath, metadata, receiver);
         case 'PointerReference':
             report(ctx, `Pointer reference remains symbolic during JSON materialization: ${referenceToken('~>', record.value ?? '')}`, 'FINALIZE_UNRESOLVED_REFERENCE', outputPath);
             return referenceToken('~>', record.value ?? '');
@@ -243,46 +255,46 @@ function materializeObject(indexed: IndexedRecord, ctx: MaterializeContext, outp
         const key = child.segment.key;
         const childPath = descendantPath(indexed, child, outputPath);
         if (!safeMember(key, childPath, ctx)) continue;
-        object[key] = materializeRecord(child, ctx, childPath);
-        const metadata = recordMetadata(child, ctx, childPath);
-        if (metadata !== null) attributes[key] = metadata;
+        object[key] = materializeEntry(child, ctx, childPath, attributes, key);
     }
 
     if (Object.keys(attributes).length > 0) object['@'] = attributes;
     return object;
 }
 
-function materializeIndexed(indexed: IndexedRecord, ctx: MaterializeContext, outputPath: string): JsonValue[] {
+function materializeIndexed(indexed: IndexedRecord, ctx: MaterializeContext, outputPath: string, metadata: JsonObject): JsonValue[] {
     const index = planeFor(indexed, ctx);
     const children = structuralChildren(index, indexed.address)
         .filter((child): child is IndexedRecord & { segment: { type: 'index'; index: bigint } } => child.segment.type === 'index')
         .sort((left, right) => left.segment.index < right.segment.index ? -1 : left.segment.index > right.segment.index ? 1 : 0);
     const values: JsonValue[] = [];
+    const itemAttributes: JsonObject = {};
     for (const child of children) {
         if (child.segment.index !== BigInt(values.length)) {
             report(ctx, `Indexed AES container cannot materialize non-contiguous index ${child.segment.index}`, 'FINALIZE_NON_CONTIGUOUS_INDEX', outputPath, true);
             continue;
         }
-        values.push(materializeRecord(child, ctx, descendantPath(indexed, child, outputPath)));
+        const childPath = descendantPath(indexed, child, outputPath);
+        values.push(materializeEntry(child, ctx, childPath, itemAttributes, String(values.length)));
     }
+    if (Object.keys(itemAttributes).length) metadata['@items'] = itemAttributes;
     return values;
 }
 
-function materializeNode(indexed: IndexedRecord, ctx: MaterializeContext, outputPath: string): JsonValue {
-    const attributes = attributesToJson(indexed, ctx, outputPath);
-    return {
+function materializeNode(indexed: IndexedRecord, ctx: MaterializeContext, outputPath: string, metadata: JsonObject): ProjectedNode {
+    return new ProjectedNode({
         $node: indexed.record.tag ?? '',
-        ...(attributes !== null ? { '@': attributes } : {}),
-        $children: materializeIndexed(indexed, ctx, outputPath),
-    };
+        $children: materializeIndexed(indexed, ctx, outputPath, metadata),
+    });
 }
 
 function materializeClone(
     indexed: IndexedRecord,
     ctx: MaterializeContext,
     outputPath: string,
+    metadata: JsonObject,
     receiver: PortableRecord,
-): JsonValue {
+): JsonValue | ProjectedNode {
     const targetPath = indexed.record.value ?? '';
     const target = ctx.body.byAddress.get(targetPath);
     if (target === undefined) {
@@ -295,14 +307,14 @@ function materializeClone(
     }
 
     const observedDepth = ctx.activeClonePaths.length + 1;
-    if (ctx.maxReferenceDepth !== undefined && observedDepth > ctx.maxReferenceDepth) {
+    if (observedDepth > ctx.maxReferenceDepth) {
         report(ctx, `Reference materialization depth ${observedDepth} exceeds maxReferenceDepth ${ctx.maxReferenceDepth}`, 'FINALIZE_REFERENCE_DEPTH_EXCEEDED', outputPath, true);
         return referenceToken('~', targetPath);
     }
 
-    if (ctx.maxMaterializedWeight !== undefined) {
-        const weight = measureWeight(target, ctx, new Set());
-        const observed = ctx.materializedWeight + weight;
+    if (ctx.maxMaterializedWeight !== undefined && !ctx.activeClonePaths.length) {
+        const weight = measureWeight(target, ctx, new Set(), 1);
+        const observed = addWeight(ctx.materializedWeight, weight);
         if (observed > ctx.maxMaterializedWeight) {
             report(ctx, `Reference materialization budget exceeded for '${targetPath}' (budget=maxMaterializedWeight, observed=${observed}, limit=${ctx.maxMaterializedWeight})`, 'FINALIZE_REFERENCE_BUDGET_EXCEEDED', outputPath, true);
             return referenceToken('~', targetPath);
@@ -312,75 +324,42 @@ function materializeClone(
 
     ctx.activeClonePaths.push(targetPath);
     try {
-        return materializeRecord(target, ctx, outputPath, receiver);
+        return materializeRecord(target, ctx, outputPath, metadata, receiver);
     } finally {
         ctx.activeClonePaths.pop();
     }
 }
 
+function addWeight(left: number, right: number): number {
+    return right > Number.MAX_SAFE_INTEGER - left ? Infinity : left + right;
+}
+
 function measureWeight(
-    indexed: IndexedRecord, ctx: MaterializeContext, stack: Set<string>, includeMetadata = false,
+    indexed: IndexedRecord, ctx: MaterializeContext, stack: Set<string>, depth: number, includeMetadata = false,
 ): number {
-    const cacheKey = `${includeMetadata ? 'member' : 'value'}:${indexed.address}`;
+    if (depth > ctx.maxReferenceDepth || stack.has(indexed.address)) return 1;
+    const cacheKey = `${depth}:${includeMetadata ? 'member' : 'value'}:${indexed.address}`;
     const cached = ctx.materializedWeightCache.get(cacheKey);
     if (cached !== undefined) return cached;
-    if (stack.has(indexed.address)) return 1;
-    const nextStack = new Set(stack);
-    nextStack.add(indexed.address);
+    stack.add(indexed.address);
     const index = planeFor(indexed, ctx);
-    const kind = indexed.record.kind;
-    let weight: number;
-
-    switch (kind) {
-        case 'ObjectNode':
-            weight = structuralChildren(index, indexed.address)
-                .reduce((sum, child) => sum + measureWeight(child, ctx, nextStack, true), 0);
-            break;
-        case 'ListNode':
-        case 'TupleLiteral':
-        case 'NodeLiteral': {
-            const children = structuralChildren(index, indexed.address);
-            weight = children.reduce((sum, child) => sum + measureWeight(child, ctx, nextStack), 0);
-            if (kind === 'NodeLiteral') weight += 1;
-            if (includeMetadata) {
-                for (const child of children) {
-                    if (child.segment.type === 'index' && child.record.kind !== 'NodeLiteral') {
-                        weight += measureAttributeWeight(child, ctx, index, nextStack);
-                    }
-                }
-            }
-            break;
+    let weight = 1;
+    if (indexed.record.kind === 'CloneReference') {
+        const target = ctx.body.byAddress.get(indexed.record.value ?? '');
+        if (target) weight = measureWeight(target, ctx, stack, depth + 1);
+    } else {
+        for (const child of structuralChildren(index, indexed.address)) {
+            weight = addWeight(weight, measureWeight(child, ctx, stack, depth, true));
         }
-        case 'CloneReference': {
-            const target = ctx.body.byAddress.get(indexed.record.value ?? '');
-            weight = target === undefined ? 1 : measureWeight(target, ctx, nextStack);
-            break;
+    }
+    if (includeMetadata) {
+        for (const attr of attributeChildren(index, indexed.address)) {
+            weight = addWeight(weight, measureWeight(attr, ctx, stack, depth, true));
         }
-        default:
-            weight = 1;
     }
-    if (kind === 'NodeLiteral' || includeMetadata) {
-        weight += measureAttributeWeight(indexed, ctx, index, nextStack);
-    }
+    stack.delete(indexed.address);
     ctx.materializedWeightCache.set(cacheKey, weight);
     return weight;
-}
-
-function measureAttributeWeight(
-    indexed: IndexedRecord, ctx: MaterializeContext, index: PlaneIndex, stack: Set<string>,
-): number {
-    return attributeChildren(index, indexed.address)
-        .reduce((sum, child) => sum + measureWeight(child, ctx, stack, true), 0);
-}
-
-function recordMetadata(indexed: IndexedRecord, ctx: MaterializeContext, outputPath = indexed.address): JsonObject | null {
-    // The node JSON value already contains its own attributes.
-    const own = indexed.record.kind === 'NodeLiteral' ? null : attributesToJson(indexed, ctx, outputPath);
-    const itemAttributes = indexedItemAttributes(indexed, ctx, outputPath);
-    if (own !== null && itemAttributes !== null) return { ...own, '@items': itemAttributes };
-    if (own !== null) return own;
-    if (itemAttributes !== null) return { '@items': itemAttributes };
-    return null;
 }
 
 function attributesToJson(indexed: IndexedRecord, ctx: MaterializeContext, outputPath: string): JsonObject | null {
@@ -390,26 +369,10 @@ function attributesToJson(indexed: IndexedRecord, ctx: MaterializeContext, outpu
     for (const child of attributeChildren(index, indexed.address)) {
         const key = child.segment.type === 'attribute' ? child.segment.key : '';
         const childPath = descendantPath(indexed, child, outputPath);
-        if (!safeMember(key, childPath, ctx)) continue;
-        object[key] = materializeRecord(child, ctx, childPath);
-        const childMetadata = recordMetadata(child, ctx, childPath);
-        if (childMetadata !== null) nested[key] = childMetadata;
+        if (!safeMember(key, childPath, ctx, true)) continue;
+        object[key] = materializeEntry(child, ctx, childPath, nested, key);
     }
     if (Object.keys(nested).length > 0) object['@'] = nested;
-    return Object.keys(object).length > 0 ? object : null;
-}
-
-function indexedItemAttributes(indexed: IndexedRecord, ctx: MaterializeContext, outputPath: string): JsonObject | null {
-    const index = planeFor(indexed, ctx);
-    const owners = indexed.record.kind === 'NodeLiteral' || indexed.record.kind === 'ListNode' || indexed.record.kind === 'TupleLiteral'
-        ? structuralChildren(index, indexed.address)
-        : [];
-    const object: JsonObject = {};
-    for (const owner of owners) {
-        if (owner.segment.type !== 'index' || owner.record.kind === 'NodeLiteral') continue;
-        const attributes = attributesToJson(owner, ctx, descendantPath(indexed, owner, outputPath));
-        if (attributes !== null) object[String(owner.segment.index)] = attributes;
-    }
     return Object.keys(object).length > 0 ? object : null;
 }
 
@@ -488,8 +451,8 @@ function report(
     else ctx.warnings.push(diagnostic);
 }
 
-function safeMember(key: string, path: string, ctx: MaterializeContext): boolean {
-    if (!RESERVED_OBJECT_KEYS.has(key)) return true;
+function safeMember(key: string, path: string, ctx: MaterializeContext, attribute = false): boolean {
+    if (!RESERVED_OBJECT_KEYS.has(key) && !(attribute && (key === '@items' || key === '@sourceItems'))) return true;
     report(ctx, `Reserved key: ${key}`, 'FINALIZE_RESERVED_KEY', path, true);
     return false;
 }

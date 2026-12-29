@@ -19,6 +19,13 @@ impl RadixBaseResolution {
     }
 }
 
+/// Logical radix payload. Preserve signs, digit case, point and significant
+/// representation width without interpreting the payload in a numeric base.
+#[must_use]
+pub fn normalize_radix_literal(raw: &str) -> String {
+    raw.strip_prefix('%').unwrap_or(raw).replace('_', "")
+}
+
 /// Resolve a finite number spelling to an exact integral radix in 2..=64.
 /// Work is linear in the input length, never in the represented exponent.
 #[must_use]

@@ -3590,7 +3590,7 @@ fn render_value_json_string(value: &Value) -> String {
         ),
         Value::RadixLiteral { raw } => format!(
             "{{\"type\":\"RadixLiteral\",\"value\":\"{}\",\"raw\":\"{}\"}}",
-            escape_json(raw.trim_start_matches('%')),
+            escape_json(&aeon_core::normalize_radix_literal(raw)),
             escape_json(raw)
         ),
         Value::SansaAddressLiteral { raw, canonical, .. } => format!(
@@ -4294,7 +4294,7 @@ fn core_value_to_aeos(value: &Value) -> EventValue {
             structural_id: None,
             value_type: String::from("RadixLiteral"),
             raw: Some(raw.clone()),
-            value: Some(JsonValue::String(raw.trim_start_matches('%').to_string())),
+            value: Some(JsonValue::String(aeon_core::normalize_radix_literal(raw))),
             path: None,
             elements: Vec::new(),
             bindings: Vec::new(),
@@ -6180,7 +6180,7 @@ mod tests {
         assert_eq!(by_key["enc"]["value"]["value"], "QmFzZTY0IQ==");
         assert_eq!(by_key["rad"]["value"]["type"], "RadixLiteral");
         assert_eq!(by_key["rad"]["value"]["raw"], "%+A_!_&z");
-        assert_eq!(by_key["rad"]["value"]["value"], "+A_!_&z");
+        assert_eq!(by_key["rad"]["value"]["value"], "+A!&z");
     }
 
     #[test]

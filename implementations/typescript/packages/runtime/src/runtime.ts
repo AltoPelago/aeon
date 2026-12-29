@@ -404,9 +404,14 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
         }
     }
 
-    const resolved = resolveRefs(aes, {
+    // JSON must decide which occurrences survive projection and reserve
+    // weight before copying. Eager expansion would bypass both decisions.
+    const deferExpansion = (output === 'json' || output === 'linked-json')
+        && (options.materialization === 'projected' || options.maxMaterializedWeight !== undefined);
+    const resolved = deferExpansion ? { aes, meta: undefined } : resolveRefs(aes, {
         mode,
         ...(options.maxReferenceDepth !== undefined ? { maxReferenceDepth: options.maxReferenceDepth } : {}),
+        ...(options.maxMaterializedWeight !== undefined ? { maxMaterializedWeight: options.maxMaterializedWeight } : {}),
     });
     appendResolveDiagnostics(errors, warnings, resolved.meta?.errors, 'error');
     appendResolveDiagnostics(errors, warnings, resolved.meta?.warnings, 'warning');

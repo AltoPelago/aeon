@@ -141,12 +141,15 @@ export interface FinalizedEntry {
 - References (`~` / `~>`) emit diagnostics and are preserved as string tokens.
 - `finalizeJson(...)` materializes clone references into concrete JSON values and can enforce `maxMaterializedWeight` and `maxReferenceDepth` to fail closed on clone-amplification growth.
 - `finalizeLinkedJson(...)` is the opt-in live materialization variant for `~>` pointer aliases.
-- `maxMaterializedWeight` is an implementation-facing budget control, not a Core or AEOS conformance surface.
+- `maxMaterializedWeight` counts the portable AES occurrences copied into the result, including expanded roots, retained attributes and empty containers. Each destination reserves its full selected subtree once. A failed reservation leaves the clone token and the remaining budget intact.
+- A clone copies the target value and its contained bindings. The receiver retains its own attributes. On a cloned node these appear inline under `@` even when only that attribute was requested for a named node.
 - `maxReferenceDepth` is an implementation-facing budget control, not a Core or AEOS conformance surface.
 - Binding attributes project under reserved `@` objects in JSON output.
 - Exact keys `@`, `$`, `$node`, and `$children` are reserved in JSON/node materialization and produce deterministic errors on collision.
 - Node values project with reserved `$node`, optional `@`, and `$children` members.
-- `materialization: 'projected'` keeps only the requested `includePaths` and the ancestors needed to reach them.
+- In projected JSON, each requested path includes its subtree. Implicit ancestors carry only selected data. Selecting `$.pill.@.id` on a node emits its `@` object with `id` and omits `$node` and `$children`.
+- Lists, tuples and node children compact in source order. Repeated or overlapping paths include each item once. Selectors, diagnostics and pointer resolution use source indices.
+- Indexed attributes on emitted items use `@items` with compacted output indices. Attributes selected independently of an omitted item use `@sourceItems` with original indices. These two keys are reserved in attributes.
 - `scope: 'header' | 'full'` requires parsed header metadata and can emit header-only or `{ header, payload }` views.
 
 ## Output Profiles

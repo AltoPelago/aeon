@@ -245,6 +245,32 @@ test('runtime forwards clone reference depth limits to resolution', () => {
     assert.equal(result.document, undefined);
 });
 
+test('runtime enforces transitive depth even after resolving earlier events', () => {
+    const source = 'a=1\nb=~a\nc=~b\nd=~c';
+    const failed = runRuntime(source, { output: 'json', maxReferenceDepth: 2 });
+    assert.equal(failed.document, undefined);
+    assert.ok(failed.meta.errors.some(diag => diag.phase === 7 && diag.code === 'RESOLVE_REFERENCE_DEPTH_EXCEEDED'));
+    const accepted = runRuntime(source, { output: 'json', maxReferenceDepth: 3 });
+    assert.deepEqual(accepted.meta.errors, []);
+    assert.equal(accepted.aes.at(-1)?.value.type, 'NumberLiteral');
+});
+
+test('runtime reserves JSON clone weight at the receiving path before expansion', () => {
+    for (const output of ['json', 'linked-json'] as const) {
+        const source = 'a=1\nb=[~a,~a]\nc=[~b,~b]';
+        const failed = runRuntime(source, { output, maxMaterializedWeight: 7 });
+        assert.deepEqual(failed.meta.errors.map(e => [e.phase, e.code, e.path]), [
+            [8, 'FINALIZE_REFERENCE_BUDGET_EXCEEDED', '$.c[1]'],
+        ]);
+        assert.deepEqual(failed.document, { a: 1, b: [1, 1], c: [[1, 1], '~b'] });
+        assert.deepEqual(runRuntime(source, { output, maxMaterializedWeight: 8 }).meta.errors, []);
+        const projected = runRuntime(source, { output, maxMaterializedWeight: 2,
+            materialization: 'projected', includePaths: ['$.c[1][0]'] });
+        assert.deepEqual(projected.meta.errors, []);
+        assert.deepEqual(projected.document, { c: [[1]] });
+    }
+});
+
 test('loose mode continues after schema errors', () => {
     const schema: SchemaV1 = {
         rules: [
@@ -545,4 +571,18 @@ test('runtime preset rich enables allow_custom datatype policy', () => {
 
     assert.equal(result.meta.errors.length, 0);
     assert.equal((result.document as Record<string, unknown>).stroke, 'ff00ff');
+});
+
+test('linked JSON registers pointers produced by admitted clones at their actual destinations', () => {
+    const source = 'a=1,b=~>a,c=~b';
+    for (const options of [{ maxMaterializedWeight: 1 }, { materialization: 'projected' as const, includePaths: ['$'] }]) {
+        const result = runRuntime(source, { output: 'linked-json', target: 'header-prose', ...options });
+        assert.deepEqual(result.meta.errors, []);
+        const doc = result.document as Record<string, unknown>;
+        doc.c = 77;
+        assert.deepEqual(doc, { a: 77, b: 77, c: 77 });
+    }
+    const omitted = runRuntime(source, { output: 'linked-json', target: 'header-prose',
+        materialization: 'projected', includePaths: ['$.c'] });
+    assert.deepEqual(omitted.meta.errors.map(e => [e.code, e.path]), [['POINTER_TARGET_NOT_MATERIALIZED', '$.c']]);
 });

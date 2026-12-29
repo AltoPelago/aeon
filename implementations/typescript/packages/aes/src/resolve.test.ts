@@ -72,7 +72,7 @@ z=~x.@.tag`);
         assert.strictEqual(value?.type, 'NodeLiteral');
         if (value?.type !== 'NodeLiteral') assert.fail('Expected cloned node');
         assert.strictEqual(value.structuralId, null);
-        assert.strictEqual(value.attributes[0]?.entries.get('role')?.structuralId, null);
+        assert.deepStrictEqual(value.attributes, []);
         assert.strictEqual(value.children[0]?.type, 'TypedValue');
         if (value.children[0]?.type !== 'TypedValue') assert.fail('Expected typed child');
         assert.strictEqual(value.children[0].structuralId, null);
@@ -121,10 +121,33 @@ copy\COPY\ = ~original`);
         assert.strictEqual(copy?.value.type, 'NodeLiteral');
         if (copy?.value.type !== 'NodeLiteral') assert.fail('Expected cloned NodeLiteral');
         assert.strictEqual(copy.value.structuralId, null);
-        assert.strictEqual(copy.value.attributes[0]?.entries.get('role')?.structuralId, null);
+        assert.deepStrictEqual(copy.value.attributes, []);
         assert.strictEqual(copy.value.children[0]?.type, 'TypedValue');
         if (copy.value.children[0]?.type !== 'TypedValue') assert.fail('Expected headed child');
         assert.strictEqual(copy.value.children[0].structuralId, null);
+    });
+
+    it('reserves each authored destination once, including cache hits and nested copies', () => {
+        const events = compileToEvents('a=1\nb=[~a,~a]\nc=[~b,~b]');
+        assert.deepEqual(resolveRefs(events, { maxMaterializedWeight: 8 }).meta?.errors ?? [], []);
+        const limited = resolveRefs(events, { maxMaterializedWeight: 7 });
+        assert.deepEqual(limited.meta?.errors?.map(e => [e.code, e.path]), [
+            ['FINALIZE_REFERENCE_BUDGET_EXCEEDED', '$.c[1]'],
+        ]);
+        assert.deepEqual(limited.aes, []);
+    });
+
+    it('excludes direct node target attributes and retains attributes inside copied containers', () => {
+        const events = compileToEvents('<pill@{id="first"}("Go")>\ncopy@{id="second"}=~pill');
+        const result = resolveRefs(events, { maxMaterializedWeight: 2 });
+        assert.deepEqual(result.meta?.errors ?? [], []);
+        const copy = result.aes.find(e => e.key === 'copy')!;
+        assert.ok(copy.value.type === 'NodeLiteral' && !copy.value.attributes.length);
+        const id = copy.annotations?.get('id')?.value;
+        assert.ok(id?.type === 'StringLiteral' && id.value === 'second');
+        const nested = compileToEvents('box=[<pill@{id="first"}("Go")>]\ncopy=~box');
+        assert.equal(resolveRefs(nested, { maxMaterializedWeight: 3 }).meta?.errors?.[0]?.path, '$.copy');
+        assert.deepEqual(resolveRefs(nested, { maxMaterializedWeight: 4 }).meta?.errors ?? [], []);
     });
 
     it('preserves pointer references', () => {
@@ -176,6 +199,46 @@ copy\COPY\ = ~original`);
         assert.strictEqual((second!.value as any).raw, '20');
     });
 
+    it('charges the logical depth of cached targets against an inclusive budget', () => {
+        const events = compileToEvents('a=1\nb=~a\nc=~b\nd=~c');
+        const rejected = resolveRefs(events, { maxReferenceDepth: 2 });
+        assert.deepEqual(rejected.aes, []);
+        assert.deepEqual(rejected.meta?.errors?.map(e => e.code), ['RESOLVE_REFERENCE_DEPTH_EXCEEDED']);
+        const accepted = resolveRefs(events, { maxReferenceDepth: 3 });
+        assert.equal(accepted.aes.at(-1)?.value.type, 'NumberLiteral');
+    });
+
+    it('defaults to the Aeonic Limits depth of 64 and permits a consumer override', () => {
+        const events = compileToEvents(['x0=1', ...Array.from({ length: 65 }, (_, i) => `x${i + 1}=~x${i}`)].join('\n'));
+        assert.equal(resolveRefs(events.slice(0, 65)).aes.at(-1)?.value.type, 'NumberLiteral');
+        assert.equal(resolveRefs(events).meta?.errors?.[0]?.code, 'RESOLVE_REFERENCE_DEPTH_EXCEEDED');
+        assert.equal(resolveRefs(events, { maxReferenceDepth: 65 }).aes.at(-1)?.value.type, 'NumberLiteral');
+    });
+
+    it('uses the deepest branch of a cached container without adding siblings or symbolic pointers', () => {
+        const events = compileToEvents('a=1\nb=~a\nbox={x=[~b,~b],y=~a,p=~>b}\ncopy=~box\nagain=~copy');
+        assert.equal(resolveRefs(events, { maxReferenceDepth: 3 }).meta?.errors?.[0]?.code,
+            'RESOLVE_REFERENCE_DEPTH_EXCEEDED');
+        assert.equal(resolveRefs(events, { maxReferenceDepth: 4 }).aes.at(-1)?.value.type, 'ObjectNode');
+    });
+
+    it('counts clones in anonymous item attributes when expanding a container', () => {
+        const events = compileToEvents('a=1\nb=~a\nc=[@{p=~b}=0]\nd=~c');
+        assert.equal(resolveRefs(events, { maxReferenceDepth: 2 }).meta?.errors?.[0]?.code,
+            'RESOLVE_REFERENCE_DEPTH_EXCEEDED');
+        const copy = resolveRefs(events, { maxReferenceDepth: 3 }).aes.at(-1)?.value;
+        assert.ok(copy?.type === 'ListNode' && copy.elements[0]?.type === 'TypedValue');
+        assert.equal(copy.elements[0].attributes[0]?.entries.get('p')?.value.type, 'NumberLiteral');
+    });
+
+    it('does not cache incomplete expansions at the expense of later shallow clones', () => {
+        const events = compileToEvents('a=1\nb=~a\nc=~b\nd=~c\ne=~b');
+        const result = resolveRefs(events, { mode: 'loose', maxReferenceDepth: 2 });
+        assert.deepEqual(result.meta?.warnings?.map(w => w.code), ['RESOLVE_REFERENCE_DEPTH_EXCEEDED']);
+        assert.equal(result.aes.find(e => e.key === 'd')?.value.type, 'CloneReference');
+        assert.equal(result.aes.find(e => e.key === 'e')?.value.type, 'NumberLiteral');
+    });
+
     it('fails closed when clone resolution exceeds maxReferenceDepth', () => {
         const events = compileToEvents('a = 1\nb = ~a\nc = ~b');
         const result = resolveRefs(events, { mode: 'strict', maxReferenceDepth: 0 });
@@ -183,4 +246,32 @@ copy\COPY\ = ~original`);
         assert.strictEqual(result.aes.length, 0);
         assert.ok(result.meta?.errors?.some((error) => error.code === 'RESOLVE_REFERENCE_DEPTH_EXCEEDED'));
     });
+});
+
+it('reserves by logical destination independent of reference object identity', () => {
+    for (const source of ['a=1,b=[~a]', 'a=1,b={one=~a}', 'a=1,b=[@{id=~a}=0]']) {
+        const events = compileToEvents(source).map(event => structuredClone(event));
+        assert.deepStrictEqual(resolveRefs(events, { maxMaterializedWeight: 1 }).meta?.errors ?? [], []);
+    }
+    const events = compileToEvents('a=[1,2],b=~a,c=~a');
+    const shared = events.at(-1)!.value;
+    const result = resolveRefs(events.map(e => e.value.type === 'CloneReference' ? { ...e, value: shared } : e),
+        { maxMaterializedWeight: 3 });
+    assert.deepStrictEqual(result.meta?.errors?.map(e => [e.code, e.path]), [['FINALIZE_REFERENCE_BUDGET_EXCEEDED', '$.c']]);
+});
+
+it('reconciles flattened member events without merging unrepresented list occurrences', () => {
+    for (const [source, budget] of [
+        ['a=1,b=[{x=~a}]', 1], ['a=1,b=[[{x@{q=~a}=1}]]', 1],
+        ['b=[{x=1,y=~b.x}]', 1], ['a=1,b=[~a,~a]', 2],
+        ['a=1,b=[{x=~a}],z=~b[0]', 3], ['b=[{x=1,y=~b.x}],z=~b[0]', 4],
+    ] as const) {
+        const ast = parse(tokenize(source).tokens);
+        assert.ok(ast.document);
+        const events = emitEvents(resolvePaths(ast.document)).events.map(event => structuredClone(event));
+        assert.deepStrictEqual(validateReferences(events).errors, []);
+        const result = resolveRefs(events, { maxMaterializedWeight: budget });
+        assert.deepStrictEqual(result.meta?.errors ?? [], []);
+        assert.ok(resolveRefs(events, { maxMaterializedWeight: budget - 1 }).meta?.errors?.length);
+    }
 });
