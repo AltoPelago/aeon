@@ -760,3 +760,14 @@ it('distinguishes a named node metadata shell from a linkable value', () => {
     result.document.id = 456;
     assert.deepEqual(result.document.tag, { '@': { id: 456 } });
 });
+
+it('charges cached pointer hops in selected attributes before installing aliases', () => {
+    const events = compileToEvents('a@{x=1,y=~>a.@.x,z=~>a.@.y}=0');
+    const limited = finalizeLinkedJson(events, { maxReferenceDepth: 1 });
+    assert.deepEqual(limited.meta?.errors?.map(e => [e.code, e.path]), [['FINALIZE_REFERENCE_DEPTH_EXCEEDED', '$.a.@.z']]);
+    assert.deepEqual(limited.document['@'], { a: { x: 1, y: 1, z: '~>a.@.y' } });
+    const allowed = finalizeLinkedJson(events, { maxReferenceDepth: 2 });
+    assert.deepEqual(allowed.document['@'], { a: { x: 1, y: 1, z: 1 } });
+    const denied = finalizeLinkedJson(events, { maxReferenceDepth: 0 });
+    assert.equal(denied.meta?.errors?.length, 2);
+});

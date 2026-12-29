@@ -65,7 +65,7 @@ type JsonContext = {
     projection: ProjectionState;
     links?: {
         endpoints: Map<string, JsonEndpoint>;
-        pointers: Map<string, Extract<Value, { type: 'PointerReference' }>>;
+        pointers: Map<string, { pointer: Extract<Value, { type: 'PointerReference' }>; depth: number }>;
         moved: WeakMap<JsonObject, JsonObject>;
     };
     activeClonePaths: string[];
@@ -497,7 +497,7 @@ function valueToJson(
             return referenceToJson('~', value.path, ctx, path, value.span);
         }
         case 'PointerReference':
-            ctx.links?.pointers.set(path, value);
+            ctx.links?.pointers.set(path, { pointer: value, depth: ctx.activeClonePaths.length });
             return referenceToJson('~>', value.path, ctx, path, value.span, ctx.referenceStrategy === 'tokens');
         default:
             return null;
@@ -791,20 +791,48 @@ function linkPointerReferences(ctx: JsonContext, scope: FinalizeScope): void {
         while (!Array.isArray(owner) && moved.has(owner)) owner = moved.get(owner)!;
         return { owner, key: found.key };
     }
-    for (const [sourcePath, pointer] of pointers) {
+    // Resolve to terminal slots before installing accessors. Following a
+    // cached chain still costs its full depth, but reading it never recurses
+    // through one getter per hop.
+    const terminals = new Map<string, { slot: JsonEndpoint; hops: number }>();
+    for (const [sourcePath, { pointer, depth }] of pointers) {
         const sourceEndpoint = endpoint(sourcePath);
         if (!sourceEndpoint) {
             pushLinkDiagnostic(ctx, `Pointer source path could not be materialized: ${sourcePath}`,
                 'POINTER_SOURCE_NOT_MATERIALIZED', sourcePath, pointer.span);
             continue;
         }
-        const targetPath = formatCloneTargetPath(pointer.path);
-        const targetEndpoint = endpoint(scope === 'full' ? '$.payload' + targetPath.slice(1) : targetPath);
+        let path = sourcePath;
+        let hops = 0;
+        const seen = new Set<string>();
+        while (pointers.has(path)) {
+            if (seen.has(path)) break;
+            const cached = terminals.get(path);
+            if (cached) {
+                hops += cached.hops;
+                break;
+            }
+            if (++hops + depth > ctx.maxReferenceDepth) break;
+            seen.add(path);
+            const target = formatCloneTargetPath(pointers.get(path)!.pointer.path);
+            path = scope === 'full' ? '$.payload' + target.slice(1) : target;
+        }
+        if (hops + depth > ctx.maxReferenceDepth) {
+            pushLinkDiagnostic(ctx, `Pointer resolution exceeds maxReferenceDepth ${ctx.maxReferenceDepth}`,
+                'FINALIZE_REFERENCE_DEPTH_EXCEEDED', sourcePath, pointer.span);
+            continue;
+        }
+        if (seen.has(path)) {
+            pushLinkDiagnostic(ctx, `Pointer cycle through ${path}`, 'REFERENCE_CYCLE', sourcePath, pointer.span);
+            continue;
+        }
+        const targetEndpoint = terminals.get(path)?.slot ?? endpoint(path);
         if (!targetEndpoint) {
             pushLinkDiagnostic(ctx, `Pointer target could not be materialized: ~>${formatReferencePath(pointer.path)}`,
                 'POINTER_TARGET_NOT_MATERIALIZED', sourcePath, pointer.span);
             continue;
         }
+        terminals.set(sourcePath, { slot: targetEndpoint, hops });
 
         Object.defineProperty(sourceEndpoint.owner, sourceEndpoint.key, {
             enumerable: true,
