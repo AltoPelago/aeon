@@ -203,7 +203,6 @@ function toFinalizeMapCliJson(result: CompileResult, options: FinalizeOptions = 
         value: jsonSafe(entry.value),
         span: entry.span,
         ...(entry.datatype ? { datatype: entry.datatype } : {}),
-        ...(entry.annotations ? { annotations: mapAnnotations(entry.annotations) } : {}),
     }));
     const document = { entries };
     return Object.keys(meta).length > 0
@@ -336,26 +335,6 @@ function toDiagnosticFromError(error: AEONError) {
             ? { phaseLabel: getPhaseLabel(error as { code?: string; phase?: unknown }) }
             : {}),
     };
-}
-
-type SerializableAnnotationEntry = {
-    structuralId?: string | null;
-    value: unknown;
-    datatype?: string;
-    annotations?: ReadonlyMap<string, SerializableAnnotationEntry>;
-};
-
-function mapAnnotations(annotations: ReadonlyMap<string, SerializableAnnotationEntry>) {
-    const entries: Record<string, Record<string, unknown>> = {};
-    for (const [key, value] of annotations.entries()) {
-        entries[key] = {
-            ...(value.structuralId !== undefined ? { structuralId: value.structuralId } : {}),
-            value: jsonSafe(value.value),
-            ...(value.datatype ? { datatype: value.datatype } : {}),
-            ...(value.annotations ? { annotations: mapAnnotations(value.annotations) } : {}),
-        };
-    }
-    return entries;
 }
 
 describe('AEON CLI output contract', () => {
@@ -1381,6 +1360,25 @@ describe('AEON CLI output contract', () => {
             assert.deepStrictEqual(parsed, expected);
         });
 
+        it('withholds projected maps on errors outside the selected subtree', async () => {
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-invalid-map-'));
+            try {
+                const file = path.join(dir, 'invalid.aeon');
+                fs.writeFileSync(file, 'a={b=1,c=2}\nbad:number="invalid"', 'utf-8');
+                for (const flags of [[], ['--recovery']]) {
+                    const { code, stdout } = await runCli([
+                        'finalize', file, '--map', '--include-path', '$.a.b', ...flags,
+                    ]);
+                    const result = JSON.parse(stdout);
+                    assert.strictEqual(code, 1);
+                    assert.strictEqual(result.document, null);
+                    assert.strictEqual(result.meta.errors[0].code, 'DATATYPE_LITERAL_MISMATCH');
+                }
+            } finally {
+                fs.rmSync(dir, { recursive: true, force: true });
+            }
+        });
+
         it('preserves structural identities in map output', async () => {
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-finalize-identity-'));
             const file = path.join(dir, 'identity.aeon');
@@ -1393,18 +1391,16 @@ describe('AEON CLI output contract', () => {
 
             assert.strictEqual(code, 0);
             assert.strictEqual(stderr, '');
-            const parsed = JSON.parse(stdout) as {
-                document: {
-                    entries: Array<{
-                        structuralId?: string;
-                        annotations?: Record<string, { structuralId?: string }>;
-                        value: { structuralId?: string };
-                    }>;
-                };
-            };
-            assert.strictEqual(parsed.document.entries[0]?.structuralId, 'ROOT');
-            assert.strictEqual(parsed.document.entries[0]?.annotations?.source?.structuralId, 'META');
-            assert.strictEqual(parsed.document.entries[0]?.value.structuralId, 'ROOT');
+            const { entries } = JSON.parse(stdout).document;
+            assert.strictEqual(entries.length, 2);
+            assert.strictEqual(entries[0].path, '$.tag');
+            assert.strictEqual(entries[0].structuralId, 'ROOT');
+            assert.strictEqual(entries[0].value.tag, 'tag');
+            assert.ok(!('annotations' in entries[0]));
+            assert.ok(!('attributes' in entries[0].value));
+            assert.strictEqual(entries[1].path, '$.tag.@.source');
+            assert.strictEqual(entries[1].structuralId, 'META');
+            assert.strictEqual(entries[1].datatype, 'string');
         });
     });
 

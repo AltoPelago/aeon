@@ -197,9 +197,10 @@ const result = runTypedRuntime<AppConfig>('name = "AEON"\\nport = 8080', {
 
 - Default profile is `core`.
 - Strict mode stops at the first phase that emits errors.
-- Loose mode continues and aggregates diagnostics.
+- Loose mode continues and aggregates diagnostics. Map output requires successful source compilation in both modes.
 - Output document format is selected via `output` (`json` default).
 - `linked-json` is the opt-in live JSON materialization mode for `~>` pointer aliases.
+- Map output preserves symbolic references in both `aes` and `document.entries`. Projected maps return each requested subtree once in source order, preserving original indices. An attribute has its own entry. Use `document.entries.get(path)` for exact lookup and `mapSubtree(document, path)` from `@altopelago/aeon-finalize` to iterate a branch.
 - For projected JSON or JSON with `maxMaterializedWeight`, the runtime defers clone expansion until finalization. The returned `aes` retains the authored clone references and `document` contains the selected, budgeted result.
 - Typed binding APIs operate on JSON finalization output and support optional runtime guards.
 - `runTelexRuntime` accepts `aes.complete.v1` Telex and fails before schema or finalization when the portable stream is invalid.

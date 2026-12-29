@@ -33,10 +33,12 @@ The package’s top-level supported import surface is currently:
 - `load_aeonic_limits`
 - `aeon_compile_limits`
 - `FinalizeOptions`
+- `MapEntries`
 - `FilePreambleInfo`
 - `HostDirective`
 - `compile_source`
 - `finalize_json`
+- `finalize_map`
 - `inspect_file_preamble`
 
 Those are re-exported from:
@@ -53,7 +55,8 @@ Core compile pipeline:
 Finalization:
 
 - module: `aeon.finalize`
-- primary entry point: `finalize_json(aes, options=None) -> dict[str, object]`
+- `finalize_json(aes, options=None) -> dict[str, object]`
+- `finalize_map(aes, options=None) -> dict[str, object]` returns [independent Map entries](../implementation-guideline.md#finalize-map-selection) with exact lookup and subtree iteration.
 
 Preamble inspection:
 

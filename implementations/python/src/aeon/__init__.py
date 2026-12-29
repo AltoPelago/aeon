@@ -36,7 +36,7 @@ from .limits import (
     load_aeonic_limits,
     telex_limits,
 )
-from .finalize import FinalizeOptions, finalize_json
+from .finalize import FinalizeOptions, MapEntries, finalize_json, finalize_map
 from .preamble import FilePreambleInfo, HostDirective, inspect_file_preamble
 from .portable import (
     PYTHON_ASSIGNMENT_EVENTS_CONTRACT_V0,
@@ -89,6 +89,7 @@ __all__ = [
     "CompileResult",
     "FilePreambleInfo",
     "FinalizeOptions",
+    "MapEntries",
     "HostDirective",
     "LoadOptions",
     "LoadedDocument",
@@ -115,6 +116,7 @@ __all__ = [
     "encode_telex",
     "export_telex",
     "finalize_json",
+    "finalize_map",
     "finalize_portable_json",
     "format_datatype_descriptor",
     "inspect_file_preamble",

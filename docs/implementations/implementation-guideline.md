@@ -300,6 +300,50 @@ the logical value. Preserve sign, case, point placement and zeros. Both
 `%+00_FF.0_0` and `%+00FF.00` yield `+00FF.00`. Keep the complete spelling in
 raw token metadata where available. Encoding payloads retain their underscores.
 
+## Finalize Map selection
+
+Validate the complete source before projecting a payload map. A valid source
+with no matches yields an empty map. Invalid source produces a diagnostic
+and no map. A caller supplying assignment events directly is responsible
+for source validation.
+
+```aeon
+contact = {
+  name = "Ada"
+  address = { city = "Ghent", postcode = "9000" }
+}
+sizes = ["S", "M", "L", "XL"]
+```
+
+| Requested paths | Result keys in order |
+| --- | --- |
+| `$.contact.address` | `$.contact.address`, `$.contact.address.city`, `$.contact.address.postcode` |
+| `$.contact.address.city` | `$.contact.address.city` |
+| `$.contact.address.country` | None |
+| `$.sizes[3]`, `$.sizes[1]`, `$.sizes[3]` | `$.sizes[1]`, `$.sizes[3]` |
+
+Select each requested occurrence and its descendants once in source order.
+Retain the original indices and omit implicit ancestors. Check duplicate
+addresses among the selected occurrences. A repeated selector is harmless.
+An empty selector list in projected mode yields no entries. The root selector
+`$` selects every payload entry.
+
+Each entry describes one occurrence. Retrieve a binding's attributes by their
+own paths, such as `$.title.@.lang`. Selecting that attribute alone omits
+`$.title`. Containers keep their kind and own metadata. Children have separate
+entries. Preserve the absence of a datatype and keep references symbolic,
+including when their targets fall outside the selection.
+
+Exact lookup and subtree iteration operate within the returned map. They
+cannot restore omitted entries. The runtime APIs expose these operations
+differently.
+
+| Runtime | Exact lookup | Subtree iteration |
+| --- | --- | --- |
+| TypeScript | `document.entries.get(path)` | `mapSubtree(document, path)` |
+| Rust | `document.get(path)` | `document.subtree(path)` |
+| Python | `entries.get(path)` | `entries.subtree(path)` on `result["document"]["entries"]` |
+
 ## Finalized Metadata Projection
 
 Default JSON finalization should preserve payload shape and keep attributes in

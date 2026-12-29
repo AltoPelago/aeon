@@ -67,7 +67,34 @@ console.log(document.root);
 
 ## Common Patterns
 
-### Project only selected paths
+### Select map entries by subtree
+
+Use the complete indexed event stream from Core. For a document containing
+`a = { b = [10, 20], c = 30 }`, the selection below returns `$.a.b`,
+`$.a.b[0]` and `$.a.b[1]` in source order.
+
+```ts
+import { finalizeMap, mapSubtree } from '@altopelago/aeon-finalize';
+
+const { document } = finalizeMap(aes, {
+  materialization: 'projected',
+  includePaths: ['$.a.b[1]', '$.a.b'],
+});
+const exact = document.entries.get('$.a.b[1]');
+const branch = [...mapSubtree(document, '$.a.b')];
+```
+
+Both lookups operate on the returned map. Overlapping requests include each
+occurrence once. A missing path or an empty selection contributes no entries.
+Use `$` to select the whole payload. No implicit ancestor entries are added.
+
+Map entries retain their original indices and authored datatype presence.
+A container carries its own kind, span and node tag where applicable.
+Its children and attributes have separate entries. Selecting just
+`$.pill.@.id` returns that attribute alone. References keep their symbolic
+targets even when those targets are absent from the selected map.
+
+### Project JSON paths
 
 ```ts
 const { document } = finalizeJson(aes, {
@@ -94,6 +121,7 @@ const next = transformDocument(nodeDocument, {
 ## API
 
 - `finalizeMap(aes, options)`
+- `mapSubtree(document, root)`
 - `finalizeJson(aes, options)`
 - `finalizeLinkedJson(aes, options)`
 - `finalizePortableJson(records, options)`
@@ -125,10 +153,9 @@ export interface FinalizedMap {
 export interface FinalizedEntry {
   readonly path: string;
   readonly structuralId?: string | null;
-  readonly value: Value;
+  readonly value: MapValue;
   readonly span: Span;
   readonly datatype?: string;
-  readonly annotations?: ReadonlyMap<string, { value: Value; datatype?: string }>;
 }
 ```
 
@@ -138,7 +165,6 @@ export interface FinalizedEntry {
 - Loose mode records duplicate paths as warnings and keeps the first entry.
 - Map/node finalization preserves structural identities and symbolic references.
 - JSON finalization is a semantic materialization: it converts AEON values into JSON-compatible primitives and containers and intentionally omits structural identities. It may materialize clone references, while linked JSON may also materialize pointer aliases. Use map, node, or AES output when occurrence identity must be retained.
-- References (`~` / `~>`) emit diagnostics and are preserved as string tokens.
 - `finalizeJson(...)` materializes clone references into concrete JSON values and can enforce `maxMaterializedWeight` and `maxReferenceDepth` to fail closed on clone-amplification growth.
 - `finalizeLinkedJson(...)` is the opt-in live materialization variant for `~>` pointer aliases.
 - `maxMaterializedWeight` counts the portable AES occurrences copied into the result, including expanded roots, retained attributes and empty containers. Each destination reserves its full selected subtree once. A failed reservation leaves the clone token and the remaining budget intact.
@@ -148,9 +174,9 @@ export interface FinalizedEntry {
 - Exact keys `@`, `$`, `$node`, and `$children` are reserved in JSON/node materialization and produce deterministic errors on collision.
 - Node values project with reserved `$node`, optional `@`, and `$children` members.
 - In projected JSON, each requested path includes its subtree. Implicit ancestors carry only selected data. Selecting `$.pill.@.id` on a node emits its `@` object with `id` and omits `$node` and `$children`.
-- Lists, tuples and node children compact in source order. Repeated or overlapping paths include each item once. Selectors, diagnostics and pointer resolution use source indices.
+- In JSON output, lists, tuples and node children compact in source order. Repeated or overlapping paths include each item once. Selectors, diagnostics and pointer resolution use source indices.
 - Indexed attributes on emitted items use `@items` with compacted output indices. Attributes selected independently of an omitted item use `@sourceItems` with original indices. These two keys are reserved in attributes.
-- `scope: 'header' | 'full'` requires parsed header metadata and can emit header-only or `{ header, payload }` views.
+- Scoped maps use header-plane events when available and fall back to parsed header fields. Full scope separates `$.header` and `$.payload` paths. JSON header and full scopes require parsed header metadata.
 
 ## Output Profiles
 

@@ -1,7 +1,9 @@
 #![allow(clippy::too_many_arguments)]
 
+mod map;
 mod portable_json;
 
+pub use map::finalize_map;
 pub use portable_json::{FinalizePortableJsonOptions, finalize_portable_json};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -95,7 +97,7 @@ pub struct FinalizedEntry {
     pub value: Value,
     pub span: Span,
     pub datatype: Option<String>,
-    pub annotations: BTreeMap<String, AttributeValue>,
+    pub structural_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,76 +274,6 @@ pub fn finalize_json_with_literal_checks(
 
     FinalizeJsonResult {
         document,
-        meta: FinalizeMeta { errors, warnings },
-    }
-}
-
-#[must_use]
-pub fn finalize_map(events: &[AssignmentEvent], options: FinalizeOptions) -> FinalizeMapResult {
-    let projection = Projection::new(options.materialization, options.include_paths.clone());
-    let mut seen = BTreeSet::new();
-    let mut errors = Vec::new();
-    let mut warnings = Vec::new();
-    let mut entries = Vec::new();
-
-    if matches!(options.scope, FinalizeScope::Header | FinalizeScope::Full)
-        && let Some(header) = options.header.as_ref()
-    {
-        for (key, value) in ordered_header_fields(header) {
-            let path = match options.scope {
-                FinalizeScope::Header => format!("$.{key}"),
-                FinalizeScope::Full => format!("$.header.{key}"),
-                FinalizeScope::Payload => continue,
-            };
-            if !projection.includes(&path) {
-                continue;
-            }
-            push_map_entry(
-                &mut seen,
-                &mut entries,
-                &mut errors,
-                &mut warnings,
-                options.mode,
-                path,
-                value.clone(),
-                Span::zero(),
-                None,
-                BTreeMap::new(),
-            );
-        }
-    }
-
-    if matches!(options.scope, FinalizeScope::Payload | FinalizeScope::Full) {
-        for event in events {
-            if event.source_plane == SourcePlane::Header {
-                continue;
-            }
-            let base = format_path(&event.path);
-            let path = match options.scope {
-                FinalizeScope::Payload => base,
-                FinalizeScope::Full => format!("$.payload{}", &base[1..]),
-                FinalizeScope::Header => continue,
-            };
-            if !projection.includes(&path) {
-                continue;
-            }
-            push_map_entry(
-                &mut seen,
-                &mut entries,
-                &mut errors,
-                &mut warnings,
-                options.mode,
-                path,
-                event.value.clone(),
-                event.span,
-                event.datatype.clone(),
-                event.annotations.clone(),
-            );
-        }
-    }
-
-    FinalizeMapResult {
-        document: FinalizedMap { entries },
         meta: FinalizeMeta { errors, warnings },
     }
 }
@@ -1755,39 +1687,6 @@ fn collect_attribute_clone_targets<'a>(
     }
 }
 
-fn push_map_entry(
-    seen: &mut BTreeSet<String>,
-    entries: &mut Vec<FinalizedEntry>,
-    errors: &mut Vec<Diagnostic>,
-    warnings: &mut Vec<Diagnostic>,
-    mode: FinalizeMode,
-    path: String,
-    value: Value,
-    span: Span,
-    datatype: Option<String>,
-    annotations: BTreeMap<String, AttributeValue>,
-) {
-    if !seen.insert(path.clone()) {
-        let diag = Diagnostic::new(
-            "FINALIZE_DUPLICATE_PATH",
-            format!("Duplicate path during finalization: {path}"),
-        )
-        .at_path(&path);
-        if matches!(mode, FinalizeMode::Strict) {
-            errors.push(diag);
-            return;
-        }
-        warnings.push(diag);
-    }
-    entries.push(FinalizedEntry {
-        path,
-        value,
-        span,
-        datatype,
-        annotations,
-    });
-}
-
 fn indexed_to_json(
     children: &[Value],
     path: &str,
@@ -2118,6 +2017,8 @@ fn normalize_projection_path(path: &str) -> String {
             if cursor + 1 < bytes.len()
                 && bytes[cursor] == b'"'
                 && bytes[cursor + 1] == b']'
+                // A quoted control escape such as backslash-n is not a member named n.
+                && !bytes[index + 3..cursor].contains(&b'\\')
                 && is_identifier(&key)
             {
                 if current == '$' {
@@ -2289,7 +2190,7 @@ mod tests {
     }
 
     #[test]
-    fn projected_map_preserves_assignment_chain_for_attribute_paths() {
+    fn projected_map_returns_attributes_without_owners() {
         let source = "title@{lang = \"en\", meta = { keep = 2 }} = \"Hello\"\ncard = { label@{meta = { keep = 3, \"x.y\" = 4 }} = \"Hi\" }\n<rich@{id = \"main\", meta = { keep = 5 }}(\"new\")>\n";
         let result = compile(source, CompileOptions::default());
 
@@ -2311,7 +2212,7 @@ mod tests {
                 .iter()
                 .map(|entry| entry.path.as_str())
                 .collect::<Vec<_>>(),
-            vec!["$.title"]
+            vec!["$.title.@.lang", "$.title.@.meta.keep"]
         );
 
         let nested = finalize_map(
@@ -2332,7 +2233,7 @@ mod tests {
                 .iter()
                 .map(|entry| entry.path.as_str())
                 .collect::<Vec<_>>(),
-            vec!["$.card", "$.card.label"]
+            vec!["$.card.label.@.meta.keep", r#"$.card.label.@.meta.["x.y"]"#]
         );
 
         let node = finalize_map(
@@ -2352,7 +2253,7 @@ mod tests {
                 .iter()
                 .map(|entry| entry.path.as_str())
                 .collect::<Vec<_>>(),
-            vec!["$.rich"]
+            vec!["$.rich.@.id", "$.rich.@.meta.keep"]
         );
     }
 

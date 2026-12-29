@@ -658,7 +658,20 @@ class CliTests(unittest.TestCase):
         self.assertEqual("~base", payload["document"]["copy2"])
         self.assertTrue(any(error["code"] == "FINALIZE_REFERENCE_DEPTH_EXCEEDED" for error in payload["meta"]["errors"]))
 
-    def test_finalize_map_supports_projected_attribute_path_chains(self) -> None:
+    def test_finalize_map_rejects_invalid_unselected_input(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = Path(tmpdir) / "map-invalid.aeon"
+            fixture.write_text('ok=1\nother:number="invalid"', encoding="utf-8")
+            result = subprocess.run(
+                [str(ROOT / "bin" / "aeon-python"), "finalize", str(fixture), "--map", "--include-path", "$.ok"],
+                capture_output=True, text=True, cwd=str(ROOT),
+            )
+        self.assertEqual(result.returncode, 1)
+        payload = json.loads(result.stdout)
+        self.assertIsNone(payload["document"])
+        self.assertEqual(payload["meta"]["errors"][0]["code"], "DATATYPE_LITERAL_MISMATCH")
+
+    def test_finalize_map_selects_attributes_without_owners(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = Path(tmpdir) / "map-projection.aeon"
             fixture.write_text(
@@ -688,7 +701,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(0, result.returncode)
         payload = json.loads(result.stdout)
         self.assertEqual(
-            ["$.card", "$.card.label"],
+            ['$.card.label.@.meta.keep', '$.card.label.@.meta.["x.y"]'],
             [entry["path"] for entry in payload["document"]["entries"]],
         )
 

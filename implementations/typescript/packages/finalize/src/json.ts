@@ -15,9 +15,8 @@ import type {
     JsonObject,
     JsonValue,
 } from './types.js';
-import { finalizeMap } from './finalize.js';
 import { formatReferencePath, type ReferencePathPart } from './reference-path.js';
-import { attachAttributes, createProjectionState, isJsonValueSelected, ProjectedNode, shouldVisitJsonPath } from './projection.js';
+import { attachAttributes, createProjectionState, isValueSelected, ProjectedNode, shouldIncludeProjectedPath, shouldVisitPath } from './projection.js';
 import { formatDatatypeAnnotation } from './datatype.js';
 
 type Span = AssignmentEvent['span'];
@@ -115,20 +114,27 @@ function finalizeJsonInternal(
     const strict = (options.mode ?? 'strict') === 'strict';
     const scope = options.scope ?? 'payload';
     const pathToIndex = new Map<string, number>();
+    const errors: Diagnostic[] = [];
+    const warnings: Diagnostic[] = [];
+    const projection = createProjectionState(options.includePaths, options.materialization);
 
     for (let i = 0; i < aes.length; i++) {
         const event = aes[i]!;
         const rootKey = topLevelPayloadMemberKey(event);
         if (!isHeaderPath(event.path) && (rootKey === null || !isHeaderEvent(event, rootKey, options.header))) {
-            pathToIndex.set(formatPath(event.path), i);
+            const base = formatPath(event.path);
+            // Keep JSON assignment diagnostics independent of Map flattening.
+            if (scope !== 'header' && pathToIndex.has(base)) {
+                const path = scope === 'full' ? '$.payload' + base.slice(1) : base;
+                if (shouldIncludeProjectedPath(path, projection)) {
+                    (strict ? errors : warnings).push(toDiagnostic(strict ? 'error' : 'warning',
+                        `Duplicate path during finalization: ${path}`, path, event.span));
+                }
+            }
+            pathToIndex.set(base, i);
         }
     }
 
-    const mapResult = finalizeMap(aes, options);
-    const errors = mapResult.meta?.errors?.slice() ?? [];
-    const warnings = mapResult.meta?.warnings?.slice() ?? [];
-
-    const projection = createProjectionState(options.includePaths, options.materialization);
     const ctx: JsonContext = {
         strict,
         errors,
@@ -150,8 +156,8 @@ function finalizeJsonInternal(
         ctx.reserve = createCloneMeter(options.maxMaterializedWeight, ctx.maxReferenceDepth,
             path => resolveCloneReference(path, ctx)?.value,
             projection.projected ? {
-                selected: path => isJsonValueSelected(path, projection),
-                visit: path => shouldVisitJsonPath(path, projection),
+                selected: path => isValueSelected(path, projection),
+                visit: path => shouldVisitPath(path, projection),
             } : undefined);
     }
     const payload = payloadToJson(aes, ctx, projection, scope, options.header);
@@ -191,7 +197,7 @@ function payloadToJson(
             continue;
         }
         const eventPath = scopedTopLevelPath(scope, 'payload', key);
-        if (!shouldVisitJsonPath(eventPath, projection)) continue;
+        if (!shouldVisitPath(eventPath, projection)) continue;
         if (isReservedObjectKey(key)) {
             ctx.errors.push(reservedKeyDiagnostic(key, eventPath, event.span));
             continue;
@@ -235,7 +241,7 @@ function headerToJson(
     }
     for (const [key, value] of header.fields) {
         const fieldPath = scopedTopLevelPath(scope, 'header', key);
-        if (!shouldVisitJsonPath(fieldPath, projection)) continue;
+        if (!shouldVisitPath(fieldPath, projection)) continue;
         if (isReservedObjectKey(key)) {
             ctx.errors.push(reservedKeyDiagnostic(key, fieldPath, value.span));
             continue;
@@ -305,7 +311,7 @@ function valueToJson(
     datatype?: string,
     indexed = false,
 ): JsonValue | ProjectedNode | undefined {
-    const selected = isJsonValueSelected(path, projection);
+    const selected = isValueSelected(path, projection);
     if (!selected && value.type !== 'TypedValue' && value.type !== 'CloneReference'
         && value.type !== 'NodeLiteral' && value.type !== 'ObjectNode'
         && value.type !== 'ListNode' && value.type !== 'TupleLiteral') return undefined;
@@ -510,7 +516,7 @@ function indexedValuesToJson(
     const result: JsonValue[] = [];
     for (const [index, value] of values.entries()) {
         const childPath = `${path}[${index}]`;
-        if (!shouldVisitJsonPath(childPath, projection)) continue;
+        if (!shouldVisitPath(childPath, projection)) continue;
         const attrs: JsonObject = {};
         const output = valueToJson(value, ctx, childPath, projection, attrs, undefined, true);
         let item: JsonValue | undefined;
@@ -537,7 +543,7 @@ function objectToJson(bindings: readonly Binding[], ctx: JsonContext, basePath: 
     for (const binding of bindings) {
         const key = binding.key;
         const entryPath = appendMemberPath(basePath, key);
-        if (!shouldVisitJsonPath(entryPath, projection)) {
+        if (!shouldVisitPath(entryPath, projection)) {
             continue;
         }
         if (isReservedObjectKey(key)) {
@@ -691,7 +697,7 @@ function attributesToJson(
     for (const attr of attributes) {
         for (const [key, entry] of attr.entries) {
             const entryPath = appendAttributePath(path, key);
-            if (!shouldVisitJsonPath(entryPath, projection)) {
+            if (!shouldVisitPath(entryPath, projection)) {
                 continue;
             }
             if (isReservedAttributeKey(key)) {
@@ -750,7 +756,7 @@ function annotationsToJson(
     const nestedAttrEntries: JsonObject = {};
     for (const [key, entry] of annotations.entries() as IterableIterator<[string, AttributeEntry]>) {
         const entryPath = appendAttributePath(path, key);
-        if (!shouldVisitJsonPath(entryPath, projection)) {
+        if (!shouldVisitPath(entryPath, projection)) {
             continue;
         }
         if (isReservedAttributeKey(key)) {

@@ -31,6 +31,13 @@ function compileHeader(input: string) {
 }
 
 
+it('retains JSON diagnostics for duplicate nested assignments without materializing a map', () => {
+    const events = compileToEvents('a={n=1}');
+    const duplicated = [...events, events[1]!];
+    assert.deepStrictEqual(finalizeJson(duplicated).meta?.errors?.map(e => e.path), ['$.a.n']);
+    assert.deepStrictEqual(finalizeJson(duplicated, { mode: 'loose' }).meta?.warnings?.map(e => e.path), ['$.a.n']);
+});
+
 describe('Tagged node JSON finalization', () => {
     it('links pointers from and to direct node children', () => {
         const events = compileToEvents('source = "first"\n<tag(~>source)>\nreceiver = ~>tag[0]');

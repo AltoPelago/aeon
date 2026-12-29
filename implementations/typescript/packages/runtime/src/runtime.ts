@@ -366,7 +366,7 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
 
     let aes = compileResult.aes;
 
-    if ((mode === 'strict' || options.target) && errors.length > 0) {
+    if ((mode === 'strict' || options.target || output === 'map') && errors.length > 0) {
         return {
             aes,
             ...(annotations ? { annotations } : {}),
@@ -406,7 +406,8 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
 
     // JSON must decide which occurrences survive projection and reserve
     // weight before copying. Eager expansion would bypass both decisions.
-    const deferExpansion = (output === 'json' || output === 'linked-json')
+    // Maps preserve symbolic references regardless of selection.
+    const deferExpansion = output === 'map' || (output === 'json' || output === 'linked-json')
         && (options.materialization === 'projected' || options.maxMaterializedWeight !== undefined);
     const resolved = deferExpansion ? { aes, meta: undefined } : resolveRefs(aes, {
         mode,

@@ -17,13 +17,17 @@ export interface Diagnostic {
     readonly path?: string;
 }
 
+type MapValue =
+    | Exclude<Value, { type: 'ObjectNode' | 'ListNode' | 'TupleLiteral' | 'NodeLiteral' | 'TypedValue' }>
+    | { readonly type: 'ObjectNode' | 'ListNode' | 'TupleLiteral'; readonly span: Span }
+    | { readonly type: 'NodeLiteral'; readonly tag: string; readonly span: Span };
+
 export interface FinalizedEntry {
     readonly path: string;
     readonly structuralId?: string | null;
-    readonly value: Value;
+    readonly value: MapValue;
     readonly span: Span;
     readonly datatype?: string;
-    readonly annotations?: ReadonlyMap<string, AnnotationEntry>;
 }
 
 export interface FinalizedMap {
@@ -49,6 +53,7 @@ export interface FinalizeOptions {
 export type FinalizeScope = 'full' | 'header' | 'payload';
 
 export interface FinalizeHeader {
+    readonly bindings?: Extract<Value, { type: 'ObjectNode' }>['bindings'];
     readonly fields: ReadonlyMap<string, Value>;
     readonly span?: Span;
     readonly form?: 'structured' | 'shorthand';

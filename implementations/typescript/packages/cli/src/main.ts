@@ -1881,6 +1881,7 @@ function finalizeJsonOutput(result: CompileResult, options: FinalizeOptions) {
 }
 
 function finalizeMapOutput(result: CompileResult, options: FinalizeOptions) {
+    if (result.errors.length) return { document: null, meta: mergeDiagnostics({}, result.errors) };
     const finalized = finalizeMap(result.events, {
         ...options,
         ...(result.header ? { header: result.header } : {}),
@@ -1900,28 +1901,7 @@ function entryToJson(entry: FinalizedEntry) {
         value: jsonSafe(entry.value),
         span: entry.span,
         ...(entry.datatype ? { datatype: entry.datatype } : {}),
-        ...(entry.annotations ? { annotations: mapAnnotations(entry.annotations) } : {}),
     };
-}
-
-type SerializableAnnotationEntry = {
-    structuralId?: string | null;
-    value: unknown;
-    datatype?: string;
-    annotations?: ReadonlyMap<string, SerializableAnnotationEntry>;
-};
-
-function mapAnnotations(annotations: ReadonlyMap<string, SerializableAnnotationEntry>) {
-    const entries: Record<string, Record<string, unknown>> = {};
-    for (const [key, value] of annotations.entries()) {
-        entries[key] = {
-            ...(value.structuralId !== undefined ? { structuralId: value.structuralId } : {}),
-            value: jsonSafe(value.value),
-            ...(value.datatype ? { datatype: value.datatype } : {}),
-            ...(value.annotations ? { annotations: mapAnnotations(value.annotations) } : {}),
-        };
-    }
-    return entries;
 }
 
 function toDiagnosticFromError(error: AEONError): Diagnostic {
