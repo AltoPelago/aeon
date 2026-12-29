@@ -43,6 +43,19 @@ interface FinalizeOptions {
 - `header`
   Optional parsed header metadata used by `header` and `full` scopes.
 
+## Projected JSON
+
+For `finalizeJson` and `finalizeLinkedJson`, each selected source path includes
+its subtree. Ancestors contain only what the selection needs. Lists, tuples
+and node children compact in source order, regardless of request order or
+duplicate selectors. Indexed attributes use `@items` at the emitted index.
+When only attributes are selected for an omitted item, `@sourceItems`
+retains that source index. See the [mixed selection example](../../implementation-guideline.md#finalized-metadata-projection).
+
+Linked JSON resolves pointers against the original source and translates
+targets to their output positions. An omitted target produces
+`POINTER_TARGET_NOT_MATERIALIZED`.
+
 ## Output shapes
 
 - `finalizeJson()`

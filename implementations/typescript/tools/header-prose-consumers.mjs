@@ -78,6 +78,7 @@ export function run({lane, operation, fixture: f}) {
         return response({bindings:project(result.aes).events.map(({path,datatype}) => ({path,datatype,kind:'binding'}))});
     }
     const doc = inspectAeon(f.source, {mode:f.mode, maxStringCodepoints:f.max_string_codepoints,
+        maxAttributeDepth:f.max_attribute_depth,
         datatypePolicy:f.datatype_policy});
     const error = checkDocumentConformance(doc);
     if (error) return response(null, doc.errors[0]?.counter ?? error.code);
@@ -90,7 +91,8 @@ export function run({lane, operation, fixture: f}) {
     if (!['finalize', 'finalize-map'].includes(lane)) throw new Error('Unknown consumer');
     const finalize = lane === 'finalize' ? finalizeJson : finalizeMap;
     const output = finalize(doc.events, {scope:f.options.scope, materialization:f.options.materialization,
-        includePaths:f.options.include_paths, header:doc.header, mode:f.options.mode});
+        includePaths:f.options.include_paths, header:doc.header, mode:f.options.mode,
+        maxMaterializedWeight:f.options.max_materialized_weight});
     if (lane === 'finalize' && operation === 'materialize') {
         const issues = items => (items ?? []).map(({code,path}) => ({code, path:path ?? null}));
         const errors = issues(output.meta?.errors);

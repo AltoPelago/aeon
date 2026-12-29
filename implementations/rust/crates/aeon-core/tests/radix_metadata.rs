@@ -81,3 +81,19 @@ fn matches_independent_rational_oracle() {
         }
     }
 }
+
+#[test]
+fn inspect_keeps_radix_spelling_separate_from_logical_payload() {
+    let source = "a:radix16 = %+00_FF.0_0\nb:radix16 = %+00FF.00\nc = %+A_!_&z";
+    let doc = aeon_core::header_prose::inspect(source, Default::default());
+    assert!(doc.error.is_none(), "{:?}", doc.error);
+    let records = doc.project_document().expect("projection");
+    assert_eq!(records.len(), 3);
+    for (record, expected) in records.iter().zip(["+00FF.00", "+00FF.00", "+A!&z"]) {
+        assert_eq!(record.kind, "RadixLiteral");
+        assert_eq!(record.value.as_deref(), Some(expected));
+    }
+    assert!(
+        matches!(&doc.events[0].value, aeon_core::Value::RadixLiteral { raw } if raw == "%+00_FF.0_0")
+    );
+}

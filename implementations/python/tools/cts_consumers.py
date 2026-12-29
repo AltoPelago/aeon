@@ -59,7 +59,7 @@ def run(lane, operation, f):
             return dict(schema_checked=False, path=error["path"]), error["code"]
         errors = check["validation"]["errors"]
         return dict(schema_checked=True), errors[0]["code"] if errors else None
-    limits = {k: f[k] for k in ("max_string_codepoints", "mode") if k in f}
+    limits = {k: f[k] for k in ("max_string_codepoints", "max_attribute_depth", "mode") if k in f}
     if lane == "profile":
         # Python has an ID-based GP policy. Do not apply it to an unknown artifact.
         if operation == "admission":
@@ -76,7 +76,8 @@ def run(lane, operation, f):
             error = doc.inspection.diagnostic(errors[0])
             return None, {"code": error["code"], "path": error["path"]}
         return None, getattr(errors[0], "counter", doc.inspection.diagnostic(errors[0])["code"])
-    events = aeon.project_aes(doc)
+    if lane in {"inspect", "limits", "profile"}:
+        events = aeon.project_aes(doc)
     if lane == "inspect":
         result = dict(events=events, declared_mode=doc.inspection.declared_mode)
         if operation == "modes":

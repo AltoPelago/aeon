@@ -1,4 +1,4 @@
-import { resolveEventSubpath,
+import { cloneTargetValue, createCloneMeter, resolveEventSubpath,
     resolveAeonRadixBaseFromDatatype,
     aeonRadixDigitValue,
     formatPath,
@@ -17,7 +17,7 @@ import type {
 } from './types.js';
 import { finalizeMap } from './finalize.js';
 import { formatReferencePath, type ReferencePathPart } from './reference-path.js';
-import { createProjectionState, shouldIncludeProjectedPath } from './projection.js';
+import { attachAttributes, createProjectionState, isJsonValueSelected, ProjectedNode, shouldVisitJsonPath } from './projection.js';
 import { formatDatatypeAnnotation } from './datatype.js';
 
 type Span = AssignmentEvent['span'];
@@ -60,9 +60,8 @@ type JsonContext = {
     aes: readonly AssignmentEvent[];
     pathToIndex: ReadonlyMap<string, number>;
     maxMaterializedWeight?: number;
-    maxReferenceDepth?: number;
-    materializedWeight: number;
-    materializedWeightCache: Map<string, number>;
+    maxReferenceDepth: number;
+    reserve?: ReturnType<typeof createCloneMeter>;
     projection: ProjectionState;
     projectedArrayIndices?: WeakMap<JsonValue[], ReadonlyMap<number, number>>;
     activeClonePaths: string[];
@@ -134,9 +133,7 @@ function finalizeJsonInternal(
         aes,
         pathToIndex,
         ...(options.maxMaterializedWeight !== undefined ? { maxMaterializedWeight: options.maxMaterializedWeight } : {}),
-        ...(options.maxReferenceDepth !== undefined ? { maxReferenceDepth: options.maxReferenceDepth } : {}),
-        materializedWeight: 0,
-        materializedWeightCache: new Map<string, number>(),
+        maxReferenceDepth: options.maxReferenceDepth ?? 64,
         projection,
         ...(projection.projected && referenceStrategy === 'link-pointers'
             ? { projectedArrayIndices: new WeakMap<JsonValue[], ReadonlyMap<number, number>>() } : {}),
@@ -145,6 +142,14 @@ function finalizeJsonInternal(
         ...(options.preserveNumberLiteral ? { preserveNumberLiteral: options.preserveNumberLiteral } : {}),
         ...(options.observeNumberLiteral ? { observeNumberLiteral: options.observeNumberLiteral } : {}),
     };
+    if (options.maxMaterializedWeight !== undefined) {
+        ctx.reserve = createCloneMeter(options.maxMaterializedWeight, ctx.maxReferenceDepth,
+            path => resolveCloneReference(path, ctx)?.value,
+            projection.projected ? {
+                selected: path => isJsonValueSelected(path, projection),
+                visit: path => shouldVisitJsonPath(path, projection),
+            } : undefined);
+    }
     const payload = payloadToJson(aes, ctx, projection, scope, options.header);
     const header = headerToJson(options.header, ctx, projection, scope);
     const document = scopeToJsonDocument(scope, header, payload);
@@ -182,7 +187,7 @@ function payloadToJson(
             continue;
         }
         const eventPath = scopedTopLevelPath(scope, 'payload', key);
-        if (!shouldIncludeProjectedPath(eventPath, projection)) continue;
+        if (!shouldVisitJsonPath(eventPath, projection)) continue;
         if (isReservedObjectKey(key)) {
             ctx.errors.push(reservedKeyDiagnostic(key, eventPath, event.span));
             continue;
@@ -198,14 +203,9 @@ function payloadToJson(
             else ctx.warnings.push(diag);
             if (ctx.strict) continue;
         }
-        document[key] = valueToJson(event.value, ctx, eventPath, projection, event.datatype);
-        const attrJson = mergeAttributeJsonObjects(
-            ownsNodeAnnotations(event.value, event.span) ? null : annotationsToJson(event.annotations, ctx, eventPath, projection),
-            indexedChildAnnotationsToJson(event.value, ctx, eventPath, projection),
-        );
-        if (attrJson) {
-            documentAttrs[key] = attrJson;
-        }
+        const attrs = () => ownsNodeAnnotations(event.value, event.span)
+            ? null : annotationsToJson(event.annotations, ctx, eventPath, projection);
+        writeEntry(document, documentAttrs, key, attrs, event.value, ctx, eventPath, projection, event.datatype);
     }
 
     if (Object.keys(documentAttrs).length > 0) {
@@ -224,15 +224,24 @@ function headerToJson(
     if (scope === 'payload' || !header) return {};
 
     const document: JsonObject = {};
+    const documentAttrs: JsonObject = {};
+    const fields = new Map<string, AssignmentEvent>();
+    for (const event of ctx.aes) {
+        if (isHeaderPath(event.path) && event.path.segments.length === 3) fields.set(event.key, event);
+    }
     for (const [key, value] of header.fields) {
         const fieldPath = scopedTopLevelPath(scope, 'header', key);
-        if (!shouldIncludeProjectedPath(fieldPath, projection)) continue;
+        if (!shouldVisitJsonPath(fieldPath, projection)) continue;
         if (isReservedObjectKey(key)) {
             ctx.errors.push(reservedKeyDiagnostic(key, fieldPath, value.span));
             continue;
         }
-        document[key] = valueToJson(value, ctx, fieldPath, projection);
+        const event = fields.get(key);
+        const attrs = () => event && !ownsNodeAnnotations(value, event.span)
+            ? annotationsToJson(event.annotations, ctx, fieldPath, projection) : null;
+        writeEntry(document, documentAttrs, key, attrs, value, ctx, fieldPath, projection, event?.datatype);
     }
+    if (Object.keys(documentAttrs).length) document['@'] = documentAttrs;
     return document;
 }
 
@@ -251,25 +260,53 @@ function isTopLevel(path: AssignmentEvent['path']): boolean {
     return path.segments.length === 2 && path.segments[0]?.type === 'root';
 }
 
+function writeEntry(
+    document: JsonObject, annotations: JsonObject, key: string, attrs: () => JsonObject | null,
+    value: Value, ctx: JsonContext, path: string, projection: ProjectionState, datatype?: string,
+): void {
+    const metadata: JsonObject = {};
+    const output = valueToJson(value, ctx, path, projection, metadata, datatype);
+    // A receiver's attributes expand independently after its payload has
+    // reserved budget and left the target's active reference chain.
+    attachAttributes(output, attrs(), metadata);
+    if (output instanceof ProjectedNode) {
+        if (Object.keys(output.fields).length) document[key] = output.fields;
+    } else if (output !== undefined) document[key] = output;
+    if (Object.keys(metadata).length) annotations[key] = metadata;
+}
+
+// Metadata travels alongside the value. In particular an item may contribute
+// only metadata, in which case it consumes no position in the output array.
 function valueToJson(
     value: Value,
     ctx: JsonContext,
     path: string,
     projection: ProjectionState,
-    datatype?: string
-): JsonValue {
+    metadata: JsonObject,
+    datatype?: string,
+    indexed = false,
+): JsonValue | ProjectedNode | undefined {
+    const selected = isJsonValueSelected(path, projection);
+    if (!selected && value.type !== 'TypedValue' && value.type !== 'CloneReference'
+        && value.type !== 'NodeLiteral' && value.type !== 'ObjectNode'
+        && value.type !== 'ListNode' && value.type !== 'TupleLiteral') return undefined;
     if (ctx.observeValueKind && value.type !== 'TypedValue' && value.type !== 'CloneReference') {
         ctx.observeValueKind(path, value.type);
     }
     switch (value.type) {
-        case 'TypedValue':
-            return valueToJson(
+        case 'TypedValue': {
+            const output = valueToJson(
                 value.value,
                 ctx,
                 path,
                 projection,
-                value.datatype ? formatDatatypeAnnotation(value.datatype) : datatype
+                metadata,
+                value.datatype ? formatDatatypeAnnotation(value.datatype) : datatype,
+                indexed,
             );
+            if (indexed) attachAttributes(output, attributesToJson(value.attributes, ctx, path, projection), metadata);
+            return output;
+        }
         case 'ProseLiteral':
         case 'StringLiteral':
             return value.value;
@@ -384,18 +421,23 @@ function valueToJson(
         case 'DateTimeLiteral':
         case 'TimeLiteral':
             return value.value;
-        case 'ObjectNode':
-            return objectToJson(value.bindings, ctx, path, projection);
+        case 'ObjectNode': {
+            const result = objectToJson(value.bindings, ctx, path, projection);
+            return selected || Object.keys(result).length ? result : undefined;
+        }
         case 'ListNode':
-        case 'TupleLiteral':
-            return indexedValuesToJson(value.elements, ctx, path, projection);
+        case 'TupleLiteral': {
+            const items = indexedValuesToJson(value.elements, ctx, path, projection, metadata);
+            return selected || items.length ? items : undefined;
+        }
         case 'NodeLiteral': {
             const nodeAttrs = attributesToJson(value.attributes, ctx, path, projection);
-            return {
-                $node: value.tag,
+            const children = indexedValuesToJson(value.children, ctx, path, projection, metadata);
+            return new ProjectedNode({
+                ...(selected ? { $node: value.tag } : {}),
                 ...(nodeAttrs ? { '@': nodeAttrs } : {}),
-                $children: indexedValuesToJson(value.children, ctx, path, projection),
-            };
+                ...(selected || children.length ? { $children: children } : {}),
+            });
         }
         case 'CloneReference': {
             const resolved = resolveCloneReference(value.path, ctx);
@@ -411,7 +453,7 @@ function valueToJson(
                     return referenceToJson('~', value.path, ctx, path, value.span, false);
                 }
                 const observedDepth = ctx.activeClonePaths.length + 1;
-                if (ctx.maxReferenceDepth !== undefined && observedDepth > ctx.maxReferenceDepth) {
+                if (observedDepth > ctx.maxReferenceDepth) {
                     pushReferenceDiagnostic(
                         ctx,
                         `Reference materialization depth ${observedDepth} exceeds maxReferenceDepth ${ctx.maxReferenceDepth}`,
@@ -428,7 +470,7 @@ function valueToJson(
 
                 ctx.activeClonePaths.push(resolved.targetPath);
                 try {
-                    return valueToJson(resolved.value, ctx, path, projection, datatype);
+                    return valueToJson(cloneTargetValue(resolved.value), ctx, path, projection, metadata, datatype, indexed);
                 } finally {
                     ctx.activeClonePaths.pop();
                 }
@@ -443,15 +485,29 @@ function valueToJson(
 }
 
 function indexedValuesToJson(
-    values: readonly Value[], ctx: JsonContext, path: string, projection: ProjectionState,
+    values: readonly Value[], ctx: JsonContext, path: string, projection: ProjectionState, metadata: JsonObject,
 ): JsonValue[] {
     const result: JsonValue[] = [];
     const indices = ctx.projectedArrayIndices ? new Map<number, number>() : undefined;
     for (const [index, value] of values.entries()) {
         const childPath = `${path}[${index}]`;
-        if (!shouldIncludeProjectedPath(childPath, projection)) continue;
-        indices?.set(index, result.length);
-        result.push(valueToJson(value, ctx, childPath, projection));
+        if (!shouldVisitJsonPath(childPath, projection)) continue;
+        const attrs: JsonObject = {};
+        const output = valueToJson(value, ctx, childPath, projection, attrs, undefined, true);
+        let item: JsonValue | undefined;
+        if (output instanceof ProjectedNode) {
+            if (output.fields.$children !== undefined) item = output.fields;
+            else Object.assign(attrs, output.fields['@']);
+        } else item = output;
+        if (Object.keys(attrs).length) {
+            const group = item === undefined ? '@sourceItems' : '@items';
+            const items = (metadata[group] ??= {}) as JsonObject;
+            items[item === undefined ? index : result.length] = attrs;
+        }
+        if (item !== undefined) {
+            indices?.set(index, result.length);
+            result.push(item);
+        }
     }
     if (indices) ctx.projectedArrayIndices?.set(result, indices);
     return result;
@@ -463,7 +519,7 @@ function objectToJson(bindings: readonly Binding[], ctx: JsonContext, basePath: 
     for (const binding of bindings) {
         const key = binding.key;
         const entryPath = appendMemberPath(basePath, key);
-        if (!shouldIncludeProjectedPath(entryPath, projection)) {
+        if (!shouldVisitJsonPath(entryPath, projection)) {
             continue;
         }
         if (isReservedObjectKey(key)) {
@@ -481,20 +537,9 @@ function objectToJson(bindings: readonly Binding[], ctx: JsonContext, basePath: 
             else ctx.warnings.push(diag);
             if (ctx.strict) continue;
         }
-        obj[key] = valueToJson(
-            binding.value,
-            ctx,
-            entryPath,
-            projection,
-            binding.datatype ? formatDatatypeAnnotation(binding.datatype) : undefined
-        );
-        const attrJson = mergeAttributeJsonObjects(
-            attributesToJson(binding.attributes, ctx, entryPath, projection),
-            indexedChildAnnotationsToJson(binding.value, ctx, entryPath, projection),
-        );
-        if (attrJson) {
-            attrEntries[key] = attrJson;
-        }
+        const attrs = () => attributesToJson(binding.attributes, ctx, entryPath, projection);
+        writeEntry(obj, attrEntries, key, attrs, binding.value, ctx, entryPath, projection,
+            binding.datatype ? formatDatatypeAnnotation(binding.datatype) : undefined);
     }
     if (Object.keys(attrEntries).length > 0) {
         obj['@'] = attrEntries;
@@ -504,6 +549,10 @@ function objectToJson(bindings: readonly Binding[], ctx: JsonContext, basePath: 
 
 function isReservedObjectKey(key: string): boolean {
     return RESERVED_OBJECT_KEYS.has(key);
+}
+
+function isReservedAttributeKey(key: string): boolean {
+    return isReservedObjectKey(key) || key === '@items' || key === '@sourceItems';
 }
 
 function referenceToJson(
@@ -583,141 +632,18 @@ function consumeCloneBudget(
     path: string,
     span: unknown
 ): boolean {
-    if (ctx.maxMaterializedWeight === undefined) {
-        return true;
-    }
-
-    const weight = measureMaterializedWeight(value, ctx, targetPath, new Set<string>(), path);
-    const nextWeight = ctx.materializedWeight + weight;
-    if (nextWeight <= ctx.maxMaterializedWeight) {
-        ctx.materializedWeight = nextWeight;
-        return true;
-    }
+    if (!ctx.reserve || ctx.activeClonePaths.length) return true;
+    const { accepted, observed } = ctx.reserve(value, path);
+    if (accepted) return true;
 
     pushReferenceDiagnostic(
         ctx,
-        `Reference materialization budget exceeded for '${targetPath}' (budget=maxMaterializedWeight, observed=${nextWeight}, limit=${ctx.maxMaterializedWeight})`,
+        `Reference materialization budget exceeded for '${targetPath}' (budget=maxMaterializedWeight, observed=${observed}, limit=${ctx.maxMaterializedWeight})`,
         'FINALIZE_REFERENCE_BUDGET_EXCEEDED',
         path,
         span
     );
     return false;
-}
-
-function measureMaterializedWeight(
-    value: Value,
-    ctx: JsonContext,
-    currentPath: string,
-    stack: Set<string>,
-    projectedPath: string,
-): number {
-    if (stack.has(currentPath)) {
-        return 1;
-    }
-
-    switch (value.type) {
-        case 'TypedValue':
-            return measureMaterializedWeight(value.value, ctx, currentPath, stack, projectedPath);
-        case 'ProseLiteral':
-        case 'StringLiteral':
-        case 'NumberLiteral':
-        case 'InfinityLiteral':
-        case 'NaNLiteral':
-        case 'NullLiteral':
-        case 'BooleanLiteral':
-        case 'ToggleLiteral':
-        case 'HexLiteral':
-        case 'RadixLiteral':
-        case 'EncodingLiteral':
-        case 'SeparatorLiteral':
-        case 'SymbolicLiteral':
-        case 'SansaAddressLiteral':
-        case 'DateLiteral':
-        case 'DateTimeLiteral':
-        case 'TimeLiteral':
-        case 'PointerReference':
-            return 1;
-        case 'CloneReference': {
-            const resolved = resolveCloneReference(value.path, ctx);
-            if (!resolved) {
-                return 1;
-            }
-            if (!ctx.projection.projected && ctx.materializedWeightCache.has(resolved.targetPath)) {
-                return ctx.materializedWeightCache.get(resolved.targetPath)!;
-            }
-            const nextStack = new Set(stack);
-            nextStack.add(currentPath);
-            const weight = measureMaterializedWeight(resolved.value, ctx, resolved.targetPath, nextStack, projectedPath);
-            if (!ctx.projection.projected) ctx.materializedWeightCache.set(resolved.targetPath, weight);
-            return weight;
-        }
-        case 'ObjectNode':
-            return value.bindings.reduce((sum, binding) => {
-                const childPath = appendMemberPath(currentPath, binding.key);
-                const childProjectionPath = appendMemberPath(projectedPath, binding.key);
-                if (!shouldIncludeProjectedPath(childProjectionPath, ctx.projection)) return sum;
-                return sum
-                    + measureMaterializedWeight(binding.value, ctx, childPath, stack, childProjectionPath)
-                    + measureAttributeWeight(binding.attributes, ctx, childPath, stack, childProjectionPath)
-                    + measureIndexedAttributeWeight(binding.value, ctx, childPath, stack, childProjectionPath);
-            }, 0);
-        case 'ListNode':
-        case 'TupleLiteral':
-            return value.elements.reduce((sum, element, index) => {
-                const childPath = `${currentPath}[${index}]`;
-                const childProjectionPath = `${projectedPath}[${index}]`;
-                return shouldIncludeProjectedPath(childProjectionPath, ctx.projection)
-                    ? sum + measureMaterializedWeight(element, ctx, childPath, stack, childProjectionPath)
-                    : sum;
-            }, 0) + measureAttributeWeight(value.attributes, ctx, currentPath, stack, projectedPath);
-        case 'NodeLiteral':
-            return 1
-                + measureAttributeWeight(value.attributes, ctx, currentPath, stack, projectedPath)
-                + value.children.reduce((sum, child, index) => {
-                    const childPath = `${currentPath}[${index}]`;
-                    const childProjectionPath = `${projectedPath}[${index}]`;
-                    return shouldIncludeProjectedPath(childProjectionPath, ctx.projection)
-                        ? sum + measureMaterializedWeight(child, ctx, childPath, stack, childProjectionPath)
-                        : sum;
-                }, 0);
-        default:
-            return 1;
-    }
-}
-
-function measureAttributeWeight(
-    attributes: readonly Attribute[] | undefined,
-    ctx: JsonContext,
-    currentPath: string,
-    stack: Set<string>,
-    projectedPath: string,
-): number {
-    if (!attributes) return 0;
-
-    let total = 0;
-    for (const attr of attributes) {
-        for (const [key, entry] of attr.entries) {
-            const entryPath = appendAttributePath(currentPath, key);
-            const entryProjectionPath = appendAttributePath(projectedPath, key);
-            if (!shouldIncludeProjectedPath(entryProjectionPath, ctx.projection)) continue;
-            total += measureMaterializedWeight(entry.value, ctx, entryPath, stack, entryProjectionPath);
-            total += measureAttributeWeight(entry.attributes, ctx, entryPath, stack, entryProjectionPath);
-            total += measureIndexedAttributeWeight(entry.value, ctx, entryPath, stack, entryProjectionPath);
-        }
-    }
-    return total;
-}
-
-function measureIndexedAttributeWeight(
-    value: Value, ctx: JsonContext, path: string, stack: Set<string>, projectedPath: string,
-): number {
-    let weight = 0;
-    for (const [index, child] of (indexedChildren(value) ?? []).entries()) {
-        if (child.type === 'TypedValue' && child.attributes.length > 0) {
-            weight += measureAttributeWeight(child.attributes, ctx, `${path}[${index}]`, stack, `${projectedPath}[${index}]`);
-        }
-    }
-    return weight;
 }
 
 function formatCloneTargetPath(pathParts: readonly ReferencePathPart[]): string {
@@ -747,69 +673,22 @@ function attributesToJson(
     for (const attr of attributes) {
         for (const [key, entry] of attr.entries) {
             const entryPath = appendAttributePath(path, key);
-            if (!shouldIncludeProjectedPath(entryPath, projection)) {
+            if (!shouldVisitJsonPath(entryPath, projection)) {
                 continue;
             }
-            if (isReservedObjectKey(key)) {
+            if (isReservedAttributeKey(key)) {
                 ctx.errors.push(reservedKeyDiagnostic(key, entryPath, entry.value.span));
                 continue;
             }
-            obj[key] = valueToJson(
-                entry.value,
-                ctx,
-                entryPath,
-                projection,
-                entry.datatype ? formatDatatypeAnnotation(entry.datatype) : undefined
-            );
-            const nested = mergeAttributeJsonObjects(
-                attributesToJson(entry.attributes, ctx, entryPath, projection),
-                indexedChildAnnotationsToJson(entry.value, ctx, entryPath, projection),
-            );
-            if (nested) {
-                nestedAttrEntries[key] = nested;
-            }
+            const nested = () => attributesToJson(entry.attributes, ctx, entryPath, projection);
+            writeEntry(obj, nestedAttrEntries, key, nested, entry.value, ctx, entryPath, projection,
+                entry.datatype ? formatDatatypeAnnotation(entry.datatype) : undefined);
         }
     }
     if (Object.keys(nestedAttrEntries).length > 0) {
         obj['@'] = nestedAttrEntries;
     }
     return Object.keys(obj).length > 0 ? obj : null;
-}
-
-function indexedChildren(value: Value): readonly Value[] | undefined {
-    if (value.type === 'ListNode' || value.type === 'TupleLiteral') return value.elements;
-    return value.type === 'NodeLiteral' ? value.children : undefined;
-}
-
-function indexedChildAnnotationsToJson(
-    value: Value,
-    ctx: JsonContext,
-    path: string,
-    projection: ProjectionState
-): JsonObject | null {
-    const children = indexedChildren(value);
-    if (!children) return null;
-
-    const itemAttrs: JsonObject = {};
-    for (const [index, child] of children.entries()) {
-        if (child.type !== 'TypedValue' || child.attributes.length === 0) {
-            continue;
-        }
-        const childPath = `${path}[${index}]`;
-        const attrJson = attributesToJson(child.attributes, ctx, childPath, projection);
-        if (attrJson) {
-            itemAttrs[String(index)] = attrJson;
-        }
-    }
-
-    return Object.keys(itemAttrs).length > 0 ? { '@items': itemAttrs } : null;
-}
-
-function mergeAttributeJsonObjects(left: JsonObject | null, right: JsonObject | null): JsonObject | null {
-    if (left && right) {
-        return { ...left, ...right };
-    }
-    return left ?? right;
 }
 
 function datatypeForPath(path: string, ctx: JsonContext): string | undefined {
@@ -853,21 +732,16 @@ function annotationsToJson(
     const nestedAttrEntries: JsonObject = {};
     for (const [key, entry] of annotations.entries() as IterableIterator<[string, AttributeEntry]>) {
         const entryPath = appendAttributePath(path, key);
-        if (!shouldIncludeProjectedPath(entryPath, projection)) {
+        if (!shouldVisitJsonPath(entryPath, projection)) {
             continue;
         }
-        if (isReservedObjectKey(key)) {
+        if (isReservedAttributeKey(key)) {
             ctx.errors.push(reservedKeyDiagnostic(key, entryPath, entry.value.span));
             continue;
         }
-        obj[key] = valueToJson(entry.value, ctx, entryPath, projection, entry.datatype);
-        const nested = mergeAttributeJsonObjects(
-            ownsNodeAnnotations(entry.value, entry.span) ? null : annotationsToJson(entry.annotations, ctx, entryPath, projection),
-            indexedChildAnnotationsToJson(entry.value, ctx, entryPath, projection),
-        );
-        if (nested) {
-            nestedAttrEntries[key] = nested;
-        }
+        const nested = () => ownsNodeAnnotations(entry.value, entry.span)
+            ? null : annotationsToJson(entry.annotations, ctx, entryPath, projection);
+        writeEntry(obj, nestedAttrEntries, key, nested, entry.value, ctx, entryPath, projection, entry.datatype);
     }
     if (Object.keys(nestedAttrEntries).length > 0) {
         obj['@'] = nestedAttrEntries;
@@ -915,7 +789,7 @@ function linkPointerReferences(
         const sourcePath = scope === 'full'
             ? `$.payload${formatPath(event.path).slice(1)}`
             : formatPath(event.path);
-        if (!shouldIncludeProjectedPath(sourcePath, projection)) {
+        if (!isJsonValueSelected(sourcePath, projection)) {
             continue;
         }
 

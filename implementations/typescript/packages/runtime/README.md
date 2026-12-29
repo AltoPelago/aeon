@@ -114,6 +114,8 @@ export interface RuntimeOptions {
   includePaths?: readonly string[];
   includeAnnotations?: boolean;
   maxInputBytes?: number;
+  maxReferenceDepth?: number;
+  maxMaterializedWeight?: number;
   maxAttributeDepth?: number;
   maxSeparatorDepth?: number;
   scope?: 'payload' | 'header' | 'full';
@@ -198,6 +200,7 @@ const result = runTypedRuntime<AppConfig>('name = "AEON"\\nport = 8080', {
 - Loose mode continues and aggregates diagnostics.
 - Output document format is selected via `output` (`json` default).
 - `linked-json` is the opt-in live JSON materialization mode for `~>` pointer aliases.
+- For projected JSON or JSON with `maxMaterializedWeight`, the runtime defers clone expansion until finalization. The returned `aes` retains the authored clone references and `document` contains the selected, budgeted result.
 - Typed binding APIs operate on JSON finalization output and support optional runtime guards.
 - `runTelexRuntime` accepts `aes.complete.v1` Telex and fails before schema or finalization when the portable stream is invalid.
 - `runFilmRuntime` accepts Film v1 bytes and follows the same portable AES

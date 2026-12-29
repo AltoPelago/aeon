@@ -2451,9 +2451,7 @@ impl AttributeEntryFrame {
                     Err(error) => return Step::Failed(error),
                 };
                 if self.depth > 0 && RESERVED_ATTRIBUTE_KEYS.contains(&key.as_str()) {
-                    return Step::Failed(
-                        parser.error_at_current(format!("Reserved attribute key: {key}")),
-                    );
+                    return Step::Failed(super::reserved_attribute_key(&key, key_span));
                 }
                 parser.skip_newlines();
                 let structural_id = match parser.parse_optional_structural_identity() {
@@ -2522,17 +2520,15 @@ impl AttributeEntryFrame {
                 let Some(Product::Value(node)) = product.take() else {
                     unreachable!("Sofia node attribute expected a node value");
                 };
-                match node_attribute(node, self.depth > 0) {
-                    Ok((key, key_span, value)) => complete(
-                        product,
-                        Product::AttributeEntry(ParsedAttributeEntry {
-                            key,
-                            key_span,
-                            value,
-                        }),
-                    ),
-                    Err(error) => Step::Failed(error),
-                }
+                let (key, key_span, value) = node_attribute(node);
+                complete(
+                    product,
+                    Product::AttributeEntry(ParsedAttributeEntry {
+                        key,
+                        key_span,
+                        value,
+                    }),
+                )
             }
         }
     }
@@ -2960,6 +2956,12 @@ impl NodeFrame {
                     Ok(tag) => tag,
                     Err(error) => return Step::Failed(error),
                 };
+                if attribute_depth > 1 && RESERVED_ATTRIBUTE_KEYS.contains(&tag.as_str()) {
+                    return Step::Failed(super::reserved_attribute_key(
+                        &tag,
+                        parser.previous().span,
+                    ));
+                }
                 let mut head = NodeHead {
                     start_index,
                     head_start,

@@ -1182,9 +1182,7 @@ fn project_value(value: &Value) -> (&'static str, Option<String>) {
         Value::BooleanLiteral { raw } => ("BooleanLiteral", Some(raw.clone())),
         Value::ToggleLiteral { raw } => ("ToggleLiteral", Some(raw.clone())),
         Value::HexLiteral { value, .. } => ("HexLiteral", Some(value.clone())),
-        Value::RadixLiteral { raw } => {
-            ("RadixLiteral", Some(raw.trim_start_matches('%').to_owned()))
-        }
+        Value::RadixLiteral { raw } => ("RadixLiteral", Some(crate::normalize_radix_literal(raw))),
         Value::EncodingLiteral { raw } => (
             "EncodingLiteral",
             Some(raw.trim_start_matches('&').to_owned()),
@@ -1255,7 +1253,7 @@ fn project_taken_value(
             let raw = std::mem::take(raw);
             (
                 AesValueKind::RadixLiteral,
-                Some(raw.trim_start_matches('%').to_owned()),
+                Some(crate::normalize_radix_literal(&raw)),
             )
         }
         Value::EncodingLiteral { raw } => {

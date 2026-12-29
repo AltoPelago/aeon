@@ -53,6 +53,12 @@ that does not grant them the validated writer input type.
 ## API
 
 - `emitAssignmentEvents(input, options?)`
+- `resolveRefs(events, { maxReferenceDepth, maxMaterializedWeight })` expands clones and preserves
+  symbolic pointers. The inclusive Aeonic Limits default is 64 hops per
+  branch. Zero allows no clone expansion. Cached targets retain their full
+  logical depth. The optional weight limit counts copied portable AES
+  occurrences once per destination. A clone keeps its receiver attributes
+  and copies the attributes of bindings inside the target value.
 - `projectPortableEvents(events)` emits the default body-only portable
   projection
 - `adaptTypeScriptAssignmentEventsToPortableAes(events, options?)` returns the

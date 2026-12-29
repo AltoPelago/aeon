@@ -154,6 +154,7 @@ Default finalization and related tooling reserve metadata keys such as:
 
 - `@`
 - `@items`
+- `@sourceItems`
 
 along with hardening-oriented keys like:
 

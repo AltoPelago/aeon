@@ -2,7 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { tokenize } from '@altopelago/aeon-lexer';
 import { parse } from '@altopelago/aeon-parser';
-import { emitEvents, projectPortableEvents, resolvePaths } from '@altopelago/aeon-aes';
+import { emitEvents, projectPortableEvents, resolvePaths, resolveRefs } from '@altopelago/aeon-aes';
 import { finalizeJson } from './json.js';
 import { finalizePortableJson } from './portable-json.js';
 
@@ -50,20 +50,82 @@ pointer = ~>config.title`);
         );
     });
 
-    it('counts indexed child annotation leaves emitted inside a cloned node attribute', () => {
-        const records = [
-            { path: '$.outer', kind: 'NodeLiteral', tag: 'outer' },
-            { path: '$.outer.@.tag', kind: 'NodeLiteral', tag: 'tag' },
-            { path: '$.outer.@.tag[0]', kind: 'NumberLiteral', value: '2' },
-            { path: '$.outer.@.tag[0].@.x', kind: 'NumberLiteral', value: '1' },
-            { path: '$.copy', kind: 'CloneReference', value: '$.outer' },
-        ] as const;
-        const limited = finalizePortableJson(records, { maxMaterializedWeight: 3 });
-        assert.equal(limited.document.copy, '~outer');
-        assert.ok(limited.meta?.errors?.some(error => error.code === 'FINALIZE_REFERENCE_BUDGET_EXCEEDED'));
-        const complete = finalizePortableJson(records, { maxMaterializedWeight: 4 });
-        assert.deepEqual(complete.meta?.errors ?? [], []);
-        assert.deepEqual(complete.document.copy, complete.document.outer);
+    it('retains nested indexed metadata including through clones and enforces their weight', () => {
+        const events = compileEvents('rows = [[@{x=1} = 2], <tag@{id=2}(@{x=1} = 3)>]\ncopy=~rows');
+        const records = projectPortableEvents(events);
+        const metadata = { '@items': {
+            '0': { '@items': { '0': { x: 1 } } },
+            '1': { '@items': { '0': { x: 1 } } },
+        } };
+        const result = finalizePortableJson(records, { maxMaterializedWeight: 8 });
+        assert.deepEqual(result.meta?.errors ?? [], []);
+        assert.deepEqual(result.document['@'], { rows: metadata, copy: metadata });
+        assert.deepEqual(result.document, finalizeJson(events).document);
+        const limited = finalizePortableJson(records, { maxMaterializedWeight: 7 });
+        assert.equal(limited.meta?.errors?.[0]?.code, 'FINALIZE_REFERENCE_BUDGET_EXCEEDED');
+        assert.equal(limited.document.copy, '~rows');
+    });
+
+    it('places receiver attributes on named and indexed cloned nodes, charging nested references once', () => {
+        const events = compileEvents('label="copy"\n<pill@{id="source"}("Go")>\ncopy@{id=~label}=~pill\nrows=[@{id="item"}=~pill]');
+        const records = projectPortableEvents(events);
+        const complete = finalizePortableJson(records, { maxMaterializedWeight: 5 });
+        assert.equal(complete.meta, undefined);
+        assert.deepEqual(complete.document, {
+            label: 'copy',
+            pill: { $node: 'pill', '@': { id: 'source' }, $children: ['Go'] },
+            copy: { $node: 'pill', '@': { id: 'copy' }, $children: ['Go'] },
+            rows: [{ $node: 'pill', '@': { id: 'item' }, $children: ['Go'] }],
+        });
+        assert.deepEqual(complete.document, finalizeJson(events, { maxMaterializedWeight: 5 }).document);
+        const limited = finalizePortableJson(records, { maxMaterializedWeight: 4 });
+        assert.equal(limited.meta?.errors?.[0]?.path, '$.rows[0]');
+    });
+
+    it('reserves receiver payloads before independently expanding receiver attributes', () => {
+        for (const [source, path, expected] of [
+            ['a={x=1}\nb@{q=~a}=~a', '$.b.@.q', { a: { x: 1 }, b: { x: 1 }, '@': { b: { q: '~a' } } }],
+            ['x="one"\n<pill@{id="src"}("Go")>\nb@{id=~x}=~pill', '$.b.@.id', {
+                x: 'one', pill: { $node: 'pill', '@': { id: 'src' }, $children: ['Go'] },
+                b: { $node: 'pill', '@': { id: '~x' }, $children: ['Go'] },
+            }],
+            ['a={x=1}\nb=[@{q=~a}=~a]', '$.b[0].@.q', {
+                a: { x: 1 }, b: [{ x: 1 }], '@': { b: { '@items': { 0: { q: '~a' } } } },
+            }],
+            ['a={x=1}\nb={v@{q=~a}=~a}', '$.b.v.@.q', {
+                a: { x: 1 }, b: { v: { x: 1 }, '@': { v: { q: '~a' } } },
+            }],
+            ['x=1\n<badge@{id="src"}("a")>\nb@{v@{id=~x}=~badge}=1', '$.b.@.v.@.id', {
+                x: 1, badge: { $node: 'badge', '@': { id: 'src' }, $children: ['a'] }, b: 1,
+                '@': { b: { v: { $node: 'badge', '@': { id: '~x' }, $children: ['a'] } } },
+            }],
+            ['x=1\n<b@{z=~x,a=~x}(~x)>', '$.b[0]', {
+                x: 1, b: { $node: 'b', '@': { z: 1, a: 1 }, $children: ['~x'] },
+            }],
+        ] as const) {
+            const events = compileEvents(source);
+            const options = { maxMaterializedWeight: 2, maxAttributeDepth: 2 };
+            for (const result of [finalizeJson(events, options), finalizePortableJson(projectPortableEvents(events), options)]) {
+                assert.deepEqual(result.document, expected);
+                assert.deepEqual(result.meta?.errors?.map(e => [e.code, e.path]), [
+                    ['FINALIZE_REFERENCE_BUDGET_EXCEEDED', path],
+                ]);
+            }
+            const eager = resolveRefs(events, options);
+            assert.deepEqual(eager.meta?.errors?.map(e => [e.code, e.path]), [
+                ['FINALIZE_REFERENCE_BUDGET_EXCEEDED', path],
+            ]);
+        }
+    });
+
+    it('charges once per final occurrence and destination across transitive copies', () => {
+        const events = compileEvents('a=1\nb=[~a,~a]\nc=[~b,~b]');
+        for (const maxMaterializedWeight of [7, 8]) {
+            const native = finalizeJson(events, { maxMaterializedWeight });
+            const portable = finalizePortableJson(projectPortableEvents(events), { maxMaterializedWeight });
+            assert.deepEqual(portable.document, native.document);
+            assert.equal(portable.meta?.errors?.[0]?.path, maxMaterializedWeight === 7 ? '$.c[1]' : undefined);
+        }
     });
 
     it('applies clone depth and materialized-weight limits', () => {

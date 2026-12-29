@@ -10,11 +10,8 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from aeon.core import CompileOptions, compile_source
-import aeon.finalize as finalize_module
 from aeon.finalize import (
     FinalizeOptions,
-    JsonContext,
-    Projection,
     finalize_json,
     finalize_map,
 )
@@ -293,73 +290,76 @@ class FinalizeJsonTests(unittest.TestCase):
         )
         self.assertEqual({"app": {"name": "demo"}}, result["document"])
 
+    def project(self, source: str, *paths: str, scope: str = "payload") -> dict[str, object]:
+        compiled = compile_source(source, CompileOptions(target="header-prose", max_attribute_depth=2))
+        self.assertEqual([], compiled.conformance_errors())
+        result = finalize_json(compiled, FinalizeOptions(
+            materialization="projected", include_paths=list(paths), scope=scope,
+        ))
+        self.assertNotIn("meta", result)
+        return result["document"]
+
+    def test_empty_projected_selection_does_not_fall_back_to_all(self) -> None:
+        events = compile_events('x={y=1}')
+        for paths in ([], None):
+            opts = FinalizeOptions(materialization="projected", include_paths=paths)
+            self.assertEqual(finalize_json(events, opts), {"document": {}})
+            self.assertEqual(finalize_map(events, opts), {"document": {"entries": []}})
+        self.assertEqual(finalize_json(events), {"document": {"x": {"y": 1}}})
+
     def test_projects_exact_top_level_attribute_path_without_siblings(self) -> None:
-        result = finalize_json(
-            compile_result('title@{lang="en", tone="warm"} = "Hello"'),
-            FinalizeOptions(
-                mode="strict",
-                materialization="projected",
-                include_paths=["$.title.@.lang"],
-            ),
-        )
-        self.assertEqual(
-            {
-                "title": "Hello",
-                "@": {
-                    "title": {
-                        "lang": "en",
-                    }
-                },
-            },
-            result["document"],
-        )
+        source = 'title@{lang="en", tone="warm"} = "Hello"'
+        metadata = {"@": {"title": {"lang": "en"}}}
+        self.assertEqual(self.project(source, "$.title.@.lang"), metadata)
+        self.assertEqual(self.project(":" + source, "$.title.@.lang", scope="header"), metadata)
 
     def test_projects_attribute_descendant_without_leaking_siblings(self) -> None:
-        result = finalize_json(
-            compile_result('card = { title@{meta={ keep=2, "x.y"=1 }, tone="warm"} = "Hello" }'),
-            FinalizeOptions(
-                mode="strict",
-                materialization="projected",
-                include_paths=['$.card.title.@.meta.keep'],
-            ),
-        )
-        self.assertEqual(
-            {
-                "card": {
-                    "title": "Hello",
-                    "@": {
-                        "title": {
-                            "meta": {
-                                "keep": 2,
-                            }
-                        }
-                    },
-                }
-            },
-            result["document"],
-        )
+        source = 'card = { title@{meta={ keep=2, "x.y"=1 }, tone="warm"} = "Hello" }'
+        self.assertEqual(self.project(source, "$.card.title.@.meta.keep"),
+                         {"card": {"@": {"title": {"meta": {"keep": 2}}}}})
+        self.assertEqual(self.project(source, "$.card.title.@.meta.missing"), {})
 
     def test_projects_exact_node_head_attribute_path_without_siblings(self) -> None:
-        result = finalize_json(
-            compile_events('<badge@{id="main", class="hero"}("new")>'),
-            FinalizeOptions(
-                mode="strict",
-                materialization="projected",
-                include_paths=['$.badge.@.["id"]'],
-            ),
-        )
-        self.assertEqual(
-            {
-                "badge": {
-                    "$node": "badge",
-                    "@": {
-                        "id": "main",
-                    },
-                    "$children": ["new"],
-                }
-            },
-            result["document"],
-        )
+        source = '<badge@{id="main", class="hero"}("new","sale")>'
+        self.assertEqual(self.project(source, '$.badge.@.["id"]'), {"badge": {"@": {"id": "main"}}})
+        self.assertEqual(self.project(source, "$.badge[1]"), {"badge": {"$children": ["sale"]}})
+        self.assertEqual(self.project(source, "$.badge[1]", "$.badge"), {
+            "badge": {"$node": "badge", "@": {"id": "main", "class": "hero"}, "$children": ["new", "sale"]},
+        })
+
+    def test_compacts_indexed_children_and_remaps_attached_metadata(self) -> None:
+        children = '"S", @{stock=2, color="red"}:string = "M", "L", @{stock=3}:string = "XL"'
+        for source in (f'sizes=[{children}]', f'sizes=({children})', f'<sizes({children})>'):
+            with self.subTest(source=source):
+                node = source.startswith("<")
+                self.assertEqual(self.project(source, "$.sizes[3]", "$.sizes[1]", "$.sizes[3]"), {
+                    "sizes": {"$children": ["M", "XL"]} if node else ["M", "XL"],
+                    "@": {"sizes": {"@items": {"0": {"stock": 2, "color": "red"}, "1": {"stock": 3}}}},
+                })
+                source_items = {"1": {"stock": 2}}
+                self.assertEqual(self.project(source, "$.sizes[1].@.stock"),
+                                 {"@": {"sizes": {"@sourceItems": source_items}}})
+                self.assertEqual(self.project(source, "$.sizes[1].@.stock", "$.sizes[3]"), {
+                    "sizes": {"$children": ["XL"]} if node else ["XL"],
+                    "@": {"sizes": {"@items": {"0": {"stock": 3}}, "@sourceItems": source_items}},
+                })
+
+    def test_nested_indexed_metadata_uses_each_owning_array(self) -> None:
+        source = 'a=[0,[1,@{x=2}=!none],<badge@{id="main"}("new")>]'
+        self.assertEqual(self.project(source, "$.a[1][1].@.x", "$.a[2].@.id"), {
+            "@": {"a": {"@sourceItems": {"1": {"@sourceItems": {"1": {"x": 2}}}, "2": {"id": "main"}}}},
+        })
+        self.assertEqual(self.project(source, "$.a[1][1]"), {
+            "a": [[None]], "@": {"a": {"@items": {"0": {"@items": {"0": {"x": 2}}}}}},
+        })
+
+    def test_clone_target_uses_source_index_after_compaction(self) -> None:
+        source = 'a=["one","two"]\ncopy=~a[0]'
+        self.assertEqual(self.project(source, "$.a[1]", "$.copy"), {"a": ["two"], "copy": "one"})
+
+    def test_metadata_keys_are_ordinary_object_members(self) -> None:
+        source = '"@sourceItems" = {"@items" = 3}'
+        self.assertEqual(self.project(source, '$.["@sourceItems"]'), {"@sourceItems": {"@items": 3}})
 
     def test_supports_header_only_and_full_scopes(self) -> None:
         source = 'aeon:mode = "strict"\naeon:profile = "aeon.gp.profile.v1"\nname:string = "AEON"'
@@ -474,54 +474,50 @@ class FinalizeJsonTests(unittest.TestCase):
         )
         self.assertEqual({"a.b": 2}, result["document"])
 
-    def test_node_materialized_weight_passes_single_at_base_path_to_attribute_measurement(self) -> None:
-        ctx = JsonContext(
-            strict=True,
-            projection=Projection("all", None),
-            errors=[],
-            warnings=[],
-            path_events={},
-            max_materialized_weight=None,
-            max_reference_depth=None,
-            materialized_weight=0,
-            materialized_weight_cache={},
-            active_clone_paths=[],
-            active_paths=[],
+    def test_projected_node_clone_uses_only_receiver_attributes(self) -> None:
+        source = '<pill@{id="main", class="hero"}("new")>\ncopy@{id="other"}=~pill'
+        for selection, expected in [
+            ("$.copy.@.id", {"copy": {"@": {"id": "other"}}}),
+            ("$.copy.@.class", {}),
+        ]:
+            result = finalize_json(compile_events(source), FinalizeOptions(
+                materialization="projected", include_paths=[selection], max_materialized_weight=0,
+            ))
+            self.assertEqual(result, {"document": expected})
+
+    def test_projected_weight_counts_materialized_ancestors_and_omits_metadata_shells(self) -> None:
+        source = (
+            'product={weight@{measure@{verified=true}={unit="kg", precision=2}}=3, '
+            'labels=[0, @{lang="en"}="Go"], <pill@{id="main"}("new")>}\ncopy=~product'
         )
-        node_value = {
-            "type": "NodeLiteral",
-            "tag": "pill",
-            "attributes": [
-                {
-                    "entries": {
-                        "id": {
-                            "value": {
-                                "type": "StringLiteral",
-                                "value": "main",
-                                "raw": '"main"',
-                            },
-                            "attributes": [],
-                        }
-                    }
-                }
-            ],
-            "children": [],
-        }
-        recorded_paths: list[str] = []
-        original = finalize_module.measure_attributes_weight
+        doc = compile_source(source, CompileOptions(target="header-prose", max_attribute_depth=2))
+        self.assertFalse(doc.conformance_errors())
+        for selection, cost in [
+            (["$.copy.weight.@.measure"], 5),
+            (["$.copy.weight.@.measure.@.verified"], 2),
+            (["$.copy.labels[1].@.lang"], 2),
+            (["$.copy.labels[1]"], 4),
+            (["$.copy.pill[0]"], 3),
+            (["$.copy.pill.@.id"], 2),
+            (["$.copy.labels[0]", "$.copy.labels[1]", "$.copy.labels[1]"], 5),
+        ]:
+            with self.subTest(selection=selection):
+                opts = FinalizeOptions(materialization="projected", include_paths=selection, max_materialized_weight=cost)
+                admitted = finalize_json(doc, opts)
+                self.assertNotIn("meta", admitted)
+                self.assertIn("copy", admitted["document"])
+                opts.max_materialized_weight = cost - 1
+                refused = finalize_json(doc, opts)
+                self.assertEqual(refused["document"], {"copy": "~product"})
+                self.assertEqual([(item["path"], item["code"]) for item in refused["meta"]["errors"]],
+                                 [("$.copy", "FINALIZE_REFERENCE_BUDGET_EXCEEDED")])
 
-        def recorder(attributes: object, ctx: JsonContext, path: str, stack: set[str]) -> int:
-            recorded_paths.append(path)
-            return original(attributes, ctx, path, stack)
-
-        finalize_module.measure_attributes_weight = recorder
-        try:
-            weight = finalize_module.measure_materialized_weight(node_value, ctx, "$.theme", set())
-        finally:
-            finalize_module.measure_attributes_weight = original
-
-        self.assertEqual(2, weight)
-        self.assertEqual(["$.theme"], recorded_paths[:1])
+    def test_attribute_only_selection_of_quoted_member_does_not_leak_other_members(self) -> None:
+        source = '"a.b" = { "x.y"@{lang="en"} = 1 }'
+        self.assertEqual(self.project(source, '$.["x.y"]'), {})
+        self.assertEqual(self.project(source, '$.["a.b"].["x.y"].@.lang'), {
+            "a.b": {"@": {"x.y": {"lang": "en"}}},
+        })
 
 
 if __name__ == "__main__":

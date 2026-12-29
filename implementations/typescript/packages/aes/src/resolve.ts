@@ -5,6 +5,7 @@
  * pointer references (~>) as alias tokens. Output remains AES.
  */
 
+import { cloneTargetValue, createCloneMeter } from './materialization.js';
 import { buildAnnotations, type AssignmentEvent, type AttributeEntry } from './events.js';
 import type { Value, Attribute, AttributeValue, Binding, ReferencePathSegment } from '@altopelago/aeon-parser';
 import type { Span } from '@altopelago/aeon-lexer';
@@ -28,7 +29,16 @@ export interface ResolveMeta {
 
 export interface ResolveOptions {
     readonly mode?: 'strict' | 'loose';
+    /** Inclusive logical clone depth. Defaults to 64 under Aeonic Limits v1. */
     readonly maxReferenceDepth?: number;
+    /** Cumulative portable AES occurrences copied during eager resolution. */
+    readonly maxMaterializedWeight?: number;
+}
+
+interface ResolutionFrame {
+    readonly path: string;
+    /** Longest chain below this value, excluding the hop to the value itself. */
+    depth: number;
 }
 
 export interface ResolveResult {
@@ -93,7 +103,7 @@ export function resolveRefs(
     options: ResolveOptions = {}
 ): ResolveResult {
     const strict = (options.mode ?? 'strict') === 'strict';
-    const maxReferenceDepth = options.maxReferenceDepth;
+    const maxReferenceDepth = options.maxReferenceDepth ?? 64;
     const errors: ResolveDiagnostic[] = [];
     const warnings: ResolveDiagnostic[] = [];
     const resolutionMap: Record<string, string> = {};
@@ -104,7 +114,14 @@ export function resolveRefs(
     const { targets, claims } = indexReferenceOrder(aes);
     const claimByReference = new Map(claims.map(claim => [claim.reference, claim]));
 
-    const resolvedCache = new Map<string, Value>();
+    const reserve = options.maxMaterializedWeight === undefined ? undefined : createCloneMeter(
+        options.maxMaterializedWeight, maxReferenceDepth,
+        path => targets.get(formatReferenceTargetPath(path))?.value,
+    );
+    // The same authored clone can be encountered in its enclosing AST and
+    // again in its own assignment event. Reserve for that occurrence once.
+    const authored = new WeakMap<Value, boolean>();
+    const resolvedCache = new Map<string, { value: Value; depth: number }>();
 
     function addDiag(
         target: 'error' | 'warning',
@@ -127,7 +144,7 @@ export function resolveRefs(
         ref: Extract<Value, { type: 'CloneReference' }>,
         sourcePath: string,
         sourceIndex: number,
-        stack: readonly string[]
+        stack: readonly ResolutionFrame[]
     ): Value {
         const targetPath = formatReferenceTargetPath(ref.path);
         const claim = claimByReference.get(ref);
@@ -170,7 +187,7 @@ export function resolveRefs(
             return { ...ref, type: 'CloneReference' } as Value;
         }
 
-        if (stack.includes(targetPath)) {
+        if (stack.some(frame => frame.path === targetPath)) {
             cycles.push({ path: [...ref.path] });
             addDiag(
                 strict ? 'error' : 'warning',
@@ -183,7 +200,7 @@ export function resolveRefs(
         }
 
         const observedDepth = stack.length;
-        if (maxReferenceDepth !== undefined && observedDepth > maxReferenceDepth) {
+        if (observedDepth > maxReferenceDepth) {
             addDiag(
                 strict ? 'error' : 'warning',
                 `Reference resolution depth ${observedDepth} exceeds maxReferenceDepth ${maxReferenceDepth}`,
@@ -194,22 +211,42 @@ export function resolveRefs(
             return { ...ref, type: 'CloneReference' } as Value;
         }
 
-        if (resolvedCache.has(targetPath)) {
-            resolutionMap[`${sourcePath}::${targetPath}`] = targetPath;
-            return withoutStructuralIdentities(resolvedCache.get(targetPath)!);
+        if (reserve && stack.length === 1) {
+            if (!authored.has(ref)) {
+                const { accepted, observed } = reserve(target.value, sourcePath);
+                authored.set(ref, accepted);
+                if (!accepted) {
+                    addDiag('error',
+                        `Reference materialization budget exceeded (observed=${observed}, limit=${options.maxMaterializedWeight})`,
+                        'FINALIZE_REFERENCE_BUDGET_EXCEEDED', ref.span, sourcePath);
+                }
+            }
+            if (!authored.get(ref)) return ref;
         }
 
-        const resolved = resolveValue(target.value, targetPath, targetIndex, [...stack, targetPath]);
-        resolvedCache.set(targetPath, resolved);
+        // A cache hit saves work, never logical hops. Walk an over-budget
+        // target normally to report the first failing reference in either mode.
+        let resolved = resolvedCache.get(targetPath);
+        if (!resolved || observedDepth + resolved.depth > maxReferenceDepth) {
+            const frame = { path: targetPath, depth: 0 };
+            const diagnostics = errors.length + warnings.length;
+            const value = resolveValue(cloneTargetValue(target.value), targetPath, targetIndex, [...stack, frame]);
+            resolved = { value, depth: frame.depth };
+            if (errors.length + warnings.length === diagnostics) resolvedCache.set(targetPath, resolved);
+        }
+        const parent = stack[stack.length - 1]!;
+        parent.depth = Math.max(parent.depth, 1 + resolved.depth);
         resolutionMap[`${sourcePath}::${targetPath}`] = targetPath;
-        return withoutStructuralIdentities(resolved);
+        return withoutStructuralIdentities(resolved.value);
     }
 
-    function resolveValue(value: Value, sourcePath: string, sourceIndex: number, stack: readonly string[]): Value {
+    function resolveValue(value: Value, sourcePath: string, sourceIndex: number, stack: readonly ResolutionFrame[]): Value {
         switch (value.type) {
             case 'TypedValue': {
                 const next = resolveValue(value.value, sourcePath, sourceIndex, stack);
-                return next !== value.value ? { ...value, value: next } : value;
+                const attributes = value.attributes.map(attr => resolveAttribute(attr, sourcePath, sourceIndex, stack));
+                return next === value.value && attributes.every((attr, i) => attr === value.attributes[i])
+                    ? value : { ...value, attributes, value: next };
             }
             case 'CloneReference':
                 return resolveClone(value, sourcePath, sourceIndex, stack);
@@ -280,7 +317,7 @@ export function resolveRefs(
         binding: Binding,
         sourcePath: string,
         sourceIndex: number,
-        stack: readonly string[]
+        stack: readonly ResolutionFrame[]
     ): Binding {
         const nextValue = resolveValue(binding.value, sourcePath, sourceIndex, stack);
         let changed = nextValue !== binding.value;
@@ -296,7 +333,7 @@ export function resolveRefs(
         attr: Attribute,
         sourcePath: string,
         sourceIndex: number,
-        stack: readonly string[]
+        stack: readonly ResolutionFrame[]
     ): Attribute {
         let changed = false;
         const entries = new Map<string, AttributeValue>();
@@ -320,14 +357,15 @@ export function resolveRefs(
     for (let i = 0; i < aes.length; i++) {
         const event = aes[i]!;
         const sourcePath = formatPath(event.path);
-        const nextValue = resolveValue(event.value, sourcePath, i, [sourcePath]);
+        const stack = [{ path: sourcePath, depth: 0 }];
+        const nextValue = resolveValue(event.value, sourcePath, i, stack);
 
         const resolveAnnotationEntries = (
             entries: ReadonlyMap<string, AttributeEntry>
         ): ReadonlyMap<string, AttributeEntry> => {
             const updated = new Map<string, AttributeEntry>();
             for (const [key, entry] of entries) {
-                const nextValueEntry = resolveValue(entry.value, sourcePath, i, [sourcePath]);
+                const nextValueEntry = resolveValue(entry.value, sourcePath, i, stack);
                 let nextAnnotationsEntry = entry.annotations;
                 if (entry.annotations) {
                     if (entry.value.type === 'NodeLiteral' && nextValueEntry.type === 'NodeLiteral') {

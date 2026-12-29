@@ -1481,7 +1481,7 @@ class Parser {
                 this.advance();
                 return {
                     type: 'RadixLiteral',
-                    value: token.value.substring(1), // remove %
+                    value: token.value.slice(1).replace(/_/g, ''),
                     raw: token.value,
                     span: token.span,
                 } as Value;
@@ -1910,7 +1910,7 @@ class Parser {
 }
 
 const RESERVED_NULL_SENTINELS = new Set(['none', 'notSet', 'notApplicable', 'tombstone']);
-const RESERVED_ATTRIBUTE_KEYS = new Set(['@', '@items', '__proto__', 'constructor', 'prototype']);
+const RESERVED_ATTRIBUTE_KEYS = new Set(['@', '@items', '@sourceItems', '__proto__', 'constructor', 'prototype']);
 /**
  * Parse AEON tokens into an AST
  */

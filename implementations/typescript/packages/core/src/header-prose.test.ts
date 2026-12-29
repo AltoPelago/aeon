@@ -20,6 +20,25 @@ describe('header and prose development grammar', () => {
         }
     });
 
+    it('preserves raw radix tokens and removes only the sigil and visual separators from values', () => {
+        const { events, errors } = inspectAeon('a:radix16 = %+00_FF.0_0\nb:radix16 = %+00FF.00\nc = %+A_!_&z');
+        assert.deepEqual(errors, []);
+        const literal = events[0]!.value;
+        assert.equal(literal.type, 'RadixLiteral');
+        assert.equal(literal.raw, '%+00_FF.0_0');
+        assert.equal(literal.value, '+00FF.00');
+        for (const rows of [projectNativeEvents(events), projectPortableEvents(events)]) {
+            assert.deepEqual(rows.map(row => row.value), ['+00FF.00', '+00FF.00', '+A!&z']);
+        }
+    });
+
+    it('reserves item metadata names only in attribute position', () => {
+        for (const name of ['@items', '@sourceItems']) {
+            assert.match(inspectAeon(`a@{"${name}"=1}=2`).errors[0]!.message, /Reserved attribute key/);
+            assert.deepEqual(inspectAeon(`"${name}"=1`).errors, []);
+        }
+    });
+
     it('checks attribute depth before mode and target legality', () => {
         const head = inspectAeon('a@{b@{c=3}=2}=1').inspection.diagnostics[0];
         assert.deepEqual(head, { stage: 'structure', code: 'ATTRIBUTE_DEPTH_EXCEEDED', path: null, span: [4, 5] });

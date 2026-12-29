@@ -8,6 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from aeon.aes import native_aes, project_aes
 from aeon._radix import radix_base_from_number, resolve_radix_base_from_datatype
 from aeon.core import CompileOptions, compile_source
 from aeon.finalize import finalize_json, FinalizeOptions
@@ -20,6 +21,15 @@ DATATYPE_NAMES = json.loads((ROOT.parents[1] / "test-fixtures/radix-datatype-nam
 
 
 class ExactRadixTests(unittest.TestCase):
+    def test_inspect_preserves_raw_and_strips_only_radix_spacing(self):
+        for raw, value in (("%+A_!_&z", "+A!&z"), ("%+00_FF.0_0", "+00FF.00"), ("%-0.0_a", "-0.0a")):
+            compiled = compile_source("a=" + raw, CompileOptions(target="header-prose"))
+            self.assertEqual([], compiled.conformance_errors())
+            literal = compiled.events[0]["value"]
+            self.assertEqual((raw, value), (literal["raw"], literal["value"]))
+            for events in (project_aes(compiled), native_aes(compiled)):
+                self.assertEqual(events[0]["value"], value)
+
     def test_gp_validates_unprojected_occurrences_once_at_their_exact_paths(self):
         fixtures = json.loads((ROOT.parents[1] / "test-fixtures/gp-attribute-clarifiers.json").read_text())
         revised = {case["id"]: case for case in json.loads((ROOT.parents[1] / "test-fixtures/gp-attribute-clarifiers-tagged-nodes.json").read_text())}

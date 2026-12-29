@@ -4,9 +4,10 @@ import json
 import math
 import re
 from dataclasses import field
-from typing import Mapping
+from typing import Generator, Mapping
 
 from ._compat import dataclass
+from .finalize import _NodeProjection, visit
 from ._radix import radix_digit_value, resolve_radix_base_from_components
 from .telex import (
     AEON_DOCUMENT_PROJECTION,
@@ -58,7 +59,8 @@ class _Context:
         self.max_materialized_weight = options.max_materialized_weight
         self.max_reference_depth = options.max_reference_depth
         self.active_clone_paths: list[str] = []
-        self.weight_cache: dict[str, int] = {}
+        self.active_addresses: set[str] = set()
+        self.weight_cache: dict[tuple[str, bool, int], int] = {}
         self.materialized_weight = 0
 
     def report(self, code: str, message: str, path: str, always_error: bool = False) -> None:
@@ -163,23 +165,45 @@ def _materialize_root(header: bool, ctx: _Context) -> dict[str, object]:
         key = str(raw_key)
         if not _safe_member(key, child.address, ctx):
             continue
-        result[key] = _materialize_record(child, ctx)
-        metadata = _record_metadata(child, ctx, child.address)
-        if metadata is not None:
-            attributes[key] = metadata
+        result[key] = visit(_materialize_entry(child, ctx, child.address, attributes, key))
     if attributes:
         result["@"] = attributes
     return result
 
 
+def _materialize_entry(
+    indexed: _IndexedRecord, ctx: _Context, output_path: str, attributes: dict[str, object], key: str,
+) -> Generator:
+    metadata: dict[str, object] = {}
+    ctx.active_addresses.add(indexed.address)
+    try:
+        # Authored node heads precede their children. Clone receivers attach
+        # their own attributes after the target value has been admitted.
+        is_node = ctx.records[indexed.record]["kind"] == "NodeLiteral"
+        if is_node:
+            own = yield _attributes_to_json(indexed, ctx, output_path)
+        value = yield _materialize_record(indexed, ctx, output_path, metadata)
+        if not is_node:
+            own = yield _attributes_to_json(indexed, ctx, output_path)
+    finally:
+        ctx.active_addresses.remove(indexed.address)
+    # Only the receiving occurrence attaches attributes. A cloned node
+    # retains its tag and children, and takes the receiver's head attributes.
+    if isinstance(value, _NodeProjection):
+        value = value.fields
+        if own:
+            value["@"] = own
+    elif own:
+        metadata.update(own)
+    if metadata:
+        attributes[key] = metadata
+    return value
+
+
 def _materialize_record(
-    indexed: _IndexedRecord,
-    ctx: _Context,
-    output_path: str | None = None,
+    indexed: _IndexedRecord, ctx: _Context, output_path: str, metadata: dict[str, object],
     receiver: Mapping[str, object] | None = None,
-) -> object:
-    if output_path is None:
-        output_path = indexed.address
+) -> Generator:
     record = ctx.records[indexed.record]
     if receiver is None:
         receiver = record
@@ -214,13 +238,13 @@ def _materialize_record(
     if kind == "RadixLiteral":
         return _radix_value(receiver, value, output_path, ctx)
     if kind == "ObjectNode":
-        return _materialize_object(indexed, ctx, output_path)
+        return (yield _materialize_object(indexed, ctx, output_path))
     if kind in {"ListNode", "TupleLiteral"}:
-        return _materialize_indexed(indexed, ctx, output_path)
+        return (yield _materialize_indexed(indexed, ctx, output_path, metadata))
     if kind == "NodeLiteral":
-        return _materialize_node(indexed, ctx, output_path)
+        return (yield _materialize_node(indexed, ctx, output_path, metadata))
     if kind == "CloneReference":
-        return _materialize_clone(indexed, ctx, output_path, receiver)
+        return (yield _materialize_clone(indexed, ctx, output_path, metadata, receiver))
     if kind == "PointerReference":
         token = _reference_token("~>", value)
         ctx.report("FINALIZE_UNRESOLVED_REFERENCE", f"Pointer reference remains symbolic during JSON materialization: {token}", output_path)
@@ -229,7 +253,7 @@ def _materialize_record(
     return None
 
 
-def _materialize_object(indexed: _IndexedRecord, ctx: _Context, output_path: str) -> dict[str, object]:
+def _materialize_object(indexed: _IndexedRecord, ctx: _Context, output_path: str) -> Generator:
     result: dict[str, object] = {}
     attributes: dict[str, object] = {}
     for child in _structural_children(_plane_for(indexed, ctx), indexed.address):
@@ -239,57 +263,60 @@ def _materialize_object(indexed: _IndexedRecord, ctx: _Context, output_path: str
         child_path = _descendant_path(indexed, child, output_path)
         if not _safe_member(key, child_path, ctx):
             continue
-        result[key] = _materialize_record(child, ctx, child_path)
-        metadata = _record_metadata(child, ctx, child_path)
-        if metadata is not None:
-            attributes[key] = metadata
+        result[key] = yield _materialize_entry(child, ctx, child_path, attributes, key)
     if attributes:
         result["@"] = attributes
     return result
 
 
-def _materialize_indexed(indexed: _IndexedRecord, ctx: _Context, output_path: str) -> list[object]:
+def _materialize_indexed(
+    indexed: _IndexedRecord, ctx: _Context, output_path: str, metadata: dict[str, object],
+) -> Generator:
     children = [item for item in _structural_children(_plane_for(indexed, ctx), indexed.address) if item.segment[0] == "index"]
     children.sort(key=lambda item: int(item.segment[1]))
     result: list[object] = []
+    items: dict[str, object] = {}
     for child in children:
         if child.segment[1] != len(result):
             ctx.report("FINALIZE_NON_CONTIGUOUS_INDEX", f"Indexed AES container cannot materialize non-contiguous index {child.segment[1]}", output_path, True)
             continue
-        result.append(_materialize_record(child, ctx, _descendant_path(indexed, child, output_path)))
+        child_path = _descendant_path(indexed, child, output_path)
+        result.append((yield _materialize_entry(child, ctx, child_path, items, str(len(result)))))
+    if items:
+        metadata["@items"] = items
     return result
 
 
-def _materialize_node(indexed: _IndexedRecord, ctx: _Context, output_path: str) -> object:
+def _materialize_node(
+    indexed: _IndexedRecord, ctx: _Context, output_path: str, metadata: dict[str, object],
+) -> Generator:
     result: dict[str, object] = {"$node": ctx.records[indexed.record]["tag"]}
-    attributes = _attributes_to_json(indexed, ctx, output_path)
-    if attributes is not None:
-        result["@"] = attributes
-    result["$children"] = _materialize_indexed(indexed, ctx, output_path)
-    return result
+    result["$children"] = yield _materialize_indexed(indexed, ctx, output_path, metadata)
+    return _NodeProjection(result)
 
 
 def _materialize_clone(
     indexed: _IndexedRecord,
     ctx: _Context,
     output_path: str,
+    metadata: dict[str, object],
     receiver: Mapping[str, object],
-) -> object:
+) -> Generator:
     target_path = str(ctx.records[indexed.record].get("value", ""))
     target = ctx.body.by_address.get(target_path)
     if target is None:
         token = _reference_token("~", target_path)
         ctx.report("FINALIZE_UNRESOLVED_REFERENCE", f"Clone reference target is unavailable: {token}", output_path)
         return token
-    if target_path in ctx.active_clone_paths:
+    if target_path in ctx.active_clone_paths or target_path in ctx.active_addresses:
         ctx.report("REFERENCE_CYCLE", f"Reference cycle detected during JSON materialization: '{target_path}'", output_path, True)
         return _reference_token("~", target_path)
     observed_depth = len(ctx.active_clone_paths) + 1
     if ctx.max_reference_depth is not None and observed_depth > ctx.max_reference_depth:
         ctx.report("FINALIZE_REFERENCE_DEPTH_EXCEEDED", f"Reference materialization depth {observed_depth} exceeds maxReferenceDepth {ctx.max_reference_depth}", output_path, True)
         return _reference_token("~", target_path)
-    if ctx.max_materialized_weight is not None:
-        weight = _measure_weight(target, ctx, set())
+    if ctx.max_materialized_weight is not None and not ctx.active_clone_paths:
+        weight = yield _measure_weight(target, ctx, set(), depth=1)
         observed = ctx.materialized_weight + weight
         if observed > ctx.max_materialized_weight:
             ctx.report("FINALIZE_REFERENCE_BUDGET_EXCEEDED", f"Reference materialization budget exceeded for '{target_path}' (budget=maxMaterializedWeight, observed={observed}, limit={ctx.max_materialized_weight})", output_path, True)
@@ -297,77 +324,51 @@ def _materialize_clone(
         ctx.materialized_weight = observed
     ctx.active_clone_paths.append(target_path)
     try:
-        return _materialize_record(target, ctx, output_path, receiver)
+        return (yield _materialize_record(target, ctx, output_path, metadata, receiver))
     finally:
         ctx.active_clone_paths.pop()
 
 
-def _measure_weight(indexed: _IndexedRecord, ctx: _Context, stack: set[str]) -> int:
-    if indexed.address in ctx.weight_cache:
-        return ctx.weight_cache[indexed.address]
-    if indexed.address in stack:
-        return 1
+def _measure_weight(
+    indexed: _IndexedRecord, ctx: _Context, stack: set[str], depth: int, *, member: bool = False,
+) -> Generator:
+    """Reserve one expanded tree. A direct target excludes its own attributes."""
+    if indexed.address in stack or indexed.address in ctx.active_addresses:
+        return 0
+    key = (indexed.address, member, depth if ctx.max_reference_depth is not None else 0)
+    if key in ctx.weight_cache:
+        return ctx.weight_cache[key]
     stack.add(indexed.address)
     kind = ctx.records[indexed.record].get("kind")
-    if kind in {"ObjectNode", "ListNode", "TupleLiteral"}:
-        weight = sum(_measure_weight(item, ctx, stack) for item in _plane_children(indexed, ctx))
-    elif kind == "NodeLiteral":
-        weight = 1 + sum(_measure_weight(item, ctx, stack) for item in _plane_children(indexed, ctx))
-    elif kind == "CloneReference":
+    plane = _plane_for(indexed, ctx)
+    weight = 1
+    if kind == "CloneReference":
         target = ctx.body.by_address.get(str(ctx.records[indexed.record].get("value", "")))
-        weight = 1 if target is None else _measure_weight(target, ctx, stack)
+        weight = 0
+        if target and (ctx.max_reference_depth is None or depth < ctx.max_reference_depth):
+            weight = yield _measure_weight(target, ctx, stack, depth + 1)
     else:
-        weight = 1
+        for child in _structural_children(plane, indexed.address):
+            weight += yield _measure_weight(child, ctx, stack, depth, member=True)
+    if member:
+        for attr in _attribute_children(plane, indexed.address):
+            weight += yield _measure_weight(attr, ctx, stack, depth, member=True)
     stack.remove(indexed.address)
-    ctx.weight_cache[indexed.address] = weight
-    return weight
+    ctx.weight_cache[key] = min(weight, ctx.max_materialized_weight + 1)
+    return ctx.weight_cache[key]
 
 
-def _record_metadata(indexed: _IndexedRecord, ctx: _Context, output_path: str) -> object | None:
-    own = None if ctx.records[indexed.record].get("kind") == "NodeLiteral" else _attributes_to_json(indexed, ctx, output_path)
-    items = _indexed_item_attributes(indexed, ctx, output_path)
-    if own is not None and items is not None:
-        own["@items"] = items
-        return own
-    if own is not None:
-        return own
-    if items is not None:
-        return {"@items": items}
-    return None
-
-
-def _attributes_to_json(indexed: _IndexedRecord, ctx: _Context, output_path: str) -> dict[str, object] | None:
+def _attributes_to_json(indexed: _IndexedRecord, ctx: _Context, output_path: str) -> Generator:
     result: dict[str, object] = {}
     nested: dict[str, object] = {}
     for child in _attribute_children(_plane_for(indexed, ctx), indexed.address):
         key = str(child.segment[1])
         child_path = _descendant_path(indexed, child, output_path)
-        if not _safe_member(key, child_path, ctx):
+        if not _safe_member(key, child_path, ctx, attribute=True):
             continue
-        result[key] = _materialize_record(child, ctx, child_path)
-        metadata = _record_metadata(child, ctx, child_path)
-        if metadata is not None:
-            nested[key] = metadata
+        result[key] = yield _materialize_entry(child, ctx, child_path, nested, key)
     if nested:
         result["@"] = nested
-    return result or None
-
-
-def _indexed_item_attributes(indexed: _IndexedRecord, ctx: _Context, output_path: str) -> dict[str, object] | None:
-    kind = ctx.records[indexed.record].get("kind")
-    if kind in {"ListNode", "TupleLiteral", "NodeLiteral"}:
-        owners = _structural_children(_plane_for(indexed, ctx), indexed.address)
-    else:
-        owners = []
-    result: dict[str, object] = {}
-    for owner in owners:
-        if owner.segment[0] != "index":
-            continue
-        if ctx.records[owner.record].get("kind") == "NodeLiteral":
-            continue
-        attributes = _attributes_to_json(owner, ctx, _descendant_path(indexed, owner, output_path))
-        if attributes is not None:
-            result[str(owner.segment[1])] = attributes
     return result or None
 
 
@@ -384,10 +385,6 @@ def _structural_children(plane: _Plane, parent: str) -> list[_IndexedRecord]:
 
 def _attribute_children(plane: _Plane, parent: str) -> list[_IndexedRecord]:
     return [item for item in plane.by_parent.get(parent, []) if item.segment[0] == "attribute"]
-
-
-def _plane_children(indexed: _IndexedRecord, ctx: _Context) -> list[_IndexedRecord]:
-    return _plane_for(indexed, ctx).by_parent.get(indexed.address, [])
 
 
 def _plane_for(indexed: _IndexedRecord, ctx: _Context) -> _Plane:
@@ -433,8 +430,8 @@ def _radix_value(record: Mapping[str, object], value: str, path: str, ctx: _Cont
     return normalized
 
 
-def _safe_member(key: str, path: str, ctx: _Context) -> bool:
-    if key not in RESERVED_OBJECT_KEYS:
+def _safe_member(key: str, path: str, ctx: _Context, *, attribute: bool = False) -> bool:
+    if key not in RESERVED_OBJECT_KEYS and not (attribute and key in {"@items", "@sourceItems"}):
         return True
     ctx.report("FINALIZE_RESERVED_KEY", f"Reserved key: {key}", path, True)
     return False
