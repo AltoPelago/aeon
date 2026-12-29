@@ -482,6 +482,35 @@ class FinalizeJsonTests(unittest.TestCase):
         self.assertEqual(payload.get('$.x.["x.y"]')["value"]["value"], "3")
         self.assertIsNone(payload.get("$.x.@.id"))
 
+    def test_map_parser_fields_preserve_nested_header_metadata(self) -> None:
+        source = r'aeon:x={a\M\:list<number>=[1]}' + '\nx=2'
+        compiled = compile_result(source)
+        header = compile_header(source)
+        for events in (compiled.internal_events, compiled.events, []):
+            for scope, path in (("header", "$.x.a"), ("full", "$.header.x.a")):
+                with self.subTest(scope=scope, path=path, events=len(events)):
+                    result = finalize_map(events, FinalizeOptions(
+                        scope=scope, header=header, materialization="projected", include_paths=[path],
+                    ))
+                    entries = result["document"]["entries"]
+                    self.assertEqual([entry["path"] for entry in entries], [path, path + "[0]"])
+                    self.assertEqual(entries.get(path)["datatype"], "list<number>")
+                    self.assertEqual(entries.get(path)["structuralId"], "M")
+                    self.assertNotIn("elements", entries.get(path)["value"])
+
+    def test_map_parser_fields_do_not_hide_header_plane_declarations(self) -> None:
+        compiled = compile_source(
+            r':x\F\@{lang="en"}:object={a=1}' + '\nx=2', CompileOptions(target="header-prose"),
+        )
+        self.assertEqual(compiled.conformance_errors(), [])
+        fields = {"fields": compiled.header["fields"]}
+        result = finalize_map(compiled.internal_events, FinalizeOptions(scope="full", header=fields))
+        entries = result["document"]["entries"]
+        self.assertEqual(entries.get("$.header.x")["structuralId"], "F")
+        self.assertEqual(entries.get("$.header.x")["datatype"], "object")
+        self.assertEqual(entries.get("$.header.x.@.lang")["value"]["value"], "en")
+        self.assertEqual(entries.get("$.payload.x")["value"]["value"], "2")
+
     def test_map_validates_the_entire_source_before_projection(self) -> None:
         rejected = compile_source(':mode=|strict|\nok:number=1\nother=2', CompileOptions(
             target="header-prose", mode="transport",

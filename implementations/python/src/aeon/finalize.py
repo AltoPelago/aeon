@@ -8,7 +8,7 @@ from typing import Callable, Generator, Iterable
 from ._compat import dataclass
 from ._numbers import format_clarifier
 from ._radix import radix_digit_value, resolve_radix_base_from_datatype
-from .core import HEADER_ROOT, CompileResult
+from .core import HEADER_ROOT, CompileResult, value_to_json as encode_ast_value
 from .portable import append_member, assignment_children, format_datatype, format_reference_target, unwrap_typed_value
 from .telex import parse_canonical_path
 
@@ -152,15 +152,33 @@ def finalize_map(aes: object, options: FinalizeOptions | None = None) -> dict[st
             else:
                 entries[address] = entry
 
+    events = normalize_aes_input(aes)
+    # Prefer the complete assignment plane over parser fields alone. It
+    # retains top-level declarations and already has separate child events.
+    if opts.scope != "payload" and header is not None and header_keys and not header.get("bindings"):
+        roots = {
+            event["key"] for event in events
+            if isinstance(event, dict) and event.get("sourcePlane") == "header"
+            and isinstance(event.get("key"), str)
+            and event.get("path") == append_member(HEADER_ROOT, event["key"])
+        }
+        if roots == header_keys:
+            header = None
+
     if opts.scope != "payload" and header is not None:
         bindings = {b["key"]: b for b in header.get("bindings", [])}
         for key, field in header_field_items(header):
+            path = append_member("$.header" if opts.scope == "full" else "$", key)
+            if not projection.includes(path):
+                continue
             binding = bindings.get(key)
             if binding is None:
-                binding = {"key": key, "value": normalize_value(field)}
-            collect(append_member("$.header" if opts.scope == "full" else "$", key), binding, flat=False)
+                # Preserve Core's field names for nested identities, generic
+                # arguments, typed items and attribute blocks in a parsed AST.
+                binding = {"key": key, "value": encode_ast_value(field) if is_dataclass(field) else field}
+            collect(path, binding, flat=False)
 
-    for event in normalize_aes_input(aes):
+    for event in events:
         if not isinstance(event, dict) or not isinstance(event.get("key"), str) or not isinstance(event.get("path"), str):
             continue
         path = event["path"]
