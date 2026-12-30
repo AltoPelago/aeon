@@ -55,7 +55,6 @@ const GP_CONTEXT_ATTRIBUTE_KEYS = [
     'sensitivity',
 ] as const;
 const GP_CONVENTION_ATTRIBUTE_KEYS = [
-    'ns',
     'unit',
     'system',
     'precision',
@@ -166,31 +165,40 @@ export function getHover(text: string, position: Position): Hover | null {
     };
 }
 
-export function getCompletionItems(text: string, position: Position): CompletionItem[] {
-    const document = parseDocument(text);
-    const declaredConventions = collectDeclaredConventionsFromText(text);
+export function getCompletionItems(text: string, position: Position, target?: 'header-prose'): CompletionItem[] {
+    const { tokens } = tokenize(text, { includeComments: false, ...(target ? { target } : {}) });
+    const { document } = parse(tokens, { maxSeparatorDepth: 8, ...(target ? { target } : {}) });
+    const offset = offsetAt(text, position);
+    const { declaredConventions, scope, nsOffset } = completionContext(tokens, offset);
     if (document) {
         for (const entry of collectDeclaredConventions(document)) {
             declaredConventions.add(entry);
         }
     }
-    const offset = offsetAt(text, position);
     const before = text.slice(0, offset);
     const lineBefore = before.slice(before.lastIndexOf('\n') + 1);
 
-    const contextAttributeItems = getContextAttributeCompletionItems(lineBefore, declaredConventions);
-    if (contextAttributeItems.length > 0) {
-        return contextAttributeItems;
+    if (scope === 'attributes' || scope === 'document') {
+        const labels = getNamespaceValueCompletionItems(text, offset, nsOffset, declaredConventions);
+        if (labels.length) return labels;
     }
-
-    const namespaceValueItems = getNamespaceValueCompletionItems(lineBefore, text, position, offset, declaredConventions);
-    if (namespaceValueItems.length > 0) {
-        return namespaceValueItems;
+    // The revised target supports only GP label completions. Never offer
+    // legacy header rewrites, reference paths or unrelated document fields.
+    if (target) {
+        if (!declaredConventions.has('aeon.gp.document.v1')) return [];
+        if (scope === 'document') {
+            return getDocumentFieldCompletionItems(lineBefore, declaredConventions).filter(item => item.label === 'ns');
+        }
+        return scope === 'attributes'
+            ? getConventionAttributeCompletionItems(lineBefore, declaredConventions).filter(item => item.label === 'ns')
+            : [];
     }
-
-    const conventionAttributeItems = getConventionAttributeCompletionItems(lineBefore, declaredConventions);
-    if (conventionAttributeItems.length > 0) {
-        return conventionAttributeItems;
+    if (scope === 'attributes') {
+        const keys = [
+            ...getContextAttributeCompletionItems(lineBefore, declaredConventions),
+            ...getConventionAttributeCompletionItems(lineBefore, declaredConventions),
+        ];
+        if (keys.length) return keys;
     }
 
     const conventionItems = getConventionCompletionItems(before, lineBefore, text, position, offset);
@@ -205,7 +213,7 @@ export function getCompletionItems(text: string, position: Position): Completion
         return envelopeSectionItems;
     }
 
-    const documentFieldItems = getDocumentFieldCompletionItems(text, lineBefore, declaredConventions);
+    const documentFieldItems = scope === 'document' ? getDocumentFieldCompletionItems(lineBefore, declaredConventions) : [];
     if (documentFieldItems.length > 0) {
         return documentFieldItems;
     }
@@ -422,7 +430,7 @@ function getConventionCompletionItems(before: string, lineBefore: string, text: 
 
 function getContextAttributeCompletionItems(lineBefore: string, declaredConventions: Set<string>): CompletionItem[] {
     if (!declaredConventions.has('aeon.gp.context.v1')) return [];
-    const match = /@\{[^}\n]*([A-Za-z_]*)$/.exec(lineBefore);
+    const match = /(?:^|[\s{,])([A-Za-z_]*)$/.exec(lineBefore);
     if (!match) return [];
     const prefix = match[1] ?? '';
     return GP_CONTEXT_ATTRIBUTE_KEYS
@@ -437,11 +445,13 @@ function getContextAttributeCompletionItems(lineBefore: string, declaredConventi
 }
 
 function getConventionAttributeCompletionItems(lineBefore: string, declaredConventions: Set<string>): CompletionItem[] {
-    if (!declaredConventions.has('aeon.gp.convention.v1')) return [];
-    const match = /@\{[^}\n]*([A-Za-z_]*)$/.exec(lineBefore);
+    const template = declaredConventions.has('aeon.gp.convention.v1');
+    if (!template && !declaredConventions.has('aeon.gp.document.v1')) return [];
+    const match = /(?:^|[\s{,])([A-Za-z_]*)$/.exec(lineBefore);
     if (!match) return [];
     const prefix = match[1] ?? '';
-    return GP_CONVENTION_ATTRIBUTE_KEYS
+    const keys = template ? ['ns', ...GP_CONVENTION_ATTRIBUTE_KEYS] : ['ns'];
+    return keys
         .filter((entry) => entry.startsWith(prefix))
         .map((entry) => ({
             label: entry,
@@ -453,31 +463,39 @@ function getConventionAttributeCompletionItems(lineBefore: string, declaredConve
 }
 
 function getNamespaceValueCompletionItems(
-    lineBefore: string,
     text: string,
-    position: Position,
     offset: number,
+    nsOffset: number | undefined,
     declaredConventions: Set<string>
 ): CompletionItem[] {
-    if (!declaredConventions.has('aeon.gp.convention.v1')) return [];
-    const match = /ns="([^"\n]*)$/.exec(lineBefore);
+    if (!declaredConventions.has('aeon.gp.document.v1') && !declaredConventions.has('aeon.gp.convention.v1')) return [];
+    if (nsOffset === undefined) return [];
+    const match = /^ns\s*(?::\s*(symbol|string)\s*)?=\s*(?:([|"])([a-z]*))?$/.exec(text.slice(nsOffset, offset));
     if (!match) return [];
-    const prefix = match[1] ?? '';
+    const [, datatype, delimiter, prefix = ''] = match;
+    if (!delimiter && !/^(?:\s*[,}\n]|\s*$)/.test(text.slice(offset))) return [];
+    const quote = datatype === 'string' ? '"' : '|';
+    const opening = delimiter ? '' : quote;
     const start = offset - prefix.length;
+    // Replace the entire word when editing inside an existing delimited value.
+    const suffix = /^[a-z]*/.exec(text.slice(offset))?.[0] ?? '';
+    const endOffset = offset + suffix.length;
+    const closing = delimiter && text[endOffset] === delimiter ? '' : delimiter ?? quote;
+    const end = positionAt(text, endOffset);
     return GP_NAMESPACE_VALUES
         .filter((entry) => entry.startsWith(prefix))
         .map((entry) => ({
             label: entry,
             kind: CompletionItemKind.Constant,
-            detail: 'GP semantic namespace',
-            insertText: entry,
+            detail: 'GP convention namespace',
+            insertText: opening + entry + closing,
             insertTextFormat: InsertTextFormat.PlainText,
             textEdit: {
                 range: {
                     start: positionAt(text, start),
-                    end: position,
+                    end,
                 },
-                newText: entry,
+                newText: opening + entry + closing,
             },
         }));
 }
@@ -515,15 +533,14 @@ function getEnvelopeSectionCompletionItems(
 }
 
 function getDocumentFieldCompletionItems(
-    text: string,
     lineBefore: string,
     declaredConventions: Set<string>
 ): CompletionItem[] {
     if (!declaredConventions.has('aeon.gp.document.v1')) return [];
-    if (!text.includes('document = {')) return [];
     const prefixMatch = /(?:^|[\s{,])([A-Za-z_]*)$/.exec(lineBefore);
-    const prefix = prefixMatch?.[1] ?? '';
-    return GP_DOCUMENT_FIELDS
+    if (!prefixMatch) return [];
+    const prefix = prefixMatch[1] ?? '';
+    return [...GP_DOCUMENT_FIELDS, 'ns']
         .filter((field) => field.startsWith(prefix))
         .map((field) => ({
             label: field,
@@ -628,14 +645,47 @@ function collectDeclaredConventions(document: Document): Set<string> {
     return conventions;
 }
 
-function collectDeclaredConventionsFromText(text: string): Set<string> {
-    const conventions = new Set<string>();
-    for (const entry of GP_CONVENTION_IDS) {
-        if (text.includes(entry)) {
-            conventions.add(entry);
+// Completion often runs before a closing quote or brace exists. Use lexer
+// tokens so braces and convention IDs in comments or literal data stay inert.
+function completionContext(tokens: ReturnType<typeof tokenize>['tokens'], offset: number) {
+    const declaredConventions = new Set<string>();
+    type Scope = 'header' | 'document' | 'conventions' | 'attributes' | 'other';
+    const stack: Scope[] = [];
+    let scope: Scope | undefined;
+    let nsOffset: number | undefined;
+    const significant = tokens.filter(t => t.type !== TokenType.Newline);
+    for (const [i, token] of significant.entries()) {
+        const parent = stack.at(-1);
+        if (token.span.start.offset >= offset) scope ??= parent ?? 'other';
+        if (token.span.start.offset < offset && token.type === TokenType.Identifier && token.value === 'ns') {
+            nsOffset = token.span.start.offset;
+        }
+        const previous = significant[i - 1];
+        // A typed field has the form key : datatype = value. A root colon
+        // starts a shorthand header field and belongs outside that sequence.
+        const typed = significant[i - 3]?.type === TokenType.Colon
+            && significant[i - 4]?.type === TokenType.Identifier;
+        const key = i - (typed ? 4 : 2);
+        const field = previous?.type === TokenType.Equals ? significant[key]?.value : undefined;
+        const shorthand = !parent && significant[key - 1]?.type === TokenType.Colon;
+        const headerField = parent === 'header' || shorthand;
+        if (token.type === TokenType.LeftBrace) {
+            const header = field === 'aeon' && ((key === 1 && shorthand) ||
+                (key === 0 && significant[2]?.value === 'header'));
+            if (previous?.type === TokenType.At) stack.push('attributes');
+            else if (header) stack.push('header');
+            else if (headerField && field === 'document') stack.push('document');
+            else stack.push('other');
+        } else if (token.type === TokenType.LeftBracket) {
+            stack.push(headerField && field === 'conventions' ? 'conventions' : 'other');
+        } else if (token.type === TokenType.RightBrace || token.type === TokenType.RightBracket) {
+            stack.pop();
+        } else if (token.type === TokenType.String &&
+            (parent === 'conventions' || (headerField && field === 'convention'))) {
+            declaredConventions.add(token.value);
         }
     }
-    return conventions;
+    return { declaredConventions, nsOffset, scope: scope ?? stack.at(-1) };
 }
 
 function createConventionWarning(span: Span | undefined, message: string, code: string): Diagnostic {

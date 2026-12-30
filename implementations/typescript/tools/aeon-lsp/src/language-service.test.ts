@@ -260,7 +260,7 @@ test('completion suggests namespace values for ns attribute', () => {
 });
 
 test('diagnostics warn when convention attributes are used without aeon.gp.convention.v1', () => {
-    const diagnostics = getDiagnostics('type@{ns="aeon"} = "document"\n');
+    const diagnostics = getDiagnostics('type@{unit="kg"} = "weight"\n');
     assert.ok(diagnostics.some((diag) => diag.code === 'GP_CONVENTION_DECLARATION_MISSING'));
 });
 
@@ -270,7 +270,7 @@ test('diagnostics warn when context attributes are used without aeon.gp.context.
 });
 
 test('code action adds aeon.gp.convention.v1 when convention attributes are used', () => {
-    const text = 'type@{ns="aeon"} = "document"\n';
+    const text = 'type@{unit="kg"} = "weight"\n';
     const diagnostics = getDiagnostics(text);
     const actions = getCodeActions(text, diagnostics);
     const action = actions.find((item) => item.title === 'Add aeon.gp.convention.v1 to aeon:header');
@@ -354,4 +354,48 @@ copy = ~it`;
     const items = getCompletionItems(text, {line: 1, character: 10});
     assert.ok(items.some(item => item.label === 'items[0].name'));
     assert.ok(items.every(item => !item.label.includes('\\')));
+});
+
+test('GP Document completions prefer symbols and preserve existing delimiters and cursor ranges', () => {
+    const start = ':aeon = { conventions = ["aeon.gp.document.v1"], ';
+    for (const field of ['document = { ns ', 'document = {} }\nclient @{ns', 'document = {} }\nclient @{\n  ns:symbol ']) {
+        for (const delimiter of ['', '|', '"']) {
+            const before = start + field + '= ' + (delimiter ? delimiter + 'ae' : '');
+            const line = before.split('\n').length - 1;
+            const character = before.length - before.lastIndexOf('\n') - 1;
+            const items = getCompletionItems(before + (delimiter ? 'on' + delimiter : '') + '}', { line, character });
+            const item = items.find(entry => entry.label === 'aeon');
+            assert.equal(item?.detail, 'GP convention namespace', before);
+            assert.deepEqual(item.textEdit, {
+                range: {
+                    start: { line, character: character - (delimiter ? 2 : 0) },
+                    end: { line, character: character + (delimiter ? 2 : 0) },
+                },
+                newText: delimiter ? 'aeon' : '|aeon|',
+            });
+        }
+    }
+});
+
+test('ordinary ns fields and undeclared attributes do not opt in to GP labels', () => {
+    const header = ':aeon = { conventions = ["aeon.gp.document.v1"] }';
+    for (const text of [
+        'client @{ns=|ae', 'note = "aeon.gp.document.v1"\nclient @{ns=|ae',
+        header + '\nns=|ae', header + '\ndocument = { ns=|ae',
+        header + '\nclient @{dns=|ae', header + '\nclient @{other={ns=|ae',
+    ]) {
+        const lines = text.split('\n');
+        const items = getCompletionItems(text, { line: lines.length - 1, character: lines.at(-1)!.length });
+        assert.ok(!items.some(item => item.detail === 'GP convention namespace'), text);
+    }
+    assert.ok(!getDiagnostics('client @{ns="application"} = "Bob"').some(d => d.code === 'GP_CONVENTION_DECLARATION_MISSING'));
+});
+
+test('shorthand headers and combined conventions support ns without matching comment text', () => {
+    const header = ':conventions = ["aeon.gp.context.v1", "aeon.gp.document.v1"]\n';
+    const complete = (line: string) => getCompletionItems(header + line, { line: 1, character: line.length });
+    const label = complete(':document={ns=|ae').find(item => item.label === 'aeon');
+    assert.equal(label?.textEdit?.newText, 'aeon|');
+    assert.ok(complete('client @{n').some(item => item.label === 'ns'));
+    assert.ok(!complete('client @{ // ns=|ae').some(item => item.label === 'aeon'));
 });

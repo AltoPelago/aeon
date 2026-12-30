@@ -34,10 +34,10 @@ connection.onInitialize((_params: InitializeParams): InitializeResult => ({
         ...(target && { experimental: { aeonTarget: target } }),
         textDocumentSync: TextDocumentSyncKind.Incremental,
         hoverProvider: !target,
-        ...(target ? {} : { completionProvider: {
-            triggerCharacters: ['~', '.', ':', '@'],
+        completionProvider: {
+            triggerCharacters: target ? ['|'] : ['~', '.', ':', '@', '|'],
             resolveProvider: false,
-        } }),
+        },
         codeActionProvider: !target,
     },
 }));
@@ -68,8 +68,8 @@ connection.onHover((params: HoverParams) => {
 
 connection.onCompletion((params: CompletionParams): CompletionItem[] => {
     const document = documents.get(params.textDocument.uri);
-    if (!document || target) return [];
-    return getCompletionItems(document.getText(), params.position);
+    if (!document) return [];
+    return getCompletionItems(document.getText(), params.position, target);
 });
 
 connection.onCodeAction((params: CodeActionParams): CodeAction[] => {
