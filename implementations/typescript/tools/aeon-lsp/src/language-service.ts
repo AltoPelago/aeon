@@ -166,10 +166,11 @@ export function getHover(text: string, position: Position): Hover | null {
 }
 
 export function getCompletionItems(text: string, position: Position, target?: 'header-prose'): CompletionItem[] {
-    const { tokens: allTokens } = tokenize(text, { includeComments: true, ...(target ? { target } : {}) });
+    const { tokens: allTokens, errors } = tokenize(text, { includeComments: true, ...(target ? { target } : {}) });
+    const offset = offsetAt(text, position);
+    if (errors.some(error => error.code === 'UNTERMINATED_BLOCK_COMMENT' && offset >= error.span.start.offset)) return [];
     const tokens = allTokens.filter(t => !isComment(t.type));
     const { document } = parse(tokens, { maxSeparatorDepth: 8, ...(target ? { target } : {}) });
-    const offset = offsetAt(text, position);
     const { declaredConventions, scope, nsOffset } = completionContext(tokens, offset, target);
     if (document) {
         for (const entry of collectDeclaredConventions(document)) {

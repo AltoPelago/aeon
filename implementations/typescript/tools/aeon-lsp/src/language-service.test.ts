@@ -457,3 +457,10 @@ test('a newline can precede either a key or the value of an unfinished assignmen
             .some(item => item.label === 'ns'));
     }
 });
+
+test('an unfinished block comment at EOF is not a key boundary', () => {
+    for (const opener of ['/*', '/?', '/!']) {
+        assert.deepEqual(revisedCompletions(gpHeader + '\nx@{' + opener + ' n^'), [], opener);
+    }
+    assert.ok(revisedCompletions(gpHeader + '\nx@{/* done */ n^').some(item => item.label === 'ns'));
+});
