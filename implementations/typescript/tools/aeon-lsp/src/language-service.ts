@@ -166,7 +166,8 @@ export function getHover(text: string, position: Position): Hover | null {
 }
 
 export function getCompletionItems(text: string, position: Position, target?: 'header-prose'): CompletionItem[] {
-    const { tokens } = tokenize(text, { includeComments: false, ...(target ? { target } : {}) });
+    const { tokens: allTokens } = tokenize(text, { includeComments: true, ...(target ? { target } : {}) });
+    const tokens = allTokens.filter(t => !isComment(t.type));
     const { document } = parse(tokens, { maxSeparatorDepth: 8, ...(target ? { target } : {}) });
     const offset = offsetAt(text, position);
     const { declaredConventions, scope, nsOffset } = completionContext(tokens, offset, target);
@@ -183,10 +184,11 @@ export function getCompletionItems(text: string, position: Position, target?: 'h
         const labels = getNamespaceValueCompletionItems(text, offset, nsOffset, declaredConventions, tokens);
         if (labels.length) return labels;
     }
-    if ((scope === 'attributes' || scope === 'document') && !atKeyBoundary(text, offset, tokens)) return [];
+    const atKey = (scope === 'attributes' || scope === 'document') && atKeyBoundary(text, offset, allTokens);
     // The revised target supports only GP label completions. Never offer
     // legacy header rewrites, reference paths or unrelated document fields.
     if (target) {
+        if (!atKey) return [];
         if (scope === 'document') {
             return getDocumentFieldCompletionItems(lineBefore, declaredConventions).filter(item => item.label === 'ns');
         }
@@ -194,7 +196,7 @@ export function getCompletionItems(text: string, position: Position, target?: 'h
             ? getConventionAttributeCompletionItems(lineBefore, declaredConventions).filter(item => item.label === 'ns')
             : [];
     }
-    if (scope === 'attributes') {
+    if (atKey && scope === 'attributes') {
         const keys = [
             ...getContextAttributeCompletionItems(lineBefore, declaredConventions),
             ...getConventionAttributeCompletionItems(lineBefore, declaredConventions),
@@ -214,7 +216,7 @@ export function getCompletionItems(text: string, position: Position, target?: 'h
         return envelopeSectionItems;
     }
 
-    const documentFieldItems = scope === 'document' ? getDocumentFieldCompletionItems(lineBefore, declaredConventions) : [];
+    const documentFieldItems = atKey && scope === 'document' ? getDocumentFieldCompletionItems(lineBefore, declaredConventions) : [];
     if (documentFieldItems.length > 0) {
         return documentFieldItems;
     }
@@ -654,18 +656,36 @@ function collectDeclaredConventions(document: Document): Set<string> {
     return conventions;
 }
 
-// Require a real key prefix and a field separator. The lexer omits comments
-// and unfinished literals, so reject gaps containing anything except layout.
+function isComment(type: TokenType): boolean {
+    return type === TokenType.LineComment || type === TokenType.BlockComment;
+}
+
+// Skip complete comments, preserving the distinction between a separator
+// and layout in an unfinished assignment such as "title = <newline>".
 function atKeyBoundary(text: string, offset: number, tokens: ReturnType<typeof tokenize>['tokens']): boolean {
     let index = tokens.length - 1;
-    while (index >= 0 && (tokens[index]!.span.start.offset >= offset || tokens[index]!.type === TokenType.EOF)) index--;
+    while (index >= 0 && tokens[index]!.span.start.offset >= offset) index--;
     const word = tokens[index];
-    const typing = word?.type === TokenType.Identifier && offset <= word.span.end.offset;
-    const previous = typing ? tokens[index - 1] : word;
-    if (!previous) return false;
-    const gap = text.slice(previous.span.end.offset, typing ? word.span.start.offset : offset);
-    return previous.span.end.offset <= offset && /^\s*$/.test(gap)
-        && (previous.type === TokenType.LeftBrace || previous.type === TokenType.Comma || /[\r\n]/.test(gap));
+    let cursor = offset;
+    if (word?.type === TokenType.Identifier && offset <= word.span.end.offset) {
+        cursor = word.span.start.offset;
+        index--;
+    }
+    let newline = false;
+    for (; index >= 0; index--) {
+        const { type, span } = tokens[index]!;
+        if (cursor < span.end.offset) return false;
+        const gap = text.slice(span.end.offset, cursor);
+        if (!/^\s*$/.test(gap)) return false;
+        newline ||= /[\r\n]/.test(gap);
+        if (type === TokenType.LineComment && !newline) return false;
+        if (!isComment(type)) {
+            if (type === TokenType.LeftBrace || type === TokenType.Comma) return true;
+            return newline && type !== TokenType.Equals && type !== TokenType.Colon;
+        }
+        cursor = span.start.offset;
+    }
+    return false;
 }
 
 // Completion often runs before a closing quote or brace exists. Use lexer

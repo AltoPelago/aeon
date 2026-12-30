@@ -442,3 +442,18 @@ test('namespace keys are offered only at key boundaries', () => {
     }
     assert.ok(revisedCompletions(gpHeader + '\nx@{n^}=1').some(item => item.label === 'ns'));
 });
+
+test('default reference completion remains available inside attribute values', () => {
+    const text = 'host=2\nx@{note=~host}=1';
+    for (const character of [9, 11]) {
+        assert.ok(getCompletionItems(text, { line: 1, character }).some(item => item.label === 'host'));
+    }
+});
+
+test('a newline can precede either a key or the value of an unfinished assignment', () => {
+    for (const comment of ['', '// here', '/* here */']) {
+        assert.deepEqual(revisedCompletions(gpHeader + '\nx@{title=' + comment + '\n ^"ok"}=1'), []);
+        assert.ok(revisedCompletions(gpHeader + '\nx@{' + comment + '\n n^s=|aeon|}=1')
+            .some(item => item.label === 'ns'));
+    }
+});
