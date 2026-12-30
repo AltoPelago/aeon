@@ -81,7 +81,7 @@ Starting a union moves the value restrictions into its first case. Presence, sel
 - Pass `target: 'header-prose'` to the profile compiler, profile contract loader, runtime, generated binder or SDK reader. The profile/runtime `mode` selects error handling. `effectiveMode` sets external processing policy. The document keeps its claim.
 - For schema parsing and inference, pass `{ compileOptions: { target: 'header-prose' } }`. A generated TypeScript string property represents the materialized value. Retain the returned AES to distinguish prose, regular strings and optional declarations.
 - On `readAeonNamespace`, select `namespace: { scope: 'full' }` to address the header at `$.<"aeon">` and the body at `$`. The header is a local space. It does not shadow a body member named `aeon`.
-- Pass the target to `highlightAeon` or as the language server's `initializationOptions.target`. The server advertises `capabilities.experimental.aeonTarget`. The revised mode supports diagnostics. Legacy rewriting, completion and hover are disabled.
+- Pass the target to `highlightAeon` or as the language server's `initializationOptions.target`. The server advertises `capabilities.experimental.aeonTarget`. The revised mode supports diagnostics and GP Document namespace label completions. Legacy rewriting, general completion and hover remain disabled.
 
 ## Reproduce
 

@@ -1,3 +1,4 @@
+import { decodeTelex2 } from '@altopelago/aeon-aes';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
@@ -160,6 +161,27 @@ describe('header and prose development grammar', () => {
         const full = compileToTelex(source, { compile, telex, includeHeaders: true });
         assert.match(full.telex!, /projection=aeon\.document\.v1\n\nheader=\$\.profile/);
         assert.equal(exportTelex(body.compile.events, { ...compile, ...telex, includeHeaders: true }), full.telex);
+    });
+
+    it('preserves convention labels in their authored plane and literal kind', () => {
+        for (const [literal, kind] of [['|crm|', 'SymbolicLiteral'], ['"crm"', 'StringLiteral']] as const) {
+            for (const labelled of [false, true]) {
+                const header = `:aeon = { conventions = ["aeon.gp.document.v1"], document = { ns = ${literal} } }`;
+                const client = labelled ? `client @{ns=${literal}} = "Bob"` : 'client = "Bob"';
+                const result = compileToTelex(header + '\n' + client, {
+                    compile: { target: 'header-prose' }, includeHeaders: true,
+                    telex: { projection: 'aeon.document.v1' },
+                });
+                assert.deepEqual(result.compile.errors, []);
+                const stream = decodeTelex2(encode(result.telex!));
+                assert.deepEqual(stream.events, result.records);
+                assert.deepEqual(stream.events.filter(e => e.path || e.header === '$.document.ns'), [
+                    { header: '$.document.ns', kind, value: 'crm' },
+                    { path: '$.client', kind: 'StringLiteral', value: 'Bob' },
+                    ...(labelled ? [{ path: '$.client.@.ns', kind, value: 'crm' }] : []),
+                ]);
+            }
+        }
     });
 
     it('resolves late mode before presence and independently checks the original claim', () => {

@@ -8,6 +8,12 @@ AEON language server for editor integrations.
 - hover for datatype annotations and reference targets
 - basic completion for header fields, keys, and reference paths
 
+With `aeon.gp.document.v1` declared, completion suggests symbols for
+`document.ns` in the header and `@{ns=|aeon|}` on a binding. Editing an
+existing quoted label keeps it a string. The label is a convention namespace
+and has no effect on address resolution. In `header-prose` mode completion is
+limited to namespace labels and their keys.
+
 ## Build
 
 ```bash

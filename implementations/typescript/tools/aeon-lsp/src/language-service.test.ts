@@ -260,7 +260,7 @@ test('completion suggests namespace values for ns attribute', () => {
 });
 
 test('diagnostics warn when convention attributes are used without aeon.gp.convention.v1', () => {
-    const diagnostics = getDiagnostics('type@{ns="aeon"} = "document"\n');
+    const diagnostics = getDiagnostics('type@{unit="kg"} = "weight"\n');
     assert.ok(diagnostics.some((diag) => diag.code === 'GP_CONVENTION_DECLARATION_MISSING'));
 });
 
@@ -270,7 +270,7 @@ test('diagnostics warn when context attributes are used without aeon.gp.context.
 });
 
 test('code action adds aeon.gp.convention.v1 when convention attributes are used', () => {
-    const text = 'type@{ns="aeon"} = "document"\n';
+    const text = 'type@{unit="kg"} = "weight"\n';
     const diagnostics = getDiagnostics(text);
     const actions = getCodeActions(text, diagnostics);
     const action = actions.find((item) => item.title === 'Add aeon.gp.convention.v1 to aeon:header');
@@ -354,4 +354,113 @@ copy = ~it`;
     const items = getCompletionItems(text, {line: 1, character: 10});
     assert.ok(items.some(item => item.label === 'items[0].name'));
     assert.ok(items.every(item => !item.label.includes('\\')));
+});
+
+test('GP Document completions prefer symbols and preserve existing delimiters and cursor ranges', () => {
+    const start = ':aeon = { conventions = ["aeon.gp.document.v1"], ';
+    for (const field of ['document = { ns ', 'document = {} }\nclient @{ns', 'document = {} }\nclient @{\n  ns:symbol ']) {
+        for (const delimiter of ['', '|', '"']) {
+            const before = start + field + '= ' + (delimiter ? delimiter + 'ae' : '');
+            const line = before.split('\n').length - 1;
+            const character = before.length - before.lastIndexOf('\n') - 1;
+            const items = getCompletionItems(before + (delimiter ? 'on' + delimiter : '') + '}', { line, character });
+            const item = items.find(entry => entry.label === 'aeon');
+            assert.equal(item?.detail, 'GP convention namespace', before);
+            assert.deepEqual(item.textEdit, {
+                range: {
+                    start: { line, character: character - (delimiter ? 2 : 0) },
+                    end: { line, character: character + (delimiter ? 2 : 0) },
+                },
+                newText: delimiter ? 'aeon' : '|aeon|',
+            });
+        }
+    }
+});
+
+test('ordinary ns fields and undeclared attributes do not opt in to GP labels', () => {
+    const header = ':aeon = { conventions = ["aeon.gp.document.v1"] }';
+    for (const text of [
+        'client @{ns=|ae', 'note = "aeon.gp.document.v1"\nclient @{ns=|ae',
+        header + '\nns=|ae', header + '\ndocument = { ns=|ae',
+        header + '\nclient @{dns=|ae', header + '\nclient @{other={ns=|ae',
+    ]) {
+        const lines = text.split('\n');
+        const items = getCompletionItems(text, { line: lines.length - 1, character: lines.at(-1)!.length });
+        assert.ok(!items.some(item => item.detail === 'GP convention namespace'), text);
+    }
+    assert.ok(!getDiagnostics('client @{ns="application"} = "Bob"').some(d => d.code === 'GP_CONVENTION_DECLARATION_MISSING'));
+});
+
+test('shorthand headers and combined conventions support ns without matching comment text', () => {
+    const header = ':conventions = ["aeon.gp.context.v1", "aeon.gp.document.v1"]\n';
+    const complete = (line: string) => getCompletionItems(header + line, { line: 1, character: line.length });
+    const label = complete(':document={ns=|ae').find(item => item.label === 'aeon');
+    assert.equal(label?.textEdit?.newText, 'aeon|');
+    assert.ok(complete('client @{n').some(item => item.label === 'ns'));
+    assert.ok(!complete('client @{ // ns=|ae').some(item => item.label === 'aeon'));
+});
+
+const gpHeader = ':aeon={convention="aeon.gp.document.v1"}';
+
+function revisedCompletions(marked: string) {
+    const [left] = marked.split('^');
+    const lines = left!.split('\n');
+    return getCompletionItems(marked.replace('^', ''), {
+        line: lines.length - 1, character: lines.at(-1)!.length,
+    }, 'header-prose');
+}
+
+test('completion never splits the payload of an existing label', () => {
+    for (const label of ['"aeon.v1"', '|aeon-2|', '|aeon 区|', '|aeon\\|one|', '"aeon\\"x"', '|aeon2|', '|aeon|']) {
+        for (const target of ['header-prose', undefined] as const) {
+            const header = target ? gpHeader : 'aeon:header={convention="aeon.gp.document.v1",document={}}';
+            const line = 'x@{ns=' + label + '}=1';
+            const result = getCompletionItems(header + '\n' + line, { line: 1, character: 9 }, target);
+            const edit = result.find(item => item.label === 'aeon')?.textEdit;
+            assert.ok(edit && 'range' in edit, label);
+            const updated = line.slice(0, edit.range.start.character) + edit.newText + line.slice(edit.range.end.character);
+            assert.equal(updated, 'x@{ns=' + label[0] + 'aeon' + label[0] + '}=1');
+            assert.deepEqual(getDiagnostics(header + '\n' + updated, target), []);
+        }
+    }
+});
+
+test('a legacy header is a body binding in the revised grammar', () => {
+    const body = gpHeader.replace(':aeon', 'aeon:header');
+    assert.deepEqual(revisedCompletions(body + '\nx@{ns=|ae^on|}=1'), []);
+});
+
+test('the authoring template alone does not activate revised GP completions', () => {
+    const template = gpHeader.replace('document.v1', 'convention.v1');
+    assert.deepEqual(revisedCompletions(template + '\nx@{ns=|ae^on|}=1'), []);
+});
+
+test('namespace keys are offered only at key boundaries', () => {
+    for (const field of ['title="my n^ote"', '// n^\n', '/* n^ */', 'title=|my n^ote|', 'title=n^']) {
+        assert.deepEqual(revisedCompletions(gpHeader.slice(0, -1) + ',document={' + field + '}}'), [], field);
+        assert.deepEqual(revisedCompletions(gpHeader + '\nx@{' + field + '}=1'), [], field);
+    }
+    assert.ok(revisedCompletions(gpHeader + '\nx@{n^}=1').some(item => item.label === 'ns'));
+});
+
+test('default reference completion remains available inside attribute values', () => {
+    const text = 'host=2\nx@{note=~host}=1';
+    for (const character of [9, 11]) {
+        assert.ok(getCompletionItems(text, { line: 1, character }).some(item => item.label === 'host'));
+    }
+});
+
+test('a newline can precede either a key or the value of an unfinished assignment', () => {
+    for (const comment of ['', '// here', '/* here */']) {
+        assert.deepEqual(revisedCompletions(gpHeader + '\nx@{title=' + comment + '\n ^"ok"}=1'), []);
+        assert.ok(revisedCompletions(gpHeader + '\nx@{' + comment + '\n n^s=|aeon|}=1')
+            .some(item => item.label === 'ns'));
+    }
+});
+
+test('an unfinished block comment at EOF is not a key boundary', () => {
+    for (const opener of ['/*', '/?', '/!']) {
+        assert.deepEqual(revisedCompletions(gpHeader + '\nx@{' + opener + ' n^'), [], opener);
+    }
+    assert.ok(revisedCompletions(gpHeader + '\nx@{/* done */ n^').some(item => item.label === 'ns'));
 });
