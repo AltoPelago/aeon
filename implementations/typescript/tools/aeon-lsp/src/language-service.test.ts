@@ -399,3 +399,46 @@ test('shorthand headers and combined conventions support ns without matching com
     assert.ok(complete('client @{n').some(item => item.label === 'ns'));
     assert.ok(!complete('client @{ // ns=|ae').some(item => item.label === 'aeon'));
 });
+
+const gpHeader = ':aeon={convention="aeon.gp.document.v1"}';
+
+function revisedCompletions(marked: string) {
+    const [left] = marked.split('^');
+    const lines = left!.split('\n');
+    return getCompletionItems(marked.replace('^', ''), {
+        line: lines.length - 1, character: lines.at(-1)!.length,
+    }, 'header-prose');
+}
+
+test('completion never splits the payload of an existing label', () => {
+    for (const label of ['"aeon.v1"', '|aeon-2|', '|aeon 区|', '|aeon\\|one|', '"aeon\\"x"', '|aeon2|', '|aeon|']) {
+        for (const target of ['header-prose', undefined] as const) {
+            const header = target ? gpHeader : 'aeon:header={convention="aeon.gp.document.v1",document={}}';
+            const line = 'x@{ns=' + label + '}=1';
+            const result = getCompletionItems(header + '\n' + line, { line: 1, character: 9 }, target);
+            const edit = result.find(item => item.label === 'aeon')?.textEdit;
+            assert.ok(edit && 'range' in edit, label);
+            const updated = line.slice(0, edit.range.start.character) + edit.newText + line.slice(edit.range.end.character);
+            assert.equal(updated, 'x@{ns=' + label[0] + 'aeon' + label[0] + '}=1');
+            assert.deepEqual(getDiagnostics(header + '\n' + updated, target), []);
+        }
+    }
+});
+
+test('a legacy header is a body binding in the revised grammar', () => {
+    const body = gpHeader.replace(':aeon', 'aeon:header');
+    assert.deepEqual(revisedCompletions(body + '\nx@{ns=|ae^on|}=1'), []);
+});
+
+test('the authoring template alone does not activate revised GP completions', () => {
+    const template = gpHeader.replace('document.v1', 'convention.v1');
+    assert.deepEqual(revisedCompletions(template + '\nx@{ns=|ae^on|}=1'), []);
+});
+
+test('namespace keys are offered only at key boundaries', () => {
+    for (const field of ['title="my n^ote"', '// n^\n', '/* n^ */', 'title=|my n^ote|', 'title=n^']) {
+        assert.deepEqual(revisedCompletions(gpHeader.slice(0, -1) + ',document={' + field + '}}'), [], field);
+        assert.deepEqual(revisedCompletions(gpHeader + '\nx@{' + field + '}=1'), [], field);
+    }
+    assert.ok(revisedCompletions(gpHeader + '\nx@{n^}=1').some(item => item.label === 'ns'));
+});

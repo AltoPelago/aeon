@@ -169,7 +169,7 @@ export function getCompletionItems(text: string, position: Position, target?: 'h
     const { tokens } = tokenize(text, { includeComments: false, ...(target ? { target } : {}) });
     const { document } = parse(tokens, { maxSeparatorDepth: 8, ...(target ? { target } : {}) });
     const offset = offsetAt(text, position);
-    const { declaredConventions, scope, nsOffset } = completionContext(tokens, offset);
+    const { declaredConventions, scope, nsOffset } = completionContext(tokens, offset, target);
     if (document) {
         for (const entry of collectDeclaredConventions(document)) {
             declaredConventions.add(entry);
@@ -178,14 +178,15 @@ export function getCompletionItems(text: string, position: Position, target?: 'h
     const before = text.slice(0, offset);
     const lineBefore = before.slice(before.lastIndexOf('\n') + 1);
 
+    if (target && !declaredConventions.has('aeon.gp.document.v1')) return [];
     if (scope === 'attributes' || scope === 'document') {
-        const labels = getNamespaceValueCompletionItems(text, offset, nsOffset, declaredConventions);
+        const labels = getNamespaceValueCompletionItems(text, offset, nsOffset, declaredConventions, tokens);
         if (labels.length) return labels;
     }
+    if ((scope === 'attributes' || scope === 'document') && !atKeyBoundary(text, offset, tokens)) return [];
     // The revised target supports only GP label completions. Never offer
     // legacy header rewrites, reference paths or unrelated document fields.
     if (target) {
-        if (!declaredConventions.has('aeon.gp.document.v1')) return [];
         if (scope === 'document') {
             return getDocumentFieldCompletionItems(lineBefore, declaredConventions).filter(item => item.label === 'ns');
         }
@@ -466,7 +467,8 @@ function getNamespaceValueCompletionItems(
     text: string,
     offset: number,
     nsOffset: number | undefined,
-    declaredConventions: Set<string>
+    declaredConventions: Set<string>,
+    tokens: ReturnType<typeof tokenize>['tokens']
 ): CompletionItem[] {
     if (!declaredConventions.has('aeon.gp.document.v1') && !declaredConventions.has('aeon.gp.convention.v1')) return [];
     if (nsOffset === undefined) return [];
@@ -477,11 +479,18 @@ function getNamespaceValueCompletionItems(
     const quote = datatype === 'string' ? '"' : '|';
     const opening = delimiter ? '' : quote;
     const start = offset - prefix.length;
-    // Replace the entire word when editing inside an existing delimited value.
-    const suffix = /^[a-z]*/.exec(text.slice(offset))?.[0] ?? '';
-    const endOffset = offset + suffix.length;
-    const closing = delimiter && text[endOffset] === delimiter ? '' : delimiter ?? quote;
+    // Closed labels can contain punctuation, whitespace and escaped delimiters.
+    // Only synthesize a close for an unfinished label at the end of a line.
+    const literal = delimiter && tokens.find(token => token.span.start.offset === start - 1
+        && (token.type === TokenType.String || token.type === TokenType.SymbolicLiteral));
+    let endOffset = literal ? literal.span.end.offset - 1 : offset;
+    if (delimiter && !literal) {
+        // The lexer omits empty symbols and unfinished tokens.
+        while (endOffset < text.length && /[a-z]/.test(text[endOffset]!)) endOffset++;
+        if (endOffset < text.length && text[endOffset] !== delimiter && !/[\r\n]/.test(text[endOffset]!)) return [];
+    }
     const end = positionAt(text, endOffset);
+    const closing = delimiter && text[endOffset] === delimiter ? '' : delimiter ?? quote;
     return GP_NAMESPACE_VALUES
         .filter((entry) => entry.startsWith(prefix))
         .map((entry) => ({
@@ -645,9 +654,23 @@ function collectDeclaredConventions(document: Document): Set<string> {
     return conventions;
 }
 
+// Require a real key prefix and a field separator. The lexer omits comments
+// and unfinished literals, so reject gaps containing anything except layout.
+function atKeyBoundary(text: string, offset: number, tokens: ReturnType<typeof tokenize>['tokens']): boolean {
+    let index = tokens.length - 1;
+    while (index >= 0 && (tokens[index]!.span.start.offset >= offset || tokens[index]!.type === TokenType.EOF)) index--;
+    const word = tokens[index];
+    const typing = word?.type === TokenType.Identifier && offset <= word.span.end.offset;
+    const previous = typing ? tokens[index - 1] : word;
+    if (!previous) return false;
+    const gap = text.slice(previous.span.end.offset, typing ? word.span.start.offset : offset);
+    return previous.span.end.offset <= offset && /^\s*$/.test(gap)
+        && (previous.type === TokenType.LeftBrace || previous.type === TokenType.Comma || /[\r\n]/.test(gap));
+}
+
 // Completion often runs before a closing quote or brace exists. Use lexer
 // tokens so braces and convention IDs in comments or literal data stay inert.
-function completionContext(tokens: ReturnType<typeof tokenize>['tokens'], offset: number) {
+function completionContext(tokens: ReturnType<typeof tokenize>['tokens'], offset: number, target?: 'header-prose') {
     const declaredConventions = new Set<string>();
     type Scope = 'header' | 'document' | 'conventions' | 'attributes' | 'other';
     const stack: Scope[] = [];
@@ -671,7 +694,7 @@ function completionContext(tokens: ReturnType<typeof tokenize>['tokens'], offset
         const headerField = parent === 'header' || shorthand;
         if (token.type === TokenType.LeftBrace) {
             const header = field === 'aeon' && ((key === 1 && shorthand) ||
-                (key === 0 && significant[2]?.value === 'header'));
+                (!target && key === 0 && significant[2]?.value === 'header'));
             if (previous?.type === TokenType.At) stack.push('attributes');
             else if (header) stack.push('header');
             else if (headerField && field === 'document') stack.push('document');
