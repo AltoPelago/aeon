@@ -154,3 +154,54 @@ fn fmt_and_gp_return_exact_bytes_without_writing_on_failure() {
     }
     std::fs::remove_file(file).expect("cleanup");
 }
+
+#[test]
+fn default_inspect_exports_tagged_telex2_with_original_source_provenance() {
+    let file = std::env::temp_dir().join(format!("aeon-default-{}.aeon", std::process::id()));
+    let source = ":<extra>\nextra = >`  hello`\n";
+    std::fs::write(&file, source).expect("write");
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_aeon-rust"))
+            .arg("inspect")
+            .arg(&file)
+            .args(args)
+            .output()
+            .expect("inspect")
+    };
+    let full = run(&["--telex", "--include-headers", "--source-provenance"]);
+    assert!(full.status.success(), "{:?}", full.stderr);
+    let wire = std::str::from_utf8(&full.stdout).expect("UTF-8");
+    let stream = aes_v2::v2::read_telex(wire, aes_v2::v2::Nodes::Tagged, &Default::default())
+        .expect("Telex 2");
+    assert_eq!(stream.records.len(), 2);
+    let head = &stream.records[0];
+    let body = &stream.records[1];
+    assert_eq!(head.get("header"), Some("$.extra"));
+    assert_eq!(head.get("tag"), Some("extra"));
+    assert_eq!(head.get("span"), Some("0:8"));
+    assert_eq!(body.get("path"), Some("$.extra"));
+    assert_eq!(body.get("kind"), Some("ProseLiteral"));
+    assert_eq!(body.get("value"), Some("hello"));
+    assert_eq!(body.get("span"), Some("9:27"));
+    assert!(head.get("origin").expect("origin").starts_with("sha256:"));
+    assert_eq!(body.get("origin"), head.get("origin"));
+    let portable = run(&[
+        "--json",
+        "--portable-aes",
+        "--include-headers",
+        "--source-provenance",
+    ]);
+    let obj: Value = serde_json::from_slice(&portable.stdout).expect("portable JSON");
+    assert_eq!(
+        obj["events"][1]["origin"],
+        body.get("origin").expect("origin")
+    );
+    let body_only = run(&["--telex"]);
+    assert!(body_only.status.success());
+    assert!(!String::from_utf8_lossy(&body_only.stdout).contains("header="));
+    std::fs::write(&file, ":mode = |strict|\nname = 3").expect("invalid claim");
+    let failed = run(&["--telex", "--transport"]);
+    assert!(!failed.status.success());
+    assert!(failed.stdout.is_empty());
+    std::fs::remove_file(file).expect("cleanup");
+}

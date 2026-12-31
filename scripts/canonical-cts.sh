@@ -109,7 +109,7 @@ for manifest in "$ROOT_DIR/cts/canonical/v1/canonical-cts.v1.snapshot-0.4.json";
     "$RUST_DIR/target/debug/aeon-rust"; do
     node "$ROOT_DIR/scripts/run-with-repo-paths.mjs" \
       node "$ROOT_DIR/scripts/cts-source-lane-runner.mjs" \
-      --sut "$sut" \
+      --legacy-source --sut "$sut" \
       --cts "$manifest" \
       --lane canonical
   done

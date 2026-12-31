@@ -20,9 +20,9 @@ from stress_helpers import has_explicit_header
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TS_CMD = ["node", str(ROOT / "implementations" / "typescript" / "packages" / "cli" / "dist" / "main.js"), "fmt"]
-PY_CMD = [str(ROOT / "implementations" / "python" / "bin" / "aeon-python"), "fmt"]
-RUST_CMD = [str(ROOT / "implementations" / "rust" / "target" / "debug" / "aeon-rust"), "fmt"]
+TS_CMD = ["node", str(ROOT / "implementations" / "typescript" / "packages" / "cli" / "dist" / "main.js"), "fmt", "--target", "legacy"]
+PY_CMD = [str(ROOT / "implementations" / "python" / "bin" / "aeon-python"), "fmt", "--target", "legacy"]
+RUST_CMD = [str(ROOT / "implementations" / "rust" / "target" / "debug" / "aeon-rust"), "fmt", "--target", "legacy"]
 
 POSITIVE_CASES_BY_MODE = {
     "transport": ROOT / "stress-tests" / "snippets" / "positive-transport.aeon-cases",

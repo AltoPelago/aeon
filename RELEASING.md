@@ -95,6 +95,21 @@ CI runs this candidate in strict mode. The published AEOS v1 snapshot remains
 the authority for the earlier behavior. The AEOS candidate version tracks
 the validator contract independently of the AEON language and package versions.
 
+### Revised CLI default qualification
+
+The TypeScript workspace scripts for historical Core, AES, canonical,
+SANSA literal and annotation checks select the earlier source grammar
+with `--legacy-source`. The runners forward `--target legacy` to the AEON
+CLI for inspection or formatting. Keep this evidence separate from
+qualification of the revised header and prose defaults.
+
+For each staged set of TypeScript, Rust and Python CLIs, run the
+[default checks](docs/implementations/header-prose-consumers.md#staged-cli-defaults)
+and repeat with `--boundaries`. Check both header recognition and canonical
+bytes. A successful parse alone can conceal historical metadata in the
+payload. This changes the workspace test commands only. Package selection,
+versioning and publication commands remain unchanged.
+
 ### Annotation stream development qualification
 
 The six direct annotation kinds change the public lexer and annotation

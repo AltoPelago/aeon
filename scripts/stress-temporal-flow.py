@@ -292,7 +292,7 @@ def run_case(case: Case, timeout: float, *, commands=None, process_runner=subpro
         fixture = Path(temp) / "input.aeon"
         def run(impl, source, command):
             fixture.write_text(source, encoding="utf-8")
-            return process_runner([*commands[impl], *command[:1], str(fixture), *command[1:]],
+            return process_runner([*commands[impl], *command[:1], str(fixture), "--target", "legacy", *command[1:]],
                                   cwd=ROOT, capture_output=True, text=True, timeout=timeout)
         for impl in commands:
             try:

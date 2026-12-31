@@ -48,6 +48,9 @@ def run_lane(label: str, sut: Path, *, node: str, cts: Path) -> int:
         "--lane",
         "core",
     ]
+    # Only the pure CLI supports selecting the historical source target.
+    if sut == PURE_PYTHON_SUT:
+        command.append("--legacy-source")
     result = subprocess.run(
         command,
         cwd=REPO_ROOT,

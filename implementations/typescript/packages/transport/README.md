@@ -1,12 +1,12 @@
 # @altopelago/aeon-transport
 
 For revised AEON 1.0, see [writing a revised document](../../../../docs/implementations/header-prose-consumers.md#writing-a-revised-document).
-Examples using `aeon:` directives describe the historical reader.
+The inspection helper reads the revised grammar only.
 
 Transport framing helpers for AEON document units.
 
 This package implements **u32 big-endian length-prefix framing** and
-lightweight header inspection utilities for streaming workflows.
+bounded header inspection utilities for streaming workflows.
 
 ## Quick Start
 
@@ -25,7 +25,7 @@ console.log(decoded?.frame);
 const decoder = new FrameDecoder({ maxFrameSize: 8 * 1024 * 1024 });
 const frames = decoder.push(framed);
 
-const inspection = inspectHeader('aeon:version = "2.0"\na = 1');
+const inspection = inspectHeader('//! format:aeon\n:version = ^1.0\na = 1');
 console.log(inspection.header);
 ```
 
@@ -45,6 +45,20 @@ const inspection = inspectHeader(sourceText);
 console.log(inspection.header.mode);
 console.log(inspection.errors);
 ```
+
+Inspect a complete frame. The default `maxHeaderBytes` budget of 64 KiB
+applies to the entire supplied input. Core lexes that input and parses the
+initial shorthand or expanded header. Inspection does not validate the
+payload, verify the mode claim or activate a processor. Check `errors` first.
+
+- `headerPresent` is false for absence, true even for a header containing
+  only unknown extensions, and null on failure.
+- `header` projects declared metadata. Omitted mode and encoding stay absent.
+  The modes are `transport`, `strict` and `custom`. A literal `encoding` field
+  is an extension. Byte input always requires valid UTF-8.
+- `formatId` is the exact optional host signal. Match `aeon` for general AEON
+  and `aeon.test.v1` for CTS. The unknown ID `aeon.v1` establishes no version.
+  A document's own `header.format` string is independent of discovery.
 
 ## API
 

@@ -68,7 +68,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { canonicalize, gpCoveredBytes, canonicalizeHeaderProse } from '@altopelago/aeon-canonical';
-import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, compileBytes, type CompileOptions, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
+import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, compileBytes, readHistoricalHeader, type CompileOptions, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
 import { decodeFilm, DEFAULT_FILM_LIMITS, encodeTelex, parseTelex, validateTelex } from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
 import { finalizeJson, finalizeMap, finalizePortableJson, type Diagnostic, type FinalizeMeta, type FinalizedEntry, type FinalizeOptions } from '@altopelago/aeon-finalize';
@@ -84,7 +84,7 @@ import {
 } from '@altopelago/aeon-integrity';
 import { tokenize } from '@altopelago/aeon-lexer';
 import { parse, type Binding, type Value } from '@altopelago/aeon-parser';
-import { inspectHeader } from '@altopelago/aeon-transport';
+import { headerMetadata } from '@altopelago/aeon-transport';
 import { runTypedRuntime } from './runtime-bind.js';
 import { finalizeSchemaDocument, type SchemaRule, type SchemaV1 } from '@altopelago/aeos-core';
 
@@ -114,15 +114,16 @@ const cliPackageRoot = path.resolve(__dirname, '..');
 const workspaceRoot = path.resolve(__dirname, '../../..');
 const repoRoot = path.resolve(__dirname, '../../../../../');
 
-const headerProse = args.includes('--target');
-if (headerProse && (getFlagValue(args, '--target') !== 'header-prose'
-    || args.filter(arg => arg === '--target').length !== 1
-    || !['check', 'inspect', 'fmt'].includes(command ?? ''))) {
-    console.error('Error: --target header-prose is available for check, inspect and fmt');
+const sourceCommand = ['check', 'inspect', 'fmt'].includes(command ?? '');
+const target = getFlagValue(args, '--target');
+if (args.includes('--target') && (!sourceCommand || (target !== 'header-prose' && target !== 'legacy')
+    || args.filter(arg => arg === '--target').length !== 1)) {
+    console.error('Error: select one --target header-prose or legacy for check, inspect and fmt');
     process.exit(2);
 }
+const headerProse = sourceCommand && target !== 'legacy';
 if (args.includes('--gp-covered') && (!headerProse || command !== 'fmt' || args.includes('--write'))) {
-    console.error('Error: --gp-covered requires fmt --target header-prose and cannot overwrite the signed input');
+    console.error('Error: --gp-covered requires revised fmt and cannot overwrite the signed input');
     process.exit(2);
 }
 
@@ -218,10 +219,10 @@ Options:
   --scope            Finalization scope: payload|header|full (finalize/bind)
   --projected        Materialize only explicitly included canonical paths (finalize/bind)
   --include-path     Canonical path to include in projected materialization (repeatable; finalize/bind)
-  --target header-prose   Select the development grammar (check, inspect and fmt)
-  --gp-covered       Emit GP covered bytes to stdout (fmt --target header-prose)
-  --custom           Override the effective mode with custom (--target header-prose)
-  --recovery         Enable recovery mode (partial results)
+  --target <name>    check, inspect and fmt default to header-prose. Use legacy for historical replay.
+  --gp-covered       Emit GP covered bytes to stdout (revised fmt)
+  --custom           Override the effective mode with custom (revised grammar)
+  --recovery         Enable partial results (legacy inspect only)
   --max-input-bytes  Maximum UTF-8 input size in bytes
   --max-attribute-depth  Maximum attribute selector depth
   --max-clarifier-values  Maximum clarifier values per datatype descriptor
@@ -266,7 +267,7 @@ Examples:
     aeon inspect config.aeon --json --annotations
     aeon inspect config.aeon --json --annotations-only
     aeon inspect config.aeon --json --annotations-only --sort-annotations
-  aeon inspect config.aeon --recovery
+  aeon inspect config.aeon --target legacy --recovery
   aeon finalize config.aeon
   aeon finalize config.aeon --json
   aeon finalize config.aeon --map
@@ -337,6 +338,7 @@ function check(args: string[]): void {
         ...(maxInputBytes !== undefined ? { maxInputBytes } : {}),
     });
 
+    for (const warning of result.inspection?.warnings ?? []) console.error(JSON.stringify(warning));
     if (result.errors.length === 0) {
         console.log('OK');
         process.exit(0);
@@ -418,6 +420,7 @@ function fmt(args: string[]): void {
         const input = file ? readBinaryFileWithLimit(file, maxInputBytes) : readStdinBytes(maxInputBytes);
         const emit = args.includes('--gp-covered') ? gpCoveredBytes : canonicalizeHeaderProse;
         const out = emit(input, {
+            trackNonLfStrings: args.includes('--warn-newlines'),
             ...(mode ? { mode } : {}),
             ...(maxValueNestingDepth == null ? {} : { maxValueNestingDepth }),
         });
@@ -425,6 +428,9 @@ function fmt(args: string[]): void {
         if (!out.ok) {
             console.error(JSON.stringify(out.error));
             process.exit(1);
+        }
+        if (out.nonLfStringSpan) {
+            console.error(`Warning: String value contains CRLF or bare CR. AEON recommends LF for portable text. [CANONICAL_NON_LF_NEWLINE] span=${formatSpan(out.nonLfStringSpan)}`);
         }
         if (writeOutput) {
             if (!Buffer.from(input).equals(out.bytes)) writeFileWithBackup(file!, out.text);
@@ -635,7 +641,11 @@ function inspect(args: string[]): void {
     const includeHeaders = args.includes('--include-headers');
     const portableAes = args.includes('--portable-aes');
     const sourceProvenance = args.includes('--source-provenance');
-    const recovery = !headerProse && args.includes('--recovery');
+    const recovery = args.includes('--recovery');
+    if (headerProse && recovery) {
+        console.error('Error: header-prose inspection does not support --recovery');
+        process.exit(2);
+    }
      const annotationsOnly = args.includes('--annotations-only');
      const includeAnnotations = args.includes('--annotations');
     const sortAnnotations = args.includes('--sort-annotations');
@@ -730,6 +740,7 @@ function inspect(args: string[]): void {
         process.exit(2);
     }
 
+    let wireLimits: ReturnType<typeof telexLimits> | undefined;
     let limitsOptions: ReturnType<typeof aeonCompileLimits> | undefined;
     if (args.includes('--limits-file')) {
         if (!limitsFile) {
@@ -743,6 +754,7 @@ function inspect(args: string[]): void {
         }
         try {
             limitsOptions = aeonCompileLimits(loaded.limits);
+            if (headerProse && telexOutput) wireLimits = telexLimits(loaded.limits);
         } catch (error) {
             console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
             process.exit(2);
@@ -771,20 +783,46 @@ function inspect(args: string[]): void {
             : maxNestingDepth !== undefined ? { maxNestingDepth } : {}),
     });
 
-    const headerInfo = typeof input === 'string' ? extractHeaderInfo(input) : inspectedHeader(result);
+    if (telexOutput || !jsonOutput || annotationsOnly) {
+        for (const warning of result.inspection?.warnings ?? []) console.error(JSON.stringify(warning));
+    }
+    const headerInfo = inspectedHeader(result);
     const mode = headerInfo.mode;
 
     if (headerProse && telexOutput && result.errors.length) {
         for (const error of result.errors) console.error(formatGenericErrorLine(error));
         process.exit(1);
     }
+    if (telexOutput && result.inspection?.claimError) {
+        console.error(JSON.stringify(result.inspection.claimError));
+        process.exit(1);
+    }
     if (telexOutput && result.errors.length === 0) {
-        process.stdout.write(exportTelex(result.events, {
-            ...(headerProse ? { target: 'header-prose' as const } : {}),
-            includeHeaders,
-            headerFieldNames: result.header ? [...result.header.fields.keys()] : [],
-            ...(sourceProvenance ? { sourceBytes: typeof input === 'string' ? Buffer.from(input, 'utf8') : input } : {}),
-        }));
+        const nesting = maxValueNestingDepth ?? maxNestingDepth;
+        const clarifiers = maxClarifierValues ?? maxSeparatorDepth;
+        const limits = {
+            ...wireLimits,
+            ...(maxEvents !== undefined ? { maxEvents } : {}),
+            ...(maxAttributeDepth !== undefined ? { maxAttributeDepth } : {}),
+            ...(nesting !== undefined ? { maxValueNestingDepth: nesting } : {}),
+            ...(maxGenericDepth !== undefined ? { maxGenericDepth } : {}),
+            ...(maxGenericArguments !== undefined ? { maxGenericArguments } : {}),
+            ...(maxDatatypeComponents !== undefined ? { maxDatatypeComponents } : {}),
+            ...(clarifiers !== undefined ? { maxClarifierValues: clarifiers } : {}),
+        };
+        try {
+            const wire = exportTelex(result.events, {
+                ...(headerProse ? { target: 'header-prose' as const, limits } : {}),
+                includeHeaders,
+                headerFieldNames: result.header ? [...result.header.fields.keys()] : [],
+                ...(sourceProvenance ? { sourceBytes: typeof input === 'string' ? Buffer.from(input, 'utf8') : input } : {}),
+            });
+            process.stdout.write(wire);
+        } catch (error) {
+            const code = error instanceof Error && 'code' in error ? error.code : 'TELEX_ENCODING_FAILED';
+            console.error('[' + code + '] ' + (error instanceof Error ? error.message : String(error)));
+            process.exit(1);
+        }
     } else if (jsonOutput) {
         outputJSON(result, {
             includeAnnotations,
@@ -1750,8 +1788,8 @@ function outputJSON(
                 datatype: event.datatype ?? null,
                 span: event.span,
                 // Preserve AST-like shape (no coercion/inference)
-                value: jsonSafe(event.value),
-                ...(event.annotations ? { annotations: jsonSafe(event.annotations) } : {}),
+                value: event.value,
+                ...(event.annotations ? { annotations: event.annotations } : {}),
             })),
         errors: result.errors.map(error => ({
             code: (error as { code?: string }).code,
@@ -1775,6 +1813,37 @@ function outputJSON(
     const contractMeta = headerInfo ? buildDeclaredInspectContractMeta(headerInfo) : null;
     if (contractMeta) {
         Object.assign(output, { contracts: contractMeta });
+    }
+    if (!options.portableAes) {
+        // Serialize one event at a time. The detailed AST repeats descendants
+        // under every ancestor. Pretty indentation adds another depth factor.
+        const events: string[] = [];
+        let bytes = 0;
+        for (const event of output.events) {
+            let text: string;
+            try {
+                text = JSON.stringify(event, function (key, value) {
+                    // SANSA exposes the same child terms twice. Keep the grouped form.
+                    if (key === 'parameters' && this.type === 'QualifierTerm' && Array.isArray(this.parameterGroups)) {
+                        return undefined;
+                    }
+                    return value instanceof Map ? Object.fromEntries(value) : value;
+                });
+            } catch (error) {
+                if (!(error instanceof RangeError)) throw error;
+                console.error('Detailed event exceeds the JSON serializer limit. Use --json --portable-aes.');
+                process.exit(1);
+            }
+            bytes += Buffer.byteLength(text) + 1;
+            if (bytes > 64 * 1024 * 1024) {
+                console.error('Detailed event JSON exceeds 64 MiB. Use --json --portable-aes.');
+                process.exit(1);
+            }
+            events.push(text);
+        }
+        const { events: _, ...metadata } = output;
+        console.log('{"events":[' + events.join(',') + '],' + JSON.stringify(metadata, null, 2).slice(1));
+        return;
     }
     console.log(JSON.stringify(output, null, 2));
 }
@@ -2863,15 +2932,15 @@ function mergeSecurityConventionsIntoHeader(headerBlock: string, missing: readon
     return headerBlock.replace(listPattern, replacement);
 }
 
-function inspectedHeader(result: CompileResult) {
-    const profile = result.header?.fields.get('profile');
-    const schema = result.header?.fields.get('schema');
+function inspectedHeader(result: Pick<CompileResult, 'inspection' | 'header'>) {
+    const { profile, schema, schemas } = headerMetadata(result.header);
+    const mode = result.header?.fields.get('mode');
+    const version = result.header?.fields.get('version');
     return {
-        mode: result.inspection?.effectiveMode ?? null,
-        version: result.inspection?.version ?? null,
-        profile: profile?.type === 'StringLiteral' ? profile.value : null,
-        schema: schema?.type === 'StringLiteral' ? schema.value : null,
-        schemas: {},
+        mode: result.inspection ? result.inspection.effectiveMode
+            : mode?.type === 'StringLiteral' && mode.value === 'strict' ? 'strict' as const : 'transport' as const,
+        version: result.inspection?.version ?? (version?.type === 'StringLiteral' ? version.value : null),
+        profile: profile ?? null, schema: schema ?? null, schemas: schemas ?? {},
     };
 }
 
@@ -2961,19 +3030,12 @@ function buildDeclaredInspectContractMeta(headerInfo: Omit<HeaderInfo, 'mode'>) 
     return Object.keys(declared).length > 0 ? { declared } : null;
 }
 
+// Bind and historical receipts still use their own Core target. Never discover
+// a revised contract while processing a document under another grammar.
 function extractHeaderInfo(input: string): HeaderInfo {
-    try {
-        const header = inspectHeader(input).header;
-        return {
-            mode: header.mode ?? 'transport',
-            version: header.version ?? null,
-            profile: header.profile ?? null,
-            schema: header.schema ?? null,
-            schemas: header.schemas ?? {},
-        };
-    } catch {
-        return { mode: 'transport', version: null, profile: null, schema: null, schemas: {} };
-    }
+    const header = readHistoricalHeader(input);
+    const info = inspectedHeader(header ? { header } : {});
+    return { ...info, mode: info.mode === 'strict' ? 'strict' : 'transport' };
 }
 
 function createCanonicalReceipt(
@@ -3277,6 +3339,10 @@ function outputEnvelopeJson(
 
  
 
+function markdownLine(text: string): string {
+    return text.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+}
+
 function outputMarkdown(
     file: string,
     result: CompileResult,
@@ -3305,7 +3371,7 @@ function outputMarkdown(
             console.log('');
             console.log('## Annotation Records');
             for (const annotation of annotations) {
-                console.log(`- ${formatAnnotationLine(annotation)}`);
+                console.log(`- ${markdownLine(formatAnnotationLine(annotation))}`);
             }
         }
         return;
@@ -3319,16 +3385,16 @@ function outputMarkdown(
 
     console.log('');
     console.log('## Summary');
-    console.log(`- File: ${path.basename(file)}`);
-    console.log(`- Version: ${info.version ?? '—'}`);
+    console.log(`- File: ${markdownLine(path.basename(file))}`);
+    console.log(`- Version: ${markdownLine(info.version ?? '—')}`);
     console.log(`- Mode: ${info.mode ?? 'unresolved'}`);
     if (result.inspection) {
         console.log(`- Declared mode: ${result.inspection.declaredMode ?? 'absent'}`);
         console.log(`- Claim: ${result.inspection.claim}`);
         console.log(`- Version support: ${result.inspection.versionSupport}`);
     }
-    console.log(`- Profile: ${info.profile ?? '—'}`);
-    console.log(`- Schema: ${info.schema ?? '—'}`);
+    console.log(`- Profile: ${markdownLine(info.profile ?? '—')}`);
+    console.log(`- Schema: ${markdownLine(info.schema ?? '—')}`);
     console.log(`- Recovery: ${info.recovery ? 'true' : 'false'}`);
     console.log(`- Events: ${visibleEvents.length}`);
     if (info.includeAnnotations) {
@@ -3338,10 +3404,10 @@ function outputMarkdown(
     if (info.profile || info.schema || Object.keys(info.schemas).length > 0) {
         console.log('');
         console.log('## Declared Contracts');
-        if (info.profile) console.log(`- Profile: ${info.profile}`);
-        if (info.schema) console.log(`- Schema: ${info.schema}`);
+        if (info.profile) console.log(`- Profile: ${markdownLine(info.profile)}`);
+        if (info.schema) console.log(`- Schema: ${markdownLine(info.schema)}`);
         for (const [context, value] of Object.entries(info.schemas)) {
-            console.log(`- Schema Context (${context}): ${value}`);
+            console.log(`- Schema Context (${markdownLine(context)}): ${markdownLine(value)}`);
         }
     }
 
@@ -3349,7 +3415,7 @@ function outputMarkdown(
         console.log('');
         console.log('## Errors');
         for (const error of result.errors) {
-            console.log(`- ${formatErrorLine(error)}`);
+            console.log(`- ${markdownLine(formatErrorLine(error))}`);
         }
     }
 
@@ -3357,7 +3423,7 @@ function outputMarkdown(
         console.log('');
         console.log('## Assignment Events');
         for (const event of visibleEvents) {
-            console.log(`- ${formatEventLine(event)}`);
+            console.log(`- ${markdownLine(formatEventLine(event))}`);
         }
     }
 
@@ -3366,7 +3432,7 @@ function outputMarkdown(
         console.log('');
         console.log('## References');
         for (const ref of refs) {
-            console.log(`- ${ref}`);
+            console.log(`- ${markdownLine(ref)}`);
         }
     }
 
@@ -3374,7 +3440,7 @@ function outputMarkdown(
         console.log('');
         console.log('## Annotation Records');
         for (const annotation of annotations) {
-            console.log(`- ${formatAnnotationLine(annotation)}`);
+            console.log(`- ${markdownLine(formatAnnotationLine(annotation))}`);
         }
     }
 }

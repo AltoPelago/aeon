@@ -61,7 +61,7 @@ function execute(label, args, expectedFailureIds = null, expectedCount = null) {
 
 function sourceLane(label, manifest, lane, delta = null, count = null) {
   execute(label, [path.join(root, 'scripts/cts-source-lane-runner.mjs'),
-    '--sut', path.join(workspace, 'packages/cli/dist/main.js'),
+    '--legacy-source', '--sut', path.join(workspace, 'packages/cli/dist/main.js'),
     '--cts', resolveCTSPath('cts/' + manifest), '--lane', lane], delta, count);
 }
 

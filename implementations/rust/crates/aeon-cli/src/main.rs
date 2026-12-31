@@ -1,3 +1,5 @@
+mod telex2;
+
 use aeon_cli::generic_argument_json;
 use std::collections::BTreeMap;
 use std::env;
@@ -327,13 +329,14 @@ fn telex_validation_json(validation: &aes_telex::ValidationResult) -> JsonValue 
 
 fn header_prose_target(args: &[String]) -> Result<bool, String> {
     match args.iter().filter(|a| *a == "--target").count() {
-        0 => return Ok(false),
+        0 => return Ok(true),
         1 => {}
         _ => return Err("Specify --target only once".into()),
     }
     match flag_value(args, "--target").as_deref() {
         Some("header-prose") => Ok(true),
-        _ => Err("Expected --target header-prose".into()),
+        Some("legacy") => Ok(false),
+        _ => Err("Expected --target header-prose or legacy".into()),
     }
 }
 
@@ -424,7 +427,7 @@ fn check(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn inspect(args: &[String]) -> Result<ExitCode, String> {
-    const INSPECT_USAGE: &str = "Usage: aeon inspect <file> [--target header-prose] [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--strict|--transport] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-events <n>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>]";
+    const INSPECT_USAGE: &str = "Usage: aeon inspect <file> [--target header-prose|legacy] [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--strict|--transport] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-events <n>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>]";
     let json_output = args.iter().any(|arg| arg == "--json");
     let telex_output = args.iter().any(|arg| arg == "--telex");
     let include_headers = args.iter().any(|arg| arg == "--include-headers");
@@ -442,6 +445,7 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
     if args.iter().any(|arg| arg == "--limits-file") && limits_file.is_none() {
         return Err(String::from("Error: --limits-file requires a path"));
     }
+    let mut wire_limits = None;
     let policy_limits = if let Some(path) = limits_file.as_deref() {
         let limits_source = fs::read_to_string(path)
             .map_err(|error| format!("failed to read limits file {path}: {error}"))?;
@@ -452,6 +456,12 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
                 .collect::<Vec<_>>()
                 .join("\n")
         })?;
+        if telex_output {
+            wire_limits =
+                Some(telex_limits(&limits).map_err(|error| {
+                    format!("[{}] {}: {}", error.code, error.path, error.message)
+                })?);
+        }
         Some(
             aeon_compile_limits(&limits)
                 .map_err(|error| format!("[{}] {}: {}", error.code, error.path, error.message))?,
@@ -636,13 +646,82 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
             ..CompileOptions::default()
         };
     if header_prose_target(args)? {
-        if telex_output || recovery || source_provenance {
-            return Err(
-                "The header-prose target supports strict inspection and portable JSON only".into(),
-            );
+        if recovery {
+            return Err("header-prose inspection does not support --recovery".into());
         }
         let bytes = fs::read(&file).map_err(|e| format!("failed to read {file}: {e}"))?;
         let doc = aeon_core::header_prose::inspect_bytes(&bytes, options);
+        if telex_output || (annotations_only && doc.error.is_none()) {
+            for warning in &doc.warnings {
+                eprintln!("{}", warning.diagnostic);
+            }
+        }
+        if telex_output && let Err(error) = doc.aeos_gate() {
+            eprintln!("{}: {}", error.stage, error.diagnostic);
+            return Ok(ExitCode::FAILURE);
+        }
+        let stream = if (telex_output || portable_aes) && doc.error.is_none() {
+            match doc.tagged_stream(include_headers) {
+                Ok(mut stream) => {
+                    // Bind evidence while this invocation owns both the original
+                    // bytes and the unmodified inspection.
+                    if source_provenance {
+                        let origin = format!("sha256:{}", sha256_hex(&bytes));
+                        for record in &mut stream.records {
+                            let native = if let Some(header) = record.get("header") {
+                                format!(r#"$.<"aeon">{}"#, &header[1..])
+                            } else {
+                                record.get("path").unwrap_or_default().to_owned()
+                            };
+                            let span = doc
+                                .locations
+                                .get(&native)
+                                .ok_or("[AES_SOURCE_SPAN_INVALID] Missing original binding span")?
+                                .binding;
+                            let mut fields = record.fields().to_vec();
+                            fields.push(("origin".into(), origin.clone()));
+                            fields.push((
+                                "span".into(),
+                                format!("{}:{}", span.start.offset, span.end.offset),
+                            ));
+                            *record = match record.datatype() {
+                                Some(d) => TelexRecord::with_datatype(fields, d.clone()),
+                                None => TelexRecord::new(fields),
+                            };
+                        }
+                    }
+                    Some(stream)
+                }
+                Err(error) => {
+                    eprintln!("{}: {}", error.stage, error.diagnostic);
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+        } else {
+            None
+        };
+        if telex_output && let Some(stream) = &stream {
+            let mut policy = wire_limits.unwrap_or_default();
+            policy.max_events = max_events.unwrap_or(policy.max_events);
+            policy.max_attribute_depth = max_attribute_depth;
+            policy.max_value_nesting_depth =
+                max_value_nesting_depth.unwrap_or(policy.max_value_nesting_depth);
+            let limits = telex2::limits(
+                policy,
+                max_generic_depth,
+                max_generic_arguments,
+                max_datatype_components,
+                max_clarifier_values.unwrap_or(1),
+            );
+            match telex2::write(stream, &limits) {
+                Ok(wire) => print!("{wire}"),
+                Err(error) => {
+                    eprintln!("[{}] Failed to encode Telex 2", error.code());
+                    return Ok(ExitCode::FAILURE);
+                }
+            }
+            return Ok(ExitCode::SUCCESS);
+        }
         let mut value = aeon_cli::inspect(&doc);
         value["errors"] = json!(doc.error.iter().map(aeon_cli::failure).collect::<Vec<_>>());
         value["warnings"] = json!(
@@ -651,8 +730,17 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
                 .map(aeon_cli::failure)
                 .collect::<Vec<_>>()
         );
-        if portable_aes && let Ok(events) = aeon_cli::projection(&doc, include_headers) {
-            value["events"] = events;
+        if portable_aes {
+            value["events"] = JsonValue::Array(
+                stream
+                    .iter()
+                    .flat_map(|s| &s.records)
+                    .map(telex_record_json)
+                    .collect(),
+            );
+            if include_headers {
+                value["projection"] = json!(aes_telex::AEON_DOCUMENT_PROJECTION);
+            }
         }
         if include_annotations || annotations_only {
             value["annotations"] = aeon_cli::annotations(&doc);
@@ -1810,9 +1898,6 @@ fn fmt_header_prose(
     if gp && write {
         return Err("Cannot replace a document with its GP covered bytes".into());
     }
-    if args.iter().any(|arg| arg == "--warn-newlines") {
-        return Err("--warn-newlines is unavailable for the header-prose target".into());
-    }
     let source = if let Some(path) = file {
         fs::read(path).map_err(|error| format!("failed to read {path}: {error}"))?
     } else {
@@ -1838,6 +1923,18 @@ fn fmt_header_prose(
             return Ok(ExitCode::FAILURE);
         }
     };
+    if args.iter().any(|arg| arg == "--warn-newlines")
+        && let Some(span) = doc.non_lf_string_span
+    {
+        let _ = writeln!(
+            io::stderr().lock(),
+            "Warning: String value contains CRLF or bare CR. AEON recommends LF for portable text. [CANONICAL_NON_LF_NEWLINE] span={}:{}-{}:{}",
+            span.start.line,
+            span.start.column,
+            span.end.line,
+            span.end.column
+        );
+    }
     if write && let Some(path) = file {
         if source != bytes {
             write_file_with_backup(path, std::str::from_utf8(&bytes).expect("canonical UTF-8"))?;
@@ -3006,6 +3103,9 @@ fn normalize_hash_algorithm(value: &str) -> Option<String> {
 fn print_help() {
     println!("AEON Rust CLI");
     println!();
+    println!(
+        "check, inspect and fmt default to header-prose. Use --target legacy for historical replay and recovery."
+    );
     println!("Commands:");
     println!("  version");
     println!(
@@ -5439,7 +5539,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("aeon-rust-export-telex-{unique}"));
         fs::create_dir_all(&dir).expect("tmp dir");
         let file = dir.join("sample.aeon");
-        fs::write(&file, "aeon:mode = \"transport\"\nanswer = 42\n").expect("AEON fixture");
+        fs::write(&file, ":mode = |transport|\nanswer = 42\n").expect("AEON fixture");
         let result = run(vec![
             "aeon-rust".to_owned(),
             "inspect".to_owned(),

@@ -9,6 +9,8 @@ publish = false
 
 [dependencies]
 aes-telex.workspace = true
+# Private CLI only. The registry release supports the historical wire version.
+aes-v2 = { package = "altopelago-aes-telex", version = "=0.5.0", git = "https://github.com/AltoPelago/aes.git", rev = "b5c7fbaa7c2b4b2a12b5e24583eeab83404794e6" }
 aeon-aeos.workspace = true
 aeon-annotations.workspace = true
 aeon-canonical.workspace = true

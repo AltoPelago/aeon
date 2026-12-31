@@ -37,6 +37,7 @@ def main() -> int:
                 command=[
                     "node",
                     str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                    "--legacy-source",
                     "--sut",
                     str(sut),
                     "--cts",
@@ -63,6 +64,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -76,6 +78,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -90,6 +93,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -104,6 +108,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -118,6 +123,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -131,6 +137,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -145,6 +152,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -159,6 +167,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -173,6 +182,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -226,6 +236,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -266,6 +277,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "scripts" / "cts-source-lane-runner.mjs"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",
@@ -298,6 +310,7 @@ def main() -> int:
             command=[
                 "node",
                 str(repo_root / "implementations" / "typescript" / "tools" / "annotation-cts-runner" / "dist" / "index.js"),
+                "--legacy-source",
                 "--sut",
                 str(sut),
                 "--cts",

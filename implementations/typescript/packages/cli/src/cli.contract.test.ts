@@ -19,6 +19,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const cliPath = path.resolve(__dirname, 'main.js');
 const fixture = (name: string) => path.resolve(__dirname, '../tests/fixtures', name);
+const revisedFixture = (name: string) => path.resolve(__dirname, '../../../../../stress-tests/header-prose/cli', name);
 const baselineContractsSampleText = () => [
     'aeon:mode = "strict"',
     'aeon:profile = "aeon.gp.profile.v1"',
@@ -347,9 +348,9 @@ describe('AEON CLI output contract', () => {
         });
 
         it('returns errors and exit 1 for invalid document', async () => {
-            const input = fs.readFileSync(fixture('header-conflict.aeon'), 'utf-8');
-            const expected = compile(input);
-            const { code, stdout, stderr } = await runCli(['check', fixture('header-conflict.aeon')]);
+            const input = fs.readFileSync(revisedFixture('header-conflict.aeon'), 'utf-8');
+            const expected = compile(input, { target: 'header-prose' });
+            const { code, stdout, stderr } = await runCli(['check', revisedFixture('header-conflict.aeon')]);
             assert.strictEqual(code, 1);
             assert.strictEqual(stderr, '');
             const lines = normalize(stdout).split('\n');
@@ -453,12 +454,6 @@ describe('AEON CLI output contract', () => {
             assert.strictEqual(code, 0);
             assert.strictEqual(stderr, '');
             assert.strictEqual(normalize(stdout), normalize([
-                'aeon:header = {',
-                '  encoding = "utf-8"',
-                '  mode = "transport"',
-                '  profile = "core"',
-                '  version = "1.0"',
-                '}',
                 'a = 2',
                 'b = 1',
             ].join('\n')));
@@ -470,12 +465,6 @@ describe('AEON CLI output contract', () => {
             assert.strictEqual(code, 0);
             assert.strictEqual(stderr, '');
             assert.strictEqual(normalize(stdout), normalize([
-                'aeon:header = {',
-                '  encoding = "utf-8"',
-                '  mode = "transport"',
-                '  profile = "core"',
-                '  version = "1.0"',
-                '}',
                 'a = 2',
                 'b = 1',
             ].join('\n')));
@@ -530,13 +519,15 @@ describe('AEON CLI output contract', () => {
             const source = 'x = ' + '{ x = '.repeat(depth) + '0' + ' }'.repeat(depth);
             fs.writeFileSync(file, source, 'utf-8');
 
-            const { code, stdout } = await runCli(
+            const { code, stdout, stderr } = await runCli(
                 ['fmt', file, '--write', '--max-value-nesting-depth', '512'],
                 {},
                 ['--stack-size=256', '--jitless'],
             );
             assert.strictEqual(code, 1);
-            assert.match(stdout, /\[(CANONICAL_INPUT_PARSE_FAILED|UNSAFE_MAX_NESTING_DEPTH)\]/u);
+            assert.equal(stdout, '');
+            assert.match(stderr, /PARSER_LIMIT_EXCEEDED|UNSAFE_MAX_NESTING_DEPTH/u);
+            assert.equal(fs.existsSync(file + '.bak'), false);
             assert.strictEqual(fs.readFileSync(file, 'utf-8'), source);
         });
 
@@ -547,10 +538,8 @@ describe('AEON CLI output contract', () => {
 
             const { code, stdout, stderr } = await runCli(['fmt', file]);
             assert.strictEqual(code, 1);
-            assert.strictEqual(stderr, '');
-            const lines = normalize(stdout).split('\n');
-            assert.ok(lines.length >= 1);
-            assert.ok(lines.every((line) => line.includes('[') && line.includes('path=$')));
+            assert.equal(stdout, '');
+            assert.equal(JSON.parse(stderr).code, 'SYNTAX_ERROR');
         });
 
         it('rejects structured headers that appear after body bindings', async () => {
@@ -560,16 +549,15 @@ describe('AEON CLI output contract', () => {
                 'app:object = {',
                 '  name:string = "playground"',
                 '}',
-                'aeon:header = {',
-                '  mode:string = "strict"',
+                ':aeon = {',
+                '  mode:symbol = |strict|',
                 '}',
             ].join('\n'), 'utf-8');
 
             const { code, stdout, stderr } = await runCli(['fmt', file]);
             assert.strictEqual(code, 1);
-            assert.strictEqual(stderr, '');
-            assert.ok(stdout.includes('[SYNTAX_ERROR]'));
-            assert.ok(stdout.includes('Structured headers must precede body bindings'));
+            assert.equal(stdout, '');
+            assert.equal(JSON.parse(stderr).code, 'SYNTAX_ERROR');
         });
 
         it('writes formatted output back to file and skips backup on second no-op run', async () => {
@@ -583,12 +571,6 @@ describe('AEON CLI output contract', () => {
             assert.strictEqual(first.stderr, '');
             const formatted = fs.readFileSync(file, 'utf-8');
             assert.strictEqual(normalize(formatted), normalize([
-                'aeon:header = {',
-                '  encoding = "utf-8"',
-                '  mode = "transport"',
-                '  profile = "core"',
-                '  version = "1.0"',
-                '}',
                 'a = 2',
                 'b = 1',
             ].join('\n')));
@@ -621,6 +603,9 @@ describe('AEON CLI output contract', () => {
 - File: valid.aeon
 - Version: —
 - Mode: transport
+- Declared mode: absent
+- Claim: absent
+- Version support: absent
 - Profile: —
 - Schema: —
 - Recovery: false
@@ -646,7 +631,7 @@ describe('AEON CLI output contract', () => {
         });
 
         it('shows recovery banner and partial events when --recovery is used', async () => {
-            const { code, stdout } = await runCli(['inspect', fixture('recovery-duplicate-binding.aeon'), '--recovery']);
+            const { code, stdout } = await runCli(['inspect', fixture('recovery-duplicate-binding.aeon'), '--target', 'legacy', '--recovery']);
             assert.strictEqual(code, 1);
             const out = normalize(stdout);
             assert.ok(out.includes('# AEON Inspect'));
@@ -656,7 +641,7 @@ describe('AEON CLI output contract', () => {
         });
 
         it('reports untyped toggle literal in strict mode (fail-closed)', async () => {
-            const { code, stdout } = await runCli(['inspect', fixture('untyped-toggle-strict.aeon')]);
+            const { code, stdout } = await runCli(['inspect', revisedFixture('untyped-toggle-strict.aeon')]);
             assert.strictEqual(code, 1);
             const out = normalize(stdout);
             assert.ok(out.includes('[UNTYPED_TOGGLE_LITERAL]'));
@@ -664,7 +649,7 @@ describe('AEON CLI output contract', () => {
         });
 
         it('accepts typed toggle literal in strict mode', async () => {
-            const { code, stdout, stderr } = await runCli(['inspect', fixture('typed-toggle-strict.aeon')]);
+            const { code, stdout, stderr } = await runCli(['inspect', revisedFixture('typed-toggle-strict.aeon')]);
             assert.strictEqual(code, 0);
             assert.strictEqual(stderr, '');
             const out = normalize(stdout);
@@ -706,7 +691,8 @@ describe('AEON CLI output contract', () => {
     describe('aeon inspect --json', () => {
         it('returns deterministic events+errors shape', async () => {
             const input = fs.readFileSync(fixture('valid.aeon'), 'utf-8');
-            const expected = toCliJson(compile(input));
+            const result = compile(input, { target: 'header-prose' });
+            const expected = { ...toCliJson(result), inspection: { ...result.inspection } };
             const { code, stdout, stderr } = await runCli(['inspect', fixture('valid.aeon'), '--json']);
             assert.strictEqual(code, 0);
             assert.strictEqual(stderr, '');
@@ -719,7 +705,7 @@ describe('AEON CLI output contract', () => {
             const file = path.join(dir, 'document.aeon');
             fs.writeFileSync(file, 'aeon:mode = "transport"\n"aeon:mode" = 1\n', 'utf-8');
 
-            const { code, stdout, stderr } = await runCli(['inspect', file, '--json']);
+            const { code, stdout, stderr } = await runCli(['inspect', file, '--target', 'legacy', '--json']);
             assert.strictEqual(code, 0);
             assert.strictEqual(stderr, '');
             const parsed = JSON.parse(stdout) as { events: Array<{ key: string }> };
@@ -866,7 +852,7 @@ describe('AEON CLI output contract', () => {
         it('exports Telex and keeps headers opt-in', async () => {
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-telex-export-'));
             const file = path.join(dir, 'document.aeon');
-            fs.writeFileSync(file, 'aeon:mode = "transport"\nanswer = 42\n', 'utf-8');
+            fs.writeFileSync(file, ':mode = |transport|\nanswer = 42\n', 'utf-8');
 
             const bodyOnly = await runCli(['inspect', file, '--telex']);
             assert.strictEqual(bodyOnly.code, 0);
@@ -885,7 +871,7 @@ describe('AEON CLI output contract', () => {
             const withSourceProvenance = await runCli(['inspect', file, '--telex', '--source-provenance']);
             assert.strictEqual(withSourceProvenance.code, 0);
             assert.match(withSourceProvenance.stdout, /origin=sha256:[0-9a-f]{64}/u);
-            assert.match(withSourceProvenance.stdout, /span=24:35/u);
+            assert.match(withSourceProvenance.stdout, /span=20:31/u);
         });
 
         it('keeps header members and body paths distinct without revision flags', async () => {
@@ -1144,8 +1130,8 @@ describe('AEON CLI output contract', () => {
             const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-inspect-contracts-'));
             const inputPath = path.join(tmpDir, 'input.aeon');
             fs.writeFileSync(inputPath, [
-                'aeon:header = {',
-                '  version = "1"',
+                ':aeon = {',
+                '  version = ^1.0',
                 '  profile = "aeon.gp.profile.v1"',
                 '  schema = "altopelago.main_schema.v1"',
                 '  schemas = {',
@@ -1214,8 +1200,8 @@ describe('AEON CLI output contract', () => {
             const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-inspect-markdown-contracts-'));
             const inputPath = path.join(tmpDir, 'input.aeon');
             fs.writeFileSync(inputPath, [
-                'aeon:header = {',
-                '  version = "1"',
+                ':aeon = {',
+                '  version = ^1.0',
                 '  profile = "aeon.gp.profile.v1"',
                 '  schema = "altopelago.main_schema.v1"',
                 '  schemas = {',
@@ -2928,11 +2914,19 @@ describe('AEON CLI output contract', () => {
     });
 });
 
-it('selects the development grammar explicitly and reports claims on original file bytes', async t => {
+it('accepts the explicit revised grammar and reports claims on original file bytes', async t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-header-prose-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     const file = path.join(dir, 'input.aeon');
     fs.writeFileSync(file, '\uFEFF:mode=|strict|\r\nmsg=>`  Hi`');
+    const recovery = await runCli(['inspect', file, '--recovery']);
+    const failedClaim = await runCli(['inspect', file, '--transport', '--telex']);
+    assert.equal(failedClaim.code, 1);
+    assert.equal(failedClaim.stdout, '');
+    assert.equal(JSON.parse(failedClaim.stderr).stage, 'claim');
+    assert.equal(recovery.code, 2);
+    assert.match(recovery.stderr, /does not support --recovery/);
+    assert.equal(recovery.stdout, '');
     const inspect = await runCli(['inspect', '--target', 'header-prose', file, '--transport', '--json',
         '--portable-aes', '--include-headers']);
     assert.equal(inspect.code, 0);

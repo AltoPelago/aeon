@@ -28,6 +28,14 @@ The CLI MUST support these commands:
 - `aeon bind <file> --schema <schema.json> --annotations`
 - `--recovery` flag (tooling-only)
 
+### Source grammar
+
+`check`, `inspect` and `fmt` use `header-prose` by default. The explicit
+`--target legacy` selects historical source processing. No retry is allowed.
+Revised `fmt` emits canonical bytes on stdout or updates a file with
+`--write`. A canonicalization failure leaves the file unchanged and reports
+diagnostics on stderr. Empty input produces zero bytes.
+
 ### Document input contract
 
 The CLI is for inputs produced under the same canonical contract. The
@@ -52,7 +60,7 @@ Exit codes are stable and MUST be:
 
 ## 3) Output Streams
 
-- Human-readable output MUST be written to `stdout` except for the formatter advisory and CLI usage errors.
+- Human-readable output goes to `stdout`. Revised formatter and Telex export errors, advisories and CLI usage errors go to `stderr`.
 - `fmt --warn-newlines` may emit one source-located advisory on `stderr` after successful canonicalization. It MUST preserve canonical output bytes and the exit status and MUST NOT write the advisory to `stdout`. The option defaults to off.
 - Fatal CLI usage errors (exit code `2`) MUST be written to `stderr`.
 
@@ -69,7 +77,8 @@ This matches the canonical fail-closed contract of `@altopelago/aeon-core`.
 
 ### 4.2 Recovery Mode (`--recovery`)
 
-When `--recovery` is provided:
+Revised inspection rejects `--recovery` with exit code 2. For historical
+inspection with `--target legacy --recovery`, the following rules apply.
 
 - Partial events MAY be shown.
 - Errors MUST always be shown.
@@ -90,7 +99,14 @@ The CLI MUST NOT (except as explicitly required by `aeon finalize`):
 
 The CLI is an inspection/validation tool that only exposes events + errors.
 
-Telex export is body-only by default. `--include-headers` selects the explicit
+Detailed inspection JSON uses compact event objects. SANSA qualifier terms
+retain `parameterGroups` and omit the duplicate `parameters` alias. The CLI
+rejects detailed event arrays above 64 MiB or beyond the host serializer’s
+depth limit before writing stdout. Portable
+AES provides a flat alternative for deeply nested documents. Capability
+warnings go to stderr when the selected output has no diagnostic field.
+
+Revised `inspect --telex` emits tagged Telex 2. The standalone Telex commands read version 1. Export is body-only by default. `--include-headers` selects the explicit
 `aeon.document.v1` header plane; it does not turn header records into body paths.
 
 ## 5) `aeon check <file>` (human)
@@ -133,7 +149,10 @@ In `## Summary`, render bullets in this exact order:
 
 - `File:` `<basename>`
 - `Version:` `<value | —>`
-- `Mode:` `<transport|strict>`
+- `Mode:` `<transport|strict|custom|unresolved> (unresolved if selection failed)`
+- `Declared mode:` (revised only)
+- `Claim:` (revised only)
+- `Version support:` (revised only)
 - `Profile:` `<string | —>`
 - `Schema:` `<string | —>`
 - `Recovery:` `<true|false>`
@@ -183,12 +202,12 @@ Rules:
 
 ## 7) `aeon inspect <file> --json`
 
-### 7.1 Top-level shape (exact)
+### 7.1 Top-level shape
 
-Output MUST be exactly:
+Standard revised inspection includes the selected policy, version support and claim result in `inspection`. Historical inspection omits that field. Declared contract metadata and requested projections can add fields.
 
 ```json
-{ "events": [...], "errors": [...] }
+{ "events": [...], "errors": [...], "inspection": {...} }
 ```
 
 ### 7.2 Determinism

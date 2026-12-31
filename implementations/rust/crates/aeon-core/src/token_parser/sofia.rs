@@ -4848,7 +4848,7 @@ items = [@{note:string = "first"}:number = 1]"#;
         // normal native stack margin, then fail at the configured boundary before
         // those intentionally recursive-shaped results are materialized.
         let nested_node = format!(
-            "tree = {}<leaf>{}",
+            "{}<leaf>{}",
             "<branch(".repeat(depth - 1),
             ")>".repeat(depth - 1)
         );

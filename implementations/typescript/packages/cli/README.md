@@ -3,6 +3,16 @@
 Command-line tools for parsing, checking, formatting, finalizing, and inspecting
 AEON documents.
 
+## AEON source
+
+`check`, `inspect` and `fmt` default to the revised AEON 1.0 header and prose
+grammar. The equivalent explicit selector is `--target header-prose`. Use
+`--target legacy` for historical replay. A historical header can parse as
+a payload binding under the revised grammar.
+
+`inspect --telex` writes tagged Telex 2. Send these bytes to a Telex 2 reader.
+The separate `telex` commands below consume Telex 1.
+
 ## Document input
 
 In this checkout, the CLI reads Telex and tagged Film v1 using the current
@@ -39,7 +49,7 @@ npx @altopelago/aeon-cli@0.21.0 check ./document.aeon
 ```bash
 aeon check ./document.aeon
 aeon inspect ./document.aeon --json
-aeon inspect ./document.aeon --telex --include-headers > ./stream.telex.aes
+aeon inspect ./document.aeon --telex --include-headers > ./output-v2.telex.aes
 aeon telex decode ./stream.telex.aes
 aeon telex canonicalize ./stream.telex.aes
 aeon telex materialize ./stream.telex.aes --scope full
@@ -65,7 +75,7 @@ aeon fmt ./document.aeon --write
 
 ## Common Options
 
-`fmt` uses reference-safe canonical ordering (canonical CTS 0.4). It rejects
+`fmt` uses reference-safe canonical ordering and preserves an absent header. It rejects
 authored missing, forward and self references before sorting rather than
 repairing them. It does not evaluate references or enforce profile/schema
 policy. Use the canonical library's explicit `ordering: 'lexical-v1'` option
@@ -78,7 +88,7 @@ ordering flag. Integrity hashing/receipt verification remains unchanged.
 - `--sort-annotations` - sort annotations deterministically
 - `--scope payload|header|full` - choose finalization scope
 - `--projected` and `--include-path <path>` - materialize selected canonical paths
-- `--recovery` - emit partial tooling output while still reporting errors
+- `--recovery` - permit partial tooling output with legacy inspection
 - `--max-input-bytes <n>` - fail closed on oversized UTF-8 input
 - `--datatype-policy reserved_only|allow_custom` - control custom datatype acceptance
 - `--rich` - shortcut for `--datatype-policy allow_custom`

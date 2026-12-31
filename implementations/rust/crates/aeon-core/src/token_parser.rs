@@ -990,7 +990,7 @@ impl<'a> TokenParser<'a> {
                         }
                         self.count_datatype_component(component_count, token.span)?;
                         if let Some(trace) = &self.trace {
-                            trace.check_string(&decode_quoted_token(&token)?, token.span)?;
+                            trace.check_string(&decode_quoted_token(&token)?, token.span, true)?;
                         }
                     }
                     TokenKind::RightBracket if clarifier_count == 0 => {
@@ -1109,6 +1109,7 @@ impl<'a> TokenParser<'a> {
                     start,
                     end: self.previous().span.end,
                 },
+                matches!(&result, Ok(Value::StringLiteral { .. })),
             )?;
         }
         result

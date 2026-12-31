@@ -55,6 +55,7 @@ export interface AnnotationCTSFile {
 
 export interface RunnerOptions {
     sutPath: string;
+    legacySource?: boolean;
     ctsPath: string;
     strictSpans: boolean;
 }

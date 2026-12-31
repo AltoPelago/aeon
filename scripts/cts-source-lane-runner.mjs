@@ -16,10 +16,11 @@ import { normalizeDatatype } from './cts-datatype.mjs';
 import { getAeoniteCtsRoot, getAeoniteSpecsRoot, resolveCTSPath } from './repo-paths.mjs';
 
 function parseArgs(argv) {
-  const out = { sut: '', cts: '', lane: '' };
+  const out = { legacySource: false, sut: '', cts: '', lane: '' };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     if (a === '--sut' && i + 1 < argv.length) out.sut = argv[++i];
+    else if (a === '--legacy-source') out.legacySource = true;
     else if (a === '--cts' && i + 1 < argv.length) out.cts = argv[++i];
     else if (a === '--lane' && i + 1 < argv.length) out.lane = argv[++i];
   }
@@ -347,7 +348,7 @@ function renderLimitsFile(limits) {
     .join('\n\n') + '\n';
 }
 
-async function runInspect({ sutPath, source, mode, datatypePolicy, rich, portableAes, sourceProvenance, includeHeaders, maxAttributeDepth, maxSeparatorDepth, maxGenericDepth, maxEvents, limits }) {
+async function runInspect({ legacySource, sutPath, source, mode, datatypePolicy, rich, portableAes, sourceProvenance, includeHeaders, maxAttributeDepth, maxSeparatorDepth, maxGenericDepth, maxEvents, limits }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cts-source-'));
   const file = path.join(dir, 'input.aeon');
   fs.writeFileSync(file, source, 'utf8');
@@ -355,6 +356,7 @@ async function runInspect({ sutPath, source, mode, datatypePolicy, rich, portabl
   const isJs = sutPath.endsWith('.js') || sutPath.endsWith('.mjs') || sutPath.endsWith('.cjs');
   const command = isJs ? process.execPath : sutPath;
   const args = isJs ? [sutPath, 'inspect', file, '--json'] : ['inspect', file, '--json'];
+  if (legacySource) args.push('--target', 'legacy');
   if (limits) {
     const limitsFile = path.join(dir, 'limits.aeon');
     fs.writeFileSync(limitsFile, renderLimitsFile(limits), 'utf8');
@@ -468,7 +470,7 @@ async function runTelexMaterialize({ sutPath, telex, scope }) {
   }
 }
 
-async function runFmt({ sutPath, source, maxValueNestingDepth }) {
+async function runFmt({ legacySource, sutPath, source, maxValueNestingDepth }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cts-fmt-'));
   const file = path.join(dir, 'input.aeon');
   fs.writeFileSync(file, source, 'utf8');
@@ -476,6 +478,7 @@ async function runFmt({ sutPath, source, maxValueNestingDepth }) {
   const isJs = sutPath.endsWith('.js') || sutPath.endsWith('.mjs') || sutPath.endsWith('.cjs');
   const command = isJs ? process.execPath : sutPath;
   const args = isJs ? [sutPath, 'fmt', file] : ['fmt', file];
+  if (legacySource) args.push('--target', 'legacy');
   if (maxValueNestingDepth !== undefined) {
     args.push('--max-value-nesting-depth', String(maxValueNestingDepth));
   }
@@ -633,7 +636,7 @@ async function runHeaderProse({ lane, sut }, manifestPath) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (!args.sut || !args.cts || !args.lane) {
-    fail('Usage: node scripts/cts-source-lane-runner.mjs --sut <path> --cts <manifest> --lane <core|aes|aes-path-translation|annotations|canonical|finalize-json|finalize-map|inspect-json|sansa-address>');
+    fail('Usage: node scripts/cts-source-lane-runner.mjs [--legacy-source] --sut <path> --cts <manifest> --lane <core|aes|aes-path-translation|annotations|canonical|finalize-json|finalize-map|inspect-json|sansa-address>');
   }
   const ctsPath = resolveCTSPath(args.cts, process.cwd());
   const { full: manifestPath, manifest } = loadManifest(ctsPath);
@@ -709,7 +712,7 @@ async function main() {
           && (!Number.isSafeInteger(maxValueNestingDepth) || maxValueNestingDepth < 0)) {
           fail(`Invalid canonical value nesting limit in ${test.id}`);
         }
-        const formatted = await runFmt({ sutPath: args.sut, source, maxValueNestingDepth });
+        const formatted = await runFmt({ legacySource: args.legacySource, sutPath: args.sut, source, maxValueNestingDepth });
         if (!formatted.ok) {
           console.error(`❌ ${test.id}: harness failure`);
           if (formatted.stderr) console.error(formatted.stderr.trim());
@@ -754,6 +757,7 @@ async function main() {
           : { document: finalized.parse.document ?? null };
       } else if (args.lane === 'inspect-json') {
         const inspect = await runInspect({
+          legacySource: args.legacySource,
           sutPath: args.sut,
           source,
           mode: effectiveMode,
@@ -782,6 +786,7 @@ async function main() {
         };
       } else {
         const inspect = await runInspect({
+          legacySource: args.legacySource,
           sutPath: args.sut,
           source,
           mode: effectiveMode,

@@ -9,6 +9,7 @@ function toUint8Array(chunk: string | Buffer): Uint8Array {
 }
 
 interface InvokeInspectOptions {
+    readonly legacySource: boolean;
     readonly sortAnnotations: boolean;
 }
 
@@ -36,6 +37,7 @@ export async function invokeInspectAnnotations(
             ? [sutPath, 'inspect', tempFile, '--json', '--annotations-only']
             : ['inspect', tempFile, '--json', '--annotations-only'];
 
+        if (options.legacySource) args.push('--target', 'legacy');
         if (options.sortAnnotations) {
             args.push('--sort-annotations');
         }

@@ -130,6 +130,8 @@ pub struct Inspection {
     pub warnings: Vec<Failure>,
     pub events: Vec<AssignmentEvent>,
     pub locations: BTreeMap<String, SourceLocation>,
+    /// First decoded string or string clarifier containing CR.
+    pub non_lf_string_span: Option<Span>,
 }
 
 impl Inspection {
@@ -154,6 +156,7 @@ impl Inspection {
             warnings: Vec::new(),
             events: Vec::new(),
             locations: BTreeMap::new(),
+            non_lf_string_span: None,
         }
     }
 
@@ -465,6 +468,7 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
         .find(|token| !matches!(token.kind, TokenKind::Eof | TokenKind::Newline))
         .is_some_and(|token| token.kind == TokenKind::Comma);
     let mut bindings = parsed.bindings;
+    out.non_lf_string_span = parsed.non_lf_string_span;
     out.locations = parsed.locations;
     out.wrapper_span = parsed.wrapper;
     out.header_present = Some(bindings.first().is_some_and(|b| b.is_header));

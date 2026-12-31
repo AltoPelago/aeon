@@ -71,12 +71,12 @@ Current mode semantics:
 - `strict`: typed values required, reserved datatypes only by default
 - `custom`: typed values required, custom datatypes allowed by default
 
-## Opt-in header and prose reader
+## Header and prose reader
 
-Select the AEON v1.0 development grammar with `CompileOptions(target="header-prose")`
-or `./bin/aeon-python inspect --target header-prose --json input.aeon`.
-The default remains the historical grammar. Selection applies to the whole input.
-The development reader never retries a failed parse under a different grammar.
+CLI `inspect` and `fmt` default to the revised AEON 1.0 grammar. Use
+`--target legacy` for historical replay and recovery. The library still
+requires `CompileOptions(target="header-prose")` to select the revised
+grammar. Selection applies to the whole input without fallback.
 
 ```python
 import aeon
@@ -143,9 +143,9 @@ aeon.validate_aes(aeon.project_aes(result))
   and validates the buffered frame at `finish` before returning records.
 
 ```sh
-./bin/aeon-python fmt --target header-prose document.aeon
-./bin/aeon-python fmt --target header-prose --gp-covered document.aeon
-./bin/aeon-python inspect --target header-prose --telex --include-headers document.aeon
+./bin/aeon-python fmt document.aeon
+./bin/aeon-python fmt --gp-covered document.aeon
+./bin/aeon-python inspect --telex --include-headers document.aeon
 ./bin/aeon-python telex decode --target header-prose stream.telex.aes
 ```
 
@@ -164,8 +164,8 @@ cd implementations/python
 
 Use `./bin/aeon-python fmt --warn-newlines [file]` to report one source-located
 advisory on stderr when a successfully formatted decoded string or string
-clarifier contains CRLF or bare CR. The command keeps its existing text-input
-behavior, including Python's newline translation when reading files. For
+clarifier contains CRLF or bare CR. The default reader preserves original bytes.
+Only `--target legacy` translates file newlines. For
 in-memory input, call `aeon.canonical.canonicalize` with
 `CanonicalizeOptions(warn_newlines=True)` and read `result.warnings`. The opt-in
 setting leaves canonical bytes, stdout and exit status unchanged.
@@ -294,7 +294,8 @@ Headers remain opt-in and use the `aeon.document.v1` projection:
 ./bin/aeon-python inspect document.aeon --telex --include-headers
 ```
 
-The CLI reads current Telex documents without revision flags. The header
+The default `inspect --telex` output requires `telex decode --target header-prose`.
+The following unflagged reader commands apply to Telex 1. The header
 field already selects its namespace. `header=$.version` and
 `header=$.["aeon:version"]` are distinct keys. The CLI preserves both,
 keeps body paths separate, and rejects invalid documents before writing
@@ -593,7 +594,7 @@ its own Rust Core port, not this Python resolver. Publication requires independe
 release QA and the final artifact/platform gates. Deployment remains separately
 held, and this preparation does not promote experimental profile claims.
 
-Detailed CLI compiled-AST JSON (`inspect --json`) remains closed for property
+Default inspection emits canonical property addresses. Legacy compiled-AST JSON (`--target legacy` with `inspect --json`) remains closed for property
 address literals. The qualifier AST's shared `parameters` convenience aliases
 would otherwise expand repeatedly in JSON. The CLI returns an explicit error
 before producing JSON; `--json --portable-aes`, `--telex` and annotation-only

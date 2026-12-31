@@ -200,9 +200,11 @@ console.log(result.document);
 - This workspace is implementation-specific.
 - Language-neutral conformance sources live in the sibling `aeonite-org/aeonite-cts` repo.
 
-## Opt-in header and prose development target
+## Header and prose grammar
 
-The released grammar remains the default. Select the development grammar with
+CLI `check`, `inspect` and `fmt` default to the revised grammar. Select
+`--target legacy` for historical replay. Core compiler and SDK defaults are unchanged. Transport header inspection uses the revised grammar.
+Select the revised grammar with
 `compile(source, { target: 'header-prose' })` in Core or
 `readAeon(source, { target: 'header-prose' })` in the SDK. The dedicated Core
 and SDK entry points below select the same grammar directly.
@@ -226,12 +228,12 @@ and SDK entry points below select the same grammar directly.
   normalise decoded input. `validateAesEvents(events)` checks established
   records without repairing them.
 
-After `pnpm build`, use `node packages/cli/dist/main.js check --target header-prose file.aeon`
-or `node packages/cli/dist/main.js inspect --target header-prose file.aeon --json --portable-aes --include-headers`.
-For canonical output, use `fmt --target header-prose` with a file or stdin. Add
+After `pnpm build`, use `node packages/cli/dist/main.js check file.aeon`
+or `node packages/cli/dist/main.js inspect file.aeon --json --portable-aes --include-headers`.
+For canonical output, use `fmt` with a file or stdin. Add
 `--gp-covered` to emit the GP hash input on stdout. Failure exits nonzero
 with diagnostics on stderr. An empty document succeeds with zero output bytes.
-`inspect --target header-prose --telex` selects Telex 2 using tagged nodes.
+`inspect --telex` selects Telex 2 using tagged nodes.
 
 ### Output and interchange
 
