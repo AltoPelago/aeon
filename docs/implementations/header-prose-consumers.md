@@ -128,3 +128,13 @@ python3 -B scripts/check-header-defaults.py \
 Also run the full CLI suites. In particular, verify Telex output, resource
 limits, advisory flags and writes separately. Revised TypeScript inspection
 rejects `--recovery` because the target cannot emit partial results.
+
+Use `--boundaries` for additional output and policy checks, including an
+explicit historical Markdown control. The 60 default checks above always
+run without a target flag.
+
+Historical source and annotation CTS commands pass `--legacy-source` to
+their runners. This forwards `--target legacy` to `inspect` and `fmt` for
+the older contracts, including the frozen node-model 0.2 snapshot. Omit
+the switch for adapters with their own grammar selection. The protocol v2
+header and prose runner selects its own target independently.

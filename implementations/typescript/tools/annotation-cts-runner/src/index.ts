@@ -7,6 +7,7 @@ import { AnnotationCTSRunner } from './runner.js';
 interface ParsedArgs {
     sut: string | undefined;
     cts: string | undefined;
+    legacySource: boolean;
     strictSpans: boolean;
     help: boolean;
 }
@@ -15,6 +16,7 @@ function parseArgs(args: string[]): ParsedArgs {
     const result: ParsedArgs = {
         sut: undefined,
         cts: undefined,
+        legacySource: false,
         strictSpans: false,
         help: false,
     };
@@ -25,6 +27,8 @@ function parseArgs(args: string[]): ParsedArgs {
             result.sut = args[++i]!;
         } else if (arg === '--cts' && i + 1 < args.length) {
             result.cts = args[++i]!;
+        } else if (arg === '--legacy-source') {
+            result.legacySource = true;
         } else if (arg === '--strict-spans') {
             result.strictSpans = true;
         } else if (arg === '--help' || arg === '-h') {
@@ -40,11 +44,12 @@ function printUsage(): void {
 AEON Annotation CTS Runner
 
 Usage:
-  aeon-annotation-cts-runner --sut <path> [--cts <path>] [--strict-spans]
+  aeon-annotation-cts-runner --sut <path> [--cts <path>] [--strict-spans] [--legacy-source]
 
 Options:
   --sut <path>      Path to aeon CLI executable (SUT)
   --cts <path>      Path to annotation CTS JSON file
+  --legacy-source   Select --target legacy on a historical AEON CLI lane
   --strict-spans    Require exact span equality for tests that provide expected spans
   --help, -h        Show help
 
@@ -96,6 +101,7 @@ async function main(): Promise<void> {
     const runner = new AnnotationCTSRunner({
         sutPath: args.sut,
         ctsPath,
+        legacySource: args.legacySource,
         strictSpans: args.strictSpans,
     });
 

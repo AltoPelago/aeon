@@ -38,12 +38,15 @@ export class AnnotationCTSRunner {
     }
 
     private async runTest(test: AnnotationCTSTest): Promise<ExitClass> {
-        const sortAnnotations = test.input.options?.sort_annotations ?? false;
+        const inspectOptions = {
+            sortAnnotations: test.input.options?.sort_annotations ?? false,
+            legacySource: this.opts.legacySource ?? false,
+        };
         const strictSpans = test.assert?.strict_spans ?? this.opts.strictSpans;
         const stableOrder = test.assert?.stable_order ?? true;
         const noExtraAnnotations = test.assert?.no_extra_annotations ?? true;
 
-        const firstRun = await invokeInspectAnnotations(this.opts.sutPath, test.input.source, { sortAnnotations });
+        const firstRun = await invokeInspectAnnotations(this.opts.sutPath, test.input.source, inspectOptions);
         if (firstRun.code !== 0 || !firstRun.annotations) {
             console.error(`❌ ${test.id}: SUT failed or returned invalid annotations-only JSON.`);
             if (firstRun.stderr) console.error(firstRun.stderr);
@@ -58,7 +61,7 @@ export class AnnotationCTSRunner {
         failures.push(...this.validateMonotonicSpanOrdering(records));
 
         if (stableOrder) {
-            const secondRun = await invokeInspectAnnotations(this.opts.sutPath, test.input.source, { sortAnnotations });
+            const secondRun = await invokeInspectAnnotations(this.opts.sutPath, test.input.source, inspectOptions);
             if (secondRun.code !== 0 || !secondRun.annotations) {
                 console.error(`❌ ${test.id}: second pass failed or returned invalid annotations-only JSON.`);
                 if (secondRun.stderr) console.error(secondRun.stderr);
@@ -70,8 +73,8 @@ export class AnnotationCTSRunner {
         }
 
         if (test.assert?.targets_invariant_whitespace_variant && test.input.whitespace_variant) {
-            const a = await invokeInspectTargetsOnly(this.opts.sutPath, test.input.source, { sortAnnotations });
-            const b = await invokeInspectTargetsOnly(this.opts.sutPath, test.input.whitespace_variant, { sortAnnotations });
+            const a = await invokeInspectTargetsOnly(this.opts.sutPath, test.input.source, inspectOptions);
+            const b = await invokeInspectTargetsOnly(this.opts.sutPath, test.input.whitespace_variant, inspectOptions);
             if (JSON.stringify(a) !== JSON.stringify(b)) {
                 failures.push('Annotation targets changed after whitespace-only variant');
             }
