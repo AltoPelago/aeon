@@ -9,6 +9,7 @@ pub(super) struct Trace<'a> {
     options: &'a CompileOptions,
     depth: usize,
     pub(super) path: String,
+    non_lf: std::cell::Cell<Option<Span>>,
     pub(super) locations: BTreeMap<String, SourceLocation>,
 }
 
@@ -131,7 +132,15 @@ impl Trace<'_> {
     }
 
     // The decoded text determines the budget. Retain the entire authored literal.
-    pub(super) fn check_string(&self, text: &str, span: Span) -> Result<(), Diagnostic> {
+    pub(super) fn check_string(
+        &self,
+        text: &str,
+        span: Span,
+        is_string: bool,
+    ) -> Result<(), Diagnostic> {
+        if is_string && self.non_lf.get().is_none() && text.contains('\r') {
+            self.non_lf.set(Some(span));
+        }
         let limit = self.options.max_string_codepoints;
         if text.len() > limit {
             let observed = text.chars().count();
@@ -167,6 +176,7 @@ impl Trace<'_> {
 pub(crate) struct Parsed {
     pub bindings: Vec<Binding>,
     pub wrapper: Option<Span>,
+    pub non_lf_string_span: Option<Span>,
     pub locations: BTreeMap<String, SourceLocation>,
 }
 
@@ -186,6 +196,7 @@ pub(crate) fn parse(tokens: &[Token], options: &CompileOptions) -> Result<Parsed
         options,
         depth: 0,
         path: String::new(),
+        non_lf: std::cell::Cell::new(None),
         locations: BTreeMap::new(),
     });
     parser.parse_revised_root().map_err(|mut error| {
@@ -328,6 +339,7 @@ impl TokenParser<'_> {
         Ok(Parsed {
             bindings,
             wrapper,
+            non_lf_string_span: self.trace.as_ref().and_then(|trace| trace.non_lf.get()),
             locations: self.trace.take().expect("revised parser trace").locations,
         })
     }

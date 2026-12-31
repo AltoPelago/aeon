@@ -338,6 +338,7 @@ function check(args: string[]): void {
         ...(maxInputBytes !== undefined ? { maxInputBytes } : {}),
     });
 
+    for (const warning of result.inspection?.warnings ?? []) console.error(JSON.stringify(warning));
     if (result.errors.length === 0) {
         console.log('OK');
         process.exit(0);
@@ -739,6 +740,7 @@ function inspect(args: string[]): void {
         process.exit(2);
     }
 
+    let wireLimits: ReturnType<typeof telexLimits> | undefined;
     let limitsOptions: ReturnType<typeof aeonCompileLimits> | undefined;
     if (args.includes('--limits-file')) {
         if (!limitsFile) {
@@ -752,6 +754,7 @@ function inspect(args: string[]): void {
         }
         try {
             limitsOptions = aeonCompileLimits(loaded.limits);
+            if (headerProse && telexOutput) wireLimits = telexLimits(loaded.limits);
         } catch (error) {
             console.error(`Error: ${error instanceof Error ? error.message : String(error)}`);
             process.exit(2);
@@ -780,6 +783,9 @@ function inspect(args: string[]): void {
             : maxNestingDepth !== undefined ? { maxNestingDepth } : {}),
     });
 
+    if (telexOutput || !jsonOutput || annotationsOnly) {
+        for (const warning of result.inspection?.warnings ?? []) console.error(JSON.stringify(warning));
+    }
     const headerInfo = inspectedHeader(result);
     const mode = headerInfo.mode;
 
@@ -792,12 +798,31 @@ function inspect(args: string[]): void {
         process.exit(1);
     }
     if (telexOutput && result.errors.length === 0) {
-        process.stdout.write(exportTelex(result.events, {
-            ...(headerProse ? { target: 'header-prose' as const } : {}),
-            includeHeaders,
-            headerFieldNames: result.header ? [...result.header.fields.keys()] : [],
-            ...(sourceProvenance ? { sourceBytes: typeof input === 'string' ? Buffer.from(input, 'utf8') : input } : {}),
-        }));
+        const nesting = maxValueNestingDepth ?? maxNestingDepth;
+        const clarifiers = maxClarifierValues ?? maxSeparatorDepth;
+        const limits = {
+            ...wireLimits,
+            ...(maxEvents !== undefined ? { maxEvents } : {}),
+            ...(maxAttributeDepth !== undefined ? { maxAttributeDepth } : {}),
+            ...(nesting !== undefined ? { maxValueNestingDepth: nesting } : {}),
+            ...(maxGenericDepth !== undefined ? { maxGenericDepth } : {}),
+            ...(maxGenericArguments !== undefined ? { maxGenericArguments } : {}),
+            ...(maxDatatypeComponents !== undefined ? { maxDatatypeComponents } : {}),
+            ...(clarifiers !== undefined ? { maxClarifierValues: clarifiers } : {}),
+        };
+        try {
+            const wire = exportTelex(result.events, {
+                ...(headerProse ? { target: 'header-prose' as const, limits } : {}),
+                includeHeaders,
+                headerFieldNames: result.header ? [...result.header.fields.keys()] : [],
+                ...(sourceProvenance ? { sourceBytes: typeof input === 'string' ? Buffer.from(input, 'utf8') : input } : {}),
+            });
+            process.stdout.write(wire);
+        } catch (error) {
+            const code = error instanceof Error && 'code' in error ? error.code : 'TELEX_ENCODING_FAILED';
+            console.error('[' + code + '] ' + (error instanceof Error ? error.message : String(error)));
+            process.exit(1);
+        }
     } else if (jsonOutput) {
         outputJSON(result, {
             includeAnnotations,
@@ -1763,8 +1788,8 @@ function outputJSON(
                 datatype: event.datatype ?? null,
                 span: event.span,
                 // Preserve AST-like shape (no coercion/inference)
-                value: jsonSafe(event.value),
-                ...(event.annotations ? { annotations: jsonSafe(event.annotations) } : {}),
+                value: event.value,
+                ...(event.annotations ? { annotations: event.annotations } : {}),
             })),
         errors: result.errors.map(error => ({
             code: (error as { code?: string }).code,
@@ -1788,6 +1813,30 @@ function outputJSON(
     const contractMeta = headerInfo ? buildDeclaredInspectContractMeta(headerInfo) : null;
     if (contractMeta) {
         Object.assign(output, { contracts: contractMeta });
+    }
+    if (!options.portableAes) {
+        // Serialize one event at a time. The detailed AST repeats descendants
+        // under every ancestor. Pretty indentation adds another depth factor.
+        const events: string[] = [];
+        let bytes = 0;
+        for (const event of output.events) {
+            const text = JSON.stringify(event, function (key, value) {
+                // SANSA exposes the same child terms twice. Keep the grouped form.
+                if (key === 'parameters' && this.type === 'QualifierTerm' && Array.isArray(this.parameterGroups)) {
+                    return undefined;
+                }
+                return value instanceof Map ? Object.fromEntries(value) : value;
+            });
+            bytes += Buffer.byteLength(text) + 1;
+            if (bytes > 64 * 1024 * 1024) {
+                console.error('Detailed event JSON exceeds 64 MiB. Use --json --portable-aes.');
+                process.exit(1);
+            }
+            events.push(text);
+        }
+        const { events: _, ...metadata } = output;
+        console.log('{"events":[' + events.join(',') + '],' + JSON.stringify(metadata).slice(1));
+        return;
     }
     console.log(JSON.stringify(output, null, 2));
 }
@@ -3283,6 +3332,10 @@ function outputEnvelopeJson(
 
  
 
+function summaryText(text: string): string {
+    return text.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+}
+
 function outputMarkdown(
     file: string,
     result: CompileResult,
@@ -3333,8 +3386,8 @@ function outputMarkdown(
         console.log(`- Claim: ${result.inspection.claim}`);
         console.log(`- Version support: ${result.inspection.versionSupport}`);
     }
-    console.log(`- Profile: ${info.profile ?? '—'}`);
-    console.log(`- Schema: ${info.schema ?? '—'}`);
+    console.log(`- Profile: ${summaryText(info.profile ?? '—')}`);
+    console.log(`- Schema: ${summaryText(info.schema ?? '—')}`);
     console.log(`- Recovery: ${info.recovery ? 'true' : 'false'}`);
     console.log(`- Events: ${visibleEvents.length}`);
     if (info.includeAnnotations) {
@@ -3344,10 +3397,10 @@ function outputMarkdown(
     if (info.profile || info.schema || Object.keys(info.schemas).length > 0) {
         console.log('');
         console.log('## Declared Contracts');
-        if (info.profile) console.log(`- Profile: ${info.profile}`);
-        if (info.schema) console.log(`- Schema: ${info.schema}`);
+        if (info.profile) console.log(`- Profile: ${summaryText(info.profile)}`);
+        if (info.schema) console.log(`- Schema: ${summaryText(info.schema)}`);
         for (const [context, value] of Object.entries(info.schemas)) {
-            console.log(`- Schema Context (${context}): ${value}`);
+            console.log(`- Schema Context (${summaryText(context)}): ${summaryText(value)}`);
         }
     }
 

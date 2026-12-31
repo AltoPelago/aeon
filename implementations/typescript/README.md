@@ -203,7 +203,7 @@ console.log(result.document);
 ## Header and prose grammar
 
 CLI `check`, `inspect` and `fmt` default to the revised grammar. Select
-`--target legacy` for historical replay. Library defaults are unchanged.
+`--target legacy` for historical replay. Core compiler and SDK defaults are unchanged. Transport header inspection uses the revised grammar.
 Select the revised grammar with
 `compile(source, { target: 'header-prose' })` in Core or
 `readAeon(source, { target: 'header-prose' })` in the SDK. The dedicated Core

@@ -99,6 +99,12 @@ The CLI MUST NOT (except as explicitly required by `aeon finalize`):
 
 The CLI is an inspection/validation tool that only exposes events + errors.
 
+Detailed inspection JSON uses compact event objects. SANSA qualifier terms
+retain `parameterGroups` and omit the duplicate `parameters` alias. The CLI
+rejects detailed event arrays above 64 MiB before writing stdout. Portable
+AES provides a flat alternative for deeply nested documents. Capability
+warnings go to stderr when the selected output has no diagnostic field.
+
 Revised `inspect --telex` emits tagged Telex 2. The standalone Telex commands read version 1. Export is body-only by default. `--include-headers` selects the explicit
 `aeon.document.v1` header plane; it does not turn header records into body paths.
 
@@ -142,7 +148,7 @@ In `## Summary`, render bullets in this exact order:
 
 - `File:` `<basename>`
 - `Version:` `<value | —>`
-- `Mode:` `<transport|strict|custom>`
+- `Mode:` `<transport|strict|custom|unresolved> (unresolved if selection failed)`
 - `Declared mode:` (revised only)
 - `Claim:` (revised only)
 - `Version support:` (revised only)

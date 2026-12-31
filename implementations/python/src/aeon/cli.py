@@ -221,7 +221,11 @@ def inspect(args: list[str]) -> int:
     if max_events is not None:
         compile_kwargs["max_events"] = max_events
     if target == "header-prose":
-        result = compile_bytes(source_bytes, CompileOptions(**compile_kwargs))
+        options = CompileOptions(**compile_kwargs)
+        result = compile_bytes(source_bytes, options)
+        if telex_output or (json_output and annotations_only and not result.errors):
+            for warning in result.warnings:
+                print(f"[{warning['code']}] {warning.get('path')}", file=sys.stderr)
         info = result.inspection
         if telex_output:
             if errors := result.conformance_errors():
@@ -230,11 +234,20 @@ def inspect(args: list[str]) -> int:
                 return 1
             rows = project_aes(result, include_headers=include_headers, source_provenance=source_provenance)
             try:
+                limits = telex_limits(loaded.limits) if limits_file else {}
+                limits.update(result._datatype_limits)
+                limits["max_attribute_depth"] = options.max_attribute_depth
+                limits["max_value_nesting_depth"] = options.effective_max_value_nesting_depth()
+                if options.max_events is not None:
+                    limits["max_events"] = options.max_events
                 wire = encode_telex(rows, version=2, projection="aeon.document.v1" if include_headers else None,
-                                    limits=telex_limits(loaded.limits) if limits_file else result._datatype_limits)
+                                    limits=limits)
             except TelexSyntaxError as error:
                 print(f"[{error.code}] {error.detail}", file=sys.stderr)
                 return 1
+            except ValueError as error:
+                print(f"Error: {error}", file=sys.stderr)
+                return 2
             sys.stdout.buffer.write(wire.encode("utf-8"))
             return 0
         if json_output:
@@ -458,6 +471,8 @@ def fmt(args: list[str]) -> int:
             max_value_nesting_depth=max_value_nesting_depth, max_input_bytes=max_input_bytes,
             track_non_lf_strings=options.warn_newlines,
         ))
+        for warning in compiled.warnings:
+            print(f"[{warning['code']}] {warning.get('path')}", file=sys.stderr)
         if compiled.errors:
             error = compiled.errors[0]
             print(f"[{error.code}] {error.message}", file=sys.stderr)

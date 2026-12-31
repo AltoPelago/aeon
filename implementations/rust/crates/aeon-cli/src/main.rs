@@ -651,13 +651,47 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
         }
         let bytes = fs::read(&file).map_err(|e| format!("failed to read {file}: {e}"))?;
         let doc = aeon_core::header_prose::inspect_bytes(&bytes, options);
+        if telex_output || (annotations_only && doc.error.is_none()) {
+            for warning in &doc.warnings {
+                eprintln!("{}", warning.diagnostic);
+            }
+        }
         if telex_output && let Err(error) = doc.aeos_gate() {
             eprintln!("{}: {}", error.stage, error.diagnostic);
             return Ok(ExitCode::FAILURE);
         }
         let stream = if (telex_output || portable_aes) && doc.error.is_none() {
-            match doc.tagged_stream_with_provenance(include_headers, source_provenance) {
-                Ok(stream) => Some(stream),
+            match doc.tagged_stream(include_headers) {
+                Ok(mut stream) => {
+                    // Bind evidence while this invocation owns both the original
+                    // bytes and the unmodified inspection.
+                    if source_provenance {
+                        let origin = format!("sha256:{}", sha256_hex(&bytes));
+                        for record in &mut stream.records {
+                            let native = if let Some(header) = record.get("header") {
+                                format!(r#"$.<"aeon">{}"#, &header[1..])
+                            } else {
+                                record.get("path").unwrap_or_default().to_owned()
+                            };
+                            let span = doc
+                                .locations
+                                .get(&native)
+                                .ok_or("[AES_SOURCE_SPAN_INVALID] Missing original binding span")?
+                                .binding;
+                            let mut fields = record.fields().to_vec();
+                            fields.push(("origin".into(), origin.clone()));
+                            fields.push((
+                                "span".into(),
+                                format!("{}:{}", span.start.offset, span.end.offset),
+                            ));
+                            *record = match record.datatype() {
+                                Some(d) => TelexRecord::with_datatype(fields, d.clone()),
+                                None => TelexRecord::new(fields),
+                            };
+                        }
+                    }
+                    Some(stream)
+                }
                 Err(error) => {
                     eprintln!("{}: {}", error.stage, error.diagnostic);
                     return Ok(ExitCode::FAILURE);
@@ -667,8 +701,13 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
             None
         };
         if telex_output && let Some(stream) = &stream {
+            let mut policy = wire_limits.unwrap_or_default();
+            policy.max_events = max_events.unwrap_or(policy.max_events);
+            policy.max_attribute_depth = max_attribute_depth;
+            policy.max_value_nesting_depth =
+                max_value_nesting_depth.unwrap_or(policy.max_value_nesting_depth);
             let limits = telex2::limits(
-                wire_limits.unwrap_or_default(),
+                policy,
                 max_generic_depth,
                 max_generic_arguments,
                 max_datatype_components,
@@ -1885,14 +1924,7 @@ fn fmt_header_prose(
         }
     };
     if args.iter().any(|arg| arg == "--warn-newlines")
-        && let Some(span) = doc
-            .native_events()
-            .iter()
-            .filter(|e| {
-                e.kind == "StringLiteral" && e.value.as_deref().is_some_and(|s| s.contains('\r'))
-            })
-            .filter_map(|e| doc.locations.get(&e.path).map(|loc| loc.literal))
-            .min_by_key(|span| span.start.offset)
+        && let Some(span) = doc.non_lf_string_span
     {
         let _ = writeln!(
             io::stderr().lock(),

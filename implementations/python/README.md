@@ -164,8 +164,8 @@ cd implementations/python
 
 Use `./bin/aeon-python fmt --warn-newlines [file]` to report one source-located
 advisory on stderr when a successfully formatted decoded string or string
-clarifier contains CRLF or bare CR. The command keeps its existing text-input
-behavior, including Python's newline translation when reading files. For
+clarifier contains CRLF or bare CR. The default reader preserves original bytes.
+Only `--target legacy` translates file newlines. For
 in-memory input, call `aeon.canonical.canonicalize` with
 `CanonicalizeOptions(warn_newlines=True)` and read `result.warnings`. The opt-in
 setting leaves canonical bytes, stdout and exit status unchanged.
@@ -594,7 +594,7 @@ its own Rust Core port, not this Python resolver. Publication requires independe
 release QA and the final artifact/platform gates. Deployment remains separately
 held, and this preparation does not promote experimental profile claims.
 
-Detailed CLI compiled-AST JSON (`inspect --json`) remains closed for property
+Default inspection emits canonical property addresses. Legacy compiled-AST JSON (`--target legacy` with `inspect --json`) remains closed for property
 address literals. The qualifier AST's shared `parameters` convenience aliases
 would otherwise expand repeatedly in JSON. The CLI returns an explicit error
 before producing JSON; `--json --portable-aes`, `--telex` and annotation-only

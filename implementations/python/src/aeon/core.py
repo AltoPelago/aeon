@@ -108,7 +108,7 @@ class CompileResult:
     warnings: list[dict[str, object]] = field(default_factory=list)
     inspection: Inspection | None = None
 
-    non_lf_string_span: Span | None = None
+    non_lf_string_span: Span | None = field(default=None, kw_only=True)
     document: Document | None = field(default=None, repr=False, compare=False)
     _datatype_limits: dict[str, int] = field(default_factory=dict, init=False, repr=False, compare=False)
     _output_input: tuple[str, CompileOptions] | None = field(default=None, init=False, repr=False, compare=False)
