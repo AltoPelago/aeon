@@ -161,9 +161,9 @@ class Parser {
     /**
      * Parse the document
      */
-    parse(): ParseResult {
+    parse(headerOnly = false): ParseResult {
         try {
-            const document = this.parseDocument();
+            const document = this.parseDocument(headerOnly);
             // Error stacks may retain this receiver; operation scratch is done.
             this.tokens = emptyParserTokens;
             this.structuralIdentities = undefined;
@@ -200,7 +200,7 @@ class Parser {
     // Document parsing
     // ============================================
 
-    private parseDocument(): Document {
+    private parseDocument(headerOnly: boolean): Document {
         const start = this.peek().span.start;
         let header: Header | null = null;
         const bindings: Binding[] = [];
@@ -211,6 +211,14 @@ class Parser {
             if (this.check(TokenType.Colon)) header = this.parseInitialHeader();
         } else if (this.isHeaderStart()) {
             header = this.parseHeader();
+        }
+
+        if (headerOnly) {
+            return {
+                type: 'Document', header, bindings, envelope: null,
+                // The first body token (or EOF) bounds the inspected prefix.
+                span: createSpan(start, this.peek().span.start),
+            };
         }
 
         // Parse body bindings
@@ -1917,6 +1925,11 @@ const RESERVED_ATTRIBUTE_KEYS = new Set(['@', '@items', '@sourceItems', '__proto
 export function parse(tokens: readonly Token[], options?: ParserOptions): ParseResult {
     const parser = new Parser(tokens, options);
     return parser.parse();
+}
+
+/** Parse only the initial header. A successful prefix says nothing about the payload. */
+export function parseHeaderPrefix(tokens: readonly Token[], options: ParserOptions): ParseResult {
+    return new Parser(tokens, options).parse(true);
 }
 
 function isAsciiWhitespaceOnly(value: string): boolean {

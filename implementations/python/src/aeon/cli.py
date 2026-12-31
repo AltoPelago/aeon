@@ -45,6 +45,10 @@ def _contains_property_address(value: object) -> bool:
     return False
 
 
+def source_target(args: list[str]) -> str:
+    return flag_value(args, "--target") or "header-prose"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if "--cts-validate" in args:
@@ -61,9 +65,9 @@ def main(argv: list[str] | None = None) -> int:
             print("Error: select one --target legacy or header-prose", file=sys.stderr)
             return 2
     if "--gp-covered" in args and (
-        command != "fmt" or flag_value(args, "--target") != "header-prose" or "--write" in args
+        command != "fmt" or source_target(args) != "header-prose" or "--write" in args
     ):
-        print("Error: --gp-covered requires fmt --target header-prose without --write", file=sys.stderr)
+        print("Error: --gp-covered requires revised fmt without --write", file=sys.stderr)
         return 2
     if command in {"version", "--version", "-v"}:
         print("aeon-python 0.21.0")
@@ -178,7 +182,7 @@ def inspect(args: list[str]) -> int:
     if file_arg is None:
         print("Error: No file specified", file=sys.stderr)
         return 2
-    target = flag_value(args, "--target") if "--target" in args else "legacy"
+    target = source_target(args)
     if target == "header-prose" and recovery:
         print("Error: header-prose inspection does not support --recovery", file=sys.stderr)
         return 2
@@ -446,20 +450,32 @@ def fmt(args: list[str]) -> int:
     if write_output and file_arg is None:
         print("Error: --write requires a file path", file=sys.stderr)
         return 2
-    if flag_value(args, "--target") == "header-prose":
+    if source_target(args) == "header-prose":
         gp = "--gp-covered" in args
         raw = Path(file_arg).read_bytes() if file_arg else sys.stdin.buffer.read()
         compiled = compile_bytes(raw, CompileOptions(
             target="header-prose", mode="transport" if gp else None,
             max_value_nesting_depth=max_value_nesting_depth, max_input_bytes=max_input_bytes,
+            track_non_lf_strings=options.warn_newlines,
         ))
+        if compiled.errors:
+            error = compiled.errors[0]
+            print(f"[{error.code}] {error.message}", file=sys.stderr)
+            return 1
         try:
             data = gp_covered_bytes(compiled) if gp else canonical_bytes(compiled)
         except OutputError as error:
             print(f"[{error.diagnostic()['code']}] {error}", file=sys.stderr)
             return 1
+        if span := compiled.non_lf_string_span:
+            start, end = span.start, span.end
+            _write_fmt_advisory(
+                "Warning: String value contains CRLF or bare CR. AEON recommends LF for portable text. "
+                f"[CANONICAL_NON_LF_NEWLINE] span={start.line}:{start.column}-{end.line}:{end.column}\n"
+            )
         if write_output:
-            Path(file_arg).write_bytes(data)
+            if raw != data:
+                Path(file_arg).write_bytes(data)
         else:
             sys.stdout.buffer.write(data)
         return 0
@@ -636,6 +652,7 @@ def numeric_flag_value(args: list[str], flag: str) -> int | None:
 
 
 def print_help() -> None:
+    print("inspect and fmt default to header-prose. Use --target legacy for historical replay and recovery.")
     print(
         "Usage: aeon-python fmt [file] [--target legacy|header-prose] [--write|--gp-covered] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--target legacy|header-prose] [--strict|--transport|--custom] [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--target legacy|header-prose] [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
     )

@@ -227,7 +227,11 @@ importers:
         specifier: 0.17.0
         version: 0.17.0
 
-  packages/transport: {}
+  packages/transport:
+    dependencies:
+      '@altopelago/aeon-core':
+        specifier: workspace:*
+        version: link:../core
 
   packages/typegen:
     dependencies:

@@ -26,7 +26,13 @@ The current Rust work also makes one boundary explicit:
 - `spec + CTS` are enough for the semantic core
 - TypeScript CLI contract tests are still important for full user-facing CLI parity
 
-## Opt-in header and prose reader and output
+## Header and prose reader and output
+
+CLI `check`, `inspect` and `fmt` now default to the revised grammar.
+Use `--target legacy` for historical replay. Revised `inspect --telex`
+emits tagged Telex 2. The private CLI pins the AES writer separately
+because the published codec only supports Telex 1. The standalone `telex`
+command and library defaults retain their existing contracts.
 
 The AEON 1.0 development grammar is available through `aeon_core::header_prose`
 and the SDK re-export `altopelago_aeon::header_prose`. Existing entry points
@@ -62,10 +68,10 @@ children. Look up each native path in `locations` for the original byte spans.
 `validate_records` checks established records without repairing them.
 
 ```sh
-cargo run -p aeon-cli --bin aeon-rust -- check --target header-prose file.aeon
-cargo run -p aeon-cli --bin aeon-rust -- inspect --target header-prose file.aeon --json --annotations --portable-aes --include-headers
-cargo run -p aeon-cli --bin aeon-rust -- fmt --target header-prose file.aeon
-cargo run -p aeon-cli --bin aeon-rust -- fmt --target header-prose --gp-covered file.aeon
+cargo run -p aeon-cli --bin aeon-rust -- check file.aeon
+cargo run -p aeon-cli --bin aeon-rust -- inspect file.aeon --json --annotations --portable-aes --include-headers
+cargo run -p aeon-cli --bin aeon-rust -- fmt file.aeon
+cargo run -p aeon-cli --bin aeon-rust -- fmt --gp-covered file.aeon
 cargo build --locked -p aeon-cli --example cts_header_prose
 ```
 

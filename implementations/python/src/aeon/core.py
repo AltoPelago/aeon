@@ -90,6 +90,7 @@ class CompileOptions:
     max_input_bytes: int | None = None
     max_events: int | None = None
     target: str = "legacy"
+    track_non_lf_strings: bool = False
 
     def effective_max_clarifier_values(self) -> int:
         return self.max_separator_depth if self.max_clarifier_values is None else self.max_clarifier_values
@@ -107,6 +108,7 @@ class CompileResult:
     warnings: list[dict[str, object]] = field(default_factory=list)
     inspection: Inspection | None = None
 
+    non_lf_string_span: Span | None = None
     document: Document | None = field(default=None, repr=False, compare=False)
     _datatype_limits: dict[str, int] = field(default_factory=dict, init=False, repr=False, compare=False)
     _output_input: tuple[str, CompileOptions] | None = field(default=None, init=False, repr=False, compare=False)
@@ -257,6 +259,7 @@ def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_le
         source,
         lex_result.tokens,
         header_prose=revised,
+        track_non_lf_strings=opts.track_non_lf_strings,
         max_events=opts.max_events,
         max_path_depth=opts.max_path_depth,
         max_path_characters=opts.max_path_characters,
@@ -374,6 +377,7 @@ def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_le
         internal_events=internal_events,
         header=header_to_result(parse_result.document),
         document=parse_result.document if revised else None,
+        non_lf_string_span=parse_result.non_lf_string_span,
         warnings=warnings,
     )
 

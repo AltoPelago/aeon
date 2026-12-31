@@ -1,3 +1,4 @@
+import { inspectHeaderPrefix, type CompileResult } from '@altopelago/aeon-core';
 import { Transform } from 'node:stream';
 
 export interface FrameOptions {
@@ -11,7 +12,8 @@ export interface FrameOptions {
 
 export interface HeaderInfo {
     version?: string;
-    mode?: 'transport' | 'strict';
+    mode?: 'transport' | 'strict' | 'custom';
+    format?: string;
     profile?: string;
     schema?: string;
     schemas?: Readonly<Record<string, string>>;
@@ -30,6 +32,10 @@ export interface TransportDiagnostic {
 
 export interface HeaderInspectionResult {
     readonly header: HeaderInfo;
+    /** null means inspection failed before presence or absence could be established. */
+    readonly headerPresent: boolean | null;
+    /** Exact optional //! host signal, independent of the header's format field. */
+    readonly formatId: string | null;
     readonly errors: readonly TransportDiagnostic[];
     readonly warnings: readonly TransportDiagnostic[];
 }
@@ -160,232 +166,50 @@ export function createFrameDecoderStream(options: FrameOptions = {}): Transform 
     });
 }
 
+/** Project literal fields only. No extension configures the decoder or selects a processor. */
+export function headerMetadata(parsed: CompileResult['header']): HeaderInfo {
+    const header: HeaderInfo = {};
+    if (!parsed) return header;
+    for (const key of ['format', 'encoding', 'profile', 'schema'] as const) {
+        const field = parsed.fields.get(key);
+        if (field?.type === 'StringLiteral') header[key] = field.value;
+    }
+    const contexts = parsed.fields.get('schemas');
+    if (contexts?.type === 'ObjectNode') {
+        header.schemas = Object.fromEntries(contexts.bindings.flatMap(({ key, value }) =>
+            value.type === 'StringLiteral' ? [[key, value.value]] : []));
+    }
+    return header;
+}
+
 export function inspectHeader(input: string | Uint8Array, options: HeaderInspectionOptions = {}): HeaderInspectionResult {
     const maxHeaderBytes = options.maxHeaderBytes ?? DEFAULT_MAX_HEADER;
-    const sourceBytes = typeof input === 'string' ? toBytes(input) : input;
-    if (sourceBytes.length > maxHeaderBytes) {
-        return {
-            header: {},
-            errors: [{
-                level: 'error',
-                code: 'HEADER_TOO_LARGE',
-                message: `Header inspection input size ${sourceBytes.length} exceeds max_header_bytes ${maxHeaderBytes}`,
-            }],
-            warnings: [],
-        };
+    const size = typeof input === 'string' ? Buffer.byteLength(input, 'utf8') : input.byteLength;
+    const failed = (code: string, message: string): HeaderInspectionResult => ({
+        header: {}, headerPresent: null, formatId: null,
+        errors: [{ level: 'error', code, message }], warnings: [],
+    });
+    if (size > maxHeaderBytes) {
+        return failed('HEADER_TOO_LARGE', `Header inspection input size ${size} exceeds max_header_bytes ${maxHeaderBytes}`);
     }
-    const source = typeof input === 'string' ? input : new TextDecoder('utf-8').decode(input);
-    const header: HeaderInfo = {};
-    const errors: TransportDiagnostic[] = [];
-    const warnings: TransportDiagnostic[] = [];
-
-    const lines = source.split(/\r?\n/);
-    let inBlockComment = false;
-    for (let i = 0; i < lines.length; i++) {
-        const raw = lines[i] ?? '';
-        let line = raw.trim();
-        if (line.length === 0) continue;
-        if (inBlockComment) {
-            const end = line.indexOf('*/');
-            if (end !== -1) {
-                inBlockComment = false;
-                line = line.slice(end + 2).trim();
-            } else {
-                continue;
-            }
-        }
-        if (line.startsWith('/*')) {
-            inBlockComment = !line.includes('*/');
-            continue;
-        }
-        if (line.startsWith('//')) continue;
-
-        if (line.startsWith('aeon:header')) {
-            const block = collectBraceBlock(lines, i);
-            if (!block) {
-                warnings.push({
-                    level: 'warning',
-                    code: 'HEADER_BLOCK_INCOMPLETE',
-                    message: 'Unable to parse structured header block',
-                });
-                break;
-            }
-            const { body, endIndex } = block;
-            parseStructuredHeader(body, header);
-            i = endIndex;
-            continue;
-        }
-
-        if (!line.startsWith('aeon:')) {
-            break;
-        }
-
-        const parsed = parseHeaderLine(line);
-        if (parsed) {
-            applyHeaderField(header, parsed.key, parsed.value);
-        }
+    let source: string;
+    try {
+        // Preserve the optional leading BOM for Core, including discovery offsets.
+        source = typeof input === 'string' ? input : new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input);
+    } catch {
+        return failed('INVALID_UTF8', 'Invalid UTF-8 sequence');
     }
+    const result = inspectHeaderPrefix(source);
+    const error = result.errors[0];
+    if (error) return failed(error.code, error.message);
 
-    if (!header.encoding) {
-        header.encoding = 'utf-8';
-    }
-
-    return { header, errors, warnings };
-}
-
-function parseHeaderLine(line: string): { key: string; value: string } | null {
-    if (!line.startsWith('aeon:')) return null;
-    const equals = findAssignmentEquals(line, 'aeon:'.length);
-    if (equals === -1) return null;
-    const key = line.slice('aeon:'.length, equals).trim();
-    if (!isHeaderFieldName(key)) return null;
-    const rawValue = line.slice(equals + 1).trim();
-    if (rawValue.length === 0) return null;
-    const value = stripQuotes(rawValue);
-    return { key, value };
-}
-
-function parseStructuredHeader(body: string, header: HeaderInfo): void {
-    const lines = body.split(/\r?\n/);
-    for (let i = 0; i < lines.length; i += 1) {
-        const raw = lines[i] ?? '';
-        const line = raw.trim();
-        if (!line || line.startsWith('//')) continue;
-        if (line.startsWith('schemas')) {
-            const block = collectBraceBlock(lines, i);
-            if (block) {
-                header.schemas = parseHeaderSchemaContexts(block.body);
-                i = block.endIndex;
-                continue;
-            }
-        }
-        const equals = findAssignmentEquals(line, 0);
-        if (equals === -1) continue;
-        const key = line.slice(0, equals).trim();
-        if (!isHeaderFieldName(key)) continue;
-        const rawValue = line.slice(equals + 1).trim();
-        if (!rawValue) continue;
-        const value = stripQuotes(rawValue);
-        applyHeaderField(header, key, value);
-    }
-}
-
-function parseHeaderSchemaContexts(body: string): Record<string, string> {
-    const contexts: Record<string, string> = {};
-    const lines = body.split(/\r?\n/);
-    for (const raw of lines) {
-        const line = raw.trim();
-        if (!line || line.startsWith('//')) continue;
-        const equals = findAssignmentEquals(line, 0);
-        if (equals === -1) continue;
-        const key = line.slice(0, equals).trim();
-        if (!isHeaderFieldName(key)) continue;
-        const rawValue = line.slice(equals + 1).trim();
-        if (!rawValue) continue;
-        contexts[key] = stripQuotes(rawValue);
-    }
-    return contexts;
-}
-
-function findAssignmentEquals(line: string, start: number): number {
-    for (let i = start; i < line.length; i += 1) {
-        if (line[i] === '=') return i;
-    }
-    return -1;
-}
-
-function isHeaderFieldName(value: string): boolean {
-    if (value.length === 0) return false;
-    for (let i = 0; i < value.length; i += 1) {
-        const ch = value[i]!;
-        const isAlphaNum = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9');
-        if (isAlphaNum || ch === ':' || ch === '_' || ch === '-') continue;
-        return false;
-    }
-    return true;
-}
-
-function collectBraceBlock(lines: string[], startIndex: number): { body: string; endIndex: number } | null {
-    const startLine = lines[startIndex] ?? '';
-    const startPos = startLine.indexOf('{');
-    if (startPos === -1) return null;
-    let depth = 0;
-    let quote: '"' | "'" | null = null;
-    let escaped = false;
-    const collected: string[] = [];
-    for (let i = startIndex; i < lines.length; i++) {
-        const line = lines[i] ?? '';
-        for (const ch of line) {
-            if (escaped) {
-                escaped = false;
-                continue;
-            }
-            if (quote) {
-                if (ch === '\\') {
-                    escaped = true;
-                    continue;
-                }
-                if (ch === quote) {
-                    quote = null;
-                }
-                continue;
-            }
-            if (ch === '"' || ch === "'") {
-                quote = ch;
-                continue;
-            }
-            if (ch === '{') depth += 1;
-            if (ch === '}') depth -= 1;
-        }
-        if (i === startIndex) {
-            collected.push(line.slice(startPos + 1));
-        } else {
-            collected.push(line);
-        }
-        if (depth === 0) {
-            const body = collected.join('\n').replace(/}\s*$/, '');
-            return { body, endIndex: i };
-        }
-    }
-    return null;
-}
-
-function applyHeaderField(header: HeaderInfo, key: string, value: string): void {
-    switch (key) {
-        case 'version':
-        case 'aeon:version':
-            header.version = value;
-            break;
-        case 'mode':
-        case 'aeon:mode':
-            header.mode = value === 'strict' ? 'strict' : 'transport';
-            break;
-        case 'profile':
-        case 'aeon:profile':
-        case 'profile:id':
-        case 'aeon:profile:id':
-            header.profile = value;
-            break;
-        case 'schema':
-        case 'aeon:schema':
-        case 'schema:id':
-        case 'aeon:schema:id':
-            header.schema = value;
-            break;
-        case 'encoding':
-        case 'aeon:encoding':
-            header.encoding = value;
-            break;
-        default:
-            break;
-    }
-}
-
-function stripQuotes(value: string): string {
-    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
-        return value.slice(1, -1);
-    }
-    return value;
+    const header = headerMetadata(result.header);
+    if (result.declaredMode !== null) header.mode = result.declaredMode;
+    if (result.version !== null) header.version = result.version;
+    return {
+        header, headerPresent: result.header !== undefined, formatId: result.formatId, errors: [],
+        warnings: result.warnings.map(({ code, message }) => ({ level: 'warning', code, message })),
+    };
 }
 
 function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {

@@ -1,9 +1,9 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { compile as compileCore, inspectAeon, checkDocumentConformance, type AEONError } from '@altopelago/aeon-core';
+import { compile as compileCore, inspectAeon, readHistoricalHeader, checkDocumentConformance, type AEONError } from '@altopelago/aeon-core';
 import { compile as compileProfile, createDefaultRegistry, type Diagnostic as ProfileDiagnostic } from '@altopelago/aeon-profiles';
-import { inspectHeader } from '@altopelago/aeon-transport';
+import { headerMetadata } from '@altopelago/aeon-transport';
 import { finalizeSchemaDocument, SchemaCodecError, validate, type Diag as SchemaDiagnostic, type SchemaRule, type SchemaV1 } from '@altopelago/aeos-core';
 import { DiagnosticSeverity, type Diagnostic } from 'vscode-languageserver/node';
 
@@ -34,9 +34,11 @@ export function getConfiguredDiagnostics(text: string, documentPath: string | nu
     if (config.enabled === false) return [];
 
     // Core reports the source diagnostic. Never resolve contracts from an invalid claim.
-    if (config.target && checkDocumentConformance(inspectAeon(text))) return [];
+    const revised = config.target ? inspectAeon(text) : null;
+    if (revised && checkDocumentConformance(revised)) return [];
+    const header = headerMetadata(revised ? revised.header : readHistoricalHeader(text));
     const diagnostics: Diagnostic[] = [];
-    const resolved = resolveValidationInputs(text, documentPath, config, diagnostics);
+    const resolved = resolveValidationInputs(header, documentPath, config, diagnostics);
     if (!resolved) return diagnostics;
 
     const compileResult = compileProfile(text, {
@@ -71,13 +73,12 @@ export function getConfiguredDiagnostics(text: string, documentPath: string | nu
 }
 
 function resolveValidationInputs(
-    text: string,
+    headerInfo: ReturnType<typeof headerMetadata>,
     documentPath: string | null,
     config: ValidationConfig,
     diagnostics: Diagnostic[],
 ): { profile: string | null; schema: SchemaV1 | null } | null {
     const baseDir = documentPath ? path.dirname(documentPath) : process.cwd();
-    const headerInfo = extractHeaderInfo(text, config.target);
     const registryPath = config.contractRegistry
         ? resolvePath(baseDir, config.contractRegistry)
         : null;
@@ -102,7 +103,7 @@ function resolveValidationInputs(
     // A revised declaration can select an id only within a host-selected
     // registry. It cannot configure the editor or select a local file.
     const useDeclared = !config.target || registry !== null;
-    const profileId = config.profile ?? (useDeclared ? headerInfo.profile : null);
+    const profileId = config.profile ?? (useDeclared ? headerInfo.profile ?? null : null);
     if (registry && profileId) {
         const entry = resolveContractEntry(registry, profileId, 'profile');
         if (!entry) {
@@ -548,24 +549,5 @@ function fromCoreError(error: AEONError): Diagnostic {
         source: 'aeon-lsp',
         code: (error as { code?: string }).code ?? 'AEON_ERROR',
         range: spanToRange((error as { span?: unknown }).span),
-    };
-}
-
-
-function extractHeaderInfo(input: string | null, target?: 'header-prose'): { profile: string | null; schema: string | null; schemas: Record<string, string> } {
-    if (!input) return { profile: null, schema: null, schemas: {} };
-    if (target) {
-        const fields = inspectAeon(input).header?.fields;
-        const field = (key: string) => {
-            const value = fields?.get(key);
-            return value?.type === 'StringLiteral' ? value.value : null;
-        };
-        return { profile: field('profile'), schema: field('schema'), schemas: {} };
-    }
-    const header = inspectHeader(input).header;
-    return {
-        profile: header.profile ?? null,
-        schema: header.schema ?? null,
-        schemas: { ...(header.schemas ?? {}) },
     };
 }

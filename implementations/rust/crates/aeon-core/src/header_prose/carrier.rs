@@ -8,6 +8,16 @@ impl Inspection {
     /// Prepare a complete portable projection for a v2 tagged-node writer.
     /// The writer remains responsible for the physical limits and vocabulary.
     pub fn tagged_stream(&self, include_headers: bool) -> Result<FilmStream, Failure> {
+        self.tagged_stream_with_provenance(include_headers, false)
+    }
+
+    /// Bind records to the exact UTF-8 source and original binding byte ranges
+    /// when requested. The same stream backs portable JSON and tagged Telex 2.
+    pub fn tagged_stream_with_provenance(
+        &self,
+        include_headers: bool,
+        source_provenance: bool,
+    ) -> Result<FilmStream, Failure> {
         let rows = if include_headers {
             self.project_document().map_err(Clone::clone)?
         } else {
@@ -22,6 +32,8 @@ impl Inspection {
                 stage: "aes",
                 diagnostic,
             })?;
+        let origin =
+            source_provenance.then(|| crate::portable::source_origin(self.source.as_bytes()));
         let records = rows
             .into_iter()
             .map(|record| {
@@ -29,6 +41,23 @@ impl Inspection {
                     "header"
                 } else {
                     "path"
+                };
+                let span = if origin.is_some() {
+                    let mut native = record.address.clone();
+                    if record.plane == SourcePlane::Header {
+                        native.insert_str(1, crate::pathing::HEADER_ROOT_SUFFIX);
+                    }
+                    let location = self.locations.get(&native).ok_or_else(|| Failure {
+                        stage: "aes",
+                        diagnostic: Diagnostic::new(
+                            "AES_SOURCE_SPAN_INVALID",
+                            "Missing original binding span",
+                        )
+                        .at_path(&native),
+                    })?;
+                    Some(location.binding)
+                } else {
+                    None
                 };
                 let mut fields = vec![
                     (address.to_owned(), record.address),
@@ -43,12 +72,19 @@ impl Inspection {
                         fields.push((name.into(), value));
                     }
                 }
-                match record.descriptor {
+                if let (Some(origin), Some(span)) = (&origin, span) {
+                    fields.push(("origin".into(), origin.clone()));
+                    fields.push((
+                        "span".into(),
+                        format!("{}:{}", span.start.offset, span.end.offset),
+                    ));
+                }
+                Ok(match record.descriptor {
                     Some(d) => TelexRecord::with_datatype(fields, d),
                     None => TelexRecord::new(fields),
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, Failure>>()?;
         Ok(FilmStream {
             records,
             profile: COMPLETE_AES_PROFILE.into(),

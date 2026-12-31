@@ -68,7 +68,7 @@ import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { canonicalize, gpCoveredBytes, canonicalizeHeaderProse } from '@altopelago/aeon-canonical';
-import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, compileBytes, type CompileOptions, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
+import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, compileBytes, readHistoricalHeader, type CompileOptions, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
 import { decodeFilm, DEFAULT_FILM_LIMITS, encodeTelex, parseTelex, validateTelex } from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
 import { finalizeJson, finalizeMap, finalizePortableJson, type Diagnostic, type FinalizeMeta, type FinalizedEntry, type FinalizeOptions } from '@altopelago/aeon-finalize';
@@ -84,7 +84,7 @@ import {
 } from '@altopelago/aeon-integrity';
 import { tokenize } from '@altopelago/aeon-lexer';
 import { parse, type Binding, type Value } from '@altopelago/aeon-parser';
-import { inspectHeader } from '@altopelago/aeon-transport';
+import { headerMetadata } from '@altopelago/aeon-transport';
 import { runTypedRuntime } from './runtime-bind.js';
 import { finalizeSchemaDocument, type SchemaRule, type SchemaV1 } from '@altopelago/aeos-core';
 
@@ -114,15 +114,16 @@ const cliPackageRoot = path.resolve(__dirname, '..');
 const workspaceRoot = path.resolve(__dirname, '../../..');
 const repoRoot = path.resolve(__dirname, '../../../../../');
 
-const headerProse = args.includes('--target');
-if (headerProse && (getFlagValue(args, '--target') !== 'header-prose'
-    || args.filter(arg => arg === '--target').length !== 1
-    || !['check', 'inspect', 'fmt'].includes(command ?? ''))) {
-    console.error('Error: --target header-prose is available for check, inspect and fmt');
+const sourceCommand = ['check', 'inspect', 'fmt'].includes(command ?? '');
+const target = getFlagValue(args, '--target');
+if (args.includes('--target') && (!sourceCommand || (target !== 'header-prose' && target !== 'legacy')
+    || args.filter(arg => arg === '--target').length !== 1)) {
+    console.error('Error: select one --target header-prose or legacy for check, inspect and fmt');
     process.exit(2);
 }
+const headerProse = sourceCommand && target !== 'legacy';
 if (args.includes('--gp-covered') && (!headerProse || command !== 'fmt' || args.includes('--write'))) {
-    console.error('Error: --gp-covered requires fmt --target header-prose and cannot overwrite the signed input');
+    console.error('Error: --gp-covered requires revised fmt and cannot overwrite the signed input');
     process.exit(2);
 }
 
@@ -218,10 +219,10 @@ Options:
   --scope            Finalization scope: payload|header|full (finalize/bind)
   --projected        Materialize only explicitly included canonical paths (finalize/bind)
   --include-path     Canonical path to include in projected materialization (repeatable; finalize/bind)
-  --target header-prose   Select the development grammar (check, inspect and fmt)
-  --gp-covered       Emit GP covered bytes to stdout (fmt --target header-prose)
-  --custom           Override the effective mode with custom (--target header-prose)
-  --recovery         Enable recovery mode (partial results)
+  --target <name>    check, inspect and fmt default to header-prose. Use legacy for historical replay.
+  --gp-covered       Emit GP covered bytes to stdout (revised fmt)
+  --custom           Override the effective mode with custom (revised grammar)
+  --recovery         Enable partial results (legacy inspect only)
   --max-input-bytes  Maximum UTF-8 input size in bytes
   --max-attribute-depth  Maximum attribute selector depth
   --max-clarifier-values  Maximum clarifier values per datatype descriptor
@@ -266,7 +267,7 @@ Examples:
     aeon inspect config.aeon --json --annotations
     aeon inspect config.aeon --json --annotations-only
     aeon inspect config.aeon --json --annotations-only --sort-annotations
-  aeon inspect config.aeon --recovery
+  aeon inspect config.aeon --target legacy --recovery
   aeon finalize config.aeon
   aeon finalize config.aeon --json
   aeon finalize config.aeon --map
@@ -418,6 +419,7 @@ function fmt(args: string[]): void {
         const input = file ? readBinaryFileWithLimit(file, maxInputBytes) : readStdinBytes(maxInputBytes);
         const emit = args.includes('--gp-covered') ? gpCoveredBytes : canonicalizeHeaderProse;
         const out = emit(input, {
+            trackNonLfStrings: args.includes('--warn-newlines'),
             ...(mode ? { mode } : {}),
             ...(maxValueNestingDepth == null ? {} : { maxValueNestingDepth }),
         });
@@ -425,6 +427,9 @@ function fmt(args: string[]): void {
         if (!out.ok) {
             console.error(JSON.stringify(out.error));
             process.exit(1);
+        }
+        if (out.nonLfStringSpan) {
+            console.error(`Warning: String value contains CRLF or bare CR. AEON recommends LF for portable text. [CANONICAL_NON_LF_NEWLINE] span=${formatSpan(out.nonLfStringSpan)}`);
         }
         if (writeOutput) {
             if (!Buffer.from(input).equals(out.bytes)) writeFileWithBackup(file!, out.text);
@@ -635,7 +640,11 @@ function inspect(args: string[]): void {
     const includeHeaders = args.includes('--include-headers');
     const portableAes = args.includes('--portable-aes');
     const sourceProvenance = args.includes('--source-provenance');
-    const recovery = !headerProse && args.includes('--recovery');
+    const recovery = args.includes('--recovery');
+    if (headerProse && recovery) {
+        console.error('Error: header-prose inspection does not support --recovery');
+        process.exit(2);
+    }
      const annotationsOnly = args.includes('--annotations-only');
      const includeAnnotations = args.includes('--annotations');
     const sortAnnotations = args.includes('--sort-annotations');
@@ -771,11 +780,15 @@ function inspect(args: string[]): void {
             : maxNestingDepth !== undefined ? { maxNestingDepth } : {}),
     });
 
-    const headerInfo = typeof input === 'string' ? extractHeaderInfo(input) : inspectedHeader(result);
+    const headerInfo = inspectedHeader(result);
     const mode = headerInfo.mode;
 
     if (headerProse && telexOutput && result.errors.length) {
         for (const error of result.errors) console.error(formatGenericErrorLine(error));
+        process.exit(1);
+    }
+    if (telexOutput && result.inspection?.claimError) {
+        console.error(JSON.stringify(result.inspection.claimError));
         process.exit(1);
     }
     if (telexOutput && result.errors.length === 0) {
@@ -2863,15 +2876,15 @@ function mergeSecurityConventionsIntoHeader(headerBlock: string, missing: readon
     return headerBlock.replace(listPattern, replacement);
 }
 
-function inspectedHeader(result: CompileResult) {
-    const profile = result.header?.fields.get('profile');
-    const schema = result.header?.fields.get('schema');
+function inspectedHeader(result: Pick<CompileResult, 'inspection' | 'header'>) {
+    const { profile, schema, schemas } = headerMetadata(result.header);
+    const mode = result.header?.fields.get('mode');
+    const version = result.header?.fields.get('version');
     return {
-        mode: result.inspection?.effectiveMode ?? null,
-        version: result.inspection?.version ?? null,
-        profile: profile?.type === 'StringLiteral' ? profile.value : null,
-        schema: schema?.type === 'StringLiteral' ? schema.value : null,
-        schemas: {},
+        mode: result.inspection ? result.inspection.effectiveMode
+            : mode?.type === 'StringLiteral' && mode.value === 'strict' ? 'strict' as const : 'transport' as const,
+        version: result.inspection?.version ?? (version?.type === 'StringLiteral' ? version.value : null),
+        profile: profile ?? null, schema: schema ?? null, schemas: schemas ?? {},
     };
 }
 
@@ -2961,19 +2974,12 @@ function buildDeclaredInspectContractMeta(headerInfo: Omit<HeaderInfo, 'mode'>) 
     return Object.keys(declared).length > 0 ? { declared } : null;
 }
 
+// Bind and historical receipts still use their own Core target. Never discover
+// a revised contract while processing a document under another grammar.
 function extractHeaderInfo(input: string): HeaderInfo {
-    try {
-        const header = inspectHeader(input).header;
-        return {
-            mode: header.mode ?? 'transport',
-            version: header.version ?? null,
-            profile: header.profile ?? null,
-            schema: header.schema ?? null,
-            schemas: header.schemas ?? {},
-        };
-    } catch {
-        return { mode: 'transport', version: null, profile: null, schema: null, schemas: {} };
-    }
+    const header = readHistoricalHeader(input);
+    const info = inspectedHeader(header ? { header } : {});
+    return { ...info, mode: info.mode === 'strict' ? 'strict' : 'transport' };
 }
 
 function createCanonicalReceipt(

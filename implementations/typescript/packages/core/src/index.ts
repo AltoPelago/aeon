@@ -15,7 +15,7 @@
  */
 
 import { tokenize, TokenType, type LexerError } from '@altopelago/aeon-lexer';
-import { parse, ParserLimitExceededError, SyntaxError as ParserSyntaxError, type ParserError, type Document, type Value, type Binding } from '@altopelago/aeon-parser';
+import { parse, parseHeaderPrefix, ParserLimitExceededError, SyntaxError as ParserSyntaxError, type ParserError, type Document, type Value, type Binding } from '@altopelago/aeon-parser';
 import {
     resolvePaths,
     formatReferenceTargetPath,
@@ -136,6 +136,7 @@ export class ResourceLimitExceededError extends Error {
  * Compilation result
  */
 export interface CompileResult {
+    readonly nonLfStringSpan?: Document['span'];
     readonly inspection?: CoreInspection;
     /** Assignment events (empty if any errors occurred unless recovery mode) */
     readonly events: readonly AssignmentEvent[];
@@ -157,6 +158,7 @@ export interface CompileResult {
  * Compilation options
  */
 export interface CompileOptions {
+    readonly trackNonLfStrings?: boolean;
     /** Select the development grammar. Omission preserves the released grammar. */
     readonly target?: 'header-prose';
     /** 
@@ -281,6 +283,26 @@ export function inspectAeon(input: string, options: CompileOptions = {}): Inspec
     if (options.target !== undefined && options.target !== 'header-prose') {
         throw new TypeError('Unsupported AEON grammar target');
     }
+    return inspectSource(input, options, false);
+}
+
+/** Historical CLI and editor only. Keep their existing 64 KiB discovery budget
+ * and never use the historical grammar as a fallback for revised input.
+ */
+export function readHistoricalHeader(input: string): CompileResult['header'] {
+    return compileSource(input, { maxInputBytes: 64 * 1024, emitAnnotations: false }, undefined, true).header;
+}
+
+/** Inspect a bounded source prefix without validating or emitting its payload.
+ * The selection is provisional. Never return a verified claim or document here.
+ */
+export function inspectHeaderPrefix(input: string) {
+    const { header, errors, warnings, inspection } = inspectSource(input, { emitAnnotations: false }, true);
+    return { header, errors, warnings, formatId: inspection.formatId, declaredMode: inspection.declaredMode,
+        version: inspection.version, versionSupport: inspection.versionSupport };
+}
+
+function inspectSource(input: string, options: CompileOptions, headerOnly: boolean): InspectedResult {
     const state = new InspectionState(input);
     const invalid = input.search(/[\uD800-\uDFFF]/u);
     if (invalid !== -1) {
@@ -288,10 +310,10 @@ export function inspectAeon(input: string, options: CompileOptions = {}): Inspec
         return state.finish({ events: [], errors: [error], warnings: [] });
     }
     state.formatId = inspectFilePreamble(input, 'header-prose').format;
-    return state.finish(compileSource(input, { ...options, target: 'header-prose' }, state));
+    return state.finish(compileSource(input, { ...options, target: 'header-prose' }, state, headerOnly));
 }
 
-function compileSource(input: string, options: CompileOptions, state?: InspectionState): CompileResult {
+function compileSource(input: string, options: CompileOptions, state?: InspectionState, headerOnly = false): CompileResult {
     const allErrors: AEONError[] = [];
     // The development contract permits no partial event stream.
     const recovery = !state && options.recovery === true;
@@ -326,13 +348,15 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
     // Phase 1: Lexing
     const grammar = state ? { target: 'header-prose' as const } : {};
     const lexResult = tokenize(input, { includeComments: false, ...grammar });
-    allErrors.push(...normalizeLexerErrors(input, lexResult.errors, !!state));
-    if (lexResult.errors.length > 0 && !recovery) {
+    if (!headerOnly) allErrors.push(...normalizeLexerErrors(input, lexResult.errors, !!state));
+    if (!headerOnly && lexResult.errors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };
     }
 
     // Phase 2: Parsing
-    const parseResult = parse(lexResult.tokens, {
+    const parseInput = headerOnly ? parseHeaderPrefix : parse;
+    const parseResult = parseInput(lexResult.tokens, {
+        trackNonLfStrings: options.trackNonLfStrings === true,
         ...grammar,
         ...(maxEvents !== undefined && { maxEvents }),
         maxPathDepth,
@@ -349,6 +373,13 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
         maxDatatypeComponents,
         maxValueNestingDepth,
     });
+    if (headerOnly && lexResult.errors.length) {
+        // A malformed suffix after the first payload token is outside inspection.
+        // Without a reliable boundary, retain the lexical failure.
+        const boundary = parseResult.document?.span.end.offset ?? input.length;
+        const errors = lexResult.errors.filter(e => e.span.start.offset <= boundary);
+        if (errors.length) return { events: [], errors: normalizeLexerErrors(input, errors, !!state), warnings };
+    }
     for (const error of parseResult.errors) {
         if (error.code === 'EVENT_COUNT_EXCEEDED' && maxEvents !== undefined) {
             allErrors.push(Object.assign(new EventCountExceededError(maxEvents + 1, maxEvents), { span: error.span }));
@@ -381,7 +412,8 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
         allErrors.push(structureError);
         return { events: [], errors: allErrors, warnings };
     }
-    const comments = tokenize(input, { ...grammar, includeComments: true }).tokens;
+    const commentSource = headerOnly ? input.slice(0, parseResult.document.span.end.offset) : input;
+    const comments = tokenize(commentSource, { ...grammar, includeComments: true }).tokens;
     const structuredCommentError = validateStructuredComments(comments, maxStructuredCommentCharacters);
     if (structuredCommentError) {
         allErrors.push(structuredCommentError);
@@ -466,13 +498,14 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
         return { events: [], errors: allErrors, warnings };
     }
 
-    if (state && !allErrors.length) state.verify(modeResult.events, parseResult.document.header);
+    if (state && !headerOnly && !allErrors.length) state.verify(modeResult.events, parseResult.document.header);
     if (state && !allErrors.length) {
         retainSourceDatatypeLimits(modeResult.events, {
             maxGenericDepth, maxGenericArguments, maxClarifierValues, maxDatatypeComponents,
         });
     }
     const result: CompileResult = {
+        ...(parseResult.nonLfStringSpan && { nonLfStringSpan: parseResult.nonLfStringSpan }),
         ...(state ? { document: parseResult.document } : {}),
         events: modeResult.events,
         errors: allErrors,

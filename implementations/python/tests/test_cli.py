@@ -55,23 +55,28 @@ class CliTests(unittest.TestCase):
             for depth in (32, 64):
                 address = '$&key("x"):' + 'a<' * depth + 'b' + '>' * depth
                 fixture.write_text('p:sansa=' + address, encoding="utf-8")
+                # Only the historical AST contains recursively aliased property selectors.
                 out, err = StringIO(), StringIO()
                 with redirect_stdout(out), redirect_stderr(err):
-                    status = main(["inspect", str(fixture), "--json"])
+                    status = main(["inspect", str(fixture), "--json", "--target", "legacy"])
                 self.assertEqual(status, 2)
                 self.assertEqual(out.getvalue(), "")
                 self.assertIn("Detailed JSON export", err.getvalue())
-                for flags in (["--json", "--portable-aes"], ["--telex"], ["--json", "--annotations-only"]):
-                    out, err = StringIO(), StringIO()
-                    with redirect_stdout(out), redirect_stderr(err):
-                        status = main(["inspect", str(fixture), *flags])
-                    self.assertEqual(status, 0, err.getvalue())
-                    self.assertTrue(out.getvalue())
+                for flags in (["--json"], ["--json", "--portable-aes"], ["--telex"], ["--json", "--annotations-only"]):
+                    result = subprocess.run(
+                        [str(ROOT / "bin" / "aeon-python"), "inspect", str(fixture), *flags],
+                        capture_output=True, text=True, timeout=10,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertTrue(result.stdout)
+                    self.assertLess(len(result.stdout), 4096)
+                    if flags == ["--json"]:
+                        self.assertEqual(json.loads(result.stdout)["events"][0]["value"], address)
 
     def test_inspect_exports_telex_with_opt_in_headers(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = Path(tmpdir) / "document.aeon"
-            fixture.write_text('aeon:mode = "strict"\nanswer:number = 42\n', encoding="utf-8")
+            fixture.write_text(':mode = |strict|\nanswer:number = 42\n', encoding="utf-8")
             body = subprocess.run(
                 [str(ROOT / "bin" / "aeon-python"), "inspect", str(fixture), "--telex"],
                 capture_output=True,
@@ -107,7 +112,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual('$.mode', json.loads(portable.stdout)["events"][0]["header"])
         self.assertEqual(0, source_backed.returncode, source_backed.stderr)
         self.assertRegex(source_backed.stdout, r"origin=sha256:[0-9a-f]{64}")
-        self.assertIn("span=21:39", source_backed.stdout)
+        self.assertIn("span=17:35", source_backed.stdout)
 
     def test_telex_header_planes_without_revision_flags(self) -> None:
         wire = ROOT.parents[1] / "test-fixtures" / "cli-header-planes.telex"
@@ -262,13 +267,15 @@ class CliTests(unittest.TestCase):
         self.assertIn('"errors": []', result.stdout)
         self.assertIn('"path": "$.a"', result.stdout)
         self.assertIn('"datatype": "int32"', result.stdout)
-        self.assertIn('"type": "CloneReference"', result.stdout)
-        self.assertIn('"path": [\n          "a"\n        ]', result.stdout)
+        payload = json.loads(result.stdout)
+        self.assertFalse(payload["inspection"]["header_present"])
+        self.assertEqual(payload["events"][1]["kind"], "CloneReference")
+        self.assertEqual(payload["events"][1]["value"], "$.a")
 
     def test_inspect_allows_custom_datatypes_by_default_in_custom_mode(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             fixture = Path(tmpdir) / "custom-mode.aeon"
-            fixture.write_text('aeon:mode = "custom"\ncolor:stroke = #ff00ff\n', encoding="utf-8")
+            fixture.write_text(':mode = |custom|\ncolor:stroke = #ff00ff\n', encoding="utf-8")
 
             result = subprocess.run(
                 [
@@ -374,17 +381,7 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(0, result.returncode)
         self.assertEqual("", result.stderr)
-        expected = "\n".join([
-            "aeon:header = {",
-            "  encoding = \"utf-8\"",
-            "  mode = \"transport\"",
-            "  profile = \"core\"",
-            "  version = \"1.0\"",
-            "}",
-            "a:int32 = 1",
-            "b = ~a",
-            "",
-        ])
+        expected = "a:int32 = 1\nb = ~a\n"
         self.assertEqual(expected, result.stdout)
 
     def test_fmt_max_input_bytes_fails_with_input_size_exceeded(self) -> None:

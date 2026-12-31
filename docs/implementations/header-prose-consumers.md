@@ -4,7 +4,10 @@ These APIs select the revised AEON 1.0 grammar. Match all implementation package
 
 ## Writing a revised document
 
-Select `header-prose` before parsing. Move metadata to the start of the document.
+CLI `inspect` and `fmt` now use `header-prose` by default across all three runtimes,
+as does `check` in TypeScript and Rust. `--target legacy` selects historical
+replay explicitly. Library callers must still select the revised entry point.
+Move metadata to the start of the document.
 The outer `:aeon` namespace has no datatype. In a full header, declare the fields
 required by the document's mode. Here the version belongs to AEON and the
 payload is an ordinary string.
@@ -46,6 +49,10 @@ backticks for exact whitespace. Here `summary` has the prose value
 exact = `  First
     Second`
 ```
+
+The [TypeScript transport helper](../../implementations/typescript/packages/transport/README.md)
+reads the revised header directly. Check inspection errors and `headerPresent`
+before using declared fields. Host discovery uses the exact `formatId` separately.
 
 A successful parse alone cannot verify a migration. For example, the old
 `aeon:header = { … }` spelling can become a body binding with datatype `header`.
@@ -103,3 +110,21 @@ done
 ```
 
 The profile fixtures exercise the GP binding restrictions. The installed TypeScript check also loads the GP contract and four AEOS schemas. The three temporal probe profiles are test documents and only undergo digest and syntax checks here. No new production profile loader is claimed for Rust or Python.
+
+### Staged CLI defaults
+
+Run this check **only against candidates with the revised grammar enabled by
+default**. Historical builds should fail it. It passes no target flag,
+does no in-place writes and checks exact formatter bytes, header presence,
+strict claims and rejection diagnostics. The Python executable should use its
+own installed environment.
+
+```sh
+python3 -B scripts/check-header-defaults.py \
+  --typescript "$STAGE/node_modules/@altopelago/aeon-cli/dist/main.js" \
+  --rust "$STAGE/bin/aeon-rust" --python "$STAGE/bin/aeon-python"
+```
+
+Also run the full CLI suites. In particular, verify Telex output, resource
+limits, advisory flags and writes separately. Revised TypeScript inspection
+rejects `--recovery` because the target cannot emit partial results.

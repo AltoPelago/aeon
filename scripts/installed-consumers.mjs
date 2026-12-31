@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { inspectHeader, FrameDecoder, encodeFrame } from '@altopelago/aeon-transport';
 import { inspectAeon } from '@altopelago/aeon-core';
 import { canonicalizeHeaderProse } from '@altopelago/aeon-canonical';
 import { generateTypes } from '@altopelago/aeon-typegen';
@@ -16,6 +17,21 @@ import { validateCarrier, parseSchemaSource, validateDocument, projectSchemaToAe
 
 const root = join(process.env.AEONITE_SPECS_ROOT, 'resources/contracts/v1');
 const target = 'header-prose';
+for (const header of [':mode=|strict|', ':aeon = { mode:symbol = |strict| }']) {
+    const frame = encodeFrame(`//! format:aeon\n${header}\nname = "unfinished`);
+    const decoder = new FrameDecoder();
+    const frames = Array.from(frame).flatMap(byte => decoder.push(Uint8Array.of(byte)));
+    decoder.flush();
+    assert.equal(frames.length, 1);
+    const inspected = inspectHeader(frames[0]);
+    assert.deepEqual(inspected.errors, []);
+    assert.equal(inspected.formatId, 'aeon');
+    assert.equal(inspected.headerPresent, true);
+    assert.deepEqual(inspected.header, { mode: 'strict' });
+}
+assert.equal(inspectHeader('name = 3').headerPresent, false);
+assert.equal(inspectHeader(':version=^"1.0"').headerPresent, null);
+
 const contracts = JSON.parse(readFileSync(join(root, 'registry.json'))).contracts;
 for (const entry of contracts) {
     const text = readFileSync(join(root, entry.path), 'utf8');

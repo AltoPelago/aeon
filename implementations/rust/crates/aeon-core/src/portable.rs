@@ -1440,15 +1440,21 @@ fn create_source_context(
         code: "AES_SOURCE_INVALID_UTF8",
         detail: String::from("Portable source provenance requires a valid UTF-8 artifact."),
     })?;
+    Ok(PortableSourceContext {
+        source,
+        origin: source_origin(source_bytes),
+    })
+}
+
+pub(crate) fn source_origin(source_bytes: &[u8]) -> String {
     let digest = Sha256::digest(source_bytes);
-    let origin = format!(
+    format!(
         "sha256:{}",
         digest
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect::<String>()
-    );
-    Ok(PortableSourceContext { source, origin })
+    )
 }
 
 fn compatibility_event(

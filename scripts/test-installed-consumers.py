@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 repo = Path(__file__).resolve().parents[1]
 ts = repo / "implementations/typescript"
 sansa = Path(os.environ["SANSA_ROOT"]).resolve()
-packages = ("annotation-stream lexer parser aes core canonical finalize profiles "
+packages = ("annotation-stream lexer parser aes core transport canonical finalize profiles "
             "aeos tonic highlight sdk typegen runtime").split()
 
 

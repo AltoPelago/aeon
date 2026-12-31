@@ -14,7 +14,7 @@ export interface OutputDiagnostic extends Omit<CoreDiagnostic, 'stage'> {
 export type DocumentOutput = {
     readonly warnings: readonly OutputDiagnostic[];
 } & (
-    | { readonly ok: true; readonly text: string; readonly bytes: Uint8Array }
+    | { readonly ok: true; readonly nonLfStringSpan?: Document['span']; readonly text: string; readonly bytes: Uint8Array }
     | { readonly ok: false; readonly error: OutputDiagnostic }
 );
 
@@ -53,7 +53,8 @@ export function output(
         const { maxInputBytes: _inputLimit, ...replayOptions } = options;
         const replay = inspectAeon(text, replayOptions);
         if (checkDocumentConformance(replay)) return failure('canonical', 'CANONICAL_ORDERING_CONFLICT');
-        return { ok: true, text, bytes: new TextEncoder().encode(text), warnings };
+        return { ok: true, text, bytes: new TextEncoder().encode(text), warnings,
+            ...(original.nonLfStringSpan && { nonLfStringSpan: original.nonLfStringSpan }) };
     } catch (cause) {
         if (cause instanceof CanonicalOrderingError) return failure('canonical', cause.code);
         if (cause instanceof RangeError) return failure('canonical', 'UNSAFE_MAX_NESTING_DEPTH');

@@ -62,69 +62,94 @@ test('transport limits reject one byte over their configured boundary', () => {
     assert.equal(headerError?.message, 'Header inspection input size 2 exceeds max_header_bytes 1');
 });
 
-test('inspectHeader reads header fields', () => {
-    const input = `aeon:version = "2.0"\naeon:mode = "strict"\na = 1`;
-    const result = inspectHeader(input);
-    assert.equal(result.header.version, '2.0');
-    assert.equal(result.header.mode, 'strict');
+test('inspectHeader distinguishes absence, an extension-only header and failed inspection', () => {
+    for (const source of ['', '// comment', 'name = "ok"', 'aeon:mode = "strict"', '"aeon:profile" = "v"']) {
+        const result = inspectHeader(source);
+        assert.equal(result.headerPresent, false);
+        assert.deepEqual(result.header, {});
+        assert.deepEqual(result.errors, []);
+    }
+    const extension = inspectHeader(':n = [ :n = 3 ]');
+    assert.equal(extension.headerPresent, true);
+    assert.deepEqual(extension.header, {});
+    for (const source of [':mode = ', ':aeon = {', ':aeon = {}', ':profile = "unterminated',
+        ':mode = "strict"', ':mode = |bad|', ':profile = "ok"\n:profile = "bad"',
+        ':profile = "ok"\n:aeon = { mode = |strict| }']) {
+        const result = inspectHeader(source);
+        assert.equal(result.headerPresent, null, source);
+        assert.ok(result.errors.length, source);
+        assert.deepEqual(result.header, {});
+    }
 });
 
-test('inspectHeader defaults encoding to utf-8 when omitted', () => {
-    const input = `aeon:version = "2.0"\na = 1`;
-    const result = inspectHeader(input);
-    assert.equal(result.header.encoding, 'utf-8');
+test('inspectHeader reads declarations without imposing an effective mode on the body', () => {
+    for (const mode of ['transport', 'strict', 'custom']) {
+        for (const head of [
+            `:version=^1.0\n:profile = "core"\n:mode = |${mode}|`,
+            `:aeon = { profile:string = "core", mode:symbol = |${mode}|, version:kadot = ^1.0 }`,
+        ]) {
+            for (const body of ['n = 1', 'n = {', 'n = "unfinished', 'n = 1\n:mode = |bad|']) {
+                const result = inspectHeader(head + '\n' + body);
+                assert.deepEqual(result.errors, [], head);
+                assert.deepEqual(result.header, { mode, profile: 'core', version: '1.0' });
+            }
+        }
+    }
+    const unsupported = inspectHeader(':version=^3.0');
+    assert.equal(unsupported.header.version, '3.0');
+    assert.equal(unsupported.warnings[0]?.code, 'UNSUPPORTED_VERSION');
 });
 
-test('inspectHeader handles structured header', () => {
-    const input = `aeon:header = {
-  version = "2.0"
-  profile = "core"
-}
-value = 1`;
-    const result = inspectHeader(input);
-    assert.equal(result.header.version, '2.0');
-    assert.equal(result.header.profile, 'core');
+test('host discovery stays separate from in-document format, version and decoding', () => {
+    for (const signal of ['aeon', 'aeon.test.v1', 'aeon.v1']) {
+        const result = inspectHeader(`\uFEFF#!/usr/bin/env aeon\r\n//! format:${signal} \t\r\n:format = "example"\n:encoding = "utf-16"`);
+        assert.equal(result.formatId, signal);
+        assert.deepEqual(result.header, { format: 'example', encoding: 'utf-16' });
+    }
+    for (const comment of ['//!format:aeon', '//! format: aeon', '//! format:aeon extra', '\n//! format:aeon']) {
+        assert.equal(inspectHeader(comment).formatId, null);
+    }
 });
 
-test('inspectHeader parses spaced assignment fields without regex backtracking', () => {
-    const input = `aeon:encoding   =   "utf-16"\naeon:profile = "core"\na = 1`;
-    const result = inspectHeader(input);
-    assert.equal(result.header.encoding, 'utf-16');
-    assert.equal(result.header.profile, 'core');
+test('structured values and comments cannot spoof metadata', () => {
+    const result = inspectHeader(`:aeon = {
+        profile = "core}"
+        /* mode = |strict| */
+        nested = { mode = |custom| }
+        "aeon:schema" = "other"
+        schema = '{demo}'
+        schemas = { authoring = "app", "vendor-acme" = "acme", "__proto__" = "literal" }
+    }
+    value = 1`);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual(result.header, { profile: 'core}', schema: '{demo}',
+        schemas: { authoring: 'app', 'vendor-acme': 'acme', ['__proto__']: 'literal' } });
 });
 
-test('inspectHeader ignores braces inside quoted structured header values', () => {
-    const input = `aeon:header = {
-  profile = "core}"
-  mode = "strict"
-  schema = '{demo}'
-}
-value = 1`;
-    const result = inspectHeader(input);
-    assert.equal(result.header.profile, 'core}');
-    assert.equal(result.header.mode, 'strict');
-    assert.equal(result.header.schema, '{demo}');
+test('framing keeps split UTF-8 and CRLF intact and resets discovery per frame', () => {
+    const decoder = new FrameDecoder();
+    const values = [encodeFrame('\uFEFF//! format:aeon\r\n:profile = "📜"\r\n:note = >`one\r\n two`'),
+        encodeFrame('plain = 1'), encodeFrame(':mode = |custom|')];
+    const frames = values.flatMap(frame => Array.from(frame).flatMap(byte => decoder.push(Uint8Array.of(byte))));
+    decoder.flush();
+    const results = frames.map(frame => inspectHeader(frame));
+    assert.deepEqual(results.map(r => r.header), [{ profile: '📜' }, {}, { mode: 'custom' }]);
+    assert.deepEqual(results.map(r => r.formatId), ['aeon', null, null]);
+    assert.deepEqual(results.map(r => r.headerPresent), [true, false, true]);
 });
 
-test('inspectHeader parses contextual schema maps from structured headers', () => {
-    const input = `aeon:header = {
-  schema = "altopelago.main_schema.v1"
-  schemas = {
-    authoring = "altopelago.authoring_schema.v1"
-    validation = "altopelago.validation_schema.v1"
-    vendor_acme = "acme.vendor_schema.v1"
-    vendor-acme = "acme.vendor_dash_schema.v1"
-  }
-}
-value = 1`;
-    const result = inspectHeader(input);
-    assert.equal(result.header.schema, 'altopelago.main_schema.v1');
-    assert.deepStrictEqual(result.header.schemas, {
-        authoring: 'altopelago.authoring_schema.v1',
-        validation: 'altopelago.validation_schema.v1',
-        vendor_acme: 'acme.vendor_schema.v1',
-        'vendor-acme': 'acme.vendor_dash_schema.v1',
-    });
+test('malformed inputs and over-limit bytes cannot establish absence or return partial metadata', () => {
+    const source = ':profile = "📜"';
+    const bytes = new TextEncoder().encode(source);
+    for (const input of [source, bytes]) {
+        assert.equal(inspectHeader(input, { maxHeaderBytes: bytes.length }).header.profile, '📜');
+        assert.equal(inspectHeader(input, { maxHeaderBytes: bytes.length - 1 }).headerPresent, null);
+    }
+    const bad = inspectHeader(Uint8Array.of(...bytes, 0xf0, 0x90));
+    assert.equal(bad.errors[0]?.code, 'INVALID_UTF8');
+    assert.equal(bad.headerPresent, null);
+    assert.deepEqual(bad.header, {});
+    assert.equal(inspectHeader(source + '\ud800').errors[0]?.code, 'INVALID_UNICODE_SCALAR');
 });
 
 test('frame encoder/decoder streams roundtrip', async () => {
