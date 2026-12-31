@@ -1,7 +1,15 @@
 # AltoPelago AEON Core
 
-`altopelago-aeon-core` provides the Sofia parser, compiler data model, limits,
+`altopelago-aeon-core` provides source parsing, compilation, limits
 and portable AES/Telex export primitives for AEON.
+
+`compile`, the chunked `Compiler`, `parse_document` and `tokenize` default to the
+revised header and prose grammar. `parse_document` returns authored fields
+with decoded keys. `compile` validates the effective and declared modes,
+retains separate header and body events, and leaves `header` absent for a
+body-only document. Use `header_prose::inspect` for independent mode outcomes.
+Use `CompileOptions::legacy()` or `legacy` for historical replay and recovery.
+The feature-gated Sofia adapters keep their previous source grammar.
 
 Most applications should depend on the `altopelago-aeon` facade instead.
 

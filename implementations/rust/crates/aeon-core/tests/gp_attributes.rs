@@ -1,4 +1,4 @@
-use aeon_core::{CompileOptions, CompileResult, DatatypePolicy, compile};
+use aeon_core::{CompileOptions, CompileResult, DatatypePolicy, legacy::compile};
 
 fn effective_fixtures<'a>(
     previous: &'a serde_json::Value,

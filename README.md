@@ -4,7 +4,7 @@ AEON implementations for TypeScript, Rust, and Python, with libraries and
 command-line tools for parsing, validation, canonical formatting, and AES/Telex
 interchange.
 
-See [header and prose consumers](docs/implementations/header-prose-consumers.md) for candidate validation APIs and installed-package checks.
+See [header and prose consumers](docs/implementations/header-prose-consumers.md) for the new Core, SDK and Finalize defaults, migration examples and installed-package checks.
 
 License: MIT. See [LICENSE](./LICENSE).
 

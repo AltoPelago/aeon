@@ -1,11 +1,12 @@
 import { AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, type AesStream, type PortableAesCompatibilityEvent } from '@altopelago/aeon-aes';
 import { reconstruct } from './reconstruct.js';
-import { failure, output, type DocumentOutput, type OutputOptions } from './output.js';
-import { tokenize, type LexerError, type Span } from '@altopelago/aeon-lexer';
+import { inspectAeon, type AEONError, type GrammarTarget } from '@altopelago/aeon-core';
+import { failure, output, outputFromInspection, type DocumentOutput, type OutputDiagnostic, type OutputOptions } from './output.js';
+import { tokenize, type Span } from '@altopelago/aeon-lexer';
 import { normalizeNumberLiteral, parse, ParserError, type ParserOptions, type Document, type Binding, type Value, type TypeAnnotation, type Attribute, type AttributeValue } from '@altopelago/aeon-parser';
 import { formatReferencePath } from './reference-path.js';
 import { formatDatatypeAnnotation } from './datatype.js';
-import { emitEvents, formatPath, resolvePaths, validateReferences, type AssignmentEvent, type EventEmissionError, type PathResolutionError, type ReferenceValidationError } from '@altopelago/aeon-aes';
+import { emitEvents, formatPath, resolvePaths, validateReferences, type AssignmentEvent } from '@altopelago/aeon-aes';
 import { CanonicalOrderingError, referenceSafeOrders, reorderDocument } from './ordering.js';
 import { CanonicalAesError, documentFromAes, nativeEventKey, type CanonicalAesInput } from './from-aes.js';
 
@@ -32,10 +33,11 @@ const startOfInput = {
     end: { line: 1, column: 1, offset: 0 },
 };
 
-export type CanonicalError = LexerError | ParserError | EventEmissionError | PathResolutionError | ReferenceValidationError | CanonicalOrderingError | CanonicalAesError;
+export type CanonicalError = AEONError | CanonicalOrderingError | CanonicalAesError
+    | (Error & { code: string; diagnostic: OutputDiagnostic });
 
 export interface CanonicalWarning {
-    readonly code: 'CANONICAL_NON_LF_NEWLINE';
+    readonly code: 'CANONICAL_NON_LF_NEWLINE' | 'UNSUPPORTED_VERSION';
     readonly severity: 'warning';
     readonly message: string;
     readonly span: Span;
@@ -49,6 +51,8 @@ export interface CanonicalResult {
 }
 
 export interface CanonicalizeOptions {
+    /** Defaults to header-prose. lexical-v1 requires an explicit legacy target. */
+    readonly target?: GrammarTarget;
     /** Report an advisory for CRLF or bare CR in a decoded string value. Defaults to false. */
     readonly warnNewlines?: boolean;
     /** Canonical contract. Default: reference-safe-v1; lexical-v1 retains historical bytes. */
@@ -74,6 +78,7 @@ export interface CanonicalizeOptions {
 export type CanonicalizeAesOptions = Omit<CanonicalizeOptions, 'warnNewlines' | 'ordering'>;
 
 export interface EmitObjectOptions {
+    readonly target?: GrammarTarget;
     readonly includeHeader?: boolean;
     readonly header?: Readonly<Record<string, string | number | boolean>>;
     readonly sortKeys?: boolean;
@@ -130,7 +135,35 @@ function compareKeys(a: string, b: string): number {
 }
 
 export function canonicalize(input: string, options: CanonicalizeOptions = {}): CanonicalResult {
-    return canonicalizationResult(() => canonicalizeSource(input, options));
+    return canonicalizationResult(() => options.target === 'legacy'
+        ? canonicalizeSource(input, options)
+        : canonicalizeRevised(input, options));
+}
+
+function canonicalizeRevised(input: string, options: CanonicalizeOptions): CanonicalResult {
+    if (options.ordering !== undefined && options.ordering !== 'reference-safe-v1') {
+        return { text: '', errors: [new CanonicalOrderingError('CANONICAL_ORDERING_INVALID_OPTION',
+            'The header-prose grammar requires reference-safe-v1 ordering', startOfInput)] };
+    }
+    const settings = { ...options, trackNonLfStrings: options.warnNewlines === true };
+    const source = inspectAeon(input, settings);
+    const result = outputFromInspection(source, settings, renderRevised);
+    const warnings: CanonicalWarning[] = [];
+    const version = source.header?.fields.get('version');
+    if (version && source.inspection.versionSupport === 'unsupported') {
+        warnings.push({ code: 'UNSUPPORTED_VERSION', severity: 'warning', span: version.span,
+            message: 'Unsupported version ' + source.inspection.version });
+    }
+    if (result.ok && result.nonLfStringSpan) {
+        warnings.push({ code: 'CANONICAL_NON_LF_NEWLINE', severity: 'warning', span: result.nonLfStringSpan,
+            message: 'String value contains CRLF or bare CR. AEON recommends LF for portable text.' });
+    }
+    return {
+        text: result.ok ? result.text : '',
+        errors: result.ok ? [] : source.errors.length ? source.errors
+            : [Object.assign(new Error(result.error.code), { code: result.error.code, diagnostic: result.error })],
+        ...(warnings.length ? { warnings } : {}),
+    };
 }
 
 /** Canonicalize a complete stream of native AEON assignment events before reference resolution. */
@@ -138,6 +171,11 @@ export function canonicalizeAes(input: CanonicalAesInput, options: CanonicalizeA
     return canonicalizationResult(() => {
         const parserOptions = canonicalParserOptions(options);
         const { document, eventOrder } = documentFromAes(input, parserOptions, startOfInput);
+        if (options.target !== 'legacy') {
+            const authored = referenceState(document, parserOptions.maxAttributeDepth, eventOrder);
+            if (authored.errors.length) return { text: '', errors: authored.errors };
+            return canonicalizeRevised(renderRevised(document), options);
+        }
         return canonicalizeDocument(document, options, parserOptions, { eventOrder });
     });
 }
@@ -157,6 +195,7 @@ function canonicalizationResult(run: () => CanonicalResult): CanonicalResult {
 
 function canonicalParserOptions(options: CanonicalizeAesOptions) {
     return {
+        ...(options.target !== 'legacy' ? { target: 'header-prose' as const } : {}),
         maxAttributeDepth: options.maxAttributeDepth ?? 1,
         maxClarifierValues: options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1,
         maxGenericDepth: options.maxGenericDepth ?? 2,
@@ -289,19 +328,23 @@ export function emitFromObject(
     object: Readonly<Record<string, unknown>>,
     options: EmitObjectOptions = {}
 ): EmitResult {
+    if (options.target !== undefined && options.target !== 'header-prose' && options.target !== 'legacy') {
+        throw new TypeError('Unsupported AEON grammar target');
+    }
     const includeHeader = options.includeHeader ?? false;
     const sortKeys = options.sortKeys ?? true;
     const errors: EmitError[] = [];
     const lines: string[] = [];
 
     if (includeHeader) {
-        const fields = options.header ?? {
+        const legacy = options.target === 'legacy';
+        const fields = options.header ?? (legacy ? {
             encoding: 'utf-8',
             mode: 'strict',
             profile: 'aeon.gp.profile.v1',
             version: 1,
-        };
-        appendLines(lines, renderHeaderFromObject(fields, sortKeys, errors));
+        } : { version: '1.0' });
+        appendLines(lines, renderHeaderFromObject(fields, sortKeys, errors, legacy));
     }
 
     appendLines(lines, renderObjectBindingsFromObject(object, 0, '$', sortKeys, errors));
@@ -309,7 +352,15 @@ export function emitFromObject(
     if (errors.length > 0) {
         return { text: '', errors };
     }
-    return { text: lines.join('\n'), errors: [] };
+    const text = lines.join('\n');
+    if (includeHeader && options.target !== 'legacy') {
+        const checked = inspectAeon(text, { emitAnnotations: false });
+        const error = checked.inspection.diagnostics[0] ?? checked.inspection.claimError;
+        if (error) return { text: '', errors: [{
+            code: 'UNSUPPORTED_VALUE', path: error.path ?? '$', message: error.code,
+        }] };
+    }
+    return { text, errors: [] };
 }
 
 function renderDocument(document: Document, referencePath: ReferenceFormatter = { format: formatReferencePath, referenceSafe: false }): string {
@@ -705,17 +756,26 @@ function formatEncoding(value: string): string {
 function renderHeaderFromObject(
     header: Readonly<Record<string, string | number | boolean>>,
     sortKeys: boolean,
-    errors: EmitError[]
+    errors: EmitError[],
+    legacy: boolean,
 ): string[] {
     const keys = Object.keys(header);
     if (sortKeys) {
         keys.sort(compareKeys);
     }
     const lines: string[] = [];
-    lines.push('aeon:header = {');
+    lines.push(legacy ? 'aeon:header = {' : ':aeon = {');
     for (const key of keys) {
         const value = header[key];
-        const rendered = renderScalarFromObject(value, `$.aeon:header.${key}`, errors);
+        const path = legacy ? `$.aeon:header.${key}` : `$.<"aeon">.${key}`;
+        let rendered: string | null;
+        if (!legacy && key === 'mode' && (value === 'strict' || value === 'custom' || value === 'transport')) {
+            rendered = `|${value}|`;
+        } else if (!legacy && key === 'version' && typeof value === 'string' && /^[0-9]+(?:\.[0-9]+)*$/.test(value)) {
+            rendered = '^' + value;
+        } else {
+            rendered = renderScalarFromObject(value, path, errors);
+        }
         if (rendered === null) {
             continue;
         }

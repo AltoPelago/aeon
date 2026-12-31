@@ -1,7 +1,8 @@
 # AEON Python Implementation
 
 For revised AEON 1.0, see [writing a revised document](../../docs/implementations/header-prose-consumers.md#writing-a-revised-document).
-Examples using `aeon:` directives describe the historical reader.
+Historical `aeon:header` bindings can parse as ordinary payload. Check
+`result.inspection.header_present` and the expected fields during migration.
 
 Dependency-free Python implementation of the AEON Core v1 parser surface.
 
@@ -24,7 +25,7 @@ Current implementation target:
 - reference legality checks
 - transport, strict, and custom mode enforcement
 - JSON finalization from assignment events
-- portable AES projection and Telex v1 encode/decode/validation
+- portable AES projection and Telex 1 and 2 encoding, decoding and validation
 - direct portable AES materialization and AEOS validation without reparsing AEON
 - CTS-compatible `inspect --json` CLI surface
 - annotation stream extraction
@@ -35,6 +36,7 @@ Python is still the conformance-first implementation, but its supported command 
 
 - `inspect`
 - `fmt`
+- `finalize` with JSON or Map output
 - `telex decode`, `telex canonicalize`, and `telex materialize`
 - `--cts-validate`
 
@@ -53,11 +55,12 @@ Implementation note:
   derive the portable `sha256:` origin and convert retained ranges to UTF-8
   byte spans.
 - Source-to-Telex export and source-backed SANSA namespaces use revised v1
-  header addresses. `aeon:mode` and `aeon:header = { mode = ... }` both expose
+  header addresses. `:mode=|transport|` and `:aeon={mode=|transport|}` both expose
   `$.mode` in header scope. A quoted header member `"aeon:mode"` keeps its
   literal address `$.["aeon:mode"]`, separate from the same quoted body key.
-  The named compatibility adapter retains its legacy default; pass
-  `header_mapping="revised"` when its records will enter current Telex.
+  The named compatibility adapter retains its legacy mapping. Use
+  `project_aes(result)` for revised documents and `aeon_to_telex(source)`
+  for source-backed Telex 2 export.
 - Native assignment events carry `sourcePlane` as `header` or `body`, inherited
   by expanded inline descendants. Portable adapters, AEOS, and finalizers use
   it before the legacy key-prefix fallback, so a quoted body key may safely
@@ -73,16 +76,16 @@ Current mode semantics:
 
 ## Header and prose reader
 
-CLI `inspect` and `fmt` default to the revised AEON 1.0 grammar. Use
-`--target legacy` for historical replay and recovery. The library still
-requires `CompileOptions(target="header-prose")` to select the revised
-grammar. Selection applies to the whole input without fallback.
+Core, the SDK, and CLI `inspect`, `fmt` and `finalize` default to the
+`header-prose` grammar for AEON 1.0. The selected grammar applies to the
+whole input without fallback. For historical replay select `--target legacy`,
+`CompileOptions(target="legacy")` or `CanonicalizeOptions(target="legacy")`.
+Recovery and the historical `lexical-v1` ordering require the legacy target.
 
 ```python
 import aeon
 
-options = aeon.CompileOptions(target="header-prose")
-reader = aeon.ByteReader(options)
+reader = aeon.ByteReader()
 reader.feed(b':profile="core"\r\n:summary=>`  First\r')
 reader.feed(b'\n    Second`\r\nn=^1')
 result = reader.finish()
@@ -115,10 +118,12 @@ aeon.validate_aes(aeon.project_aes(result))
   converts an untyped string event explicitly. `validate_aes` checks established
   values without repair. Pass `partial=True` for a partial body and complete
   header ancestry. Generic AES validation leaves AEON field policy to Core.
-- `LoadOptions(compile=options)` selects the same reader for `load_bytes`,
-  `load_file` and `load_text`. A schema request checks `result.conformance_errors()`
-  before loading the schema. Explicit inspection under a permissive mode can
-  succeed while an authored strict claim fails.
+- `load_bytes`, `load_file` and `load_text` use the same source reader.
+  Use `LoadOptions(compile=...)` for an external mode or explicit target.
+  A permissive mode can expose the payload for inspection while an authored
+  strict claim fails. Check `loaded.ok` or call `loaded.require_ok()` to enforce
+  that claim. A schema request checks `result.conformance_errors()` before
+  loading the schema.
 - `canonical_bytes(source_or_result)` checks claims before emitting UTF-8.
   `gp_covered_bytes(source_or_result)` also checks the designated envelope and
   excludes it from the output. When passed a compile result, both functions
@@ -133,7 +138,7 @@ aeon.validate_aes(aeon.project_aes(result))
   Use `projection="aeon.document.v1"` to carry the header as well.
   `aes_integrity_bytes` validates both planes before applying the selected
   scope, provenance and ordering policies.
-- `aeon_to_telex(source, options)` selects Telex 2 for this target. Pass
+- `aeon_to_telex(source)` selects Telex 2 by default. Pass
   `include_headers=True` for document scope. Use `version=2` with
   `encode_telex`, `parse_telex`, `canonicalize_telex`, `write_telex_file`
   or `TelexLoadOptions` to select the same format explicitly. The default
@@ -145,6 +150,8 @@ aeon.validate_aes(aeon.project_aes(result))
 ```sh
 ./bin/aeon-python fmt document.aeon
 ./bin/aeon-python fmt --gp-covered document.aeon
+./bin/aeon-python finalize --scope full --loose document.aeon
+./bin/aeon-python finalize --map --scope full document.aeon
 ./bin/aeon-python inspect --telex --include-headers document.aeon
 ./bin/aeon-python telex decode --target header-prose stream.telex.aes
 ```
@@ -159,7 +166,7 @@ For CLI spot checks, prefer the repo wrapper [./bin/aeon-python](./bin/aeon-pyth
 
 ```bash
 cd implementations/python
-./bin/aeon-python inspect ../../stress-tests/full/full-feature-stress.aeon --json
+./bin/aeon-python inspect --target legacy ../../stress-tests/full/full-feature-stress.aeon --json
 ```
 
 Use `./bin/aeon-python fmt --warn-newlines [file]` to report one source-located
@@ -169,6 +176,13 @@ Only `--target legacy` translates file newlines. For
 in-memory input, call `aeon.canonical.canonicalize` with
 `CanonicalizeOptions(warn_newlines=True)` and read `result.warnings`. The opt-in
 setting leaves canonical bytes, stdout and exit status unchanged.
+
+`finalize` selects the payload by default. Use `--scope header` or
+`--scope full` to include metadata. JSON and Map reject source and claim
+errors before projection and report them in `meta.errors`. For revised
+input, `--projected` alone selects nothing. Repeat `--include-path` to
+select specific subtrees. Unsupported versions appear in `meta.warnings`. Symbolic values such as a declared
+mode require `--loose` for JSON string conversion without a profile error.
 
 Finalize compiled events to a JSON-like document:
 
@@ -188,12 +202,9 @@ canonical addresses, including original list indices and independent attributes.
 Selecting a nested field omits its ancestors. References stay symbolic.
 
 ```python
-from aeon import CompileOptions, FinalizeOptions, compile_source, finalize_map
+from aeon import FinalizeOptions, compile_source, finalize_map
 
-compiled = compile_source(
-    'contact = { name = "Ada", address = { city = "Ghent" } }',
-    CompileOptions(target="header-prose"),
-)
+compiled = compile_source('contact = { name = "Ada", address = { city = "Ghent" } }')
 output = finalize_map(compiled, FinalizeOptions(
     materialization="projected", include_paths=["$.contact.address"],
 ))
@@ -252,7 +263,7 @@ python3 - <<'PY'
 from pathlib import Path
 from aeon import load_file
 
-loaded = load_file(Path('../../stress-tests/full/full-feature-stress.aeon'))
+loaded = load_file(Path("document.aeon"))
 loaded.require_ok()
 print(loaded.get('$.numbers[1]'))
 PY
@@ -263,10 +274,10 @@ Export AEON as Telex, then consume it directly through the portable AES path:
 ```bash
 cd implementations/python
 python3.12 - <<'PY'
-from aeon import aeon_to_telex, load_telex_text
+from aeon import aeon_to_telex, load_telex_text, TelexLoadOptions
 
 wire = aeon_to_telex('answer:number = 42')
-loaded = load_telex_text(wire).require_ok()
+loaded = load_telex_text(wire, TelexLoadOptions(version=2)).require_ok()
 print(wire, end='')
 print(loaded.document)
 PY
@@ -283,7 +294,7 @@ source = source_bytes.decode("utf-8")
 wire = aeon_to_telex(source, source_bytes=source_bytes)
 ```
 
-At the lower-level `export_telex()` boundary, `source_bytes` is an assertion
+In the historical Telex 1 assignment adapter `export_telex()`, `source_bytes` is an assertion
 that the supplied bytes are the exact artifact from which the native events
 were compiled. Invalid UTF-8 and native ranges outside that artifact are
 rejected rather than emitted as portable provenance.
@@ -347,7 +358,7 @@ Annotation-only JSON:
 
 ```bash
 cd implementations/python
-./bin/aeon-python inspect ../../stress-tests/full/full-feature-stress.aeon --json --annotations-only
+./bin/aeon-python inspect --target legacy ../../stress-tests/full/full-feature-stress.aeon --json --annotations-only
 ```
 
 AEOS CTS adapter mode:

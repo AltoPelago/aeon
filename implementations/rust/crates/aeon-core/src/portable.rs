@@ -289,6 +289,7 @@ pub struct CompileToTelexResult {
 /// the native in-memory entry point; this additive helper is the wire boundary.
 #[must_use]
 pub fn compile_to_telex(input: &str, mut options: CompileToTelexOptions) -> CompileToTelexResult {
+    options.compile.include_event_annotations = true;
     if options.telex.include_headers {
         options.compile.include_header = true;
     }
@@ -1649,7 +1650,13 @@ fn compatibility_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CompileOptions, compile};
+    use crate::{CompileOptions, legacy::compile};
+
+    // These compatibility fixtures exercise the previous source grammar.
+    fn compile_to_telex(source: &str, mut options: CompileToTelexOptions) -> CompileToTelexResult {
+        options.compile.grammar = crate::SourceGrammar::Legacy;
+        super::compile_to_telex(source, options)
+    }
 
     fn project(source: &str) -> Vec<PortableAesEvent> {
         let result = compile(

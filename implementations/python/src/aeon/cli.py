@@ -12,12 +12,14 @@ from .inspection import compile_bytes
 from .annotations import build_annotation_stream, sort_annotation_records
 from .canonical import CanonicalizeOptions, canonicalize
 from .core import CompileOptions, compile_source
-from .finalize import FinalizeOptions, finalize_json, finalize_map
+from .finalize import FinalizeOptions, finalize_json, finalize_map, normalize_projection_path
 from .limits import aeon_compile_limits, finalization_limits, load_aeonic_limits, telex_limits
 from .output import OutputError, canonical_bytes, gp_covered_bytes
 from .portable import adapt_python_assignment_events_to_portable_aes, export_telex
 from .portable_finalize import PortableFinalizeOptions, finalize_portable_json
-from .telex import TelexSyntaxError, encode_telex, parse_telex, validate_telex_records
+from .telex import (
+    DEFAULT_TELEX_LIMITS, TelexSyntaxError, encode_telex, parse_canonical_path, parse_telex, validate_telex_records,
+)
 
 
 def _contains_property_address(value: object) -> bool:
@@ -58,8 +60,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     command = args[0]
     if "--target" in args:
-        if command not in {"inspect", "fmt", "telex"}:
-            print("Error: --target is supported by inspect, fmt and telex", file=sys.stderr)
+        if command not in {"inspect", "fmt", "finalize", "telex"}:
+            print("Error: --target is supported by inspect, fmt, finalize and telex", file=sys.stderr)
             return 2
         if args.count("--target") != 1 or flag_value(args, "--target") not in {"legacy", "header-prose"}:
             print("Error: select one --target legacy or header-prose", file=sys.stderr)
@@ -282,7 +284,7 @@ def inspect(args: list[str]) -> int:
     source = source_bytes.decode("utf-8")
     result = compile_source(source, CompileOptions(**compile_kwargs))
     annotation_events = result.internal_events if result.internal_events is not None else result.events
-    annotations = build_annotation_stream(source, annotation_events) if include_annotations else []
+    annotations = build_annotation_stream(source, annotation_events, header_prose=False) if include_annotations else []
     if result.errors and not annotation_events:
         annotations = []
     if sort_annotations:
@@ -453,7 +455,7 @@ def fmt(args: list[str]) -> int:
         print("Error: Invalid value for --max-input-bytes (expected a non-negative integer)", file=sys.stderr)
         return 2
     max_value_nesting_depth = numeric_flag_value(args, "--max-value-nesting-depth")
-    options = CanonicalizeOptions(warn_newlines="--warn-newlines" in args)
+    options = CanonicalizeOptions(target=source_target(args), warn_newlines="--warn-newlines" in args)
     if max_value_nesting_depth is not None:
         options.max_value_nesting_depth = max_value_nesting_depth
     elif "--max-value-nesting-depth" in args:
@@ -524,7 +526,15 @@ def fmt(args: list[str]) -> int:
 def finalize(args: list[str]) -> int:
     recovery = "--recovery" in args
     datatype_policy = resolve_datatype_policy(args)
-    mode = "strict" if "--strict" in args else "transport" if "--transport" in args else None
+    target = source_target(args)
+    if target == "header-prose" and recovery:
+        print("Error: header-prose finalization does not support --recovery", file=sys.stderr)
+        return 2
+    modes = [name for name in ("strict", "transport", "custom") if "--" + name in args]
+    if len(modes) > 1:
+        print("Error: select at most one external mode", file=sys.stderr)
+        return 2
+    mode = modes[0] if modes else None
     if datatype_policy is None and "--datatype-policy" in args:
         print(
             "Error: Invalid value for --datatype-policy (expected reserved_only or allow_custom)",
@@ -538,7 +548,19 @@ def finalize(args: list[str]) -> int:
         return 2
     include_paths = flag_values(args, "--include-path")
     projected = "--projected" in args or bool(include_paths)
-    if "--projected" in args and not include_paths:
+    if len(include_paths) != args.count("--include-path") or any(
+        not path or path.startswith("--") for path in include_paths
+    ):
+        print("Error: --include-path requires a path", file=sys.stderr)
+        return 2
+    if target == "header-prose":
+        try:
+            for path in include_paths:
+                parse_canonical_path(normalize_projection_path(path), limits=DEFAULT_TELEX_LIMITS)
+        except ValueError:
+            print("Error: --include-path requires an absolute canonical path", file=sys.stderr)
+            return 2
+    elif projected and not include_paths:
         print("Error: --projected requires at least one --include-path <$.path>", file=sys.stderr)
         return 2
     max_input_bytes = numeric_flag_value(args, "--max-input-bytes")
@@ -563,6 +585,7 @@ def finalize(args: list[str]) -> int:
         return 2
 
     compile_kwargs: dict[str, object] = {
+        "target": target,
         "recovery": recovery,
         "datatype_policy": datatype_policy,
         "mode": mode,
@@ -587,11 +610,11 @@ def finalize(args: list[str]) -> int:
     if max_reference_depth is not None:
         finalize_kwargs["max_reference_depth"] = max_reference_depth
 
-    source = Path(file_arg).read_text(encoding="utf-8")
-    result = compile_source(
-        source,
-        CompileOptions(**compile_kwargs),
-    )
+    options = CompileOptions(**compile_kwargs)
+    if target == "legacy":
+        result = compile_source(Path(file_arg).read_text(encoding="utf-8"), options)
+    else:
+        result = compile_bytes(Path(file_arg).read_bytes(), options)
     finalize_options = FinalizeOptions(
         mode="loose" if "--loose" in args else "strict",
         materialization="projected" if projected else "all",
@@ -600,6 +623,8 @@ def finalize(args: list[str]) -> int:
         **finalize_kwargs,
     )
     finalized = finalize_map(result, finalize_options) if map_output else finalize_json(result, finalize_options)
+    if result.inspection and result.warnings:
+        finalized.setdefault("meta", {}).setdefault("warnings", []).extend(result.warnings)
     print(json.dumps(finalized, indent=2))
 
     meta = finalized.get("meta", {})
@@ -667,9 +692,9 @@ def numeric_flag_value(args: list[str], flag: str) -> int | None:
 
 
 def print_help() -> None:
-    print("inspect and fmt default to header-prose. Use --target legacy for historical replay and recovery.")
+    print("inspect, fmt and finalize default to header-prose. Use --target legacy for historical replay and recovery.")
     print(
-        "Usage: aeon-python fmt [file] [--target legacy|header-prose] [--write|--gp-covered] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--target legacy|header-prose] [--strict|--transport|--custom] [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--json] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--target legacy|header-prose] [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
+        "Usage: aeon-python fmt [file] [--target legacy|header-prose] [--write|--gp-covered] [--warn-newlines] [--max-input-bytes <n>] [--max-value-nesting-depth <n>] | aeon-python inspect <file> [--target legacy|header-prose] [--strict|--transport|--custom] [--json|--telex] [--portable-aes] [--source-provenance] [--include-headers] [--recovery] [--annotations] [--annotations-only] [--sort-annotations] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-attribute-depth <n>] [--max-clarifier-values <n>] [--max-generic-depth <n>] [--max-generic-arguments <n>] [--max-datatype-components <n>] [--max-value-nesting-depth <n>] [--max-input-bytes <n>] [--max-events <n>] | aeon-python finalize <file> [--target legacy|header-prose] [--json|--map] [--recovery] [--strict|--transport|--custom] [--loose] [--scope <payload|header|full>] [--projected] [--include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>] | aeon-python telex <decode|canonicalize|materialize> <file> [--target legacy|header-prose] [--scope <payload|header|full>] [--strict|--loose] [--limits-file <path>] | aeon-python --cts-validate"
     )
 
 

@@ -17,7 +17,7 @@ for (const vector of vectors.identity_pairs) test(vector.id + ' keys/references/
   }
   const before = projectPortableEvents(compile(source).events);
   for (const path of ['$.leftCopy', '$.rightPointer']) assert.deepEqual(projectPortableEvents(compiled.events).find(e => e.path === path)?.value, before.find(e => e.path === path)?.value);
-  const telex = compileToTelex(result.text); assert.deepEqual(telex.compile.errors, []); assert.ok(telex.telex);
+  const telex = compileToTelex(result.text, { compile: { target: 'legacy' } }); assert.deepEqual(telex.compile.errors, []); assert.ok(telex.telex);
   assert.ok(parseTelex(telex.telex).records.some(e => e.path?.includes(vector.left)));
   const duplicate = compile(`${left} = 1\n${left} = 2`); assert.ok(duplicate.errors.length > 0);
 });

@@ -85,7 +85,7 @@ class NumericClarifierTests(unittest.TestCase):
                 f"x=(:custom[{raw}]={raw})",
                 f"<x(:custom[{raw}]={raw})>",
                 f"x:list<custom[{raw}]>=[{raw}]",
-                f"aeon:header={{x:custom[{raw}]={raw}}}",
+                f":aeon={{x:custom[{raw}]={raw}}}",
             ]
             for source in sources:
                 with self.subTest(source=source):

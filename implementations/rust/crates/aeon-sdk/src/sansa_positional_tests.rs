@@ -10,7 +10,7 @@ use crate::sansa_document::{
 use runtime::address::parse_positional_address;
 
 const SOURCE: &str = r#"
-aeon:title = "header"
+:title = "header"
 catalog = [
     <category(<product("a")>, <note("note")>, <product("b")>)>,
     <category(<product("c")>, <product("d")>)>,

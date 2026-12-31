@@ -1,4 +1,4 @@
-//! Canonical UTF-8 output for the opt-in header/prose contract. All operations
+//! Canonical UTF-8 output for the default header/prose contract. All operations
 //! return a complete byte vector (possibly empty), or a diagnostic.
 use aeon_core::{
     BehaviorMode, CompileOptions, Diagnostic, SansaSelector, SourcePlane, Value,
@@ -57,12 +57,15 @@ impl Output {
 }
 
 fn emit(bindings: &[aeon_core::Binding]) -> Result<Vec<u8>, Failure> {
-    render_inspected(bindings)
-        .map(String::into_bytes)
-        .map_err(|diagnostic| Failure {
-            stage: "canonical",
-            diagnostic,
-        })
+    render_inspected(
+        bindings,
+        super::CanonicalizeOptions::default().max_ordering_edges,
+    )
+    .map(String::into_bytes)
+    .map_err(|diagnostic| Failure {
+        stage: "canonical",
+        diagnostic,
+    })
 }
 
 /// Check both effective policy and the original declaration before rendering.

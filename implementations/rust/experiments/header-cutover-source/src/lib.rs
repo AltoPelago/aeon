@@ -14,7 +14,7 @@ use aes_cutover::{
 
 use aeon_core::{
     AssignmentEvent, AttributeValue, CompileOptions, ExportTelexOptions, HeaderFields, SourcePlane,
-    Value, compile, project_telex_records_legacy,
+    Value, legacy::compile, project_telex_records_legacy,
 };
 use aes_telex as legacy_aes;
 

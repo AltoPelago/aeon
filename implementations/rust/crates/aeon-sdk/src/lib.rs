@@ -12,11 +12,11 @@ use aeon_aeos::{
 use aeon_core::{
     AeonCompileLimits, AeonicLimitsV1, AssignmentEvent, AttributeValue, Diagnostic,
     EffectiveTelexConfiguration, LimitsDiagnostic, NullLiteralMode, PathSegment, ReferenceSegment,
-    Value, aeon_compile_limits, compile, compile_to_telex, effective_telex_configuration,
+    Value, aeon_compile_limits, compile_to_telex, effective_telex_configuration,
     normalize_number_literal,
 };
 use aeon_finalize::{
-    FinalizeOptions, FinalizePortableJsonOptions, MaterializeError, finalize_into,
+    FinalizePortableJsonOptions, MaterializeError, finalize_into,
     finalize_json_with_literal_checks, finalize_portable_json,
 };
 use aes_telex::{
@@ -33,11 +33,12 @@ pub mod sansa_positional;
 
 pub use aeon_core::{
     BehaviorMode, CompileOptions, CompileToTelexOptions, CompileToTelexResult, DatatypePolicy,
-    header_prose,
+    SourceGrammar, compile, header_prose,
 };
 pub use aeon_document::{
     AeonDocument, CapabilityState, DocumentCapabilities, DocumentInput, TelexGraphError,
 };
+pub use aeon_finalize::{FinalizeMode, FinalizeOptions, FinalizeScope, Materialization};
 pub use aes_telex::{
     ParsedTelex, TelexLimits, TelexRecord, TelexSyntaxError,
     ValidationResult as TelexValidationResult,
@@ -162,8 +163,12 @@ impl std::error::Error for AeonLoadError {
 
 pub fn load_str<T: DeserializeOwned>(
     source: &str,
-    options: LoadOptions,
+    mut options: LoadOptions,
 ) -> Result<LoadedDocument<T>, AeonLoadError> {
+    // Materialization and schema checks need complete values, even when a
+    // caller reuses a validation-only configuration.
+    options.compile.shallow_event_values = false;
+    options.compile.include_event_annotations = true;
     let compiled = compile(source, options.compile);
     if !compiled.errors.is_empty() {
         return Err(AeonLoadError::Compile(compiled.errors));
@@ -1185,13 +1190,13 @@ mod tests {
     fn projects_named_header_nodes_with_their_lowered_tag() {
         for (source, member, header, tag) in [
             (
-                "aeon:header = { <extra(\"note\")> }\n<main>",
+                ":aeon = { <extra(\"note\")> }\n<main>",
                 "extra",
                 "$.extra",
                 "extra",
             ),
             (
-                "aeon:header = { <\"aeon:extra\"(\"note\")> }\n<main>",
+                ":aeon = { <\"aeon:extra\"(\"note\")> }\n<main>",
                 "aeon:extra",
                 r#"$.["aeon:extra"]"#,
                 "aeon:extra",
@@ -1236,7 +1241,7 @@ mod tests {
             (r#""aeon:"=1, <"aeon:">"#, r#"$.<"aeon">.["aeon:"]"#),
             (r#"<"aeon:">, "aeon:"=1"#, r#"$.<"aeon">.["aeon:"]"#),
         ] {
-            let source = format!("aeon:header = {{ {header} }}\n<main>");
+            let source = format!(":aeon = {{ {header} }}\n<main>");
             let compiled = aeon_to_telex(&source, CompileToTelexOptions::default());
             assert!(compiled.telex.is_none());
             assert_eq!(compiled.compile.errors[0].code, "DUPLICATE_KEY");
@@ -1246,7 +1251,7 @@ mod tests {
 
     #[test]
     fn keeps_ordinary_and_literal_prefix_header_nodes_distinct() {
-        let source = "aeon:header = { <extra>, <\"aeon:extra\"> }\n\"aeon:extra\" = 1";
+        let source = ":aeon = { <extra>, <\"aeon:extra\"> }\n\"aeon:extra\" = 1";
         let mut options = CompileToTelexOptions::default();
         options.telex.include_headers = true;
         let compiled = aeon_to_telex(source, options);
@@ -1269,7 +1274,7 @@ mod tests {
 
     #[test]
     fn preserves_a_header_node_named_like_the_namespace_prefix() {
-        let source = "aeon:header = { <\"aeon:\"(\"note\")> }\n<main>";
+        let source = ":aeon = { <\"aeon:\"(\"note\")> }\n<main>";
         let mut options = CompileToTelexOptions::default();
         options.telex.include_headers = true;
         let compiled = aeon_to_telex(source, options);
@@ -1386,7 +1391,7 @@ mod tests {
 
     #[test]
     fn validates_schema_when_provided() {
-        let source = "aeon:header = {\n  mode:string = \"strict\"\n}\n\nsun:farewell = {\n  version:ver[\".\"] = ^1.1.0\n  daytime:string = \"Hello, Sun\"\n  farewell:string = \"Sayonara, Sun\"\n  sunsetHour:number = 18\n  cooldownHours:number = 3\n}\n";
+        let source = ":mode = |custom|\n\nsun:farewell = {\n  version:ver[\".\"] = ^1.1.0\n  daytime:string = \"Hello, Sun\"\n  farewell:string = \"Sayonara, Sun\"\n  sunsetHour:number = 18\n  cooldownHours:number = 3\n}\n";
         let loaded = load_str::<FarewellDoc>(
             source,
             LoadOptions {
@@ -1405,7 +1410,7 @@ mod tests {
 
     #[test]
     fn returns_schema_errors_when_schema_fails() {
-        let source = "aeon:header = {\n  mode:string = \"strict\"\n}\n\nsun:farewell = {\n  version:ver[\".\"] = ^1.1.0\n}\n";
+        let source = ":mode = |custom|\n\nsun:farewell = {\n  version:ver[\".\"] = ^1.1.0\n}\n";
         let error = load_str::<FarewellDoc>(
             source,
             LoadOptions {

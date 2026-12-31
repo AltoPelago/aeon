@@ -103,9 +103,9 @@ class PathEscapingTests(unittest.TestCase):
                 quoted = json.dumps(key, ensure_ascii=False)
                 target = json.dumps(f"aeon:{key}", ensure_ascii=False)
                 header = f'aeon:header={{{quoted}={{leaf=1}}}}'
-                rejected = compile_source(f'{header}\ncopy=~[{target}]')
+                rejected = compile_source(f'{header}\ncopy=~[{target}]', CompileOptions(target="legacy"))
                 self.assertEqual(["MISSING_REFERENCE_TARGET"], [error.code for error in rejected.errors])
-                compiled = self.compile(f'{header}\n{target}=2\ncopy=~[{target}]')
+                compiled = self.compile(f'{header}\n{target}=2\ncopy=~[{target}]', target="legacy")
                 self.assertEqual(f'$.<"aeon">.[{quoted}].leaf', compiled.events[0]["path"])
                 records = adapt_python_assignment_events_to_portable_aes(
                     compiled.events, header=compiled.header, include_headers=True,

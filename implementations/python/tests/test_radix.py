@@ -41,7 +41,7 @@ class ExactRadixTests(unittest.TestCase):
                 self.assertEqual([], compile_source(fixture["source"], CompileOptions(**options)).errors, fixture["source"])
                 for header in (False, True):
                     source = 'aeon:profile="aeon.gp.profile.v1"\n' + fixture["source"] if header else fixture["source"]
-                    result = compile_source(source, CompileOptions(**options, profile=None if header else "aeon.gp.profile.v1"))
+                    result = compile_source(source, CompileOptions(**options, target="legacy" if header else "header-prose", profile=None if header else "aeon.gp.profile.v1"))
                     self.assertEqual(fixture["errors"], [{"code": e.code, "path": e.path} for e in result.errors], source)
 
     def test_gp_validates_exact_values_across_binding_generic_and_item_contexts(self):
@@ -53,7 +53,7 @@ class ExactRadixTests(unittest.TestCase):
                     self.assertEqual([], compile_source(source).errors)
                     for header_profile in (False, True):
                         text = 'aeon:profile="aeon.gp.profile.v1"\n' + source if header_profile else source
-                        result = compile_source(text, CompileOptions(profile=None if header_profile else "aeon.gp.profile.v1"))
+                        result = compile_source(text, CompileOptions(target="legacy" if header_profile else "header-prose", profile=None if header_profile else "aeon.gp.profile.v1"))
                         self.assertEqual([] if fixture["base"] is not None else ["PROFILE_DATATYPE_CLARIFIER_INVALID"], [e.code for e in result.errors])
 
     def test_gp_preserves_name_and_clarifier_kind_distinctions(self):

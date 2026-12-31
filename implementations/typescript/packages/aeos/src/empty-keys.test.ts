@@ -11,7 +11,7 @@ test('AEOS validates an empty-key property and preserves its diagnostic path', (
     const schema = normalizeSchemaObject({ rules: [{ path: '$.[""]', constraints: { kind: 'StringLiteral' } }] });
     const roundTrip = parseSchemaSource(schemaToAeon(schema));
     assert.equal(validate(compiled.events, roundTrip).ok, true);
-    assert.equal(validateTelex(compileToTelex('"" = ""').telex!, roundTrip).ok, true);
+    assert.equal(validateTelex(compileToTelex('"" = ""', { compile: { target: 'legacy' } }).telex!, roundTrip).ok, true);
     const wrong = compile('"" = 1');
     const result = validate(wrong.events, roundTrip);
     assert.equal(result.ok, false);

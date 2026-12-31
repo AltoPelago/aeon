@@ -28,15 +28,24 @@ The current Rust work also makes one boundary explicit:
 
 ## Header and prose reader and output
 
-CLI `check`, `inspect` and `fmt` now default to the revised grammar.
-Use `--target legacy` for historical replay. Revised `inspect --telex`
-emits tagged Telex 2. The private CLI pins the AES writer separately
-because the published codec only supports Telex 1. The standalone `telex`
-command and library defaults retain their existing contracts.
+The local Rust Core, SDK, Finalize, canonical writer and CLI `check`, `inspect`,
+`finalize` and `fmt` use the revised AEON 1.0 header and prose grammar by
+default. Selection applies to the whole document. Use `--target legacy`,
+`CompileOptions::legacy()`, `aeon_core::legacy` or `aeon_canonical::legacy` for
+historical replay. Recovery requires the historical grammar. The CLI commands
+`bind`, `integrity` and `inspect-cases`, the limits bootstrap and the existing
+Sofia native and WASM adapters retain their pinned historical contracts.
 
-The AEON 1.0 development grammar is available through `aeon_core::header_prose`
-and the SDK re-export `altopelago_aeon::header_prose`. Existing entry points
-keep the released grammar. Selection applies to a whole document.
+`aeon_core::compile` and the SDK loaders require both the effective policy and
+any authored mode claim to succeed. For an inspection with separate outcomes,
+use `aeon_core::header_prose` or its SDK re-export
+`altopelago_aeon::header_prose`. A missing header remains absent.
+`aeon:header = { ... }` can parse as a body binding in the revised grammar.
+Check header presence and values when migrating input.
+
+CLI `inspect --telex` emits tagged Telex 2. The private CLI pins the AES writer
+separately because the published codec only supports Telex 1. Standalone
+`telex` commands and SDK wire readers retain their existing contracts.
 
 ```rust
 use altopelago_aeon::{BehaviorMode, CompileOptions, header_prose::Reader};
@@ -69,6 +78,7 @@ children. Look up each native path in `locations` for the original byte spans.
 
 ```sh
 cargo run -p aeon-cli --bin aeon-rust -- check file.aeon
+cargo run -p aeon-cli --bin aeon-rust -- finalize file.aeon --map --scope full
 cargo run -p aeon-cli --bin aeon-rust -- inspect file.aeon --json --annotations --portable-aes --include-headers
 cargo run -p aeon-cli --bin aeon-rust -- fmt file.aeon
 cargo run -p aeon-cli --bin aeon-rust -- fmt --gp-covered file.aeon
@@ -101,8 +111,8 @@ for provider selection and exact coverage.
 ## Telex and Film v1 header mapping
 
 The Rust document Telex exporter and source document graph use the revised
-header mapping with `altopelago-aes-telex` 0.5.0. Both `aeon:poem = 1` and
-`aeon:header = { poem = 1 }` project to `header=$.poem`; the quoted body key
+header mapping with `altopelago-aes-telex` 0.5.0. Both `:poem = 1` and
+`:aeon = { poem = 1 }` project to `header=$.poem`. The quoted body key
 `"aeon:poem"` remains `path=$.["aeon:poem"]`. The named legacy compatibility
 adapter and explicit migration projector retain their older mapping for callers
 that select them. Ordinary Film uses the same header addresses as Telex.
@@ -168,7 +178,7 @@ the distinction between planning, representability and apply.
 [standalone positional Resolve](experiments/sansa-positional/README.md). It
 uses a pinned SANSA source revision and its own lockfile.
 
-The native address of `<extra>` in `aeon:header = { <extra> }` is
+The native address of `<extra>` in `:aeon = { <extra> }` is
 `$.<"aeon">.extra`. The AES v1 document projection emits that node with
 `header=$.extra` and `tag=extra`. Nested and body nodes keep
 their decoded tag. A quoted node name `<"aeon:extra">` is a distinct literal
@@ -281,7 +291,7 @@ crate README for local build and ownership details.
 ## Reference-safe canonical ordering
 
 The internal `aeon-canonical` crate defaults to the same `reference-safe-v1`
-contract as TypeScript and Python, covered by immutable canonical CTS 0.4:
+ordering as TypeScript and Python.
 
 ```rust
 use aeon_canonical::{CanonicalOrdering, CanonicalizeOptions, canonicalize_with_options};
@@ -297,19 +307,14 @@ assert!(result.errors.is_empty());
 This validates references in authored order, then emits the smallest eligible
 decoded key at every sortable scope. Header fields, root and object bindings,
 and metadata entries are sorted. List, tuple, and node-child positions remain
-unchanged. References are preserved, not evaluated; this does not approve
-datatypes, profiles, or schemas.
+unchanged. Core validates the source and its declared mode before rendering.
+References keep their authored targets. Schema validation remains separate.
 
-`limits` supplies native parser limits for both authored and rendered documents.
-`max_ordering_edges` caps distinct projected edges and defaults to 1,000,000.
-Failures return diagnostics and empty text. Authored heads on the structured
-header envelope currently return `CANONICAL_ORDERING_CONFLICT`; this emitter
-does not yet render those envelope heads.
-
-`canonicalize`, default options, the `fmt` CLI, native Python and WASM use
-reference-safe ordering. `CanonicalOrdering::LexicalV1` parses the same grammar
-and sorts named scopes by decoded key without validating reference availability.
-Historical canonical claims run against the artifact's pinned implementation.
+`limits` supplies Core source limits. `max_ordering_edges` caps distinct
+projected edges and defaults to 1,000,000. Failures return diagnostics and empty
+text. Use `aeon_canonical::legacy` for `CanonicalOrdering::LexicalV1` or
+replays of the historical canonical CTS 0.4 grammar. The existing native Python
+and WASM adapters retain their own pinned source contract.
 Integrity event hashing and SDK Telex canonicalization use their own contracts.
 
 Numeric datatype clarifiers now retain exact value-number semantics in all

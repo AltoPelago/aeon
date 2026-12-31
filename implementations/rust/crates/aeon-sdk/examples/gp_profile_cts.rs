@@ -94,7 +94,7 @@ fn main() {
                 CompileOptions {
                     mode: Some(mode),
                     datatype_policy: Some(datatype_policy),
-                    ..CompileOptions::default()
+                    ..CompileOptions::legacy()
                 },
             );
             let expected = &test["expected"];

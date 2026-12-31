@@ -161,7 +161,7 @@ for (const mode of ['strict', 'loose'] as const) {
 }
 
 test('runs Telex -> portable AES -> schema -> JSON materialization', () => {
-    const wire = compileToTelex('name = "AEON"\nvalues = [2, 3]\ncopy = ~values').telex;
+    const wire = compileToTelex('name = "AEON"\nvalues = [2, 3]\ncopy = ~values', { compile: { target: 'legacy' } }).telex;
     assert.ok(wire);
     const schema: SchemaV1 = {
         rules: [

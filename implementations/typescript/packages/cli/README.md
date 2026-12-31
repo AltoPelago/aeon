@@ -5,10 +5,16 @@ AEON documents.
 
 ## AEON source
 
-`check`, `inspect` and `fmt` default to the revised AEON 1.0 header and prose
+`check`, `inspect`, `fmt` and `finalize` default to the revised AEON 1.0 header and prose
 grammar. The equivalent explicit selector is `--target header-prose`. Use
 `--target legacy` for historical replay. A historical header can parse as
-a payload binding under the revised grammar.
+a payload binding under the revised grammar. Binding and integrity commands
+retain their historical grammar.
+
+`finalize` checks the complete source and declared mode before applying a
+JSON or Map projection. `--projected` alone selects no paths. Supply one
+`--include-path` per canonical path to select values. Selecting a symbolic
+mode in strict JSON reports `FINALIZE_JSON_PROFILE_SYMBOL`.
 
 `inspect --telex` writes tagged Telex 2. Send these bytes to a Telex 2 reader.
 The separate `telex` commands below consume Telex 1.
@@ -78,7 +84,7 @@ aeon fmt ./document.aeon --write
 `fmt` uses reference-safe canonical ordering and preserves an absent header. It rejects
 authored missing, forward and self references before sorting rather than
 repairing them. It does not evaluate references or enforce profile/schema
-policy. Use the canonical library's explicit `ordering: 'lexical-v1'` option
+policy. Use the canonical library's explicit `{ target: 'legacy', ordering: 'lexical-v1' }` options
 only when reproducing historical source bytes; the CLI has no compatibility
 ordering flag. Integrity hashing/receipt verification remains unchanged.
 
@@ -88,7 +94,7 @@ ordering flag. Integrity hashing/receipt verification remains unchanged.
 - `--sort-annotations` - sort annotations deterministically
 - `--scope payload|header|full` - choose finalization scope
 - `--projected` and `--include-path <path>` - materialize selected canonical paths
-- `--recovery` - permit partial tooling output with legacy inspection
+- `--recovery` - permit partial tooling output with legacy inspection or finalization
 - `--max-input-bytes <n>` - fail closed on oversized UTF-8 input
 - `--datatype-policy reserved_only|allow_custom` - control custom datatype acceptance
 - `--rich` - shortcut for `--datatype-policy allow_custom`

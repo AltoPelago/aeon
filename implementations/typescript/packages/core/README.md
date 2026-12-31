@@ -1,7 +1,9 @@
 # @altopelago/aeon-core
 
 For revised AEON 1.0, see [writing a revised document](../../../../docs/implementations/header-prose-consumers.md#writing-a-revised-document).
-Examples using `aeon:` directives describe the historical reader.
+In this checkout, `compile` defaults to `header-prose`. Omitted headers stay
+absent. For historical replay use `compile(input, { target: 'legacy' })`.
+An old `aeon:header` binding may be valid payload under the revised grammar.
 
 The canonical, safe entry point for AEON processing.
 
@@ -57,7 +59,7 @@ That is the production-safe default.
 Use recovery mode only when partial output is useful for editors or diagnostics:
 
 ```ts
-const result = compile(input, { recovery: true });
+const result = compile(input, { target: 'legacy', recovery: true });
 
 console.log(result.events); // may be partial
 console.log(result.errors); // all known issues
@@ -67,7 +69,10 @@ console.log(result.errors); // all known issues
 
 ### Typical next step
 
-If you need schema validation after compile, pass `result.events` to `@altopelago/aeos-core`.
+Call `checkDocumentConformance(result)` before schema validation. It returns
+the first diagnostic or failed authored claim, or `null` on success.
+`result.inspection` distinguishes an external mode override from the declared
+mode. Unsupported versions produce warnings.
 
 ### Interoperate through Telex
 
@@ -76,19 +81,24 @@ must cross a process or implementation boundary, or `exportTelex()` when you
 already have Core assignment events:
 
 ```ts
-import { compile, compileToTelex, exportTelex, parseTelex } from '@altopelago/aeon-core';
+import { compile, compileToTelex, exportTelex, decodeTelex2 } from '@altopelago/aeon-core';
 
 const native = compile('answer = 42');
 const wire = exportTelex(native.events);
-const portable = parseTelex(wire).records;
+const portable = decodeTelex2(new TextEncoder().encode(wire), { nodes: 'tagged' }).events;
 
 const direct = compileToTelex('answer = 42');
 console.log(direct.telex);
 ```
 
+Both exports default to tagged Telex 2. `compileToTelex` withholds output on
+a failed claim. For historical Telex 1 use `compileToTelex(input, { compile:
+{ target: 'legacy' } })` or `exportTelex(events, { target: 'legacy' })`.
+The standalone `parseTelex` still reads Telex 1.
+
 Headers are excluded by default. Set `includeHeaders: true` to use the explicit
 `aeon.document.v1` header plane. Its v1 addresses use the header member itself:
-`aeon:poem = "x"` and `aeon:header = { poem = "x" }` both produce
+`:poem = "x"` and `:aeon = { poem = "x" }` both produce
 `header=$.poem`. The quoted body key `"aeon:poem" = "x"` produces
 `path=$.["aeon:poem"]`.
 
@@ -142,7 +152,8 @@ Compiles an AEON document into Assignment Events.
 **Parameters:**
 - `input: string` — AEON document source text
 - `options?: CompileOptions`
-  - `recovery?: boolean` — Enable recovery mode (default: `false`)
+  - `target?: 'header-prose' | 'legacy'` — Select one source grammar
+  - `recovery?: boolean` — Enable legacy recovery mode (default: `false`)
   - `maxInputBytes?: number` — Maximum accepted UTF-8 input size before fail-closed rejection
   - `maxAttributeDepth?: number`
   - `maxSeparatorDepth?: number`

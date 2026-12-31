@@ -263,6 +263,7 @@ for (const fixture of contract.fixtures) {
         });
       }
       const { namespace } = readAeonNamespace(source, {
+        target: 'legacy',
         compile: fixture.compileOptions,
         namespace: { scope: scope as AeonNamespaceScope },
       });

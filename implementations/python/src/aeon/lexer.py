@@ -47,7 +47,7 @@ IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 class Lexer:
-    def __init__(self, source: str, *, header_prose: bool = False) -> None:
+    def __init__(self, source: str, *, header_prose: bool = True) -> None:
         self.header_prose = header_prose
         self.source = source
         self.offset = 0
@@ -984,5 +984,5 @@ class Lexer:
         return bool(body) and not body.startswith("_") and not body.endswith("_") and "__" not in body
 
 
-def tokenize(source: str, *, header_prose: bool = False) -> LexResult:
+def tokenize(source: str, *, header_prose: bool = True) -> LexResult:
     return Lexer(source, header_prose=header_prose).tokenize()

@@ -6,7 +6,7 @@ use aeon_aeos::{
 };
 use aeon_canonical::{
     CanonicalOrdering, CanonicalWarning, CanonicalizeOptions, canonicalize_telex,
-    canonicalize_with_newline_warnings, canonicalize_with_options,
+    legacy::{canonicalize_with_newline_warnings, canonicalize_with_options},
 };
 use aeon_core::{
     BehaviorMode, CompileOptions, CompileResult as CoreCompileResult, DatatypePolicy,

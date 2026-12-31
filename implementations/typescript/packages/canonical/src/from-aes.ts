@@ -1,6 +1,6 @@
 import { createHeaderRootPath, formatPath, type AssignmentEvent, type AttributeEntry } from '@altopelago/aeon-aes';
 import { tokenize, type Span } from '@altopelago/aeon-lexer';
-import { AttributeDepthExceededError, NestingDepthExceededError, parse, type Attribute, type AttributeValue, type Binding, type Document, type Header, type ParserOptions, type TypeAnnotation, type Value } from '@altopelago/aeon-parser';
+import { AttributeDepthExceededError, NestingDepthExceededError, isValidProse, parse, ParserError, type Attribute, type AttributeValue, type Binding, type Document, type Header, type ParserOptions, type TypeAnnotation, type Value } from '@altopelago/aeon-parser';
 
 export interface CanonicalAesInput {
     readonly events: readonly AssignmentEvent[];
@@ -28,7 +28,7 @@ type Metadata = Pick<AttributeEntry, 'structuralId' | 'datatype' | 'annotations'
 type Head = Pick<Binding, 'structuralId' | 'datatype' | 'attributes'>;
 type ReadDatatype = (datatype: string, span: Span, path: string) => TypeAnnotation;
 
-type DepthLimits = Required<Pick<ParserOptions, 'maxAttributeDepth' | 'maxValueNestingDepth'>>;
+type DepthLimits = Required<Pick<ParserOptions, 'maxAttributeDepth' | 'maxValueNestingDepth'>> & Pick<ParserOptions, 'target'>;
 type ReadContext = DepthLimits & { readonly readDatatype: ReadDatatype };
 
 const emptyHead: Head = { structuralId: null, datatype: null, attributes: [] };
@@ -197,6 +197,11 @@ function readHead(
 }
 
 function checkedValueDepth(value: Value, parentDepth: number, limits: DepthLimits): number {
+    // Reject edits that would change literal kind or payload when read back.
+    if ((value.type === 'ProseLiteral' && (!limits.target || !isValidProse(value.value)))
+        || (value.type === 'StringLiteral' && value.trimticks && limits.target)) {
+        throw new ParserError('Invalid native prose value for this grammar', value.span, 'CANONICAL_INVALID_AES');
+    }
     switch (value.type) {
         case 'ObjectNode':
         case 'ListNode':
@@ -265,7 +270,7 @@ function datatypeReader(options: ParserOptions): ReadDatatype {
         // Native head metadata stores the descriptor as text. Reuse the AEON
         // grammar, including exact numeric clarifiers, to recover its annotation.
         const prefix = 'value:';
-        const lexed = tokenize(`${prefix}${datatype} = 0`);
+        const lexed = tokenize(`${prefix}${datatype} = 0`, options.target ? { target: options.target } : {});
         const parsed = parse(lexed.tokens, options);
         const annotation = parsed.document?.bindings[0]?.datatype;
         if (lexed.errors.length || parsed.errors.length || !annotation

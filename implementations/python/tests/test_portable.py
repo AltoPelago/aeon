@@ -58,7 +58,7 @@ class PortableProjectionTests(unittest.TestCase):
 
     def test_named_legacy_adapter_keeps_headers_opt_in(self) -> None:
         source = 'aeon:mode = "transport"\r\na = 1'
-        result = compile_source(source)
+        result = compile_source(source, CompileOptions(target="legacy"))
         self.assertEqual([], result.errors)
         body = adapt_python_assignment_events_to_portable_aes(result.events, header=result.header)
         self.assertEqual(["$.a"], [event.get("path") for event in body["events"]])
@@ -88,7 +88,7 @@ class PortableProjectionTests(unittest.TestCase):
         result = compile_source(
             'aeon:header = {\n  mode = "transport"\n'
             '  conventions = ["one", "two"]\n}\na = 1\n',
-            CompileOptions(mode="transport"),
+            CompileOptions(target="legacy", mode="transport"),
         )
         self.assertEqual([], result.errors)
 
@@ -121,7 +121,7 @@ class PortableProjectionTests(unittest.TestCase):
         )
 
     def test_revised_header_node_tag_matches_its_decoded_address(self) -> None:
-        result = compile_source('aeon:header = { <"aeon:custom"("header")>, <"aeon:"> }')
+        result = compile_source('aeon:header = { <"aeon:custom"("header")>, <"aeon:"> }', CompileOptions(target="legacy"))
         self.assertEqual([], result.errors)
         revised = adapt_python_assignment_events_to_portable_aes(
             result.events, header=result.header, include_headers=True, header_mapping="revised",
@@ -132,7 +132,7 @@ class PortableProjectionTests(unittest.TestCase):
             adapt_python_assignment_events_to_portable_aes(result.events, header_mapping="unknown")
 
     def test_same_name_quoted_aeon_prefix_key_remains_in_the_body_plane(self) -> None:
-        result = compile_source('aeon:mode = "transport"\n"aeon:mode" = 1\n')
+        result = compile_source('aeon:mode = "transport"\n"aeon:mode" = 1\n', CompileOptions(target="legacy"))
         self.assertEqual([], result.errors)
         self.assertEqual(["aeon:mode"], [event["key"] for event in result.events])
         self.assertEqual(["body"], [event["sourcePlane"] for event in result.events])
@@ -314,7 +314,7 @@ class PortableProjectionTests(unittest.TestCase):
 
     def test_named_header_tags_are_qualified_in_the_header_plane(self) -> None:
         source = 'aeon:header = { <"aeon:custom"("header")>, <"aeon:"> }\n<"aeon:custom"("body")>'
-        compiled = compile_source(source)
+        compiled = compile_source(source, CompileOptions(target="legacy"))
         self.assertEqual([], compiled.errors)
         for events in (compiled.events, compiled.internal_events):
             records = adapt_python_assignment_events_to_portable_aes(
@@ -330,7 +330,7 @@ class PortableProjectionTests(unittest.TestCase):
                 (None, '$.["aeon:custom"]', "aeon:custom"),
             ], tagged)
         for fields in ('<custom>, <"aeon:custom">', 'custom=1, <"aeon:custom">'):
-            collided = compile_source(f"aeon:header = {{ {fields} }}")
+            collided = compile_source(f"aeon:header = {{ {fields} }}", CompileOptions(target="legacy"))
             self.assertEqual(["DUPLICATE_KEY"], [error.code for error in collided.errors])
 
     def test_uses_canonical_quoted_object_members_in_attribute_space(self) -> None:

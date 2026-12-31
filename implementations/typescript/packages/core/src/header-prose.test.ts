@@ -116,11 +116,11 @@ describe('header and prose development grammar', () => {
     });
 
     it('selects one grammar and retains literal prefixes and omitted declarations', () => {
-        assert.equal(compile('aeon:mode="strict"\nx=1').errors[0]?.code, 'UNTYPED_VALUE_IN_STRICT_MODE');
-        const payload = compile('aeon:mode="strict"\nx=1', { target: 'header-prose' });
+        assert.equal(compile('aeon:mode="strict"\nx=1', { target: 'legacy' }).errors[0]?.code, 'UNTYPED_VALUE_IN_STRICT_MODE');
+        const payload = compile('aeon:mode="strict"\nx=1');
         assert.equal(payload.inspection?.declaredMode, null);
         assert.deepEqual(payload.events.map(event => formatPath(event.path)), ['$.aeon', '$.x']);
-        assert.ok(compile(':profile="core"').errors.length);
+        assert.ok(compile(':profile="core"', { target: 'legacy' }).errors.length);
         const expanded = inspectAeon(':aeon={profile="core", "aeon:m"=>`  A`}\n"aeon:m"=`  A`');
         const projected = adaptTypeScriptAssignmentEventsToPortableAes(expanded.events, {
             includeHeaders: true, headerMapping: 'revised',

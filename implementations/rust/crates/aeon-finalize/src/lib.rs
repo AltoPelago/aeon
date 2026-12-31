@@ -115,6 +115,7 @@ type NumberCheck = fn(&str, &str) -> bool;
 type LiteralCheck = fn(&str, &Value) -> Option<&'static str>;
 
 struct MaterializationTracker {
+    full_scope: bool,
     check_number: Option<NumberCheck>,
     check_literal: Option<LiteralCheck>,
     max_materialized_weight: Option<usize>,
@@ -128,6 +129,7 @@ struct MaterializationTracker {
 impl MaterializationTracker {
     fn new(max_materialized_weight: Option<usize>, max_reference_depth: Option<usize>) -> Self {
         Self {
+            full_scope: false,
             check_number: None,
             check_literal: None,
             max_materialized_weight,
@@ -187,9 +189,11 @@ pub fn finalize_into<T: DeserializeOwned>(
 
 pub fn from_aeon_str<T: DeserializeOwned>(
     source: &str,
-    compile_options: CompileOptions,
+    mut compile_options: CompileOptions,
     finalize_options: FinalizeOptions,
 ) -> Result<T, MaterializeError> {
+    compile_options.shallow_event_values = false;
+    compile_options.include_event_annotations = true;
     let compiled = compile(source, compile_options);
     if !compiled.errors.is_empty() {
         return Err(MaterializeError::Compile(compiled.errors));
@@ -227,14 +231,17 @@ pub fn finalize_json_with_literal_checks(
     let mut active_paths = BTreeSet::new();
     let mut tracker =
         MaterializationTracker::new(options.max_materialized_weight, options.max_reference_depth);
+    tracker.full_scope = options.scope == FinalizeScope::Full;
     tracker.check_number = check_number;
     tracker.check_literal = check_literal;
     let projection = Projection::new(options.materialization, options.include_paths.clone());
     let path_values = index_event_values(events);
 
     let payload = if matches!(options.scope, FinalizeScope::Payload | FinalizeScope::Full) {
-        payload_to_json(
+        plane_to_json(
             events,
+            SourcePlane::Body,
+            options.scope,
             &projection,
             &path_values,
             options.mode,
@@ -247,7 +254,27 @@ pub fn finalize_json_with_literal_checks(
         JsonValue::Object(Map::new())
     };
 
-    let header = if matches!(options.scope, FinalizeScope::Header | FinalizeScope::Full) {
+    // Revised events retain a complete header including field annotations.
+    // Historical compiles provide the top-level fields separately.
+    let header = if options.scope == FinalizeScope::Payload {
+        JsonValue::Object(Map::new())
+    } else if events
+        .iter()
+        .any(|e| e.source_plane == SourcePlane::Header && e.path.segments.len() == 3)
+    {
+        plane_to_json(
+            events,
+            SourcePlane::Header,
+            options.scope,
+            &projection,
+            &path_values,
+            options.mode,
+            &mut errors,
+            &mut warnings,
+            &mut active_paths,
+            &mut tracker,
+        )
+    } else {
         header_to_json(
             options.header.as_ref(),
             &projection,
@@ -259,8 +286,6 @@ pub fn finalize_json_with_literal_checks(
             &mut active_paths,
             &mut tracker,
         )
-    } else {
-        JsonValue::Object(Map::new())
     };
 
     let document = match options.scope {
@@ -515,8 +540,10 @@ fn header_to_json(
     JsonValue::Object(object)
 }
 
-fn payload_to_json(
+fn plane_to_json(
     events: &[AssignmentEvent],
+    plane: SourcePlane,
+    scope: FinalizeScope,
     projection: &Projection,
     path_values: &ReferenceTargets<'_>,
     mode: FinalizeMode,
@@ -528,14 +555,40 @@ fn payload_to_json(
     let mut document = Map::new();
     let mut attrs = Map::new();
     for event in events {
-        if event.path.segments.len() != 2 {
+        if event.source_plane != plane {
             continue;
         }
-        let path = format_path(&event.path);
+        let (key, path) = match (plane, event.path.segments.as_slice()) {
+            (SourcePlane::Body, [_, _]) => {
+                let mut path = format_path(&event.path);
+                if scope == FinalizeScope::Full {
+                    path.insert_str(1, ".payload");
+                }
+                (&event.key, path)
+            }
+            (
+                SourcePlane::Header,
+                [
+                    _,
+                    aeon_core::PathSegment::Header,
+                    aeon_core::PathSegment::Member(key),
+                ],
+            ) => {
+                let root = if scope == FinalizeScope::Full {
+                    "$.header"
+                } else {
+                    "$"
+                };
+                (
+                    key,
+                    format!("{root}{}", aeon_core::render_member_segment(key)),
+                )
+            }
+            _ => continue,
+        };
         if !projection.includes(&path) {
             continue;
         }
-        let key = &event.key;
         if is_reserved_key(key) {
             errors.push(
                 Diagnostic::new("FINALIZE_RESERVED_KEY", format!("Reserved key: {key}"))
@@ -642,11 +695,18 @@ fn value_to_json(
 ) -> ProjectedValue {
     let mut projected = ProjectedValue::default();
     let whole = projection.selected(path);
+    // Selection and diagnostics use the output scope. Clone targets keep
+    // their source addresses even when a body key is named "payload".
+    let source_path = tracker
+        .full_scope
+        .then(|| path.strip_prefix("$.payload."))
+        .flatten()
+        .map(|suffix| format!("$.{suffix}"));
     let rendered = value_to_json_with_active_key(
         value,
         path,
         indexed,
-        path,
+        source_path.as_deref().unwrap_or(path),
         projection,
         path_values,
         mode,
@@ -2045,7 +2105,7 @@ mod tests {
     use serde::Deserialize;
 
     #[test]
-    fn finalizes_basic_payload_to_json() {
+    fn finalizes_basic_plane_to_json() {
         let source = "name = \"AEON\"\nflags = [true, false]\n";
         let result = compile(source, CompileOptions::default());
         let finalized = finalize_json(&result.events, FinalizeOptions::default());
@@ -2259,7 +2319,7 @@ mod tests {
 
     #[test]
     fn surfaced_string_ast_preserves_delimiters_and_trimtick_metadata() {
-        let result = compile(
+        let result = aeon_core::legacy::compile(
             "single = 'alpha'\nraw = `beta`\ntrim:trimtick = >`\n  one\n  two\n`\n",
             CompileOptions::default(),
         );
@@ -3185,8 +3245,10 @@ mod lazy_attribute_target_regressions {
                 (Some(1), Some(1), "FINALIZE_REFERENCE_BUDGET_EXCEEDED"),
             ] {
                 let mut errors = Vec::new();
-                payload_to_json(
+                plane_to_json(
                     &compiled.events,
+                    SourcePlane::Body,
+                    FinalizeScope::Payload,
                     &projection,
                     &targets,
                     FinalizeMode::Strict,
@@ -3202,8 +3264,10 @@ mod lazy_attribute_target_regressions {
                 );
             }
             let mut errors = Vec::new();
-            let result = payload_to_json(
+            let result = plane_to_json(
                 &compiled.events,
+                SourcePlane::Body,
+                FinalizeScope::Payload,
                 &projection,
                 &targets,
                 FinalizeMode::Strict,

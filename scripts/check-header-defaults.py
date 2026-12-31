@@ -26,6 +26,60 @@ CASES = {
 }
 
 
+SPLIT = ':x=>`  H`\nx=>`  hello`\nraw=`  hello`'
+PAYLOAD = {'x': 'hello', 'raw': '  hello'}
+# Map entries are compared in order, retaining representation kind and semantic value.
+FINALIZE_CASES = [
+    ('prose alone', 'x=>`  hello`', [], {'x': 'hello'}, [], []),
+    ('empty projection', SPLIT, ['--projected'], {}, [], []),
+    ('empty map', SPLIT, ['--map', '--projected'], [], [], []),
+    ('payload', SPLIT, [], PAYLOAD, [], []),
+    ('header', SPLIT, ['--scope', 'header'], {'x': 'H'}, [], []),
+    ('full', SPLIT, ['--scope', 'full'], {'header': {'x': 'H'}, 'payload': PAYLOAD}, [], []),
+    ('empty', '', ['--scope', 'full'], {'header': {}, 'payload': {}}, [], []),
+    ('ordinary key', 'aeon:header={mode:string="strict"}', [], {'aeon': {'mode': 'strict'}}, [], []),
+    ('projected', SPLIT, ['--projected', '--include-path', '$.x'], {'x': 'hello'}, [], []),
+    ('full projection', SPLIT, ['--scope', 'full', '--projected', '--include-path', '$.payload.x'],
+     {'header': {}, 'payload': {'x': 'hello'}}, [], []),
+    ('map', SPLIT, ['--map', '--scope', 'full', '--projected', '--include-path', '$.header.x',
+                    '--include-path', '$.payload.x'],
+     [('$.header.x', 'ProseLiteral', 'H'), ('$.payload.x', 'ProseLiteral', 'hello')], [], []),
+    ('strict JSON', ':mode=|transport|', ['--scope', 'header', '--transport'],
+     {'mode': 'transport'}, ['FINALIZE_JSON_PROFILE_SYMBOL'], []),
+    ('loose JSON', ':mode=|transport|', ['--scope', 'header', '--transport', '--loose'],
+     {'mode': 'transport'}, [], ['FINALIZE_JSON_PROFILE_SYMBOL']),
+    ('invalid claim', ':mode=|strict|\nx=1', ['--transport'], None, ['UNTYPED_VALUE_IN_STRICT_MODE'], []),
+    ('invalid header', ':profile=>`Hello`\nx=1', ['--map', '--projected', '--include-path', '$.x'],
+     None, ['DATATYPE_LITERAL_MISMATCH'], []),
+    ('capability', ':version=^3.0\nx=1', [], {'x': 1}, [], ['UNSUPPORTED_VERSION']),
+]
+
+
+def check_finalize(root, commands):
+    failures = []
+    source = root / 'input.aeon'
+    for label, text, flags, expected, errors, warnings in FINALIZE_CASES:
+        source.write_bytes(text.encode())
+        for runtime, command in commands.items():
+            fmt = [] if '--map' in flags else ['--json']
+            result = subprocess.run([*command, 'finalize', str(source), *fmt, *flags],
+                                    timeout=30, capture_output=True)
+            try:
+                body = json.loads(result.stdout)
+                meta = body.get('meta') or {}
+                document = body['document']
+                if '--map' in flags and document is not None:
+                    document = [(e['path'], e['value']['type'], e['value']['value'])
+                                for e in document['entries']]
+                ok = (result.returncode == int(bool(errors)) and document == expected
+                      and [e['code'] for e in meta.get('errors', [])] == errors
+                      and [w['code'] for w in meta.get('warnings', [])] == warnings)
+            except (ValueError, KeyError, TypeError, AttributeError):
+                ok = False
+            if not ok:
+                failures.append(f'{runtime} finalize {label} (exit {result.returncode})')
+    return failures
+
 
 def check_boundaries(root, commands):
     """Exercise policy precedence and presentation separately from the 60 source checks."""
@@ -133,6 +187,10 @@ def main():
                     if not ok:
                         failures.append(f'{runtime} {action[0]} {name} (exit {result.returncode})')
     print(f'{len(CASES)} documents × {len(commands)} CLIs × 2 commands, {len(failures)} failures')
+    with tempfile.TemporaryDirectory() as root:
+        issues = check_finalize(Path(root), commands)
+    print(f'{len(FINALIZE_CASES)} Finalize checks × {len(commands)} CLIs, {len(issues)} failures')
+    failures.extend(issues)
     if args.boundaries:
         with tempfile.TemporaryDirectory() as root:
             issues = check_boundaries(Path(root), commands)

@@ -134,7 +134,7 @@ class TelexConformanceTests(unittest.TestCase):
 
     def test_header_projection_is_explicit_and_preserves_order(self) -> None:
         source = 'aeon:mode = "strict"\naeon:encoding = "utf-8"\nvalue:number = 1'
-        compiled = compile_source(source)
+        compiled = compile_source(source, CompileOptions(target="legacy"))
         self.assertEqual([], compiled.errors)
 
         without_headers = parse_telex(export_telex(compiled.events, header=compiled.header))
@@ -165,7 +165,7 @@ class TelexConformanceTests(unittest.TestCase):
         ]
         for source, header_address, header_key in cases:
             with self.subTest(source=source):
-                compiled = compile_source(source)
+                compiled = compile_source(source, CompileOptions(target="legacy"))
                 self.assertEqual([], compiled.errors)
                 wire = export_telex(compiled.events, header=compiled.header, include_headers=True)
                 self.assertTrue(validate_telex(wire)["valid"])
@@ -355,7 +355,7 @@ class TelexConformanceTests(unittest.TestCase):
 
     def test_sdk_loads_and_writes_telex_without_aeon_reparse(self) -> None:
         encoded = aeon_to_telex("answer:number = 42")
-        loaded = load_telex_text(encoded)
+        loaded = load_telex_text(encoded, TelexLoadOptions(version=2))
         self.assertTrue(loaded.ok, loaded.errors)
         self.assertEqual(42, loaded.document["answer"])
 
@@ -371,7 +371,7 @@ class TelexConformanceTests(unittest.TestCase):
         source = "\ufeffanswer = \"😀\""
         source_bytes = source.encode("utf-8")
         encoded = aeon_to_telex(source, source_bytes=source_bytes)
-        parsed = parse_telex(encoded)
+        parsed = parse_telex(encoded, version=2)
 
         self.assertEqual(1, len(parsed.records))
         self.assertEqual(

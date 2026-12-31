@@ -1,7 +1,7 @@
-//! Test adapter for default and explicitly selected canonical source APIs.
+//! Historical canonical 0.4 source ordering adapter.
 use std::io::{self, Read};
 
-use aeon_canonical::{CanonicalOrdering, CanonicalizeOptions, canonicalize_with_options};
+use aeon_canonical::{CanonicalOrdering, CanonicalizeOptions, legacy::canonicalize_with_options};
 use serde_json::json;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

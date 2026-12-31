@@ -1295,7 +1295,7 @@ mod tests {
 
         for fixture in contract["fixtures"].as_array().expect("fixtures") {
             let options = &fixture["compileOptions"];
-            let mut compile_options = CompileOptions::default();
+            let mut compile_options = CompileOptions::legacy();
             if let Some(depth) = options["maxAttributeDepth"].as_u64() {
                 compile_options.max_attribute_depth = depth as usize;
             }
@@ -2096,7 +2096,7 @@ mod child_identity_tests {
     fn compiled_header_field_identities_stay_in_their_document_plane() {
         let document = Arc::new(
             AeonDocument::compile(
-                "aeon:header={value\\head\\=1}\n\"aeon:value\"\\body\\=2",
+                ":aeon={value\\head\\=1}\n\"aeon:value\"\\body\\=2",
                 CompileOptions::default(),
             )
             .expect("valid regression fixture"),

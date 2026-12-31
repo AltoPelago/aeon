@@ -161,11 +161,11 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual("`", result.events[0]["value"]["value"])
 
     def test_typed_clone_reference_uses_referenced_value_kind(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nref_source_num:number = 99\nclone001:number = ~ref_source_num')
+        result = compile_source(':mode = |strict|\nref_source_num:number = 99\nclone001:number = ~ref_source_num')
         self.assertEqual([], result.errors)
 
     def test_typed_pointer_reference_uses_referenced_value_kind(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nref_source_num:number = 99\npointer001:number = ~>ref_source_num')
+        result = compile_source(':mode = |strict|\nref_source_num:number = 99\npointer001:number = ~>ref_source_num')
         self.assertEqual([], result.errors)
 
     def test_structured_header_metadata_is_control_plane_in_strict_mode(self) -> None:
@@ -176,12 +176,12 @@ class CoreCompileTests(unittest.TestCase):
             '  profile = "aeon.gp.profile.v1"\n'
             '  schema = "altopelago.example.schema.v1"\n'
             '}\n'
-            'name:string = "AEON"'
+            'name:string = "AEON"', CompileOptions(target="legacy")
         )
         self.assertEqual([], result.errors)
 
     def test_consumer_selected_transport_mode_overrides_declared_strict_mode(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nname = "AEON"', CompileOptions(mode="transport"))
+        result = compile_source(':mode = |strict|\nname = "AEON"', CompileOptions(mode="transport"))
         self.assertEqual([], result.errors)
 
     def test_list_emits_indexed_paths(self) -> None:
@@ -249,7 +249,7 @@ class CoreCompileTests(unittest.TestCase):
 
     def test_anonymous_typed_value_rejections(self) -> None:
         for source in [
-            ":n = 3",
+            "x = 1\n:n = 3",
             "a:n = :n = 3",
             "a:list = [:n = :n = 3]",
             "<a:node(:n = :n = 3)>",
@@ -288,38 +288,38 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual("Expected top-level binding delimiter", result.errors[0].message)
 
     def test_custom_datatype_rejected_in_strict_header(self) -> None:
-        source = 'aeon:mode = "strict"\ncolor:stroke = #ff00ff'
+        source = ':mode = |strict|\ncolor:stroke = #ff00ff'
         result = compile_source(source)
         self.assertEqual(["CUSTOM_DATATYPE_NOT_ALLOWED"], [error.code for error in result.errors])
 
     def test_custom_datatype_allowed_with_policy(self) -> None:
-        source = 'aeon:mode = "strict"\ncolor:stroke = #ff00ff'
+        source = ':mode = |strict|\ncolor:stroke = #ff00ff'
         result = compile_source(source, CompileOptions(datatype_policy="allow_custom"))
         self.assertEqual([], result.errors)
 
     def test_strict_mode_rejects_custom_toggle_alias_even_with_allow_custom(self) -> None:
         source = 'aeon:mode = "strict"\ns:myToggle = on'
-        result = compile_source(source, CompileOptions(datatype_policy="allow_custom"))
+        result = compile_source(source, CompileOptions(target="legacy", datatype_policy="allow_custom"))
         self.assertEqual(["CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED"], [error.code for error in result.errors])
 
     def test_custom_datatype_allowed_in_transport_mode_by_default(self) -> None:
-        source = 'aeon:mode = "transport"\ncolor:stroke = #ff00ff'
+        source = ':mode = |transport|\ncolor:stroke = #ff00ff'
         result = compile_source(source)
         self.assertEqual([], result.errors)
 
     def test_custom_mode_requires_typed_values(self) -> None:
-        source = 'aeon:mode = "custom"\ncolor = #ff00ff'
+        source = ':mode = |custom|\ncolor = #ff00ff'
         result = compile_source(source)
         self.assertEqual(["UNTYPED_VALUE_IN_STRICT_MODE"], [error.code for error in result.errors])
 
     def test_custom_mode_allows_custom_datatypes_by_default(self) -> None:
-        source = 'aeon:mode = "custom"\ncolor:stroke = #ff00ff'
+        source = ':mode = |custom|\ncolor:stroke = #ff00ff'
         result = compile_source(source)
         self.assertEqual([], result.errors)
 
     def test_custom_mode_allows_literal_words_as_custom_datatype_names(self) -> None:
         source = "\n".join([
-            'aeon:mode = "custom"',
+            ':mode = |custom|',
             "a:yes = yes",
             "b:no = no",
             "c:on = on",
@@ -335,18 +335,18 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual(["yes", "no", "on", "off", "true", "false", "list<yes>"], datatypes)
 
     def test_custom_mode_allows_custom_toggle_aliases(self) -> None:
-        source = 'aeon:mode = "custom"\ns:myToggle = on'
+        source = ':mode = |custom|\ns:myToggle = on'
         result = compile_source(source)
         self.assertEqual([], result.errors)
 
     def test_custom_mode_rejects_removed_toggle_datatype_spelling(self) -> None:
         source = 'aeon:mode = "custom"\ns:switch = on'
-        result = compile_source(source)
+        result = compile_source(source, CompileOptions(target="legacy"))
         self.assertEqual(["CUSTOM_TOGGLE_ALIAS_NOT_ALLOWED"], [error.code for error in result.errors])
 
     def test_prose_reserved_alias_accepts_trimticks_in_strict_mode(self) -> None:
         source = 'aeon:mode = "strict"\nbody:prose = >`\n  # Heading\n\n  Markdown-ish content.\n`'
-        result = compile_source(source)
+        result = compile_source(source, CompileOptions(target="legacy"))
         self.assertEqual([], result.errors)
         body = next(event for event in result.events if event["path"] == "$.body")
         self.assertEqual("prose", body["datatype"])
@@ -354,7 +354,7 @@ class CoreCompileTests(unittest.TestCase):
 
     def test_trimticks_adopt_exact_tab_gutters(self) -> None:
         source = "note:trimtick = >`\n\t\tfirst\n\t\t\tsecond\n\t\tthird\n`"
-        result = compile_source(source)
+        result = compile_source(source, CompileOptions(target="legacy"))
         self.assertEqual([], result.errors)
         self.assertEqual("first\n\tsecond\nthird", result.events[0]["value"]["value"])
         self.assertEqual(
@@ -373,18 +373,18 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual(["SYNTAX_ERROR"], [error.code for error in result.errors])
 
     def test_custom_mode_enforces_switch_typing(self) -> None:
-        source = 'aeon:mode = "custom"\ndebug = yes'
+        source = ':mode = |custom|\ndebug = yes'
         result = compile_source(source)
         self.assertEqual(["UNTYPED_VALUE_IN_STRICT_MODE"], [error.code for error in result.errors])
 
     def test_reserved_radix12_alias_allowed_in_strict_mode(self) -> None:
-        source = "aeon:mode = \"strict\"\nclock:radix12 = %AB10"
+        source = ":mode = |strict|\nclock:radix12 = %AB10"
         result = compile_source(source)
         self.assertEqual([], result.errors)
         self.assertEqual("radix12", result.events[0]["datatype"])
 
     def test_radix16_and_hex_are_distinct_in_strict_mode(self) -> None:
-        header = 'aeon:mode = "strict"\n'
+        header = ':mode = |strict|\n'
         result = compile_source(header + "r:radix16 = %00_A.F\ncolor:hex = #ff00aa")
         self.assertEqual([], result.errors)
         self.assertEqual(
@@ -397,12 +397,12 @@ class CoreCompileTests(unittest.TestCase):
                 self.assertEqual(["DATATYPE_LITERAL_MISMATCH"], [error.code for error in rejected.errors])
 
     def test_reserved_radix_brackets_allowed_in_strict_mode(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nr:radix[2] = %0101')
+        result = compile_source(':mode = |strict|\nr:radix[2] = %0101')
         self.assertEqual([], result.errors)
         self.assertEqual("radix[2]", result.events[0]["datatype"])
 
     def test_leading_dot_radix_literals_are_allowed(self) -> None:
-        result = compile_source('aeon:mode = "strict"\na:radix = %-.3\nb:radix = %+.1\nc:radix = %.1')
+        result = compile_source(':mode = |strict|\na:radix = %-.3\nb:radix = %+.1\nc:radix = %.1')
         self.assertEqual([], result.errors)
 
     def test_core_preserves_reserved_scalar_generics(self) -> None:
@@ -417,13 +417,13 @@ class CoreCompileTests(unittest.TestCase):
         for fixture in fixtures:
             source = fixture["source"]
             with self.subTest(source=source):
-                core = compile_source(source)
+                core = compile_source(source, CompileOptions(target="legacy"))
                 self.assertEqual([], core.errors)
                 for profile in ("set.to.eleven.v1", "aeon.gp.profile.v1"):
                     expected = [] if profile == "set.to.eleven.v1" else fixture["errors"]
                     for selected in (
-                        compile_source(source, CompileOptions(profile=profile)),
-                        compile_source(f'aeon:profile="{profile}"\n{source}'),
+                        compile_source(source, CompileOptions(target="legacy", profile=profile)),
+                        compile_source(f'aeon:profile="{profile}"\n{source}', CompileOptions(target="legacy")),
                     ):
                         self.assertEqual(expected, [{"code": e.code, "path": e.path} for e in selected.errors])
                         if expected:
@@ -450,7 +450,7 @@ class CoreCompileTests(unittest.TestCase):
             ('a:symbol<1> = |approved|', "SYNTAX_ERROR"),
             ('a:string<Locale>["en", "AU"] = "hello"', "CLARIFIER_VALUES_EXCEEDED"),
             ('a:string<Language, Region> = "hello"', "GENERIC_ARGUMENTS_EXCEEDED"),
-            ('aeon:mode = "strict"\na:node<radix[2]> = 1', "DATATYPE_LITERAL_MISMATCH"),
+            (':mode = |strict|\na:node<radix[2]> = 1', "DATATYPE_LITERAL_MISMATCH"),
         ):
             with self.subTest(source=source):
                 result = compile_source(source, options)
@@ -458,7 +458,7 @@ class CoreCompileTests(unittest.TestCase):
                 self.assertEqual([], result.events)
 
         result = compile_source(
-            'aeon:profile="aeon.gp.profile.v1"\na:string<Locale>["en", 9007199254740993] = "hello"',
+            ':profile="aeon.gp.profile.v1"\na:string<Locale>["en", 9007199254740993] = "hello"',
             CompileOptions(profile="set.to.eleven.v1", max_clarifier_values=2),
         )
         self.assertEqual([], result.errors)
@@ -483,7 +483,7 @@ class CoreCompileTests(unittest.TestCase):
 
     def test_reserved_datatype_clarifiers_are_preserved_without_core_meaning(self) -> None:
         result = compile_source(
-            'aeon:mode = "strict"\n'
+            ':mode = |strict|\n'
             "a:n[10] = 22\n"
             'b:string[333] = "hello world"\n'
             "r:radix2[4] = %111"
@@ -494,7 +494,7 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual("radix2[4]", result.events[2]["datatype"])
 
     def test_gp_profile_rejects_disallowed_datatype_clarifiers(self) -> None:
-        result = compile_source('aeon:profile = "aeon.gp.profile.v1"\na:n[3] = 3')
+        result = compile_source('aeon:profile = "aeon.gp.profile.v1"\na:n[3] = 3', CompileOptions(target="legacy"))
         self.assertEqual([], result.events)
         self.assertEqual(["PROFILE_DATATYPE_CLARIFIER_NOT_ALLOWED"], [error.code for error in result.errors])
 
@@ -505,7 +505,7 @@ class CoreCompileTests(unittest.TestCase):
             'separator_numeric:custom[2] = ^a2a\n'
             'radix_numeric:bits[2] = %10101\n'
             'radix_string:bits["binary"] = %10101\n',
-            CompileOptions(mode="strict", datatype_policy="allow_custom"),
+            CompileOptions(target="legacy", mode="strict", datatype_policy="allow_custom"),
         )
         self.assertEqual([], result.errors)
         body_events = [event for event in result.events if event["sourcePlane"] == "body"]
@@ -517,24 +517,24 @@ class CoreCompileTests(unittest.TestCase):
     def test_gp_profile_rejects_custom_clarifiers_for_other_literal_families(self) -> None:
         result = compile_source(
             'aeon:profile = "aeon.gp.profile.v1"\nvalue:custom["."] = "1.2.0"\n',
-            CompileOptions(mode="strict", datatype_policy="allow_custom"),
+            CompileOptions(target="legacy", mode="strict", datatype_policy="allow_custom"),
         )
         self.assertEqual([], result.events)
         self.assertEqual("PROFILE_DATATYPE_CLARIFIER_NOT_ALLOWED", result.errors[0].code)
 
     def test_gp_profile_validates_radix_datatype_clarifiers(self) -> None:
-        result = compile_source('aeon:profile = "aeon.gp.profile.v1"\nb:radix["hello"] = %01')
+        result = compile_source('aeon:profile = "aeon.gp.profile.v1"\nb:radix["hello"] = %01', CompileOptions(target="legacy"))
         self.assertEqual([], result.events)
         self.assertIn(result.errors[0].code, {"PROFILE_DATATYPE_CLARIFIER_INVALID", "SYNTAX_ERROR"})
 
     def test_gp_profile_allows_encoding_name_clarifiers(self) -> None:
         for datatype in ("encoding", "inline", "embed"):
             with self.subTest(datatype=datatype):
-                result = compile_source(f'aeon:profile = "aeon.gp.profile.v1"\ncode:{datatype}["base58"] = &FFF')
+                result = compile_source(f'aeon:profile = "aeon.gp.profile.v1"\ncode:{datatype}["base58"] = &FFF', CompileOptions(target="legacy"))
                 self.assertEqual([], result.errors)
 
     def test_gp_profile_rejects_invalid_encoding_name_clarifiers(self) -> None:
-        result = compile_source('aeon:profile = "aeon.gp.profile.v1"\ncode:encoding[58] = &FFF')
+        result = compile_source('aeon:profile = "aeon.gp.profile.v1"\ncode:encoding[58] = &FFF', CompileOptions(target="legacy"))
         self.assertEqual([], result.events)
         self.assertEqual(["PROFILE_DATATYPE_CLARIFIER_INVALID"], [error.code for error in result.errors])
 
@@ -546,7 +546,7 @@ class CoreCompileTests(unittest.TestCase):
     def test_reserved_object_aliases_allowed_in_strict_mode(self) -> None:
         for datatype in ("object", "obj", "envelope", "o"):
             with self.subTest(datatype=datatype):
-                source = f'aeon:mode = "strict"\nvalue:{datatype} = {{ answer:number = 42 }}'
+                source = f':mode = |strict|\nvalue:{datatype} = {{ answer:number = 42 }}'
                 result = compile_source(source)
                 self.assertEqual([], result.errors)
                 self.assertEqual(datatype, result.events[0]["datatype"])
@@ -555,7 +555,7 @@ class CoreCompileTests(unittest.TestCase):
     def test_reserved_separator_aliases_allowed_in_strict_mode(self) -> None:
         for datatype in ("sep",):
             with self.subTest(datatype=datatype):
-                source = f'aeon:mode = "strict"\nvalue:{datatype}["|"] = ^a|b'
+                source = f':mode = |strict|\nvalue:{datatype}["|"] = ^a|b'
                 result = compile_source(source)
                 self.assertEqual([], result.errors)
                 self.assertEqual(f'{datatype}["|"]', result.events[0]["datatype"])
@@ -569,7 +569,7 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual(r"|this has \| spaces|", result.events[0]["value"]["raw"])
 
     def test_symbol_datatype_is_reserved_in_strict_mode(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nstage:symbol = |approved|')
+        result = compile_source(':mode = |strict|\nstage:symbol = |approved|')
         self.assertEqual([], result.errors)
         self.assertEqual("SymbolicLiteral", result.events[0]["value"]["type"])
 
@@ -585,61 +585,61 @@ class CoreCompileTests(unittest.TestCase):
                 self.assertNotEqual([], result.errors)
 
     def test_symbol_datatype_rejects_string_literal(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nstage:symbol = "approved"')
+        result = compile_source(':mode = |strict|\nstage:symbol = "approved"')
         self.assertEqual(["DATATYPE_LITERAL_MISMATCH"], [error.code for error in result.errors])
 
     def test_gp_symbol_datatype_rejects_clarifiers(self) -> None:
-        result = compile_source('aeon:profile = "aeon.gp.profile.v1"\nstage:symbol["state"] = |approved|')
+        result = compile_source('aeon:profile = "aeon.gp.profile.v1"\nstage:symbol["state"] = |approved|', CompileOptions(target="legacy"))
         self.assertEqual(["PROFILE_DATATYPE_CLARIFIER_NOT_ALLOWED"], [error.code for error in result.errors])
 
         custom = compile_source(
             'aeon:profile = "aeon.gp.profile.v1"\nstage:status["state"] = |approved|',
-            CompileOptions(mode="strict", datatype_policy="allow_custom"),
+            CompileOptions(target="legacy", mode="strict", datatype_policy="allow_custom"),
         )
         self.assertEqual(["PROFILE_DATATYPE_CLARIFIER_NOT_ALLOWED"], [error.code for error in custom.errors])
 
     def test_unquoted_slash_separator_clarifiers_are_rejected(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nvalue:sep[/] = ^000.000')
+        result = compile_source(':mode = |strict|\nvalue:sep[/] = ^000.000')
         self.assertEqual(["SYNTAX_ERROR"], [error.code for error in result.errors])
 
     def test_reserved_caret_separator_clarifiers_are_allowed(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nleft:sep["^"] = ^a^b\nright:sep["^"] = ^a^b')
+        result = compile_source(':mode = |strict|\nleft:sep["^"] = ^a^b\nright:sep["^"] = ^a^b')
         self.assertEqual([], result.errors)
         self.assertEqual('sep["^"]', result.events[0]["datatype"])
         self.assertEqual('sep["^"]', result.events[1]["datatype"])
 
     def test_infinity_datatype_is_allowed_in_typed_modes(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nlimit:infinity = Infinity')
+        result = compile_source(':mode = |strict|\nlimit:infinity = Infinity')
         self.assertEqual([], result.errors)
         self.assertEqual("InfinityLiteral", result.events[0]["value"]["type"])
 
     def test_nan_datatype_is_allowed_in_typed_modes(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nvalue:nan = NaN')
+        result = compile_source(':mode = |strict|\nvalue:nan = NaN')
         self.assertEqual([], result.errors)
         self.assertEqual("NaNLiteral", result.events[0]["value"]["type"])
 
     def test_null_datatype_is_allowed_in_typed_modes(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nvalue:null = !none\nreason:null = !"postponed"')
+        result = compile_source(':mode = |strict|\nvalue:null = !none\nreason:null = !"postponed"')
         self.assertEqual([], result.errors)
         self.assertEqual("NullLiteral", result.events[0]["value"]["type"])
         self.assertEqual("NullLiteral", result.events[1]["value"]["type"])
 
     def test_not_set_null_sentinel_is_allowed_in_typed_modes(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nvalue:null = !notSet')
+        result = compile_source(':mode = |strict|\nvalue:null = !notSet')
         self.assertEqual([], result.errors)
         self.assertEqual("NullLiteral", result.events[0]["value"]["type"])
         self.assertEqual("notSet", result.events[0]["value"]["value"])
 
     def test_number_datatype_rejects_infinity_literal(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nlimit:number = Infinity')
+        result = compile_source(':mode = |strict|\nlimit:number = Infinity')
         self.assertEqual(["DATATYPE_LITERAL_MISMATCH"], [error.code for error in result.errors])
 
     def test_number_datatype_rejects_nan_literal(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nvalue:number = NaN')
+        result = compile_source(':mode = |strict|\nvalue:number = NaN')
         self.assertEqual(["DATATYPE_LITERAL_MISMATCH"], [error.code for error in result.errors])
 
     def test_null_datatype_rejects_number_literal(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nvalue:null = 0')
+        result = compile_source(':mode = |strict|\nvalue:null = 0')
         self.assertEqual(["DATATYPE_LITERAL_MISMATCH"], [error.code for error in result.errors])
 
     def test_removed_reserved_aliases_are_rejected_in_strict_mode(self) -> None:
@@ -649,7 +649,7 @@ class CoreCompileTests(unittest.TestCase):
         )
         for datatype, literal in cases:
             with self.subTest(datatype=datatype):
-                source = f'aeon:mode = "strict"\nvalue:{datatype} = {literal}'
+                source = f':mode = |strict|\nvalue:{datatype} = {literal}'
                 result = compile_source(source)
                 self.assertEqual(["CUSTOM_DATATYPE_NOT_ALLOWED"], [error.code for error in result.errors])
 
@@ -660,7 +660,7 @@ class CoreCompileTests(unittest.TestCase):
         )
         for source in cases:
             with self.subTest(source=source):
-                result = compile_source(f'aeon:mode = "strict"\n{source}')
+                result = compile_source(f':mode = |strict|\n{source}')
                 self.assertEqual(["SYNTAX_ERROR"], [error.code for error in result.errors])
 
     def test_wtc_accepts_common_references_with_dash_plus_and_decimal_points(self) -> None:
@@ -755,30 +755,30 @@ class CoreCompileTests(unittest.TestCase):
                 self.assertEqual(["INVALID_DATETIME"], [error.code for error in result.errors])
 
     def test_strict_mode_rejects_non_node_inline_node_head_datatypes(self) -> None:
-        result = compile_source('aeon:mode = "strict"\n<widget:contact("x")>')
+        result = compile_source('aeon:mode = "strict"\n<widget:contact("x")>', CompileOptions(target="legacy"))
         self.assertEqual(["INVALID_NODE_DATATYPE"], [error.code for error in result.errors])
 
     def test_strict_mode_allows_node_inline_node_head_datatype(self) -> None:
-        result = compile_source('aeon:mode = "strict"\n<widget:node("x")>')
+        result = compile_source(':mode = |strict|\n<widget:node("x")>')
         self.assertEqual([], result.errors)
 
     def test_strict_mode_accepts_embed_and_inline_as_reserved_encoding_aliases(self) -> None:
         for datatype in ("embed", "inline"):
             with self.subTest(datatype=datatype):
-                result = compile_source(f'aeon:mode = "strict"\npayload:{datatype} = &QmFzZTY0IQ==')
+                result = compile_source(f':mode = |strict|\npayload:{datatype} = &QmFzZTY0IQ==')
                 self.assertEqual([], result.errors)
 
     def test_transport_mode_allows_custom_inline_node_head_datatype(self) -> None:
-        result = compile_source('aeon:mode = "transport"\n<widget:pair("x", "y")>')
+        result = compile_source(':mode = |transport|\n<widget:pair("x", "y")>')
         self.assertEqual([], result.errors)
 
     def test_custom_mode_allows_custom_inline_node_head_datatype(self) -> None:
-        result = compile_source('aeon:mode = "custom"\n<widget:pair("x", "y")>')
+        result = compile_source(':mode = |custom|\n<widget:pair("x", "y")>')
         self.assertEqual([], result.errors)
 
     def test_parameterized_node_head_claims_are_preserved_without_core_enforcement(self) -> None:
         result = compile_source(
-            'aeon:mode = "strict"\n<title:node<string>(<span("hello")>)>'
+            ':mode = |strict|\n<title:node<string>(<span("hello")>)>'
         )
         self.assertEqual([], result.errors)
         node_value = result.events[0]["value"]
@@ -794,48 +794,48 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual(["x"], datatype["clarifiers"])
 
     def test_core_allows_scalar_values_for_generic_custom_datatypes(self) -> None:
-        result = compile_source('aeon:mode = "custom"\na:custom<custom> = 0')
+        result = compile_source(':mode = |custom|\na:custom<custom> = 0')
         self.assertEqual([], result.errors)
 
     def test_custom_mode_allows_list_and_tuple_values_for_generic_custom_datatypes(self) -> None:
-        list_result = compile_source('aeon:mode = "custom"\nb:custom<custom> = [2]')
+        list_result = compile_source(':mode = |custom|\nb:custom<custom> = [2]')
         self.assertEqual([], list_result.errors)
 
-        tuple_result = compile_source('aeon:mode = "custom"\nc:custom<custom> = (2)')
+        tuple_result = compile_source(':mode = |custom|\nc:custom<custom> = (2)')
         self.assertEqual([], tuple_result.errors)
 
     def test_custom_mode_allows_scalar_values_for_clarified_custom_datatypes(self) -> None:
-        radix_like_result = compile_source('aeon:mode = "custom"\nd:custom[3] = 3')
+        radix_like_result = compile_source(':mode = |custom|\nd:custom[3] = 3')
         self.assertEqual([], radix_like_result.errors)
 
-        separator_like_result = compile_source('aeon:mode = "custom"\ne:custom["."] = 3')
+        separator_like_result = compile_source(':mode = |custom|\ne:custom["."] = 3')
         self.assertEqual([], separator_like_result.errors)
 
     def test_custom_mode_allows_custom_radix_base_between_2_and_64(self) -> None:
-        result = compile_source('aeon:mode = "custom"\ns:custom[2] = %111')
+        result = compile_source(':mode = |custom|\ns:custom[2] = %111')
         self.assertEqual([], result.errors)
 
     def test_custom_mode_allows_numeric_clarifiers_outside_core_radix_meaning(self) -> None:
-        result = compile_source('aeon:mode = "custom"\ns:custom[1] = %111')
+        result = compile_source(':mode = |custom|\ns:custom[1] = %111')
         self.assertEqual([], result.errors)
 
     def test_custom_mode_allows_string_clarifiers_for_radix_literals(self) -> None:
-        result = compile_source('aeon:mode = "custom"\ns:custom["."] = %111')
+        result = compile_source(':mode = |custom|\ns:custom["."] = %111')
         self.assertEqual([], result.errors)
 
     def test_custom_mode_rejects_multi_bracket_custom_clarifier_list(self) -> None:
-        result = compile_source('aeon:mode = "custom"\ns:custom[1][2] = %111')
+        result = compile_source(':mode = |custom|\ns:custom[1][2] = %111')
         self.assertNotEqual([], result.errors)
 
     def test_custom_mode_allows_custom_separator_bindings_with_clarifiers(self) -> None:
-        separator_result = compile_source('aeon:mode = "custom"\ng:custom["."] = ^1.1.1')
+        separator_result = compile_source(':mode = |custom|\ng:custom["."] = ^1.1.1')
         self.assertEqual([], separator_result.errors)
 
-        ambiguous_result = compile_source('aeon:mode = "custom"\nh:custom[1] = ^1.1.1')
+        ambiguous_result = compile_source(':mode = |custom|\nh:custom[1] = ^1.1.1')
         self.assertEqual([], ambiguous_result.errors)
 
     def test_custom_mode_allows_generic_custom_datatypes_with_clarifiers(self) -> None:
-        result = compile_source('aeon:mode = "custom"\na:custom<custom>["."] = [2]')
+        result = compile_source(':mode = |custom|\na:custom<custom>["."] = [2]')
         self.assertEqual([], result.errors)
 
     def test_custom_mode_ignores_angle_brackets_inside_clarifiers(self) -> None:
@@ -865,7 +865,7 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual(["FORWARD_REFERENCE"], [error.code for error in result.errors])
 
     def test_late_structured_header_is_rejected(self) -> None:
-        result = compile_source('app:object = {\n  name:string = "playground"\n}\naeon:header = {\n  mode:string = "strict"\n}')
+        result = compile_source('app:object = {\n  name:string = "playground"\n}\naeon:header = {\n  mode:string = "strict"\n}', CompileOptions(target="legacy"))
         self.assertEqual(["SYNTAX_ERROR"], [error.code for error in result.errors])
 
     def test_recovery_keeps_typed_body_bindings_after_a_late_structured_header(self) -> None:
@@ -875,13 +875,13 @@ class CoreCompileTests(unittest.TestCase):
                     'first = 1\naeon:header = {version = "1"}\n'
                     f'aeon:{datatype} = "body"\nlast = 2'
                 )
-                result = compile_source(source, CompileOptions(recovery=True))
+                result = compile_source(source, CompileOptions(target="legacy", recovery=True))
                 self.assertEqual(["SYNTAX_ERROR"], [error.code for error in result.errors])
                 self.assertEqual(
                     [("$.first", None, "body"), ("$.aeon", datatype, "body"), ("$.last", None, "body")],
                     [(event["path"], event["datatype"], event["sourcePlane"]) for event in result.events],
                 )
-                rejected = compile_source(source)
+                rejected = compile_source(source, CompileOptions(target="legacy"))
                 self.assertEqual(["SYNTAX_ERROR"], [error.code for error in rejected.errors])
                 self.assertEqual([], rejected.events)
 
@@ -889,7 +889,7 @@ class CoreCompileTests(unittest.TestCase):
         result = compile_source(
             'aeon\n:\nyes = "header"\n'
             '"aeon:yes":string = "body"',
-            CompileOptions(mode="strict"),
+            CompileOptions(target="legacy", mode="strict"),
         )
         self.assertEqual([], result.errors)
         self.assertEqual(["yes"], result.header["order"])
@@ -911,7 +911,7 @@ class CoreCompileTests(unittest.TestCase):
         for field in ("mode", "true"):
             with self.subTest(field=field):
                 result = compile_source(
-                    f'aeon:header = {{ mode = "strict" }}\naeon:{field} = "strict"\nvalue:number = 1'
+                    f'aeon:header = {{ mode = "strict" }}\naeon:{field} = "strict"\nvalue:number = 1', CompileOptions(target="legacy")
                 )
                 self.assertEqual(["HEADER_CONFLICT"], [error.code for error in result.errors])
                 self.assertEqual(
@@ -925,7 +925,7 @@ class CoreCompileTests(unittest.TestCase):
             '  mode:\nstring = "strict"\n'
             '  encoding:string = "utf-8"\n'
             '}',
-            CompileOptions(max_separator_depth=8),
+            CompileOptions(target="legacy", max_separator_depth=8),
         )
         self.assertEqual([], result.errors)
         self.assertEqual([], result.events)
@@ -985,7 +985,7 @@ class CoreCompileTests(unittest.TestCase):
                 self.assertEqual("Invalid unicode escape", result.errors[0].message)
 
     def test_strict_mode_untyped_toggle_uses_aligned_message(self) -> None:
-        result = compile_source('aeon:mode = "strict"\ndebug = yes')
+        result = compile_source(':mode = |strict|\ndebug = yes')
         self.assertEqual(["UNTYPED_TOGGLE_LITERAL"], [error.code for error in result.errors])
         self.assertEqual(
             "Untyped toggle literal in typed mode: '$.debug' requires ':toggle' type annotation",
@@ -1019,7 +1019,7 @@ class CoreCompileTests(unittest.TestCase):
 
     def test_structural_newlines_inside_generic_and_separator_boundaries_are_accepted(self) -> None:
         result = compile_source(
-            'aeon:mode = "strict"\n'
+            ':mode = |strict|\n'
             'size\n'
             ':\n'
             'sep\n'
@@ -1109,7 +1109,7 @@ class CoreCompileTests(unittest.TestCase):
 
     def test_typed_attributes_check_terminal_kind_of_reference_chains(self) -> None:
         result = compile_source(
-            'aeon:mode = "transport"\n'
+            ':mode = |transport|\n'
             'target:list = [1]\n'
             'alias:list = ~>target\n'
             'item@{first:list = ~>alias, second:list = ~item.@.first, third:list = ~>item.@.second}:number = 1'
@@ -1123,7 +1123,7 @@ class CoreCompileTests(unittest.TestCase):
 
     def test_attribute_reference_chain_mismatch_reports_terminal_kind(self) -> None:
         result = compile_source(
-            'aeon:mode = "transport"\n'
+            ':mode = |transport|\n'
             'target:list = [1]\n'
             'alias:list = ~>target\n'
             'item@{value:number = ~>alias}:number = 1'
@@ -1150,12 +1150,12 @@ class CoreCompileTests(unittest.TestCase):
                 self.assertEqual(expected_lookups, lookup.call_count)
 
     def test_strict_mode_rejects_untyped_attribute_entries(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nb@{n=3}:n = 3')
+        result = compile_source(':mode = |strict|\nb@{n=3}:n = 3')
         self.assertIn("UNTYPED_VALUE_IN_STRICT_MODE", [error.code for error in result.errors])
         self.assertIn("$.b.@.n", [error.path for error in result.errors])
 
     def test_strict_mode_accepts_typed_attribute_entries(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nb@{n:number=3}:n = 3')
+        result = compile_source(':mode = |strict|\nb@{n:number=3}:n = 3')
         self.assertEqual([], result.errors)
 
     def test_singleton_tuple_literal_is_accepted(self) -> None:
@@ -1167,11 +1167,11 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual([], result.errors)
 
     def test_triple_alias_accepts_tuple_literals(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nedge:triple<string, string, string> = ("a", "b", "c")')
+        result = compile_source(':mode = |strict|\nedge:triple<string, string, string> = ("a", "b", "c")')
         self.assertEqual([], result.errors)
 
     def test_decimal_alias_accepts_radix_literals(self) -> None:
-        result = compile_source('aeon:mode = "strict"\nprice:decimal = %19.9900')
+        result = compile_source(':mode = |strict|\nprice:decimal = %19.9900')
         self.assertEqual([], result.errors)
 
     def test_empty_separator_literal_is_rejected(self) -> None:
@@ -1204,11 +1204,11 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual([], [error.code for error in result.errors])
 
     def test_invalid_temporal_literals_use_specific_error_codes(self) -> None:
-        result = compile_source("at:time = 24:00\nbad:date = 2025-02-29\ndt:wtc = 2025-01-01T09:30Z&/\n", CompileOptions(recovery=True))
+        result = compile_source("at:time = 24:00\nbad:date = 2025-02-29\ndt:wtc = 2025-01-01T09:30Z&/\n", CompileOptions(target="legacy", recovery=True))
         self.assertEqual(["INVALID_TIME", "INVALID_DATE", "INVALID_DATETIME"], [error.code for error in result.errors[:3]])
 
     def test_invalid_single_digit_hour_time_candidate_uses_invalid_time(self) -> None:
-        result = compile_source('aeon:mode = "transport"\na = 9:00\n')
+        result = compile_source(':mode = |transport|\na = 9:00\n')
         self.assertEqual(["INVALID_TIME"], [error.code for error in result.errors])
 
     def test_invalid_radix_literal_reports_invalid_number(self) -> None:
@@ -1216,11 +1216,11 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual(["INVALID_NUMBER"], [error.code for error in result.errors])
 
     def test_malformed_transport_hyphen_number_tail_uses_invalid_number(self) -> None:
-        result = compile_source('aeon:mode = "transport"\na = 1-1\n')
+        result = compile_source(':mode = |transport|\na = 1-1\n')
         self.assertEqual(["INVALID_NUMBER"], [error.code for error in result.errors])
 
     def test_custom_mode_untyped_toggle_uses_general_typed_mode_error(self) -> None:
-        result = compile_source('aeon:mode = "custom"\nflag = yes\n')
+        result = compile_source(':mode = |custom|\nflag = yes\n')
         self.assertEqual(["UNTYPED_VALUE_IN_STRICT_MODE"], [error.code for error in result.errors])
 
     def test_hex_literal_with_trailing_underscore_is_rejected(self) -> None:
@@ -1265,7 +1265,7 @@ class CoreCompileTests(unittest.TestCase):
         self.assertEqual(["SYNTAX_ERROR"], [error.code for error in result.errors])
 
     def test_structured_header_allows_newline_layout_between_key_tokens(self) -> None:
-        result = compile_source('aeon\n:\nheader = {\n  mode:\nstring = "strict"\n}\na:string = "ok"\n')
+        result = compile_source('aeon\n:\nheader = {\n  mode:\nstring = "strict"\n}\na:string = "ok"\n', CompileOptions(target="legacy"))
         self.assertEqual([], result.errors)
         self.assertEqual(["$.a"], [event["path"] for event in result.events])
         self.assertEqual("strict", result.header["fields"]["mode"].value)

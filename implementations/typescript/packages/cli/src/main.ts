@@ -69,7 +69,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { canonicalize, gpCoveredBytes, canonicalizeHeaderProse } from '@altopelago/aeon-canonical';
 import { adaptTypeScriptAssignmentEventsToPortableAes, aeonCompileLimits, aesStreamLimits, compile, compileBytes, readHistoricalHeader, type CompileOptions, exportTelex, finalizationLimits, loadAeonicLimits, telexLimits, VERSION, formatPath, type CompileResult, type AEONError, type AssignmentEvent } from '@altopelago/aeon-core';
-import { decodeFilm, DEFAULT_FILM_LIMITS, encodeTelex, parseTelex, validateTelex } from '@altopelago/aeon-aes';
+import { decodeFilm, DEFAULT_FILM_LIMITS, encodeTelex, parseAesPath, parseTelex, validateTelex } from '@altopelago/aeon-aes';
 import type { Span } from '@altopelago/aeon-lexer';
 import { finalizeJson, finalizeMap, finalizePortableJson, type Diagnostic, type FinalizeMeta, type FinalizedEntry, type FinalizeOptions } from '@altopelago/aeon-finalize';
 import {
@@ -114,11 +114,11 @@ const cliPackageRoot = path.resolve(__dirname, '..');
 const workspaceRoot = path.resolve(__dirname, '../../..');
 const repoRoot = path.resolve(__dirname, '../../../../../');
 
-const sourceCommand = ['check', 'inspect', 'fmt'].includes(command ?? '');
+const sourceCommand = ['check', 'inspect', 'fmt', 'finalize'].includes(command ?? '');
 const target = getFlagValue(args, '--target');
 if (args.includes('--target') && (!sourceCommand || (target !== 'header-prose' && target !== 'legacy')
     || args.filter(arg => arg === '--target').length !== 1)) {
-    console.error('Error: select one --target header-prose or legacy for check, inspect and fmt');
+    console.error('Error: select one --target header-prose or legacy for check, inspect, fmt and finalize');
     process.exit(2);
 }
 const headerProse = sourceCommand && target !== 'legacy';
@@ -198,8 +198,8 @@ Commands:
   film decode <file>         Decode and validate Film v1 as JSON
   film materialize <file>    Materialize complete Film v1 as JSON
   finalize <file>    Finalize AEON document to JSON
-  bind <file>        Run typed runtime binding with schema JSON
-  integrity validate <file>  Validate integrity envelope
+  bind <file>        Run typed runtime binding with schema JSON (legacy grammar)
+  integrity validate <file>  Validate integrity envelope (legacy grammar)
   integrity verify <file>    Verify integrity envelope hashes
   integrity sign <file>      Generate integrity envelope snippet
 
@@ -219,10 +219,10 @@ Options:
   --scope            Finalization scope: payload|header|full (finalize/bind)
   --projected        Materialize only explicitly included canonical paths (finalize/bind)
   --include-path     Canonical path to include in projected materialization (repeatable; finalize/bind)
-  --target <name>    check, inspect and fmt default to header-prose. Use legacy for historical replay.
+  --target <name>    check, inspect, fmt and finalize default to header-prose. Use legacy for historical replay.
   --gp-covered       Emit GP covered bytes to stdout (revised fmt)
   --custom           Override the effective mode with custom (revised grammar)
-  --recovery         Enable partial results (legacy inspect only)
+  --recovery         Enable partial results (legacy inspect or finalize only)
   --max-input-bytes  Maximum UTF-8 input size in bytes
   --max-attribute-depth  Maximum attribute selector depth
   --max-clarifier-values  Maximum clarifier values per datatype descriptor
@@ -439,6 +439,7 @@ function fmt(args: string[]): void {
     }
     const input = file ? readFileWithLimit(file, maxInputBytes) : readStdinBytes(maxInputBytes).toString('utf-8');
     const result = canonicalize(input, {
+        target: 'legacy',
         warnNewlines: args.includes('--warn-newlines'),
         ...(maxValueNestingDepth == null ? {} : { maxValueNestingDepth }),
     });
@@ -812,7 +813,7 @@ function inspect(args: string[]): void {
         };
         try {
             const wire = exportTelex(result.events, {
-                ...(headerProse ? { target: 'header-prose' as const, limits } : {}),
+                ...(headerProse ? { limits } : { target: 'legacy' as const }),
                 includeHeaders,
                 headerFieldNames: result.header ? [...result.header.fields.keys()] : [],
                 ...(sourceProvenance ? { sourceBytes: typeof input === 'string' ? Buffer.from(input, 'utf8') : input } : {}),
@@ -857,10 +858,17 @@ function inspect(args: string[]): void {
  * Purpose: finalize AES into JSON output
  */
 function finalize(args: string[]): void {
-    const finalizeUsage = 'Usage: aeon finalize <file> [--json|--map] [--recovery] [--strict|--transport] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]';
-    const file = findFileWithValueFlags(args, ['--datatype-policy', '--include-path', '--scope', '--limits-file', '--max-input-bytes', '--max-materialized-weight', '--max-reference-depth']);
+    const finalizeUsage = 'Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--transport|--custom] [--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]';
+    const file = findFileWithValueFlags(args, ['--target', '--datatype-policy', '--include-path', '--scope', '--limits-file', '--max-input-bytes', '--max-materialized-weight', '--max-reference-depth']);
     const recovery = args.includes('--recovery');
-    const mode = resolveFinalizeMode(args);
+    if (headerProse && recovery) {
+        console.error('Error: header-prose finalization does not support --recovery');
+        process.exit(2);
+    }
+    // Transport selects the Core policy. Only --loose relaxes revised JSON output.
+    const mode = headerProse
+        ? (args.includes('--loose') ? 'loose' : 'strict')
+        : resolveFinalizeMode(args);
     const effectiveMode = resolveCoreMode(args);
     const outputMap = args.includes('--map');
     const datatypePolicy = resolveDatatypePolicy(args);
@@ -910,13 +918,20 @@ function finalize(args: string[]): void {
         process.exit(2);
     }
 
-    if (args.includes('--include-path') && includePaths.length === 0) {
+    if (args.filter(arg => arg === '--include-path').length !== includePaths.length) {
         console.error('Error: Missing value for --include-path <$.path>');
         console.error(finalizeUsage);
         process.exit(2);
     }
 
-    if (projected && includePaths.length === 0) {
+    if (headerProse) {
+        try {
+            for (const path of includePaths) parseAesPath(path);
+        } catch {
+            console.error('Error: --include-path requires a canonical absolute path');
+            process.exit(2);
+        }
+    } else if (projected && includePaths.length === 0) {
         console.error('Error: --projected requires at least one --include-path <$.path>');
         console.error(finalizeUsage);
         process.exit(2);
@@ -940,14 +955,18 @@ function finalize(args: string[]): void {
     }
 
     const effectiveInputLimit = maxInputBytes ?? limitsOptions?.maxInputBytes;
-    const input = readFileWithLimit(file, effectiveInputLimit);
-    const result = compile(input, {
+    const result = compileFile(file, effectiveInputLimit, {
         ...limitsOptions,
         recovery,
         ...(effectiveMode ? { mode: effectiveMode } : {}),
         ...(datatypePolicy ? { datatypePolicy } : {}),
         ...(maxInputBytes !== undefined ? { maxInputBytes } : {}),
     });
+    if (result.inspection && (result.errors.length || result.inspection.claimError)) {
+        console.log(JSON.stringify({ document: null, meta: mergeDiagnostics({}, result) }, null, 2));
+        process.exitCode = 1;
+        return;
+    }
     const finalizeOptions: FinalizeOptions = {
         ...finalizeLimitOptions,
         mode,
@@ -1184,6 +1203,7 @@ function integrityValidate(args: string[]): void {
 
     const input = readFileWithLimit(file, maxInputBytes);
     const compileResult = compile(input, {
+        target: 'legacy',
         ...(maxInputBytes !== undefined ? { maxInputBytes } : {}),
     });
     if (compileResult.errors.length > 0) {
@@ -1241,9 +1261,11 @@ function integrityVerify(args: string[]): void {
     const input = readFileWithLimit(file, maxInputBytes);
     const baseInput = removeEnvelope(input);
     const compileResult = compile(input, {
+        target: 'legacy',
         ...(maxInputBytes !== undefined ? { maxInputBytes } : {}),
     });
     const baseCompileResult = compile(baseInput, {
+        target: 'legacy',
         ...(maxInputBytes !== undefined ? { maxInputBytes } : {}),
     });
     if (compileResult.errors.length > 0) {
@@ -1610,6 +1632,7 @@ function integritySign(args: string[]): void {
     }
 
     const compileResult = compile(baseInput, {
+        target: 'legacy',
         datatypePolicy: 'allow_custom',
         ...(maxInputBytes !== undefined ? { maxInputBytes } : {}),
     });
@@ -1916,12 +1939,16 @@ function resolveIntegrityMode(args: string[]): 'strict' | 'loose' | null {
     return 'strict';
 }
 
-function mergeDiagnostics(finalized: { meta?: FinalizeMeta }, errors: readonly AEONError[]): { errors?: Diagnostic[]; warnings?: Diagnostic[] } {
+function mergeDiagnostics(finalized: { meta?: FinalizeMeta }, result: CompileResult): { errors?: Diagnostic[]; warnings?: Diagnostic[] } {
     const mergedErrors = finalized.meta?.errors?.map(toOutputDiagnostic) ?? [];
     const mergedWarnings = finalized.meta?.warnings?.map(toOutputDiagnostic) ?? [];
 
-    for (const error of errors) {
-        mergedErrors.push(toDiagnosticFromError(error));
+    for (const error of result.errors) mergedErrors.push(toDiagnosticFromError(error));
+    const claim = result.inspection?.claimError;
+    if (claim) mergedErrors.push({ level: 'error', code: claim.code, message: 'Declared mode claim failed',
+        ...(claim.path !== null ? { path: claim.path } : {}) });
+    if (result.inspection) {
+        for (const warning of result.warnings) mergedWarnings.push({ level: 'warning', ...warning });
     }
 
     const meta: { errors?: Diagnostic[]; warnings?: Diagnostic[] } = {};
@@ -1943,19 +1970,19 @@ function finalizeJsonOutput(result: CompileResult, options: FinalizeOptions) {
         ...options,
         ...(result.header ? { header: result.header } : {}),
     });
-    const meta = mergeDiagnostics(finalized, result.errors);
+    const meta = mergeDiagnostics(finalized, result);
     return Object.keys(meta).length > 0
         ? { document: finalized.document, meta }
         : { document: finalized.document };
 }
 
 function finalizeMapOutput(result: CompileResult, options: FinalizeOptions) {
-    if (result.errors.length) return { document: null, meta: mergeDiagnostics({}, result.errors) };
+    if (result.errors.length) return { document: null, meta: mergeDiagnostics({}, result) };
     const finalized = finalizeMap(result.events, {
         ...options,
         ...(result.header ? { header: result.header } : {}),
     });
-    const meta = mergeDiagnostics(finalized, result.errors);
+    const meta = mergeDiagnostics(finalized, result);
     const entries = Array.from(finalized.document.entries.values()).map(entryToJson);
     const document = { entries };
     return Object.keys(meta).length > 0
@@ -2263,7 +2290,7 @@ function readFile(file: string): string {
 }
 
 function compileInput(input: string | Uint8Array, options: CompileOptions): CompileResult {
-    return typeof input === 'string' ? compile(input, options) : compileBytes(input, options);
+    return typeof input === 'string' ? compile(input, { ...options, target: 'legacy' }) : compileBytes(input, options);
 }
 
 function compileFile(file: string, limit: number | undefined, options: CompileOptions): CompileResult {
@@ -2442,7 +2469,7 @@ function normalizeLegacySchemaContractDoc(
 
 function readSchemaContractAeonFile(file: string, expectedSchemaId?: string): LoadedSchemaContract {
     const source = readFile(file);
-    const compiled = compile(source, { datatypePolicy: 'allow_custom' });
+    const compiled = compile(source, { target: 'legacy', datatypePolicy: 'allow_custom' });
     if (compiled.errors.length > 0) {
         console.error(`Error: Schema contract AEON file failed to parse: ${file}`);
         for (const error of compiled.errors) {

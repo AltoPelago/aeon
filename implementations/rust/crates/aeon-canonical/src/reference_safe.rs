@@ -79,9 +79,12 @@ fn canonicalize_source(
 ) -> Result<(String, Option<Span>), Vec<Diagnostic>> {
     let ((mut header, mut body), newline_span) = {
         let (authored, span) = if observe_newlines {
-            aeon_core::parse_document_with_newline_span(source, &options.limits)?
+            aeon_core::legacy::parse_document_with_newline_span(source, &options.limits)?
         } else {
-            (aeon_core::parse_document(source, &options.limits)?, None)
+            (
+                aeon_core::legacy::parse_document(source, &options.limits)?,
+                None,
+            )
         };
         (
             convert_document(&authored).map_err(|error| vec![error])?,
@@ -119,7 +122,7 @@ fn canonicalize_source(
     // Rendering is a separate trust boundary: no partial text or lexical
     // fallback if the emitted syntax or reference availability is invalid.
     let (header, body) = {
-        let output = aeon_core::parse_document(&text, &options.limits)
+        let output = aeon_core::legacy::parse_document(&text, &options.limits)
             .map_err(|_| vec![conflict("Canonical output failed Core parsing")])?;
         convert_document(&output).map_err(|error| vec![error])?
     };
@@ -136,15 +139,17 @@ fn canonicalize_source(
 
 /// Header/prose bindings are already split from their wrapper and have
 /// passed Core reference validation in authored order, before any GP cut.
-pub(super) fn render_inspected(authored: &[aeon_core::Binding]) -> Result<String, Diagnostic> {
+pub(super) fn render_inspected(
+    authored: &[aeon_core::Binding],
+    max_ordering_edges: usize,
+) -> Result<String, Diagnostic> {
     let (fields, payload) = authored.split_at(authored.partition_point(|b| b.is_header));
     let mut header = fields.iter().map(convert_binding).collect::<Vec<_>>();
     let mut body = payload.iter().map(convert_binding).collect::<Vec<_>>();
     for entries in [&mut header, &mut body] {
         prepare_bindings(entries, false)?;
     }
-    let orders =
-        Index::build(&header, &body).plan(CanonicalizeOptions::default().max_ordering_edges)?;
+    let orders = Index::build(&header, &body).plan(max_ordering_edges)?;
     for entries in [&mut header, &mut body] {
         apply_bindings(entries, &orders)?;
     }
@@ -1086,9 +1091,12 @@ mod tests {
         let source = "z=1\na=~z";
         assert_eq!(
             canonicalize_with_options(source, &CanonicalizeOptions::default()),
-            super::super::canonicalize(source)
+            super::super::legacy::canonicalize(source)
         );
-        assert_eq!(super::super::canonicalize(source).text, canonical(source));
+        assert_eq!(
+            super::super::legacy::canonicalize(source).text,
+            canonical(source)
+        );
         assert!(canonical(source).ends_with("z = 1\na = ~z\n"));
         assert!(legacy(source).text.ends_with("a = ~z\nz = 1\n"));
     }
@@ -1174,7 +1182,7 @@ mod tests {
         }
         fn graph(source: &str) -> DocumentParts {
             let parsed =
-                aeon_core::parse_document(source, &options().limits).expect("native parse");
+                aeon_core::legacy::parse_document(source, &options().limits).expect("native parse");
             let (mut header, mut body) = convert_document(&parsed).expect("native document");
             if let Some(header) = header.as_mut() {
                 bindings(header);
@@ -1229,7 +1237,7 @@ mod tests {
             let source = fixture["source"].as_str().expect("source");
             let valid = fixture["ok"].as_bool().expect("ok");
             assert_eq!(
-                aeon_core::parse_document(source, &options().limits).is_ok(),
+                aeon_core::legacy::parse_document(source, &options().limits).is_ok(),
                 valid,
                 "{source}"
             );
@@ -1253,7 +1261,7 @@ mod tests {
                 }
             }
             let mut results = vec![
-                super::super::canonicalize(source),
+                super::super::legacy::canonicalize(source),
                 canonicalize_with_options(source, &options()),
             ];
             if historical {
@@ -1274,7 +1282,10 @@ mod tests {
                         "{}",
                         result.text
                     );
-                    assert_eq!(super::super::canonicalize(&result.text).text, result.text);
+                    assert_eq!(
+                        super::super::legacy::canonicalize(&result.text).text,
+                        result.text
+                    );
                     assert_eq!(
                         canonicalize_with_options(&result.text, &options()).text,
                         result.text
@@ -1395,8 +1406,9 @@ mod tests {
     #[test]
     fn scope_identity_is_namespaced_and_missing_plans_fail_closed() {
         assert_ne!(ScopeIdentity::Bindings(7), ScopeIdentity::Attributes(7));
-        let authored = aeon_core::parse_document("a@{z=1,b=~a.@.z}={x=1}", &options().limits)
-            .expect("authored");
+        let authored =
+            aeon_core::legacy::parse_document("a@{z=1,b=~a.@.z}={x=1}", &options().limits)
+                .expect("authored");
         let (_, mut body) = convert_document(&authored).expect("converted");
         let mut index = Index::build(&[], &body);
         let mut orders = index.plan(100).expect("plan");
@@ -1510,8 +1522,8 @@ mod tests {
     #[test]
     fn unicode_scalars_and_control_selector_escaping_are_exact() {
         let output = canonical("\"😀\"=0\n\"\u{e000}\"=0\n\"é\"=0\n\"é\"=0\naa=0\na=0\nA=0");
-        let parsed =
-            aeon_core::parse_document(&output, &options().limits).expect("canonical source");
+        let parsed = aeon_core::legacy::parse_document(&output, &options().limits)
+            .expect("canonical source");
         assert_eq!(
             parsed
                 .iter()
@@ -1656,7 +1668,7 @@ mod tests {
                     .collect::<Vec<_>>()
                     .join("\n");
                 let output = canonical(&source);
-                let parsed = aeon_core::parse_document(&output, &options().limits)
+                let parsed = aeon_core::legacy::parse_document(&output, &options().limits)
                     .expect("canonical syntax");
                 assert_eq!(
                     parsed

@@ -1,4 +1,4 @@
-import { inspectAeon, compileBytes, checkDocumentConformance, type CompileOptions, type CoreDiagnostic } from '@altopelago/aeon-core';
+import { inspectAeon, compileBytes, checkDocumentConformance, type CompileOptions, type CoreDiagnostic, type InspectedResult } from '@altopelago/aeon-core';
 import { tokenize } from '@altopelago/aeon-lexer';
 import type { Document } from '@altopelago/aeon-parser';
 import { CanonicalOrderingError, referenceSafeOrders, reorderDocument } from './ordering.js';
@@ -38,11 +38,18 @@ export function output(
     input: string | Uint8Array, options: OutputOptions, gp: boolean, render: (document: Document) => string,
 ): DocumentOutput {
     const original = typeof input === 'string' ? inspectAeon(input, options) : compileBytes(input, options);
+    return outputFromInspection(original, options, render, gp ? input : undefined);
+}
+
+export function outputFromInspection(
+    original: InspectedResult, options: OutputOptions, render: (document: Document) => string,
+    gpSource?: string | Uint8Array,
+): DocumentOutput {
     const error = checkDocumentConformance(original);
     const { warnings } = original.inspection;
     if (error) return { ok: false, error, warnings };
-    const document = gp ? coveredDocument(original.document!, typeof input === 'string' ? input
-        : new TextDecoder('utf-8', { ignoreBOM: true }).decode(input)) : original.document;
+    const document = gpSource !== undefined ? coveredDocument(original.document!, typeof gpSource === 'string' ? gpSource
+        : new TextDecoder('utf-8', { ignoreBOM: true }).decode(gpSource)) : original.document;
     if (!document) return failure('envelope', 'INVALID_GP_ENVELOPE');
     const limit = options.maxOrderingEdges ?? 1_000_000;
     if (!Number.isSafeInteger(limit) || limit < 0) return failure('canonical', 'CANONICAL_ORDERING_INVALID_OPTION');

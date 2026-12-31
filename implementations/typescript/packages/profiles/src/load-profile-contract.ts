@@ -245,7 +245,7 @@ function readContainers(value: Value | undefined, revised: boolean): NonNullable
 /** Decode a caller-selected AEON profile artifact without applying a profile to the artifact itself. */
 export function loadProfileContract(source: string, options: { target?: 'header-prose' } = {}): ProfilePolicy {
     const revised = options.target === 'header-prose';
-    const parsed = compile(source, { ...options, mode: 'transport', emitAnnotations: false });
+    const parsed = compile(source, { target: options.target ?? 'legacy', mode: 'transport', emitAnnotations: false });
     const error = parsed.errors[0];
     if (error) invalid('$', `${error.code}: ${error.message}`);
     if (parsed.header) invalid('$', 'profile contracts use body bindings only');

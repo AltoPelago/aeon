@@ -1,8 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicalize, canonicalizeTelex, emitFromObject } from './index.js';
+import { canonicalize as canonicalizeSource, canonicalizeTelex, emitFromObject } from './index.js';
 import { tokenize } from '@altopelago/aeon-lexer';
 import { parse } from '@altopelago/aeon-parser';
+
+// These fixtures pin historical canonical bytes, including the implicit header.
+const canonicalize: typeof canonicalizeSource = (source, options) =>
+    canonicalizeSource(source, { ...options, target: 'legacy' });
 
 test('canonicalizes Telex independently of AEON source canonicalization', () => {
     const result = canonicalizeTelex('telex.aes=1\r\n\r\nvalue=\\u{000041}\r\nkind=StringLiteral\r\npath=$.answer\r\n');
@@ -957,7 +961,7 @@ test('emits aeon from plain object', () => {
             { id: 'abc', songs: ['track-a', 'track-b'] },
         ],
     }, {
-        includeHeader: true,
+        target: 'legacy', includeHeader: true,
     });
 
     assert.equal(emitted.errors.length, 0);

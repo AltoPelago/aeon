@@ -372,6 +372,7 @@ impl AeonDocument {
     /// remain available from the same snapshot.
     pub fn compile(source: &str, mut options: CompileOptions) -> Result<Self, DocumentError> {
         options.include_header = true;
+        options.shallow_event_values = false;
         options.include_event_annotations = true;
         let result = compile(source, options);
         if !result.errors.is_empty() {
@@ -1072,7 +1073,7 @@ mod tests {
     #[test]
     fn builds_every_shared_document_projection_scope() {
         for fixture in fixture_contract().fixtures {
-            let mut options = CompileOptions::default();
+            let mut options = CompileOptions::legacy();
             options.max_attribute_depth = fixture
                 .compile_options
                 .max_attribute_depth
@@ -1131,8 +1132,7 @@ mod tests {
 
     #[test]
     fn exposes_payload_header_and_full_scopes_without_address_collisions() {
-        let source =
-            "aeon:header = { mode:string = \"strict\" }\n\"aeon:mode\":string = \"payload\"";
+        let source = ":mode = |strict|\n\"aeon:mode\":string = \"payload\"";
         let document = AeonDocument::compile(source, CompileOptions::default())
             .expect("compile scoped document");
         let header = document

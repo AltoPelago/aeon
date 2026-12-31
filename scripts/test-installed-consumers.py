@@ -42,6 +42,20 @@ with TemporaryDirectory(prefix="aeon-consumer-") as temp:
 import sys
 sys.path.insert(0, "installed")
 import aeon
+from aeon.canonical import canonicalize
+source = ':msg="Header"\\nmsg=>`  Hello\\\\n   world`'
+payload = {"msg": "Hello\\n world"}
+loaded = aeon.load_text(source)
+assert not loaded.compile.errors, loaded.compile.errors
+assert loaded.finalized["document"] == payload
+entry = aeon.finalize_map(loaded.compile)["document"]["entries"][0]
+assert entry["value"]["type"] == "ProseLiteral"
+full = aeon.load_text(source, aeon.LoadOptions(finalize=aeon.FinalizeOptions(scope="full")))
+assert full.finalized["document"] == {"header": {"msg": "Header"}, "payload": payload}
+canonical = canonicalize(source)
+assert not canonical.errors, canonical.errors
+assert canonical.text == ':aeon = {\\n  msg = "Header"\\n}\\n\\nmsg = >`\\n  Hello\\n   world\\n`\\n'
+assert aeon.load_text(canonical.text).finalized["document"] == payload
 schema = {"rules": [{"path": "$.msg", "constraints": {"required": True, "kind": "ProseLiteral"}}]}
 result = aeon.validate_aeos_document(':mode=|transport|\\nmsg=>`  hi`', schema)
 assert result["validation"]["ok"], result

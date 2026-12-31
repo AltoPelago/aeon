@@ -125,7 +125,7 @@ test('radix metadata does not assign reserved semantics to mixed-case custom nam
 });
 
 test('reads AEON directly into a payload-scoped SANSA namespace', () => {
-  const { namespace } = readAeonNamespace(INVENTORY_SOURCE);
+  const { namespace } = readAeonNamespace(INVENTORY_SOURCE, { target: 'legacy' });
 
   assert.deepEqual(namespace.root.children.map((binding) => binding.name), ['inventory']);
 
@@ -141,7 +141,7 @@ test('reads AEON directly into a payload-scoped SANSA namespace', () => {
 });
 
 test('preserves AEON identity, attributes, and null metadata', () => {
-  const { namespace } = readAeonNamespace(INVENTORY_SOURCE);
+  const { namespace } = readAeonNamespace(INVENTORY_SOURCE, { target: 'legacy' });
   const inventory = resolveAddress('$.inventory', namespace);
   assert.equal(inventory.ok, true);
   assert.equal(inventory.bindings[0]?.identity, 'INVENTORY');
@@ -160,9 +160,9 @@ test('preserves AEON identity, attributes, and null metadata', () => {
 });
 
 test('supports explicit header and full document scopes', () => {
-  const compiled = readAeon(INVENTORY_SOURCE);
-  const header = createAeonNamespace(compiled.compile.events, { scope: 'header' });
-  const full = createAeonNamespace(compiled.compile.events, { scope: 'full' });
+  const compiled = readAeon(INVENTORY_SOURCE, { target: 'legacy' });
+  const header = createAeonNamespace(compiled.compile.events, { target: 'legacy', scope: 'header' });
+  const full = createAeonNamespace(compiled.compile.events, { target: 'legacy', scope: 'full' });
 
   assert.deepEqual(header.root.children.map((binding) => binding.name), ['mode']);
   assert.deepEqual(full.root.children.map((binding) => binding.name), ['header', 'body']);
@@ -172,10 +172,10 @@ test('supports explicit header and full document scopes', () => {
 
 test('keeps colliding header and body paths distinct in full document scope', () => {
   const { compile } = readAeon(String.raw`aeon:mode = "strict"
-"aeon:mode":string = "payload"`);
+"aeon:mode":string = "payload"`, { target: 'legacy' });
   assert.equal(compile.errors.length, 0);
 
-  const full = createAeonNamespace(compile.events, { scope: 'full' });
+  const full = createAeonNamespace(compile.events, { target: 'legacy', scope: 'full' });
   assert.equal(bindingAt(full, '$.header.mode').value, 'strict');
   assert.equal(bindingAt(full, '$.body.["aeon:mode"]').value, 'payload');
 });
@@ -183,6 +183,7 @@ test('keeps colliding header and body paths distinct in full document scope', ()
 test('header shortcut and structured forms share the decoded namespace address', () => {
   for (const source of ['aeon:mode = "strict"', 'aeon:header = { mode = "strict" }']) {
     const { namespace } = readAeonNamespace(`${source}\n"aeon:mode":string = "payload"`, {
+      target: 'legacy',
       namespace: { scope: 'full' },
     });
     assert.equal(bindingAt(namespace, '$.header.mode').value, 'strict');
@@ -192,7 +193,7 @@ test('header shortcut and structured forms share the decoded namespace address',
 
 test('prefixes reference targets with their namespace plane in full scope', () => {
   const { compile } = readAeon('target = 1\ncopy = ~target');
-  const full = createAeonNamespace(compile.events, { scope: 'full' });
+  const full = createAeonNamespace(compile.events, { target: 'legacy', scope: 'full' });
 
   assert.deepEqual(bindingAt(full, '$.body.copy').value, {
     type: 'CloneReference',
@@ -202,7 +203,7 @@ test('prefixes reference targets with their namespace plane in full scope', () =
 });
 
 test('infers WTC metadata for an untyped temporal context claim', () => {
-  const { namespace } = readAeonNamespace('world = 2026-07-25T09:30:00Z&Australia/Melbourne');
+  const { namespace } = readAeonNamespace('world = 2026-07-25T09:30:00Z&Australia/Melbourne', { target: 'legacy' });
   const world = bindingAt(namespace, '$.world');
 
   assert.equal(world.semanticType, 'wtc');
@@ -289,7 +290,7 @@ clock = 10:20:30Z
 stamp = 2024-02-29T10:20:30Z
 world = 2024-02-29T10:20:30Z&Europe
 status = |approved|
-`);
+`, { target: 'legacy' });
   const relations = evaluateQuery(`from $ select {
     day = temporalRelation($.day, 2024-02-29)
     clock = temporalRelation($.clock, 10:20:30Z)
@@ -561,14 +562,14 @@ test('child identity selection observes reorders without equating snapshots', ()
 });
 
 test('child identities preserve explicit attribute navigation and plane scope', () => {
-  const { namespace } = readAeonNamespace(INVENTORY_SOURCE);
+  const { namespace } = readAeonNamespace(INVENTORY_SOURCE, { target: 'legacy' });
   const source = resolveAddress("$.\\INVENTORY\\.@.\\SOURCE\\", namespace);
   assert.equal(source.ok, true);
   assert.equal(source.bindings[0], bindingAt(namespace, '$.inventory.@.source'));
   assert.equal(resolveAddress("$.\\SOURCE\\", namespace).bindings.length, 0);
   const input = "aeon:header={value\\head\\=1}\n\"aeon:value\"\\body\\=2";
   for (const scope of ['header', 'payload', 'full'] as const) {
-    const scoped = readAeonNamespace(input, { namespace: { scope } }).namespace;
+    const scoped = readAeonNamespace(input, { target: 'legacy', namespace: { scope } }).namespace;
     if (scope === 'full') {
       assert.equal(resolveAddress("$.header.\\head\\", scoped).bindings.length, 1);
       assert.equal(resolveAddress("$.body.\\body\\", scoped).bindings.length, 1);
@@ -660,4 +661,14 @@ test('SDK constrained identity activation requires a proven parent grant', () =>
   calls=0;
   const denied = evaluateQuery(query,namespace,{addressActivation:{...addressActivation,allowedRoots:['$.items[0]']}});
   assert.equal(denied.ok,false);assert.equal(denied.errors[0]?.code,'SANSA_QUERY_PATH_ACTIVATION_DENIED');assert.equal(calls,0);
+});
+
+test('ordinary SANSA full scope preserves the local header space without synthetic roots', () => {
+  const source = ':title=>`  Header`\ntitle=>`  Body`';
+  const { namespace } = readAeonNamespace(source, { namespace: { scope: 'full' } });
+  const title = bindingAt(namespace, '$.<"aeon">.title');
+  assert.equal(title.value, 'Header');
+  assert.equal(title.representationKind, 'ProseLiteral');
+  assert.equal(bindingAt(namespace, '$.title').value, 'Body');
+  assert.deepEqual(namespace.root.children.map(child => child.address), ['$.title']);
 });

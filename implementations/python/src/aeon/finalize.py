@@ -29,11 +29,24 @@ class FinalizeOptions:
     max_reference_depth: int | None = None
 
 
+def _source_failure(result: CompileResult) -> dict[str, object]:
+    errors = result.conformance_errors()
+    diagnostics = [
+        dict(error.to_json(), stage=error.stage) if result.inspection else error.to_json()
+        for error in errors
+    ]
+    return {"document": None, "meta": {"errors": diagnostics}}
+
+
 def finalize_json(
     aes: object, options: FinalizeOptions | None = None,
     *, observe_number: Callable[[str, str], None] | None = None,
     observe_value_kind: Callable[[str, str], None] | None = None,
 ) -> dict[str, object]:
+    # Historical recovery may supply a partial event list. Revised source
+    # must pass the entire document and its claims before projection.
+    if isinstance(aes, CompileResult) and aes.inspection and aes.conformance_errors():
+        return _source_failure(aes)
     opts = options or FinalizeOptions()
     header = opts.header if opts.header is not None else infer_header(aes)
     aes = normalize_aes_input(aes)
@@ -134,8 +147,8 @@ def _map_occurrences(path: str, event: dict, projection: Projection, *, flat: bo
 
 def finalize_map(aes: object, options: FinalizeOptions | None = None) -> dict[str, object]:
     """Project validated assignments, checking source diagnostics when available."""
-    if isinstance(aes, CompileResult) and (errors := aes.conformance_errors()):
-        return {"document": None, "meta": {"errors": [error.to_json() for error in errors]}}
+    if isinstance(aes, CompileResult) and aes.conformance_errors():
+        return _source_failure(aes)
     opts = options or FinalizeOptions()
     header = opts.header if opts.header is not None else infer_header(aes)
     projection = Projection(opts.materialization, opts.include_paths)

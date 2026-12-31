@@ -40,7 +40,7 @@ export { inspectAeon, compileBytes, AeonFrameReader, checkDocumentConformance,
   type InspectedResult, type CoreInspection } from '@altopelago/aeon-core';
 
 export interface ReadAeonOptions {
-  readonly target?: 'header-prose';
+  readonly target?: CompileOptions['target'];
   readonly compile?: CompileOptions;
   readonly finalize?: FinalizeOptions;
 }
@@ -108,22 +108,26 @@ export interface AeonToTelexResult extends CompileToTelexResult {
   readonly effectiveLimits?: EffectiveTelexConfiguration;
 }
 
-export function readAeon(input: string, options: ReadAeonOptions = {}): ReadAeonResult {
-  const compileResult = compile(input, {
+function compileDocument(input: string, options: ReadAeonOptions): CompileResult {
+  if (options.target !== undefined && options.compile?.target !== undefined && options.target !== options.compile.target) {
+    throw new TypeError('Conflicting AEON grammar targets');
+  }
+  return compile(input, {
     ...(options.compile ?? {}),
-    ...(options.target ? { target: options.target } : {}),
+    ...(options.target !== undefined ? { target: options.target } : {}),
   });
+}
 
-  const finalized = finalizeJson(compileResult.events, {
-    mode: 'strict',
-    ...(options.finalize ?? {}),
-    ...(compileResult.header ? { header: compileResult.header } : {}),
-  });
+function finalizeDocument(compiled: CompileResult, options: ReadAeonOptions): FinalizeJsonResult {
+  const { header: supplied, ...finalize } = options.finalize ?? {};
+  // Only historical callers may supply out-of-band header metadata.
+  const header = compiled.header ?? (compiled.inspection ? undefined : supplied);
+  return finalizeJson(compiled.events, { mode: 'strict', ...finalize, ...(header ? { header } : {}) });
+}
 
-  return {
-    compile: compileResult,
-    finalized,
-  };
+export function readAeon(input: string, options: ReadAeonOptions = {}): ReadAeonResult {
+  const compiled = compileDocument(input, options);
+  return { compile: compiled, finalized: finalizeDocument(compiled, options) };
 }
 
 export function indexEventsByPath(events: readonly CompileResult['events'][number][]): ReadonlyMap<string, CompileResult['events'][number]> {
@@ -131,26 +135,32 @@ export function indexEventsByPath(events: readonly CompileResult['events'][numbe
 }
 
 export function readAeonChecked(input: string, options: ReadAeonOptions = {}): ReadAeonCheckedResult {
-  const result = readAeon(input, options);
-  if (result.compile.errors.length > 0) {
-    const summary = result.compile.errors.map((error) => `${error.code}: ${error.message}`).join('\n');
-    throw new Error(`AEON compile failed with ${result.compile.errors.length} error(s):\n${summary}`);
+  const compiled = compileDocument(input, options);
+  if (compiled.errors.length > 0) {
+    const summary = compiled.errors.map((error) => `${error.code}: ${error.message}`).join('\n');
+    throw new Error(`AEON compile failed with ${compiled.errors.length} error(s):\n${summary}`);
   }
 
-  const finalizeErrors = result.finalized.meta?.errors ?? [];
+  const claimError = compiled.inspection?.claimError;
+  if (claimError) throw new Error(`AEON declared mode claim failed: ${claimError.code} at ${claimError.path}`);
+
+  const finalized = finalizeDocument(compiled, options);
+  const finalizeErrors = finalized.meta?.errors ?? [];
   if (finalizeErrors.length > 0) {
     const summary = finalizeErrors.map((error) => error.message).join('\n');
     throw new Error(`AEON finalize failed with ${finalizeErrors.length} error(s):\n${summary}`);
   }
 
   return {
-    ...result,
-    eventsByPath: indexEventsByPath(result.compile.events),
+    compile: compiled,
+    finalized,
+    eventsByPath: indexEventsByPath(compiled.events),
   };
 }
 
-export function readAeonStrictCustom(input: string): ReadAeonCheckedResult {
+export function readAeonStrictCustom(input: string, options: Pick<ReadAeonOptions, 'target'> = {}): ReadAeonCheckedResult {
   return readAeonChecked(input, {
+    ...options,
     compile: { datatypePolicy: 'allow_custom' },
     finalize: { mode: 'strict' },
   });

@@ -155,14 +155,16 @@ export interface CompileResult {
 }
 
 /**
- * Compilation options
+ * Source grammar for compilation and export.
  */
+export type GrammarTarget = 'header-prose' | 'legacy';
+
 export interface CompileOptions {
     readonly trackNonLfStrings?: boolean;
-    /** Select the development grammar. Omission preserves the released grammar. */
-    readonly target?: 'header-prose';
+    /** Defaults to header-prose. Select legacy only for historical replay. */
+    readonly target?: GrammarTarget;
     /** 
-     * Enable recovery mode: emit partial events even if errors exist.
+     * Legacy grammar only. Enable recovery mode: emit partial events even if errors exist.
      * Default: false (fail-closed - no events on any error)
      * 
      * WARNING: Recovery mode should only be used for tooling (e.g., IDE support).
@@ -208,8 +210,7 @@ export interface CompileOptions {
     /** Datatype policy in strict mode. Default: reserved_only */
     readonly datatypePolicy?: DatatypePolicy;
     /**
-     * Consumer-selected effective mode. When omitted, Core honors aeon:mode
-     * declared in the document for backwards-compatible authoring flows.
+     * Consumer-selected effective mode. An authored mode claim is checked independently.
      */
     readonly mode?: Mode;
     /** Maximum UTF-8 input size in bytes. Fail-closed when exceeded. */
@@ -230,7 +231,7 @@ export interface CompileToTelexOptions {
 }
 
 export interface ExportTelexOptions extends TelexEncodeOptions {
-    readonly target?: 'header-prose';
+    readonly target?: GrammarTarget;
     /** Include AEON document headers in the explicit header plane. Default: false. */
     readonly includeHeaders?: boolean;
     /** Exact unprefixed fields from a retained AEON header model. */
@@ -244,7 +245,7 @@ export interface CompileToTelexResult {
     readonly compile: CompileResult;
     /** Portable AES records in source event order. */
     readonly records: readonly (TelexRecord | PortableAesEvent)[];
-    /** Encoded Telex, or null when compilation failed. */
+    /** Encoded Telex, or null on compilation errors or a failed authored claim. */
     readonly telex: string | null;
 }
 
@@ -273,12 +274,14 @@ export interface CompileToTelexResult {
  * }
  * ```
  */
+export function compile(input: string, options?: CompileOptions & { target?: 'header-prose' }): InspectedResult;
+export function compile(input: string, options?: CompileOptions): CompileResult;
 export function compile(input: string, options: CompileOptions = {}): CompileResult {
-    if (options.target === undefined) return compileSource(input, options);
+    if (options.target === 'legacy') return compileSource(input, options);
     return inspectAeon(input, options);
 }
 
-/** Inspect a document under the header and prose development contract. */
+/** Inspect a document under the header and prose contract. */
 export function inspectAeon(input: string, options: CompileOptions = {}): InspectedResult {
     if (options.target !== undefined && options.target !== 'header-prose') {
         throw new TypeError('Unsupported AEON grammar target');
@@ -315,7 +318,7 @@ function inspectSource(input: string, options: CompileOptions, headerOnly: boole
 
 function compileSource(input: string, options: CompileOptions, state?: InspectionState, headerOnly = false): CompileResult {
     const allErrors: AEONError[] = [];
-    // The development contract permits no partial event stream.
+    // The header and prose contract permits no partial event stream.
     const recovery = !state && options.recovery === true;
     const maxAttributeDepth = options.maxAttributeDepth ?? 1;
     const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? 1;
@@ -546,11 +549,11 @@ export function compileToTelex(
     options: CompileToTelexOptions = {},
 ): CompileToTelexResult {
     const compileResult = compile(input, options.compile);
-    if (compileResult.errors.length > 0) {
+    if (compileResult.errors.length > 0 || compileResult.inspection?.claimError) {
         return { compile: compileResult, records: [], telex: null };
     }
 
-    if (options.compile?.target === 'header-prose') {
+    if (options.compile?.target !== 'legacy') {
         checkTelex2Projection(options.includeHeaders, options.telex?.projection);
     }
     const records = projectAssignmentEventsToTelex(
@@ -567,7 +570,7 @@ export function compileToTelex(
     return {
         compile: compileResult,
         records,
-        telex: options.compile?.target === 'header-prose'
+        telex: options.compile?.target !== 'legacy'
             ? exportTelex2Records(records, telexOptions, compileResult.events)
             : encodeTelex(records, telexOptions),
     };
@@ -609,10 +612,13 @@ export function exportTelex(
 ): string {
     const includeHeaders = options.includeHeaders ?? false;
     const { includeHeaders: _includeHeaders, headerFieldNames, sourceBytes, target, ...encodeOptions } = options;
-    if (target === 'header-prose') checkTelex2Projection(includeHeaders, encodeOptions.projection);
+    if (target !== undefined && target !== 'header-prose' && target !== 'legacy') {
+        throw new TypeError('Unsupported AEON grammar target');
+    }
+    if (target !== 'legacy') checkTelex2Projection(includeHeaders, encodeOptions.projection);
     const records = projectAssignmentEventsToTelex(events, includeHeaders, sourceBytes, headerFieldNames);
     const settings = includeHeaders ? { ...encodeOptions, projection: AEON_DOCUMENT_PROJECTION } : encodeOptions;
-    return target === 'header-prose' ? exportTelex2Records(records, settings, events) : encodeTelex(records, settings);
+    return target !== 'legacy' ? exportTelex2Records(records, settings, events) : encodeTelex(records, settings);
 }
 
 function projectAssignmentEventsToTelex(

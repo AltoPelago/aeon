@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canonicalizeHeaderProse, gpCoveredBytes, gpCoveredStream, reconstructHeaderProse, type DocumentOutput } from './index.js';
+import { compile } from '@altopelago/aeon-core';
+import { canonicalize, canonicalizeAes, canonicalizeHeaderProse, gpCoveredBytes, gpCoveredStream, reconstructHeaderProse, type DocumentOutput } from './index.js';
 
 function check(out: DocumentOutput, expected: string) {
     assert.ok(out.ok, JSON.stringify(out));
@@ -94,4 +95,31 @@ test('wide prose renders in headers and nested collections beyond JS call argume
     assert.ok(result.ok);
     assert.equal(result.text, ':aeon = {\n  summary = >`\n' + '    a\n'.repeat(count)
         + '  `\n}\n\nx = [\n  {\n    y = >`\n' + '      a\n'.repeat(count) + '    `\n  }\n]\n');
+});
+
+test('source and native AES defaults match revised canonical bytes without adding headers', () => {
+    for (const input of ['', 'x=>`  Hello`', ':version=^1.0\nx=>`  Hello`',
+        ':aeon={title=>`  A`}\ntitle=`  A`', 'aeon:header={profile="core"}']) {
+        const expected = canonicalizeHeaderProse(input);
+        assert.ok(expected.ok);
+        assert.deepEqual(canonicalize(input), { text: expected.text, errors: [] });
+        assert.deepEqual(canonicalizeAes(compile(input)), canonicalize(input));
+        assert.deepEqual(canonicalize(input, { target: 'header-prose' }), canonicalize(input));
+    }
+    const warnings = canonicalize(':version=^2.0\nx="a\\rb"', { warnNewlines: true }).warnings;
+    assert.deepEqual(warnings?.map(item => item.code), ['UNSUPPORTED_VERSION', 'CANONICAL_NON_LF_NEWLINE']);
+    assert.equal(canonicalize('x=1', { ordering: 'lexical-v1' }).errors[0]?.code, 'CANONICAL_ORDERING_INVALID_OPTION');
+    assert.equal(canonicalize(':mode=|strict|,x=1').text, '');
+});
+
+test('native canonicalization rejects prose edits that would silently change on replay', () => {
+    const original = compile('x=>`Hi`').events[0]!;
+    assert.equal(original.value.type, 'ProseLiteral');
+    const edited = { ...original, value: { ...original.value, value: '  Hi' } };
+    const result = canonicalizeAes({ events: [edited] });
+    assert.equal(result.text, '');
+    assert.equal(result.errors[0]?.code, 'CANONICAL_INVALID_AES');
+    const old = compile('x=>`Hi`', { target: 'legacy' });
+    assert.equal(canonicalizeAes(old).errors[0]?.code, 'CANONICAL_INVALID_AES');
+    assert.deepEqual(canonicalizeAes(old, { target: 'legacy' }).errors, []);
 });

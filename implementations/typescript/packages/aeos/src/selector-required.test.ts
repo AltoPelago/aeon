@@ -19,7 +19,7 @@ test('selector presence reports Bob’s missing email in source AES and Telex', 
     assert.deepEqual(compiled.errors, []);
     for (const result of [
         validate(compiled.events, schema),
-        validateTelex(compileToTelex(source).telex!, schema),
+        validateTelex(compileToTelex(source, { compile: { target: 'legacy' } }).telex!, schema),
     ]) {
         assert.equal(result.ok, false);
         assert.deepEqual(result.errors.map(({ code, path, span }) => [code, path, span]), [
@@ -49,7 +49,7 @@ test('match bounds count existing fields independently of kind and presence', ()
 test('required selectors enforce their value constraints alongside exact and ordinary rules', () => {
     const input = 'contacts = [{email = 123}]';
     const events = compile(input).events;
-    const wire = compileToTelex(input).telex!;
+    const wire = compileToTelex(input, { compile: { target: 'legacy' } }).telex!;
     const records: TelexRecord[] = [
         { path: '$.contacts', kind: 'ListNode' },
         { path: '$.contacts[0]', kind: 'ObjectNode' },
@@ -95,7 +95,7 @@ test('an overlapping required rule preserves the exact rule’s datatype overrid
 test('counted selectors enforce value constraints alongside overlapping rules', () => {
     const text = 'contacts = [{email = 1}]';
     const events = compile(text).events;
-    const wire = compileToTelex(text).telex!;
+    const wire = compileToTelex(text, { compile: { target: 'legacy' } }).telex!;
     const records: TelexRecord[] = [
         {path: '$.contacts', kind: 'ListNode'},
         {path: '$.contacts[0]', kind: 'ObjectNode'},
@@ -119,7 +119,7 @@ test('counted selectors enforce value constraints alongside overlapping rules', 
 
 test('a selector presence or count error leaves an independent property rule active', () => {
     const contacts = source + '\npeople = {alice = {email = 123}}';
-    const wire = compileToTelex(contacts).telex!;
+    const wire = compileToTelex(contacts, { compile: { target: 'legacy' } }).telex!;
     const records: TelexRecord[] = [
         { path: '$.contacts', kind: 'ListNode' },
         { path: '$.contacts[0]', kind: 'ObjectNode' },
@@ -221,7 +221,7 @@ test('closed-world coverage reuses marked selector matches at the exact property
             { selector: propertySelector, constraints: required },
         ],
     };
-    assert.equal(validateTelex(compileToTelex(source).telex!, schema).ok, true);
+    assert.equal(validateTelex(compileToTelex(source, { compile: { target: 'legacy' } }).telex!, schema).ok, true);
     assert.deepEqual(validate(compile(source).events, { ...schema, world: 'open' }).errors.map(({ code, path }) => [code, path]), [
         ['invalid_schema_policy', propertySelector],
     ]);
@@ -232,7 +232,7 @@ test('mixed contracts share a property selector while applying each rule', () =>
     const source = 'people = {alice = {email = "a@example.com"}}';
     const perParent = { selector, constraints: required };
     const legacy = { selector, constraints: { kind: 'StringLiteral', required: true } };
-    const telex = compileToTelex(source).telex!;
+    const telex = compileToTelex(source, { compile: { target: 'legacy' } }).telex!;
     for (const world of ['open', 'closed'] as const) {
         for (const rules of [[perParent, legacy], [legacy, perParent]]) {
             assert.equal(validateTelex(telex, {

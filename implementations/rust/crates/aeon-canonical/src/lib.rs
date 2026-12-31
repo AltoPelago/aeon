@@ -8,10 +8,68 @@ pub use aes_telex::{canonicalize_telex, canonicalize_telex_with_limits};
 
 pub mod header_prose;
 mod reference_safe;
-pub use reference_safe::{
-    CanonicalOrdering, CanonicalizeOptions, canonicalize_with_newline_warnings,
-    canonicalize_with_options,
-};
+pub use reference_safe::{CanonicalOrdering, CanonicalizeOptions};
+
+/// Historical source canonicalization for migration and pinned adapters.
+pub mod legacy {
+    pub use super::reference_safe::{
+        canonicalize_with_newline_warnings, canonicalize_with_options,
+    };
+
+    #[must_use]
+    pub fn canonicalize(source: &str) -> super::CanonicalResult {
+        canonicalize_with_options(source, &super::CanonicalizeOptions::default())
+    }
+}
+
+#[must_use]
+pub fn canonicalize_with_options(source: &str, options: &CanonicalizeOptions) -> CanonicalResult {
+    canonicalize_with_newline_warnings(source, options).0
+}
+
+/// Validate both authored and effective policy before ordering and emitting.
+#[must_use]
+pub fn canonicalize_with_newline_warnings(
+    source: &str,
+    options: &CanonicalizeOptions,
+) -> (CanonicalResult, Option<CanonicalWarning>) {
+    let failed = |error| {
+        (
+            CanonicalResult {
+                text: String::new(),
+                errors: vec![error],
+            },
+            None,
+        )
+    };
+    if options.ordering != CanonicalOrdering::ReferenceSafeV1 {
+        return failed(Diagnostic::new(
+            "CANONICAL_ORDERING_CONFLICT",
+            "Lexical ordering requires the legacy grammar",
+        ));
+    }
+    let doc = aeon_core::header_prose::inspect(source, options.limits.compile_options());
+    let bindings = match doc.verified_bindings() {
+        Ok(bindings) => bindings,
+        Err(error) => return failed(error.diagnostic.clone()),
+    };
+    let text = match reference_safe::render_inspected(bindings, options.max_ordering_edges) {
+        Ok(text) => text,
+        Err(error) => return failed(error),
+    };
+    let warning = doc.non_lf_string_span.map(|span| CanonicalWarning {
+        code: "CANONICAL_NON_LF_NEWLINE",
+        message: "String value contains CRLF or bare CR. AEON recommends LF for portable text.",
+        span,
+    });
+    (
+        CanonicalResult {
+            text,
+            errors: Vec::new(),
+        },
+        warning,
+    )
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CanonicalResult {
@@ -935,6 +993,7 @@ impl Binding {
 
 #[cfg(test)]
 mod tests {
+    use super::legacy::canonicalize;
     use super::*;
 
     #[test]
@@ -1030,7 +1089,8 @@ mod tests {
     #[test]
     fn decodes_the_complete_escape_vocabulary_in_trimticks() {
         let source = r#"value = >`\"\'\`\\\n\r\t\b\f\u0041\u{1F600}\uD83D\uDE00`"#;
-        let bindings = aeon_core::parse_document(source, &Default::default()).expect("parse");
+        let bindings =
+            aeon_core::legacy::parse_document(source, &Default::default()).expect("parse");
         assert!(matches!(
             &bindings[0].value,
             aeon_core::Value::StringLiteral { value, trimticks: Some(_), .. }
@@ -1545,7 +1605,7 @@ mod tests {
                 .text
                 .contains("note:trimtick = >`\\t first\\n\\t  second`")
         );
-        let reparsed = aeon_core::parse_document(&result.text, &Default::default())
+        let reparsed = aeon_core::legacy::parse_document(&result.text, &Default::default())
             .expect("canonical output should parse");
         let note = reparsed
             .iter()
@@ -1621,7 +1681,7 @@ mod tests {
         let compiled = aeon_core::compile(&result.text, aeon_core::CompileOptions::default());
         assert!(compiled.errors.is_empty(), "{:?}", compiled.errors);
 
-        let reparsed = aeon_core::parse_document(&result.text, &Default::default())
+        let reparsed = aeon_core::legacy::parse_document(&result.text, &Default::default())
             .expect("canonical output should parse");
         let description = reparsed
             .iter()

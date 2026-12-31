@@ -61,7 +61,7 @@ export function compileWithCore(input: unknown, ctx: CompileCtx, customDatatypeK
             return [];
         }
     }
-    const result = inspected ?? compileAeon(input, options);
+    const result = inspected ?? compileAeon(input, { ...options, target: 'legacy' });
     if (result.errors.length > 0) {
         for (const err of result.errors) {
             ctx.error(errorToDiagnostic(err));

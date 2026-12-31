@@ -5,7 +5,13 @@ import { tokenize } from '@altopelago/aeon-lexer';
 import { parse } from '@altopelago/aeon-parser';
 import renderingFixtures from '../../../../../test-fixtures/canonical-rendering-boundaries.json' with { type: 'json' };
 import taggedFixtures from '../../../../../test-fixtures/canonical-rendering-boundaries-tagged-nodes.json' with { type: 'json' };
-import { canonicalize, canonicalizeAes, type CanonicalAesInput } from './index.js';
+import { canonicalize as canonicalizeSource, canonicalizeAes as canonicalizeEvents, type CanonicalAesInput } from './index.js';
+
+// These fixtures pin historical canonical bytes, including the implicit header.
+const canonicalize: typeof canonicalizeSource = (source, options) =>
+    canonicalizeSource(source, { ...options, target: 'legacy' });
+const canonicalizeAes: typeof canonicalizeEvents = (input, options) =>
+    canonicalizeEvents(input, { ...options, target: 'legacy' });
 
 const options = { maxAttributeDepth: 2, maxClarifierValues: 3 };
 

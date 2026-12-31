@@ -45,7 +45,7 @@ export function parseSchemaSource(source: string, options: SchemaCodecOptions = 
         const problem = checkDocumentConformance(revised);
         if (problem) throw new SchemaCodecError(problem.code);
     }
-    const compiled = revised ?? compile(source, selected);
+    const compiled = revised ?? compile(source, { ...selected, target: 'legacy' });
     if (compiled.errors.length > 0) {
         throw new SchemaCodecError(formatErrors(compiled.errors));
     }

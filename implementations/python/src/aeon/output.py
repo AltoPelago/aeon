@@ -3,12 +3,12 @@ from __future__ import annotations
 
 from dataclasses import fields, is_dataclass, replace
 
-from ._canonical_ordering import _orders, _Renderer
+from ._canonical_ordering import render_revised
 from .aes import AesError, project_aes, validate_events
 from .ast import ObjectNode
 from .canonical import format_string, format_symbolic, format_trimtick_line
-from .core import CompileOptions, CompileResult, compile_source, resolve_paths
-from .errors import CanonicalOrderingError
+from .core import CompileOptions, CompileResult, compile_source
+from .errors import AeonError, CanonicalOrderingError
 from .lexer import tokenize
 from .parser import RESERVED_NULL_SENTINELS
 from .telex import AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, format_datatype_descriptor, parse_canonical_path
@@ -87,13 +87,12 @@ def _emit_checked(result: CompileResult, *, gp: bool) -> bytes:
             if tail.errors or any(token.kind not in {"NEWLINE", "EOF"} for token in tail.tokens):
                 raise OutputError("envelope", "INVALID_ENVELOPE")
             doc = replace(doc, bindings=doc.bindings[:index])
-    resolved, errors = resolve_paths(doc, header_prose=True)
-    if errors:
-        raise OutputError(**info.diagnostic(errors[0]))
     try:
-        return _Renderer(doc, _orders(doc, 1_000_000, resolved), revised=True).render().encode("utf-8")
+        return render_revised(doc).encode("utf-8")
     except CanonicalOrderingError as error:
         raise OutputError("canonical", error.code, span=info.byte_span(error.span)) from error
+    except AeonError as error:
+        raise OutputError(**info.diagnostic(error)) from error
 
 
 def canonical_bytes(source: str | CompileResult) -> bytes:

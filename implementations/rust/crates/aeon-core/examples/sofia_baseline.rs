@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use aeon_core::{CompileOptions, CompileResult, PhaseTiming, benchmark_validation_phases, compile};
+use aeon_core::{
+    CompileOptions, CompileResult, PhaseTiming, benchmark_validation_phases, legacy::compile,
+};
 #[cfg(feature = "sofia-bench")]
 use aeon_core::{benchmark_compile_sofia, benchmark_sofia_validation_phases};
 use serde_json::{Value as JsonValue, json};

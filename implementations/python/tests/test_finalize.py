@@ -35,8 +35,8 @@ def compile_result(source: str):
 
 
 def compile_header(source: str) -> dict[str, object]:
-    lex = tokenize(source)
-    parsed = parse_tokens(source, lex.tokens)
+    lex = tokenize(source, header_prose=False)
+    parsed = parse_tokens(source, lex.tokens, header_prose=False)
     if parsed.document is None or parsed.document.header is None:
         raise AssertionError("header not found")
     return {
@@ -370,7 +370,7 @@ class FinalizeJsonTests(unittest.TestCase):
 
     def test_supports_header_only_and_full_scopes(self) -> None:
         source = 'aeon:mode = "strict"\naeon:profile = "aeon.gp.profile.v1"\nname:string = "AEON"'
-        events = compile_source(source).internal_events
+        events = compile_source(source, CompileOptions(target="legacy")).internal_events
         assert events is not None
         header = compile_header(source)
 
@@ -396,7 +396,7 @@ class FinalizeJsonTests(unittest.TestCase):
         )
 
     def test_same_name_quoted_header_key_stays_in_payload_scope(self) -> None:
-        source = 'aeon:mode = "transport"\n"aeon:mode" = 1'
+        source = ':mode = |transport|\n"aeon:mode" = 1'
         compiled = compile_source(source)
         self.assertEqual([], compiled.errors)
 
@@ -410,7 +410,7 @@ class FinalizeJsonTests(unittest.TestCase):
         )
 
     def test_infers_tokenized_structured_header_from_compile_result(self) -> None:
-        source = 'aeon : header /# gap #/= {\n  mode:string = "strict"\n  encoding:string = "utf-8"\n}\napp:string = "ok"'
+        source = ': aeon /# gap #/= {\n  mode:symbol = |strict|\n  encoding:string = "utf-8"\n}\napp:string = "ok"'
         result = finalize_json(
             compile_source(source),
             FinalizeOptions(mode="strict", scope="full"),
@@ -484,7 +484,8 @@ class FinalizeJsonTests(unittest.TestCase):
 
     def test_map_parser_fields_preserve_nested_header_metadata(self) -> None:
         source = r'aeon:x={a\M\:list<number>=[1]}' + '\nx=2'
-        compiled = compile_result(source)
+        compiled = compile_source(source, CompileOptions(target="legacy"))
+        self.assertEqual(compiled.errors, [])
         header = compile_header(source)
         for events in (compiled.internal_events, compiled.events, []):
             for scope, path in (("header", "$.x.a"), ("full", "$.header.x.a")):
@@ -513,11 +514,11 @@ class FinalizeJsonTests(unittest.TestCase):
 
     def test_map_parser_header_node_keeps_authored_tag(self) -> None:
         for source, target, key, tag in [
-            ('aeon:header={<x@{id="i"}("child")>}', None, "x", "x"),
-            ('aeon:header={<"aeon:x"@{id="i"}("child")>}', None, "x", "aeon:x"),
+            ('aeon:header={<x@{id="i"}("child")>}', "legacy", "x", "x"),
+            ('aeon:header={<"aeon:x"@{id="i"}("child")>}', "legacy", "x", "aeon:x"),
             (':<"aeon:x"@{id="i"}("child")>', "header-prose", '["aeon:x"]', "aeon:x"),
         ]:
-            compiled = compile_source(source, CompileOptions(target=target) if target else CompileOptions())
+            compiled = compile_source(source, CompileOptions(target=target))
             self.assertEqual(compiled.conformance_errors(), [])
             header = {"fields": compiled.header["fields"]}
             for events in (compiled.events, compiled.internal_events, []):

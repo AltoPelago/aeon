@@ -356,7 +356,7 @@ mod tests {
         let source = "name = \"Sofia\"\ncount:uint32 = 2\ncopy = ~name\n";
         let options = CompileOptions {
             recovery: true,
-            ..CompileOptions::default()
+            ..CompileOptions::legacy()
         };
         let expected = compile_owned(source.to_owned(), options.clone());
 

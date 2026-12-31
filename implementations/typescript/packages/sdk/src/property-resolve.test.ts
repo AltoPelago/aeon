@@ -84,7 +84,7 @@ test('SDK repeated handles retain multiplicity and inspection charges', () => {
 
 test('SDK owning planes retain scope and closed consumer boundaries', () => {
   for (const scope of ['header', 'payload', 'full'] as const) {
-    const namespace = readAeonNamespace(fixture.source, {namespace: {scope}}).namespace;
+    const namespace = readAeonNamespace(fixture.source, {target: 'legacy', namespace: {scope}}).namespace;
     assert.deepEqual(resolveAddress('$&key("body")', namespace).bindings, []);
     const result = resolveAddress(scope === 'full' ? '$.header.*&key("title")' : '$.*&key("title")', namespace);
     assert.equal(result.ok, true);

@@ -42,7 +42,7 @@ def adapter(name='identity-basic'):
 
 class ChildIdentityTests(unittest.TestCase):
     def test_embedding_and_canonical_target_preservation(self):
-        from aeon.api import load_text, aeon_to_telex, load_telex_text
+        from aeon.api import load_text, aeon_to_telex, load_telex_text, TelexLoadOptions
         from aeon.lexer import tokenize
         from aeon.canonical import canonicalize
         from aeon.portable import adapt_python_assignment_events_to_portable_aes
@@ -64,7 +64,7 @@ class ChildIdentityTests(unittest.TestCase):
                 self.assertEqual(graph(compiled), graph(replay))
                 self.assertEqual(canonical.text, canonicalize(canonical.text).text)
                 direct = load_text(case['source'])
-                wire = load_telex_text(aeon_to_telex(case['source']))
+                wire = load_telex_text(aeon_to_telex(case['source']), TelexLoadOptions(version=2))
                 self.assertTrue(direct.ok, direct.compile_errors)
                 self.assertTrue(wire.ok, wire.errors)
                 self.assertEqual(direct.document, wire.document)

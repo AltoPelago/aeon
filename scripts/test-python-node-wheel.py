@@ -109,24 +109,27 @@ def check_telex(wire, source):
 
 def verify_pure():
     import aeon
-    from aeon.canonical import canonicalize
-    from aeon.core import compile_source
+    from aeon.canonical import CanonicalizeOptions, canonicalize
+    from aeon.core import CompileOptions, compile_source
     from aeon.portable import adapt_python_assignment_events_to_portable_aes
     from aeon.sansa import resolve_address
     from aeon.sansa_document import namespace_from_portable_records
     from aeon.telex import encode_telex, parse_telex, validate_telex
 
     require_installed(aeon)
-    rejected = compile_source(LEGACY_TARGET)
+    # This frozen node-model gate compares historical canonical and Telex 1 bytes.
+    options = CompileOptions(target="legacy")
+    formatting = CanonicalizeOptions(target="legacy")
+    rejected = compile_source(LEGACY_TARGET, options)
     assert [error.code for error in rejected.errors] == ["MISSING_REFERENCE_TARGET"], rejected.errors
 
-    canonical = canonicalize(SOURCE)
+    canonical = canonicalize(SOURCE, formatting)
     assert not canonical.errors, canonical.errors
     assert canonical.text == EXPECTED_CANONICAL, canonical.text
-    assert canonicalize(canonical.text) == canonical
+    assert canonicalize(canonical.text, formatting) == canonical
 
     for source in (SOURCE, canonical.text):
-        compiled = compile_source(source)
+        compiled = compile_source(source, options)
         assert not compiled.errors, compiled.errors
         portable = adapt_python_assignment_events_to_portable_aes(compiled.events)
         wire = encode_telex(portable["events"])

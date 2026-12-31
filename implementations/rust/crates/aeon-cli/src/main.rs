@@ -15,17 +15,17 @@ use aeon_aeos::{
 };
 use aeon_annotations::{extract_annotations, sort_annotations};
 #[cfg(test)]
-use aeon_canonical::canonicalize;
+use aeon_canonical::legacy::canonicalize;
 use aeon_canonical::{
-    CanonicalWarning, CanonicalizeOptions, canonicalize_with_newline_warnings,
-    canonicalize_with_options,
+    CanonicalWarning, CanonicalizeOptions,
+    legacy::{canonicalize_with_newline_warnings, canonicalize_with_options},
 };
 use aeon_core::{
     AssignmentEvent, AttributeValue, BehaviorMode, CompileOptions, DatatypePolicy, Diagnostic,
     ExportTelexOptions, NullLiteralMode, PathSegment, PortableAesCompatibilityEvent,
     PortableAesCompatibilityOptions, ReferenceSegment, VERSION, Value, aeon_compile_limits,
-    compile, export_telex, finalization_limits, format_path, load_aeonic_limits,
-    normalize_number_literal, project_revised_document_events, telex_limits,
+    export_telex, finalization_limits, format_path, legacy::compile as compile_legacy,
+    load_aeonic_limits, normalize_number_literal, project_revised_document_events, telex_limits,
 };
 #[cfg(test)]
 use aeon_core::{PortableAesEvent, project_portable_events};
@@ -400,7 +400,7 @@ fn check(args: &[String]) -> Result<ExitCode, String> {
     }
 
     trace_check("check:compile");
-    let result = compile(
+    let result = compile_legacy(
         &source,
         CompileOptions {
             datatype_policy,
@@ -764,7 +764,7 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
             return Ok(ExitCode::from(1));
         }
     }
-    let result = compile(&source, options);
+    let result = compile_legacy(&source, options);
     if telex_output {
         if !result.errors.is_empty() {
             for error in &result.errors {
@@ -984,10 +984,11 @@ fn inspect_cases(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn finalize(args: &[String]) -> Result<ExitCode, String> {
-    const FINALIZE_USAGE: &str = "Usage: aeon finalize <file> [--json|--map] [--recovery] [--strict|--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]";
+    const FINALIZE_USAGE: &str = "Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]";
     let file = find_file(
         args,
         &[
+            "--target",
             "--datatype-policy",
             "--scope",
             "--include-path",
@@ -998,6 +999,10 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
         ],
     )
     .ok_or_else(|| format!("Error: No file specified\n{FINALIZE_USAGE}"))?;
+    let revised = header_prose_target(args)?;
+    if revised && args.iter().any(|arg| arg == "--recovery") {
+        return Err("header-prose finalization does not support --recovery".into());
+    }
     let mode = resolve_finalize_mode(args)
         .map_err(|message| format!("Error: {message}\n{FINALIZE_USAGE}"))?;
     let compile_mode = resolve_behavior_mode(args)
@@ -1053,7 +1058,17 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
         .or_else(|| policy_finalize_limits.and_then(|limits| limits.max_reference_depth));
     let include_paths = flag_values(args, "--include-path");
     let projected = args.iter().any(|arg| arg == "--projected") || !include_paths.is_empty();
-    if args.iter().any(|arg| arg == "--projected") && include_paths.is_empty() {
+    if revised
+        && (include_paths.len() != args.iter().filter(|arg| *arg == "--include-path").count()
+            || include_paths.iter().any(|path| {
+                !path.starts_with('$') || aeon_core::parse_sansa_address(path).is_err()
+            }))
+    {
+        return Err(format!(
+            "Error: --include-path requires an absolute path\n{FINALIZE_USAGE}"
+        ));
+    }
+    if !revised && projected && include_paths.is_empty() {
         return Err(format!(
             "Error: --projected requires at least one --include-path <$.path>\n{FINALIZE_USAGE}"
         ));
@@ -1068,79 +1083,22 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
             return Ok(ExitCode::from(1));
         }
     }
-    let result = compile(
-        &source,
-        CompileOptions {
-            recovery: args.iter().any(|arg| arg == "--recovery"),
-            datatype_policy,
-            max_input_bytes,
-            mode: compile_mode,
-            max_events: policy_limits.as_ref().and_then(|limits| limits.max_events),
-            max_attribute_depth: policy_limits
-                .as_ref()
-                .map_or(CompileOptions::default().max_attribute_depth, |limits| {
-                    limits.max_attribute_depth
-                }),
-            max_clarifier_values: policy_limits
-                .as_ref()
-                .map(|limits| limits.max_clarifier_values),
-            max_generic_depth: policy_limits
-                .as_ref()
-                .map_or(CompileOptions::default().max_generic_depth, |limits| {
-                    limits.max_generic_depth
-                }),
-            max_generic_arguments: policy_limits
-                .as_ref()
-                .map_or(CompileOptions::default().max_generic_arguments, |limits| {
-                    limits.max_generic_arguments
-                }),
-            max_datatype_components: policy_limits.as_ref().map_or(
-                CompileOptions::default().max_datatype_components,
-                |limits| limits.max_datatype_components,
-            ),
-            max_value_nesting_depth: policy_limits
-                .as_ref()
-                .map(|limits| limits.max_value_nesting_depth),
-            max_path_depth: policy_limits
-                .as_ref()
-                .map_or(CompileOptions::default().max_path_depth, |limits| {
-                    limits.max_path_depth
-                }),
-            max_string_codepoints: policy_limits
-                .as_ref()
-                .map_or(CompileOptions::default().max_string_codepoints, |limits| {
-                    limits.max_string_codepoints
-                }),
-            max_key_segment_codepoints: policy_limits.as_ref().map_or(
-                CompileOptions::default().max_key_segment_codepoints,
-                |limits| limits.max_key_segment_codepoints,
-            ),
-            max_list_items: policy_limits
-                .as_ref()
-                .map_or(CompileOptions::default().max_list_items, |limits| {
-                    limits.max_list_items
-                }),
-            max_tuple_items: policy_limits
-                .as_ref()
-                .map_or(CompileOptions::default().max_tuple_items, |limits| {
-                    limits.max_tuple_items
-                }),
-            max_path_characters: policy_limits
-                .as_ref()
-                .map_or(CompileOptions::default().max_path_characters, |limits| {
-                    limits.max_path_characters
-                }),
-            max_numeric_literal_characters: policy_limits.as_ref().map_or(
-                CompileOptions::default().max_numeric_literal_characters,
-                |limits| limits.max_numeric_literal_characters,
-            ),
-            max_structured_comment_characters: policy_limits.as_ref().map_or(
-                CompileOptions::default().max_structured_comment_characters,
-                |limits| limits.max_structured_comment_characters,
-            ),
-            ..CompileOptions::default()
+    let options = CompileOptions {
+        grammar: if revised {
+            aeon_core::SourceGrammar::HeaderProse
+        } else {
+            aeon_core::SourceGrammar::Legacy
         },
-    );
+        recovery: args.iter().any(|arg| arg == "--recovery"),
+        datatype_policy,
+        max_input_bytes,
+        mode: compile_mode,
+        ..policy_limits.as_ref().map_or_else(
+            CompileOptions::default,
+            aeon_core::AeonCompileLimits::compile_options,
+        )
+    };
+    let result = aeon_core::compile(&source, options);
 
     let options = FinalizeOptions {
         mode,
@@ -1158,7 +1116,7 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
 
     let has_finalize_errors;
     let map_output = args.iter().any(|arg| arg == "--map");
-    let output = if map_output && !result.errors.is_empty() {
+    let output = if (revised || map_output) && !result.errors.is_empty() {
         // No selection, including a missing path, can mask invalid input.
         has_finalize_errors = false;
         json!({"document": null, "meta": merged_meta_json(&result.errors, &[], &result.warnings)})
@@ -1294,7 +1252,7 @@ fn integrity_validate(args: &[String]) -> Result<ExitCode, String> {
         }
     }
 
-    let result = compile(
+    let result = compile_legacy(
         &input,
         CompileOptions {
             max_input_bytes,
@@ -1344,7 +1302,7 @@ fn integrity_verify(args: &[String]) -> Result<ExitCode, String> {
     }
 
     let base_input = remove_envelope(&input);
-    let base_result = compile(
+    let base_result = compile_legacy(
         &base_input,
         CompileOptions {
             max_input_bytes,
@@ -1360,7 +1318,7 @@ fn integrity_verify(args: &[String]) -> Result<ExitCode, String> {
         return output_integrity_result(json_output, &errors, &[], None, None);
     }
 
-    let result = compile(
+    let result = compile_legacy(
         &input,
         CompileOptions {
             max_input_bytes,
@@ -1515,7 +1473,7 @@ fn integrity_sign(args: &[String]) -> Result<ExitCode, String> {
     } else {
         input.clone()
     };
-    let parsed = compile(
+    let parsed = compile_legacy(
         &base_input,
         CompileOptions {
             datatype_policy: Some(DatatypePolicy::AllowCustom),
@@ -1742,7 +1700,7 @@ fn execute_bind(args: &[String]) -> Result<(ExitCode, JsonValue), String> {
             return Ok((ExitCode::from(1), json!({})));
         }
     }
-    let header_probe = compile(
+    let header_probe = compile_legacy(
         &source,
         CompileOptions {
             recovery: true,
@@ -1768,7 +1726,7 @@ fn execute_bind(args: &[String]) -> Result<(ExitCode, JsonValue), String> {
     } else {
         datatype_policy
     };
-    let result = compile(
+    let result = compile_legacy(
         &source,
         CompileOptions {
             recovery,
@@ -3104,8 +3062,9 @@ fn print_help() {
     println!("AEON Rust CLI");
     println!();
     println!(
-        "check, inspect and fmt default to header-prose. Use --target legacy for historical replay and recovery."
+        "check, inspect, finalize and fmt default to header-prose. Use --target legacy for historical replay and recovery."
     );
+    println!("bind, integrity and inspect-cases use the historical grammar only.");
     println!("Commands:");
     println!("  version");
     println!(
@@ -3119,7 +3078,7 @@ fn print_help() {
         "  inspect-cases <file> --mode <transport|strict|custom> [--recovery] [--datatype-policy <reserved_only|allow_custom>] [--max-input-bytes <n>] [--max-attribute-depth <n>] [--max-separator-depth <n>] [--max-generic-depth <n>]"
     );
     println!(
-        "  finalize <file> [--json|--map] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--max-input-bytes <n>]"
+        "  finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--max-input-bytes <n>]"
     );
     println!(
         "  telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
@@ -4631,7 +4590,7 @@ fn build_inspect_case_results(
                 "custom" => BehaviorMode::Custom,
                 _ => BehaviorMode::Transport,
             };
-            let compiled = compile(
+            let compiled = compile_legacy(
                 snippet,
                 CompileOptions {
                     mode: Some(policy),
@@ -5071,7 +5030,7 @@ fn read_schema_contract_aeon_file(
 ) -> Result<(Schema, String), String> {
     let source =
         fs::read_to_string(file).map_err(|error| format!("failed to read {file}: {error}"))?;
-    let compiled = compile(
+    let compiled = compile_legacy(
         &source,
         CompileOptions {
             datatype_policy: Some(DatatypePolicy::AllowCustom),
@@ -5295,7 +5254,7 @@ fn bind_contracts_meta_json(
 mod tests {
     use super::*;
     use aeon_annotations::extract_annotations;
-    use aeon_core::{CompileOptions, compile};
+    use aeon_core::{CompileOptions, legacy::compile};
     use ed25519_dalek::pkcs8::{EncodePrivateKey, EncodePublicKey};
     use pkcs8::LineEnding;
     use std::path::Path;
@@ -6576,7 +6535,7 @@ mod tests {
             .expect_err("usage error");
         assert!(result.contains("Error: No file specified"));
         assert!(result.contains(
-            "Usage: aeon finalize <file> [--json|--map] [--recovery] [--strict|--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
+            "Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
         ));
     }
 
@@ -6713,7 +6672,7 @@ mod tests {
     }
 
     #[test]
-    fn finalize_reports_usage_for_projected_without_include_path() {
+    fn legacy_finalize_reports_usage_for_projected_without_include_path() {
         let unique = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("time ok")
@@ -6727,6 +6686,8 @@ mod tests {
             String::from("aeon-rust"),
             String::from("finalize"),
             file.to_string_lossy().into_owned(),
+            String::from("--target"),
+            String::from("legacy"),
             String::from("--projected"),
         ])
         .expect_err("usage error");
@@ -6734,7 +6695,7 @@ mod tests {
             result.contains("Error: --projected requires at least one --include-path <$.path>")
         );
         assert!(result.contains(
-            "Usage: aeon finalize <file> [--json|--map] [--recovery] [--strict|--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
+            "Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
         ));
         let _ = fs::remove_dir_all(&dir);
     }

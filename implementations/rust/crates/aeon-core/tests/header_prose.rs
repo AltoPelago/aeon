@@ -212,7 +212,7 @@ fn only_lf_and_comma_separate_roots() {
 #[test]
 fn prose_and_trimtick_rules_are_selected_by_target() {
     let source = "x:prose=\"a\"";
-    let legacy = aeon_core::compile(source, Default::default());
+    let legacy = aeon_core::legacy::compile(source, Default::default());
     assert!(
         legacy.errors[0]
             .message
@@ -230,7 +230,7 @@ fn prose_and_trimtick_rules_are_selected_by_target() {
 
     let source = "x:trimtick=1";
     assert_eq!(
-        aeon_core::compile(source, Default::default()).errors[0].code,
+        aeon_core::legacy::compile(source, Default::default()).errors[0].code,
         "DATATYPE_LITERAL_MISMATCH"
     );
     assert!(inspect(source, Default::default()).error.is_none());
@@ -940,5 +940,97 @@ fn eof_does_not_consume_an_occurrence() {
                 .code,
             code
         );
+    }
+}
+
+#[test]
+fn ordinary_source_entrypoints_use_the_same_revised_document() {
+    use aeon_core::{Compiler, compile, parse_document, tokenize};
+    let source = ":version=^2.0\n:mode=|strict|\np:prose=>`\r\n  A  \r\n    B\r\n`";
+    let doc = inspect(source, Default::default());
+    let result = compile(source, Default::default());
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    assert_eq!(result.events, doc.events);
+    assert_eq!(result.bindings.len(), 3);
+    assert_eq!(result.bindings[2].path, "$.p");
+    assert_eq!(result.warnings, vec![doc.warnings[0].diagnostic.clone()]);
+    assert_eq!(result.warnings[0].code, "UNSUPPORTED_VERSION");
+    assert_eq!(
+        result.header.as_ref().expect("authored").order,
+        ["version", "mode"]
+    );
+    assert!(
+        matches!(&result.events[2].value, Value::ProseLiteral { value } if value == "A  \n  B")
+    );
+    assert_eq!(
+        parse_document(source, &Default::default()).expect("parse"),
+        doc.bindings()
+    );
+    assert_eq!(
+        tokenize(source, Default::default()),
+        aeon_core::header_prose::tokenize(source, Default::default())
+    );
+    assert!(!aeon_core::is_reserved_datatype_name("trimtick"));
+
+    let mut compiler = Compiler::new(Default::default());
+    for chunk in source.as_bytes().chunks(3) {
+        compiler.push(chunk).expect("accept byte fragments");
+    }
+    assert_eq!(compiler.finish().expect("finish"), result);
+    let compact = compile(
+        source,
+        CompileOptions {
+            emit_binding_projections: false,
+            include_header: false,
+            ..Default::default()
+        },
+    );
+    assert!(compact.header.is_none());
+    assert!(compact.bindings.is_empty());
+    assert_eq!(compact.events, doc.events);
+}
+
+#[test]
+fn no_automatic_legacy_header_or_recovery() {
+    use aeon_core::compile;
+    let old = "aeon:header={title=\"old\"}\nx=1";
+    let result = compile(old, Default::default());
+    assert!(result.errors.is_empty());
+    assert!(result.header.is_none());
+    assert_eq!(result.events[0].key, "aeon");
+    assert_eq!(result.events[0].source_plane, SourcePlane::Body);
+    let old_result = compile(old, CompileOptions::legacy());
+    assert_eq!(old_result.header.expect("legacy header").order, ["title"]);
+    assert!(compile("", Default::default()).header.is_none());
+    for (source, options, code) in [
+        (
+            ":mode=|strict|\nx=1",
+            CompileOptions {
+                mode: Some(BehaviorMode::Transport),
+                ..Default::default()
+            },
+            "UNTYPED_VALUE_IN_STRICT_MODE",
+        ),
+        (
+            "x=1",
+            CompileOptions {
+                recovery: true,
+                ..Default::default()
+            },
+            "UNSUPPORTED_RECOVERY",
+        ),
+        (
+            ":version=^1.0\nx=1",
+            CompileOptions {
+                max_events: Some(1),
+                ..Default::default()
+            },
+            "EVENT_COUNT_EXCEEDED",
+        ),
+        (":aeon={}", Default::default(), "SYNTAX_ERROR"),
+    ] {
+        let result = compile(source, options);
+        assert_eq!(result.errors[0].code, code);
+        assert!(result.events.is_empty() && result.header.is_none());
     }
 }

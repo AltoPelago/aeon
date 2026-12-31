@@ -26,7 +26,22 @@ use std::env;
 use std::fmt;
 use std::sync::Arc;
 
-pub use document::{parse_document, parse_document_with_newline_span};
+pub use header_prose::{
+    is_reserved_datatype_name, parse_document, parse_document_with_newline_span, tokenize,
+};
+
+/// Historical reader for migration and replay of the previous source grammar.
+pub mod legacy {
+    pub use crate::document::{parse_document, parse_document_with_newline_span};
+    pub use crate::lexer::tokenize;
+    pub use crate::validation::is_reserved_datatype_name;
+
+    #[must_use]
+    pub fn compile(input: &str, mut options: crate::CompileOptions) -> crate::CompileResult {
+        options.grammar = crate::SourceGrammar::Legacy;
+        crate::compile(input, options)
+    }
+}
 pub use engine::{
     Compiler, CompilerConfig, CompilerError, CompilerOperation, CompilerProgress, CompilerState,
     EventBatch, EventBatches, SourceRetention,
@@ -62,7 +77,7 @@ pub use sansa::{
     resolve_address as resolve_sansa_address,
     resolve_parsed_address as resolve_parsed_sansa_address,
 };
-pub use validation::is_reserved_datatype_name;
+
 #[doc(hidden)]
 pub use validation::{AssignmentReferenceTarget, resolve_assignment_reference_target};
 use validation::{
@@ -73,7 +88,7 @@ use validation::{
 
 pub use lexer::{
     CommentChannel, CommentForm, CommentMetadata, LexError, LexResult, LexerOptions, Token,
-    TokenKind, tokenize,
+    TokenKind,
 };
 pub use limits::{
     AEONIC_LIMITS_ID, AEONIC_LIMITS_VERSION, AeonCompileLimits, AeonFormatLimits, AeonicLimitsV1,
@@ -249,8 +264,17 @@ pub enum BehaviorMode {
     Custom,
 }
 
+/// Select one grammar per source. No syntax detection or fallback is performed.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SourceGrammar {
+    #[default]
+    HeaderProse,
+    Legacy,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileOptions {
+    pub grammar: SourceGrammar,
     pub recovery: bool,
     pub max_input_bytes: Option<usize>,
     pub max_events: Option<usize>,
@@ -290,6 +314,7 @@ pub struct CompileOptions {
 impl Default for CompileOptions {
     fn default() -> Self {
         Self {
+            grammar: SourceGrammar::HeaderProse,
             recovery: false,
             max_input_bytes: None,
             max_events: None,
@@ -322,6 +347,15 @@ impl Default for CompileOptions {
 }
 
 impl CompileOptions {
+    /// Select the historical grammar for migration and replay.
+    #[must_use]
+    pub fn legacy() -> Self {
+        Self {
+            grammar: SourceGrammar::Legacy,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn loaded_datatype_profile(&self) -> Option<DatatypeProfile<'_>> {
         self.profile_datatype_rules.as_deref().map(|rules| {
             DatatypeProfile::Loaded(rules, self.profile.as_deref() == Some(AEON_GP_PROFILE_ID))
@@ -823,7 +857,12 @@ pub fn compile_sofia_owned(input: String, options: CompileOptions) -> CompileRes
 }
 
 fn compile_owned(source: String, options: CompileOptions) -> CompileResult {
-    compile_owned_with_implementation(source, options, ParserImplementation::Baseline)
+    match options.grammar {
+        SourceGrammar::HeaderProse => header_prose::compile_owned(source, &options),
+        SourceGrammar::Legacy => {
+            compile_owned_with_implementation(source, options, ParserImplementation::Baseline)
+        }
+    }
 }
 
 fn compile_owned_with_implementation(
@@ -2051,6 +2090,8 @@ fn event_count_exceeded_error(actual_events: usize, max_events: usize) -> Diagno
 #[cfg(test)]
 mod tests {
     use super::*;
+    // These fixtures compare the historical baseline and Sofia engines.
+    use super::legacy::{compile, parse_document};
 
     #[cfg(feature = "sofia")]
     #[test]

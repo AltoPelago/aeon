@@ -205,3 +205,90 @@ fn default_inspect_exports_tagged_telex2_with_original_source_provenance() {
     assert!(failed.stdout.is_empty());
     std::fs::remove_file(file).expect("cleanup");
 }
+
+#[test]
+fn finalize_uses_one_source_grammar_for_json_map_and_claim_checks() {
+    let file =
+        std::env::temp_dir().join(format!("aeon-finalize-default-{}.aeon", std::process::id()));
+    let run = |source: &str, args: &[&str], status| {
+        std::fs::write(&file, source).expect("write source");
+        let output = Command::new(env!("CARGO_BIN_EXE_aeon-rust"))
+            .arg("finalize")
+            .args(args)
+            .arg(&file)
+            .output()
+            .expect("run");
+        assert_eq!(output.status.code(), Some(status), "{output:?}");
+        if status == 2 {
+            return Value::Null;
+        }
+        serde_json::from_slice::<Value>(&output.stdout).expect("output")
+    };
+    let source = ":version=^2.0\np=>`\n  A  \n    B\n`";
+    for format in ["--json", "--map"] {
+        let out = run(source, &[format, "--scope", "full"], 0);
+        assert_eq!(
+            out,
+            run(
+                source,
+                &["--target", "header-prose", format, "--scope", "full"],
+                0
+            )
+        );
+        assert_eq!(out["meta"]["warnings"][0]["code"], "UNSUPPORTED_VERSION");
+        if format == "--map" {
+            let entries = &out["document"]["entries"];
+            assert_eq!(entries[0]["path"], "$.header.version");
+            assert_eq!(entries[1]["path"], "$.payload.p");
+            assert_eq!(
+                entries[1]["value"],
+                json!({"type":"ProseLiteral", "value":"A  \n  B"})
+            );
+        } else {
+            assert_eq!(
+                out["document"],
+                json!({"header":{"version":"2.0"}, "payload":{"p":"A  \n  B"}})
+            );
+        }
+        let failed = run(":mode=|strict|\nx=1", &[format, "--loose"], 1);
+        assert_eq!(
+            failed["meta"]["errors"][0]["code"],
+            "UNTYPED_VALUE_IN_STRICT_MODE"
+        );
+        assert_eq!(failed.get("document"), Some(&Value::Null));
+        let empty = run("x=1", &[format, "--projected"], 0);
+        assert_eq!(
+            empty["document"],
+            if format == "--map" {
+                json!({"entries":[]})
+            } else {
+                json!({})
+            }
+        );
+        run(
+            source,
+            &[format, "--projected", "--include-path", "--loose"],
+            2,
+        );
+        run(source, &[format, "--include-path", "$.bad["], 2);
+        run(source, &[format, "--target", "legacy", "--projected"], 2);
+    }
+    let selected = run(
+        ":x=>`  header`\npayload={x=>`  body`}\nx=~payload.x",
+        &["--scope", "full", "--include-path", "$.payload.x"],
+        0,
+    );
+    assert_eq!(
+        selected["document"],
+        json!({"header":{}, "payload":{"x":"body"}})
+    );
+    let old = "aeon:header={title=\"old\"}";
+    assert_eq!(run(old, &["--scope", "header"], 0)["document"], json!({}));
+    assert_eq!(
+        run(old, &["--target", "legacy", "--scope", "header"], 0)["document"],
+        json!({"title":"old"})
+    );
+    run(source, &["--recovery"], 2);
+    run(source, &["--target", "oops"], 2);
+    std::fs::remove_file(file).expect("remove temporary source");
+}

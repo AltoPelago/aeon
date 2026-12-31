@@ -3,7 +3,10 @@
 Canonical AEON emitter.
 
 This package produces a deterministic AEON text representation suitable for
-hashing, diffing, and signing.
+hashing, diffing, and signing. In this checkout `canonicalize` and
+`canonicalizeAes` default to the revised `header-prose` grammar. They
+preserve an absent header and return empty text on failure.
+Use `{ target: 'legacy' }` for historical canonical bytes.
 
 ## Quick Start
 
@@ -45,8 +48,8 @@ The entry point uses reference-safe ordering. Supply complete native assignment
 events in document order, with each parent before its children and contiguous
 indexed children. Child events determine container contents. When editing a
 literal, supply its updated AST value. Attributes are carried in their owner's
-native annotations. Keep the compile result's header metadata to preserve an
-explicit empty header. References are checked in the supplied event order, and
+native annotations. Keep the compile result's header metadata when replaying an
+explicit empty historical header. References are checked in the supplied event order, and
 structural depth limits apply before rendering. Errors return diagnostics with
 empty text.
 
@@ -79,7 +82,7 @@ const result = emitFromObject(
 
 ### Reference-safe canonical ordering
 
-The default contract (canonical CTS 0.4) validates authored Core references,
+The default contract validates authored Core references,
 then emits the smallest eligible decoded key after every step. It preserves
 references rather than evaluating them:
 
@@ -88,15 +91,13 @@ const result = canonicalize('d=3\nc=2\nb=~c\na=1', {
   ordering: 'reference-safe-v1',
   maxOrderingEdges: 1_000_000,
 });
-// Body order: a, c, b, d. A default header is added when absent.
+// Body order: a, c, b, d. No header is added.
 ```
 
 The option covers header fields, root bindings, object members, and attribute
 entries, including nested metadata. List, tuple, and node-child positions remain
 unchanged. Decoded keys are compared by Unicode scalar value. Missing, forward,
-and self references in the authored source are rejected before sorting or
-default-header insertion. This checks Core reference legality, not profile or
-schema approval.
+and self references in the authored source are rejected before sorting. Profile and schema approval remain separate.
 
 Quoted reference selectors use canonical string escaping, preserving control
 characters in decoded keys without introducing raw line breaks into references.
@@ -106,7 +107,7 @@ characters in decoded keys without introducing raw line breaks into references.
 diagnostics and empty text, without an alphabetical fallback.
 
 Omitting `ordering` selects `reference-safe-v1`. For historical source bytes,
-explicitly select `ordering: 'lexical-v1'`; that compatibility contract does not
+explicitly select `{ target: 'legacy', ordering: 'lexical-v1' }`; that compatibility contract does not
 validate authored references. Do not mix the two contracts' hashes/signatures.
 The same default applies to the [Rust API](../../../rust/README.md#reference-safe-canonical-ordering),
 the pure-Python reference API (see the
@@ -114,8 +115,7 @@ the pure-Python reference API (see the
 the [installed native-Python facade](../../../rust/crates/aeon-python/README.md#reference-safe-canonical-ordering),
 the [WASM API](../wasm/README.md#reference-safe-canonical-ordering) and its process
 pipeline, and all three `fmt` CLIs. Integrity receipt/event hashing remains its
-separate historical projection. `emitFromObject` and Telex canonicalization
-are unchanged. Existing stored source digests must retain their original contract.
+separate historical projection. Telex canonicalization is unchanged. Existing stored source digests must retain their original contract.
 
 ## What This Package Does
 
@@ -144,9 +144,9 @@ const result = emitFromObject(
     includeHeader: true,
     header: {
       encoding: 'utf-8',
-      mode: 'strict',
+      mode: 'transport',
       profile: 'aeon.gp.profile.v1',
-      version: 1,
+      version: '1.0',
     },
   }
 );
@@ -161,7 +161,7 @@ const result = emitFromObject(
 
 ## Notes
 
-- Emits a default header when none exists.
+- Object output omits headers unless `includeHeader` is true. With no supplied fields, the requested header contains only version `^1.0`.
 - Uses reference-safe ordering by default; select `lexical-v1` only for historical compatibility.
 - Preserves reference tokens (`~` / `~>`).
 - Parses separator-spec depth up to the AEON v1 capability floor (`8`) during canonicalization.

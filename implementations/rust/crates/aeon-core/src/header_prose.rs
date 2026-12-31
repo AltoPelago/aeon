@@ -1,4 +1,4 @@
-//! Explicit AEON 1.0 header and prose development target.
+//! Default AEON 1.0 header and prose grammar.
 //! No legacy syntax detection, fallback, source rewriting or implicit profile.
 pub use crate::lexer::tokenize_header_prose as tokenize;
 use crate::{Diagnostic, Value};
@@ -391,7 +391,7 @@ fn inspect_owned(source: String, options: &CompileOptions) -> Inspection {
         max_datatype_components: options.max_datatype_components,
         ..Default::default()
     };
-    result.error = process(&mut result, options).err();
+    result.error = process(&mut result, options, None).err();
     result.admission_error = result.aeos_gate().err().cloned().map(Box::new);
     result
 }
@@ -416,7 +416,60 @@ pub(crate) fn is_descriptor_limit(code: &str) -> bool {
     )
 }
 
-fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure> {
+/// Parse authored syntax and enforce structural limits without semantic approval.
+/// Header fields retain decoded keys and have `Binding::is_header` set.
+pub fn parse_document(
+    input: &str,
+    limits: &crate::AeonCompileLimits,
+) -> Result<Vec<Binding>, Vec<Diagnostic>> {
+    parse_document_with_newline_span(input, limits).map(|(bindings, _)| bindings)
+}
+
+/// As [`parse_document`], also observing the first non-LF decoded string.
+pub fn parse_document_with_newline_span(
+    input: &str,
+    limits: &crate::AeonCompileLimits,
+) -> Result<(Vec<Binding>, Option<Span>), Vec<Diagnostic>> {
+    let options = limits.compile_options();
+    if let Some(error) = input_size_failure(input.len(), &options) {
+        return Err(vec![error]);
+    }
+    let mut doc = Inspection::empty(input.to_owned());
+    parse_source(&mut doc, &options).map_err(|error| vec![error.diagnostic])?;
+    Ok((doc.bindings, doc.non_lf_string_span))
+}
+
+pub(crate) fn compile_owned(source: String, options: &CompileOptions) -> crate::CompileResult {
+    let mut warnings = crate::compile_portability_warnings(options);
+    if options.recovery {
+        let error = Diagnostic::new(
+            "UNSUPPORTED_RECOVERY",
+            "Source recovery requires the legacy grammar",
+        );
+        return crate::failed_compile_result(source, warnings, vec![error]);
+    }
+    let mut doc = Inspection::empty(source);
+    let mut bindings = Vec::new();
+    let result = process(&mut doc, options, Some(&mut bindings));
+    warnings.extend(doc.warnings.into_iter().map(|failure| failure.diagnostic));
+    // A compiled result can be materialized or evaluated without another gate.
+    // Inspection remains available for observing a failed authored declaration.
+    if let Some(failure) = result.err().or(doc.claim_error) {
+        return crate::failed_compile_result(doc.source, warnings, vec![failure.diagnostic]);
+    }
+    let header = (options.include_header && doc.header_present == Some(true))
+        .then(|| crate::extract_header_fields(&doc.bindings));
+    crate::CompileResult {
+        source: doc.source,
+        events: doc.events,
+        errors: Vec::new(),
+        warnings,
+        bindings,
+        header,
+    }
+}
+
+fn parse_source(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure> {
     if let Some(error) = input_size_failure(out.source.len(), options) {
         return Err(Failure::new("input", error));
     }
@@ -467,7 +520,7 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
         .rev()
         .find(|token| !matches!(token.kind, TokenKind::Eof | TokenKind::Newline))
         .is_some_and(|token| token.kind == TokenKind::Comma);
-    let mut bindings = parsed.bindings;
+    let bindings = parsed.bindings;
     out.non_lf_string_span = parsed.non_lf_string_span;
     out.locations = parsed.locations;
     out.wrapper_span = parsed.wrapper;
@@ -485,13 +538,30 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
             ),
         ));
     }
+    out.bindings = bindings;
+    Ok(())
+}
+
+fn process(
+    out: &mut Inspection,
+    options: &CompileOptions,
+    projections: Option<&mut Vec<crate::BindingProjection>>,
+) -> Result<(), Failure> {
+    parse_source(out, options)?;
+    let mut bindings = std::mem::take(&mut out.bindings);
     // Lower only the internal namespace key for the shared event traversal.
     // Node tags and literal prefixes remain the decoded authored names.
     for binding in bindings.iter_mut().take_while(|b| b.is_header) {
         binding.key.insert_str(0, "aeon:");
     }
-    let flat =
-        flatten::flatten_projection(&bindings, &CanonicalPath::root(), false, false, true, true);
+    let mut flat = flatten::flatten_projection(
+        &bindings,
+        &CanonicalPath::root(),
+        projections.is_some() && options.shallow_event_values,
+        projections.is_some() && options.emit_binding_projections,
+        projections.is_none() || options.include_event_annotations,
+        true,
+    );
     let mut references = Vec::new();
     crate::validate_compact_reference_steps(
         &flat.reference_steps,
@@ -688,10 +758,17 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
             out.claim = "verified";
         }
     }
-    // Undo exactly the internal prefix added for flattening. A field may
-    // itself have a decoded name beginning with "aeon:".
-    for binding in bindings.iter_mut().take_while(|b| b.is_header) {
-        binding.key.drain(.."aeon:".len());
+    if let Some(projections) = projections {
+        if options.emit_binding_projections {
+            crate::materialize_binding_projection_paths(&mut flat);
+            *projections = flat.bindings;
+        }
+    } else {
+        // Undo exactly the internal prefix for the authored inspection view.
+        // A field may itself have a decoded name beginning with "aeon:".
+        for binding in bindings.iter_mut().take_while(|b| b.is_header) {
+            binding.key.drain(.."aeon:".len());
+        }
     }
     out.bindings = bindings;
     out.events = flat.events;
@@ -702,7 +779,7 @@ fn process(out: &mut Inspection, options: &CompileOptions) -> Result<(), Failure
 /// custom name and never implies a text family.
 #[must_use]
 pub fn is_reserved_datatype_name(name: &str) -> bool {
-    name != "trimtick" && crate::is_reserved_datatype_name(name)
+    name != "trimtick" && crate::validation::is_reserved_datatype_name(name)
 }
 
 fn validate_mode(
