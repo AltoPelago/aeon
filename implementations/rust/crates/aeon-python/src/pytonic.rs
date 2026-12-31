@@ -1099,7 +1099,8 @@ fn loads(
     let document = py.detach(move || {
         let mut options = CompileOptions {
             datatype_policy,
-            ..CompileOptions::default()
+            // Match the historical Sofia compiler and writer exposed by this wheel.
+            ..CompileOptions::legacy()
         };
         if let Some(max_attribute_depth) = max_attribute_depth {
             options.max_attribute_depth = max_attribute_depth;

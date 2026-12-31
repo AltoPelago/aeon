@@ -5,6 +5,15 @@ function storedLimit(input, value) {
     ? value : input.defaultValue;
 }
 
+// Keep the canonical view on the same grammar as the playground runtime and Composer.
+export function canonicalOptions(limits, profile = {}) {
+  return {
+    ...limits,
+    target: "legacy",
+    maxClarifierValues: limits.maxClarifierValues ?? profile.coreDefaults?.maxClarifierValues
+  };
+}
+
 export function mountParserLimits(form, onChange) {
   const inputs = Array.from(form.querySelectorAll("input[name]"));
   let saved;

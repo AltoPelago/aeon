@@ -1,4 +1,4 @@
-import { mountParserLimits } from "./parser-limits.mjs";
+import { canonicalOptions, mountParserLimits } from "./parser-limits.mjs";
 import { mountProfileControls } from "./profile-controls.mjs";
 
 document.addEventListener("DOMContentLoaded", async () => {
@@ -518,10 +518,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       if (state.view === "canonical") {
         const { canonicalize } = await canonicalReady;
         if (requestId !== state.requestId) return;
-        const canonical = canonicalize(text, {
-          ...parserLimits.options,
-          maxClarifierValues: options.maxClarifierValues ?? options.profile.coreDefaults?.maxClarifierValues
-        });
+        const canonical = canonicalize(text, canonicalOptions(parserLimits.options, options.profile));
         payload.canonical = canonical.text;
         payload.errors = formatDiagnostics(runtimeResult.meta, state.view, canonical.errors);
         if (relevantErrors.length === 0) relevantErrors = canonical.errors;
