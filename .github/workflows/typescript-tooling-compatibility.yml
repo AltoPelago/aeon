@@ -53,12 +53,12 @@ jobs:
           ref: 34d898ff6a3408ef094de61ddbe6823d86598d50
           path: inputs/aeon-tooling
           persist-credentials: false
-      - name: Check out Tooling with AEOS kind constraints
+      - name: Check out Tooling with explicit projection and adapter grammar
         if: matrix.provider == 'aeon'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AltoPelago/aeon-tooling
-          ref: 6e80af4d1b71a338f44fad3cb12a97910b82fc5d
+          ref: 3f3a8c89b7a83d3e46105045ee5d61daf18d71f3
           path: inputs/aeon-tooling
           persist-credentials: false
       - name: Check out SANSA
