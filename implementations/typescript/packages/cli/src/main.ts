@@ -869,7 +869,7 @@ function finalize(args: string[]): void {
     const mode = headerProse
         ? (args.includes('--loose') ? 'loose' : 'strict')
         : resolveFinalizeMode(args);
-    const effectiveMode = resolveCoreMode(args);
+    const effectiveMode = resolveCoreMode(headerProse ? args.filter(arg => arg !== '--loose') : args);
     const outputMap = args.includes('--map');
     const datatypePolicy = resolveDatatypePolicy(args);
     const scope = resolveFinalizeScope(args);
@@ -2269,7 +2269,13 @@ function resolveDepthOption(args: string[], flag: string): number | undefined | 
 }
 
 function failInputByteLimit(actualBytes: number, maxInputBytes: number): never {
-    console.error(`Error: Input size ${actualBytes} bytes exceeds configured limit of ${maxInputBytes} bytes`);
+    const message = `Input size ${actualBytes} bytes exceeds configured limit of ${maxInputBytes} bytes`;
+    if (headerProse && command === 'finalize') {
+        const error = { level: 'error', code: 'INPUT_SIZE_EXCEEDED', message, phase: 0 };
+        fs.writeSync(1, JSON.stringify({ document: null, meta: { errors: [error] } }, null, 2) + '\n');
+    } else {
+        console.error(`Error: ${message}`);
+    }
     process.exit(1);
 }
 

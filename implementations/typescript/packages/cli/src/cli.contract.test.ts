@@ -3012,6 +3012,10 @@ it('finalizes revised JSON and Map projections by default, rejecting failed clai
     }
     assert.equal((await runCli(['finalize', file, '--recovery'])).code, 2);
     fs.writeFileSync(file, ':mode=|transport|\nx=1');
+    const tooLarge = await runCli(['finalize', file, '--max-input-bytes', '2']);
+    assert.equal(tooLarge.code, 1);
+    assert.equal(JSON.parse(tooLarge.stdout).document, null);
+    assert.equal(JSON.parse(tooLarge.stdout).meta.errors[0].code, 'INPUT_SIZE_EXCEEDED');
     const headerArgs = ['finalize', file, '--scope', 'header', '--transport'];
     const strictJson = await runCli(headerArgs);
     assert.equal(strictJson.code, 1);
@@ -3019,6 +3023,13 @@ it('finalizes revised JSON and Map projections by default, rejecting failed clai
     const looseJson = await runCli([...headerArgs, '--loose']);
     assert.equal(looseJson.code, 0);
     assert.equal(JSON.parse(looseJson.stdout).meta.warnings[0].code, 'FINALIZE_JSON_PROFILE_SYMBOL');
+    fs.writeFileSync(file, 'x:domain=7');
+    const custom = await runCli(['finalize', file, '--custom', '--loose']);
+    assert.equal(custom.code, 0);
+    assert.deepEqual(JSON.parse(custom.stdout).document, { x: 7 });
+    const strict = await runCli(['finalize', file, '--strict', '--loose']);
+    assert.equal(strict.code, 1);
+    assert.equal(JSON.parse(strict.stdout).meta.errors[0].code, 'CUSTOM_DATATYPE_NOT_ALLOWED');
     fs.writeFileSync(file, 'aeon:header={profile="core"}');
     const replay = await runCli(['finalize', '--target', 'legacy', file, '--scope', 'header']);
     assert.deepEqual(JSON.parse(replay.stdout).document, { profile: 'core' });

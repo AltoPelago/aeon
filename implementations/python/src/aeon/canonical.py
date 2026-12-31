@@ -88,16 +88,16 @@ DEFAULT_HEADER = {
 
 def canonicalize(source: str, options: CanonicalizeOptions | None = None) -> CanonicalResult:
     effective = options or CanonicalizeOptions()
-    if effective.target == "header-prose":
-        return _canonicalize_revised(source, effective)
-    if effective.target != "legacy":
-        raise ValueError(f"Unsupported target: {effective.target}")
-    has_bom = source.startswith("\ufeff")
-    source = strip_leading_bom(source)
-    lex_result = tokenize(source, header_prose=False)
-    if lex_result.errors:
-        return CanonicalResult(text="", errors=lex_result.errors)
     try:
+        if effective.target == "header-prose":
+            return _canonicalize_revised(source, effective)
+        if effective.target != "legacy":
+            raise ValueError(f"Unsupported target: {effective.target}")
+        has_bom = source.startswith("\ufeff")
+        source = strip_leading_bom(source)
+        lex_result = tokenize(source, header_prose=False)
+        if lex_result.errors:
+            return CanonicalResult(text="", errors=lex_result.errors)
         parse_result = parse_tokens(
             source,
             lex_result.tokens, header_prose=False,

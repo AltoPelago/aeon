@@ -130,3 +130,26 @@ fn published_telex_v1_export_rejects_prose_without_dropping_typed_source() {
         }
     }
 }
+
+#[test]
+fn document_projection_visits_header_attributes_before_children_and_siblings() {
+    use altopelago_aeon::{CompileToTelexOptions, aeon_to_telex};
+    for source in [
+        ":field@{lang=\"en\"}={n=1}\n:next=42\nx=1",
+        ":aeon={field@{lang=\"en\"}={n=1},next=42}\nx=1",
+    ] {
+        let mut options = CompileToTelexOptions::default();
+        options.telex.include_headers = true;
+        let result = aeon_to_telex(source, options);
+        assert!(result.encode_error.is_none());
+        let keys: Vec<_> = result
+            .records
+            .iter()
+            .map(|event| event.get("header").or_else(|| event.get("path")).unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            ["$.field", "$.field.@.lang", "$.field.n", "$.next", "$.x"]
+        );
+    }
+}

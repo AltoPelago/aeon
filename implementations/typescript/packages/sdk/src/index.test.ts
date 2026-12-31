@@ -516,6 +516,7 @@ test('object writes retain omission or emit a valid requested header', () => {
   const data = { x: 1 };
   assert.equal(readAeonChecked(writeAeon(data).text).compile.inspection?.headerPresent, false);
   const generated = writeAeon(data, { includeHeader: true });
+  assert.deepEqual(writeAeon(data, { includeHeader: true, header: {} }), generated);
   assert.deepEqual(generated.errors, []);
   assert.equal(readAeonChecked(generated.text).compile.inspection?.version, '1.0');
   assert.equal(writeAeon(data, { includeHeader: true, header: { mode: 'strict' } }).text, '');

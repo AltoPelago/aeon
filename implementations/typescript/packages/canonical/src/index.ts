@@ -338,7 +338,7 @@ export function emitFromObject(
 
     if (includeHeader) {
         const legacy = options.target === 'legacy';
-        const fields = options.header ?? (legacy ? {
+        const fields = options.header && (legacy || Object.keys(options.header).length) ? options.header : (legacy ? {
             encoding: 'utf-8',
             mode: 'strict',
             profile: 'aeon.gp.profile.v1',

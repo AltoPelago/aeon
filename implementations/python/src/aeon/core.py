@@ -223,7 +223,12 @@ def compile_source(source: str, options: CompileOptions | None = None) -> Compil
     info = Inspection(source=source)
     # The revised target is fail-closed. No recovered partial stream is publishable.
     effective = replace(opts, recovery=False)
-    result = _compile(source, effective, info, byte_length)
+    try:
+        result = _compile(source, effective, info, byte_length)
+    except RecursionError:
+        # Caller-raised descriptor budgets can exceed the host parser stack.
+        error = AeonError("Compilation exceeded the Python stack limit", None, "UNSAFE_MAX_NESTING_DEPTH")
+        return CompileResult([], [error], inspection=info)
     result.inspection = info
     result._datatype_limits = {
         "max_generic_depth": effective.max_generic_depth,

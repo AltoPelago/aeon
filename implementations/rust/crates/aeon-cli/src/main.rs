@@ -984,7 +984,7 @@ fn inspect_cases(args: &[String]) -> Result<ExitCode, String> {
 }
 
 fn finalize(args: &[String]) -> Result<ExitCode, String> {
-    const FINALIZE_USAGE: &str = "Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]";
+    const FINALIZE_USAGE: &str = "Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--transport|--custom] [--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]";
     let file = find_file(
         args,
         &[
@@ -1003,9 +1003,14 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
     if revised && args.iter().any(|arg| arg == "--recovery") {
         return Err("header-prose finalization does not support --recovery".into());
     }
-    let mode = resolve_finalize_mode(args)
-        .map_err(|message| format!("Error: {message}\n{FINALIZE_USAGE}"))?;
-    let compile_mode = resolve_behavior_mode(args)
+    // In the revised grammar --loose controls JSON conversion only.
+    let mode = if revised && args.iter().any(|arg| arg == "--loose") {
+        FinalizeMode::Loose
+    } else {
+        resolve_finalize_mode(args)
+            .map_err(|message| format!("Error: {message}\n{FINALIZE_USAGE}"))?
+    };
+    let compile_mode = resolve_source_mode(args, !revised)
         .map_err(|message| format!("Error: {message}\n{FINALIZE_USAGE}"))?;
     let datatype_policy = resolve_datatype_policy(flag_value(args, "--datatype-policy").as_deref(), false)
         .map_err(|_| {
@@ -1060,9 +1065,9 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
     let projected = args.iter().any(|arg| arg == "--projected") || !include_paths.is_empty();
     if revised
         && (include_paths.len() != args.iter().filter(|arg| *arg == "--include-path").count()
-            || include_paths.iter().any(|path| {
-                !path.starts_with('$') || aeon_core::parse_sansa_address(path).is_err()
-            }))
+            || include_paths
+                .iter()
+                .any(|path| aes_telex::AesCanonicalPath::parse(path.clone()).is_err()))
     {
         return Err(format!(
             "Error: --include-path requires an absolute path\n{FINALIZE_USAGE}"
@@ -1074,15 +1079,6 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
         ));
     }
 
-    let source =
-        fs::read_to_string(&file).map_err(|error| format!("failed to read {file}: {error}"))?;
-    if let Some(limit) = max_input_bytes {
-        let actual = source.len();
-        if actual > limit {
-            eprintln!("Input size {actual} bytes exceeds configured limit of {limit} bytes");
-            return Ok(ExitCode::from(1));
-        }
-    }
     let options = CompileOptions {
         grammar: if revised {
             aeon_core::SourceGrammar::HeaderProse
@@ -1097,6 +1093,38 @@ fn finalize(args: &[String]) -> Result<ExitCode, String> {
             CompileOptions::default,
             aeon_core::AeonCompileLimits::compile_options,
         )
+    };
+    let source = if revised {
+        let input =
+            fs::File::open(&file).map_err(|error| format!("failed to read {file}: {error}"))?;
+        let limit = max_input_bytes.map_or(u64::MAX, |n| (n as u64).saturating_add(1));
+        let mut bytes = Vec::new();
+        input
+            .take(limit)
+            .read_to_end(&mut bytes)
+            .map_err(|error| format!("failed to read {file}: {error}"))?;
+        match String::from_utf8(bytes) {
+            Ok(source) => source,
+            Err(error) => {
+                // Use Core's byte diagnostics, including size-before-decoding precedence.
+                let rejected = aeon_core::header_prose::inspect_bytes(error.as_bytes(), options);
+                let failure = rejected.error.expect("invalid UTF-8 is rejected");
+                let meta = merged_meta_json(&[failure.diagnostic], &[], &[]);
+                println!("{}", json!({"document": null, "meta": meta}));
+                return Ok(ExitCode::from(1));
+            }
+        }
+    } else {
+        let source =
+            fs::read_to_string(&file).map_err(|error| format!("failed to read {file}: {error}"))?;
+        if let Some(limit) = max_input_bytes {
+            let actual = source.len();
+            if actual > limit {
+                eprintln!("Input size {actual} bytes exceeds configured limit of {limit} bytes");
+                return Ok(ExitCode::from(1));
+            }
+        }
+        source
     };
     let result = aeon_core::compile(&source, options);
 
@@ -2290,10 +2318,14 @@ fn resolve_integrity_mode(args: &[String]) -> Result<&'static str, String> {
 }
 
 fn resolve_behavior_mode(args: &[String]) -> Result<Option<BehaviorMode>, String> {
+    resolve_source_mode(args, true)
+}
+
+fn resolve_source_mode(args: &[String], loose_alias: bool) -> Result<Option<BehaviorMode>, String> {
     let strict = args.iter().any(|arg| arg == "--strict");
     let transport = args
         .iter()
-        .any(|arg| arg == "--transport" || arg == "--loose");
+        .any(|arg| arg == "--transport" || (loose_alias && arg == "--loose"));
     if args.iter().any(|a| a == "--custom") {
         if strict || transport {
             return Err("Conflicting external modes".into());
@@ -3078,7 +3110,7 @@ fn print_help() {
         "  inspect-cases <file> --mode <transport|strict|custom> [--recovery] [--datatype-policy <reserved_only|allow_custom>] [--max-input-bytes <n>] [--max-attribute-depth <n>] [--max-separator-depth <n>] [--max-generic-depth <n>]"
     );
     println!(
-        "  finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--max-input-bytes <n>]"
+        "  finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--transport|--custom] [--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--max-input-bytes <n>]"
     );
     println!(
         "  telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
@@ -6535,7 +6567,7 @@ mod tests {
             .expect_err("usage error");
         assert!(result.contains("Error: No file specified"));
         assert!(result.contains(
-            "Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
+            "Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--transport|--custom] [--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
         ));
     }
 
@@ -6695,7 +6727,7 @@ mod tests {
             result.contains("Error: --projected requires at least one --include-path <$.path>")
         );
         assert!(result.contains(
-            "Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
+            "Usage: aeon finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--transport|--custom] [--loose] [--projected] [--include-path <$.path>] [--scope <payload|header|full>] [--datatype-policy <reserved_only|allow_custom>] [--limits-file <path>] [--max-input-bytes <n>] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
         ));
         let _ = fs::remove_dir_all(&dir);
     }

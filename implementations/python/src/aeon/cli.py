@@ -8,7 +8,7 @@ import sys
 
 from .aeos import validate_cts_payload
 from .aes import inspect_annotations, native_aes, project_aes
-from .inspection import compile_bytes
+from .inspection import ByteReader, compile_bytes
 from .annotations import build_annotation_stream, sort_annotation_records
 from .canonical import CanonicalizeOptions, canonicalize
 from .core import CompileOptions, compile_source
@@ -614,7 +614,11 @@ def finalize(args: list[str]) -> int:
     if target == "legacy":
         result = compile_source(Path(file_arg).read_text(encoding="utf-8"), options)
     else:
-        result = compile_bytes(Path(file_arg).read_bytes(), options)
+        reader = ByteReader(options)
+        with Path(file_arg).open("rb") as handle:
+            for chunk in iter(lambda: handle.read(65536), b""):
+                reader.feed(chunk)
+        result = reader.finish()
     finalize_options = FinalizeOptions(
         mode="loose" if "--loose" in args else "strict",
         materialization="projected" if projected else "all",

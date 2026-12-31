@@ -16,6 +16,20 @@ FULL = {"header": {"version": "2.0", "title": "A"}, "payload": {"title": "B"}}
 
 
 class SourceDefaultsTests(unittest.TestCase):
+    def test_generic_depth_over_host_stack_rejects_without_output(self):
+        import sys
+        depth = sys.getrecursionlimit() // 2 + 10
+        source = 'x:' + 'a<' * depth + 'a' + '>' * depth + '=1'
+        limits = dict(max_generic_depth=depth + 1, max_datatype_components=depth + 2)
+        result = canonicalize(source, CanonicalizeOptions(**limits))
+        self.assertEqual(result.text, '')
+        self.assertEqual([e.code for e in result.errors], ['UNSAFE_MAX_NESTING_DEPTH'])
+        compiled = aeon.compile_source(source, aeon.CompileOptions(**limits))
+        self.assertFalse(compiled.events)
+        self.assertEqual([e.code for e in compiled.errors], ['UNSAFE_MAX_NESTING_DEPTH'])
+        self.assertEqual(canonicalize(source).errors[0].code, 'GENERIC_DEPTH_EXCEEDED')
+        self.assertFalse(canonicalize('x:list<number>=[1]', CanonicalizeOptions(**limits)).errors)
+
     def test_core_and_canonical_defaults(self):
         expected = aeon.compile_source(SOURCE, aeon.CompileOptions(target="header-prose"))
         reader = aeon.ByteReader()

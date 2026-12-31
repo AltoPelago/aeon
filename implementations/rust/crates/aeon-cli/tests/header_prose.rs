@@ -270,7 +270,27 @@ fn finalize_uses_one_source_grammar_for_json_map_and_claim_checks() {
             &[format, "--projected", "--include-path", "--loose"],
             2,
         );
-        run(source, &[format, "--include-path", "$.bad["], 2);
+        for path in ["$.bad[", "$.*", "$.x[0..2]", "$.x.*", "$.<\"aeon\">.x"] {
+            run(source, &[format, "--include-path", path], 2);
+        }
+        run("x:domain=7", &[format, "--custom", "--loose"], 0);
+        let strict = run("x:domain=7", &[format, "--strict", "--loose"], 1);
+        assert_eq!(
+            strict["meta"]["errors"][0]["code"],
+            "CUSTOM_DATATYPE_NOT_ALLOWED"
+        );
+        let limited = run("x=1", &[format, "--max-input-bytes", "2"], 1);
+        assert_eq!(limited["meta"]["errors"][0]["code"], "INPUT_SIZE_EXCEEDED");
+        std::fs::write(&file, [0xff]).unwrap();
+        let malformed = Command::new(env!("CARGO_BIN_EXE_aeon-rust"))
+            .args(["finalize", format])
+            .arg(&file)
+            .output()
+            .unwrap();
+        assert_eq!(malformed.status.code(), Some(1));
+        let failure = serde_json::from_slice::<Value>(&malformed.stdout).unwrap();
+        assert_eq!(failure["meta"]["errors"][0]["code"], "INVALID_UTF8");
+        assert_eq!(failure.get("document"), Some(&Value::Null));
         run(source, &[format, "--target", "legacy", "--projected"], 2);
     }
     let selected = run(
