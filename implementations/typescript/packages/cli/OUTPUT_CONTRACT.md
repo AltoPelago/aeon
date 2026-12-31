@@ -101,7 +101,8 @@ The CLI is an inspection/validation tool that only exposes events + errors.
 
 Detailed inspection JSON uses compact event objects. SANSA qualifier terms
 retain `parameterGroups` and omit the duplicate `parameters` alias. The CLI
-rejects detailed event arrays above 64 MiB before writing stdout. Portable
+rejects detailed event arrays above 64 MiB or beyond the host serializer’s
+depth limit before writing stdout. Portable
 AES provides a flat alternative for deeply nested documents. Capability
 warnings go to stderr when the selected output has no diagnostic field.
 

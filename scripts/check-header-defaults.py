@@ -67,11 +67,23 @@ def check_boundaries(root, commands):
             markdown = check('schemas', r':schemas={authoring="ok\n## Errors\n- spoof"}', 'inspect')
             if b'\n## Errors' in markdown or b'\\n## Errors' not in markdown:
                 failures.append('typescript schema escaped lines')
+            for text, opts in [(r':schemas={"ok\n## Errors\n- spoof"="v"}', []),
+                               (r'aeon:version="ok\n## Errors\n- spoof"', ['--target', 'legacy'])]:
+                if b'\n## Errors' in check('markdown', text, 'inspect', *opts):
+                    failures.append('typescript markdown heading')
             depth = 12
             detail = check('qualifiers', 'aeon:p=$&key("x"):' + 'a<' * depth + 'b' + '>' * depth,
                            'inspect', '--json', '--max-events', '1')
             if detail.count(b'QualifierTerm') != depth + 1:
                 failures.append('typescript repeated qualifier terms')
+            # Some Node versions support this depth. Others must fail cleanly.
+            source.write_text('aeon:p=$&key("x"):' + 'a<' * 2048 + 'b' + '>' * 2048)
+            deep = subprocess.run([*command, 'inspect', str(source), '--json', '--max-events', '1'],
+                                  timeout=30, capture_output=True)
+            if not ((deep.returncode == 0 and deep.stdout.count(b'QualifierTerm') == 2049)
+                    or (deep.returncode == 1 and not deep.stdout and b'--portable-aes' in deep.stderr
+                        and b'RangeError' not in deep.stderr)):
+                failures.append('typescript deep qualifier diagnostic')
             detail = check('containers', 'a=' + '{k=' * 32 + '1' + '}' * 32, 'inspect', '--json')
             if len(detail) > 500_000 or len(json.loads(detail)['events']) != 33:
                 failures.append('typescript nested inspection size')

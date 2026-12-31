@@ -1820,13 +1820,20 @@ function outputJSON(
         const events: string[] = [];
         let bytes = 0;
         for (const event of output.events) {
-            const text = JSON.stringify(event, function (key, value) {
-                // SANSA exposes the same child terms twice. Keep the grouped form.
-                if (key === 'parameters' && this.type === 'QualifierTerm' && Array.isArray(this.parameterGroups)) {
-                    return undefined;
-                }
-                return value instanceof Map ? Object.fromEntries(value) : value;
-            });
+            let text: string;
+            try {
+                text = JSON.stringify(event, function (key, value) {
+                    // SANSA exposes the same child terms twice. Keep the grouped form.
+                    if (key === 'parameters' && this.type === 'QualifierTerm' && Array.isArray(this.parameterGroups)) {
+                        return undefined;
+                    }
+                    return value instanceof Map ? Object.fromEntries(value) : value;
+                });
+            } catch (error) {
+                if (!(error instanceof RangeError)) throw error;
+                console.error('Detailed event exceeds the JSON serializer limit. Use --json --portable-aes.');
+                process.exit(1);
+            }
             bytes += Buffer.byteLength(text) + 1;
             if (bytes > 64 * 1024 * 1024) {
                 console.error('Detailed event JSON exceeds 64 MiB. Use --json --portable-aes.');
@@ -1835,7 +1842,7 @@ function outputJSON(
             events.push(text);
         }
         const { events: _, ...metadata } = output;
-        console.log('{"events":[' + events.join(',') + '],' + JSON.stringify(metadata).slice(1));
+        console.log('{"events":[' + events.join(',') + '],' + JSON.stringify(metadata, null, 2).slice(1));
         return;
     }
     console.log(JSON.stringify(output, null, 2));
@@ -3332,7 +3339,7 @@ function outputEnvelopeJson(
 
  
 
-function summaryText(text: string): string {
+function markdownLine(text: string): string {
     return text.replace(/\r/g, '\\r').replace(/\n/g, '\\n');
 }
 
@@ -3364,7 +3371,7 @@ function outputMarkdown(
             console.log('');
             console.log('## Annotation Records');
             for (const annotation of annotations) {
-                console.log(`- ${formatAnnotationLine(annotation)}`);
+                console.log(`- ${markdownLine(formatAnnotationLine(annotation))}`);
             }
         }
         return;
@@ -3378,16 +3385,16 @@ function outputMarkdown(
 
     console.log('');
     console.log('## Summary');
-    console.log(`- File: ${path.basename(file)}`);
-    console.log(`- Version: ${info.version ?? '—'}`);
+    console.log(`- File: ${markdownLine(path.basename(file))}`);
+    console.log(`- Version: ${markdownLine(info.version ?? '—')}`);
     console.log(`- Mode: ${info.mode ?? 'unresolved'}`);
     if (result.inspection) {
         console.log(`- Declared mode: ${result.inspection.declaredMode ?? 'absent'}`);
         console.log(`- Claim: ${result.inspection.claim}`);
         console.log(`- Version support: ${result.inspection.versionSupport}`);
     }
-    console.log(`- Profile: ${summaryText(info.profile ?? '—')}`);
-    console.log(`- Schema: ${summaryText(info.schema ?? '—')}`);
+    console.log(`- Profile: ${markdownLine(info.profile ?? '—')}`);
+    console.log(`- Schema: ${markdownLine(info.schema ?? '—')}`);
     console.log(`- Recovery: ${info.recovery ? 'true' : 'false'}`);
     console.log(`- Events: ${visibleEvents.length}`);
     if (info.includeAnnotations) {
@@ -3397,10 +3404,10 @@ function outputMarkdown(
     if (info.profile || info.schema || Object.keys(info.schemas).length > 0) {
         console.log('');
         console.log('## Declared Contracts');
-        if (info.profile) console.log(`- Profile: ${summaryText(info.profile)}`);
-        if (info.schema) console.log(`- Schema: ${summaryText(info.schema)}`);
+        if (info.profile) console.log(`- Profile: ${markdownLine(info.profile)}`);
+        if (info.schema) console.log(`- Schema: ${markdownLine(info.schema)}`);
         for (const [context, value] of Object.entries(info.schemas)) {
-            console.log(`- Schema Context (${summaryText(context)}): ${summaryText(value)}`);
+            console.log(`- Schema Context (${markdownLine(context)}): ${markdownLine(value)}`);
         }
     }
 
@@ -3408,7 +3415,7 @@ function outputMarkdown(
         console.log('');
         console.log('## Errors');
         for (const error of result.errors) {
-            console.log(`- ${formatErrorLine(error)}`);
+            console.log(`- ${markdownLine(formatErrorLine(error))}`);
         }
     }
 
@@ -3416,7 +3423,7 @@ function outputMarkdown(
         console.log('');
         console.log('## Assignment Events');
         for (const event of visibleEvents) {
-            console.log(`- ${formatEventLine(event)}`);
+            console.log(`- ${markdownLine(formatEventLine(event))}`);
         }
     }
 
@@ -3425,7 +3432,7 @@ function outputMarkdown(
         console.log('');
         console.log('## References');
         for (const ref of refs) {
-            console.log(`- ${ref}`);
+            console.log(`- ${markdownLine(ref)}`);
         }
     }
 
@@ -3433,7 +3440,7 @@ function outputMarkdown(
         console.log('');
         console.log('## Annotation Records');
         for (const annotation of annotations) {
-            console.log(`- ${formatAnnotationLine(annotation)}`);
+            console.log(`- ${markdownLine(formatAnnotationLine(annotation))}`);
         }
     }
 }
