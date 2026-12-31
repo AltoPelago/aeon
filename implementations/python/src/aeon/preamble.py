@@ -28,7 +28,7 @@ class _LineInfo:
     next_offset: int
 
 
-def inspect_file_preamble(source: str, *, target: str = "legacy") -> FilePreambleInfo:
+def inspect_file_preamble(source: str, *, target: str = "header-prose") -> FilePreambleInfo:
     if target not in {"legacy", "header-prose"}:
         raise ValueError(f"Unsupported target: {target}")
     revised = target == "header-prose"

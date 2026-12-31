@@ -1255,7 +1255,7 @@ describe('AEON CLI output contract', () => {
         });
 
         it('supports full finalization scope', async () => {
-            const input = 'aeon:mode = "strict"\naeon:profile = "aeon.gp.profile.v1"\nname:string = "AEON"\n';
+            const input = ':version = ^1.0\n:profile = "aeon.gp.profile.v1"\nname:string = "AEON"\n';
             const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-finalize-scope-'));
             const inputPath = path.join(tmpDir, 'input.aeon');
             fs.writeFileSync(inputPath, input, 'utf-8');
@@ -1327,8 +1327,17 @@ describe('AEON CLI output contract', () => {
             }
         });
 
-        it('rejects --projected without any include paths', async () => {
-            const { code, stdout, stderr } = await runCli(['finalize', fixture('finalize-basic.aeon'), '--projected']);
+        it('distinguishes empty selections from missing or malformed path arguments', async () => {
+            const args = ['finalize', fixture('finalize-basic.aeon'), '--projected'];
+            for (const format of ['--json', '--map']) {
+                const result = await runCli([...args, format]);
+                assert.equal(result.code, 0);
+                assert.deepEqual(JSON.parse(result.stdout).document, format === '--json' ? {} : { entries: [] });
+            }
+            for (const flags of [['--include-path'], ['--include-path', '$.x', '--include-path'], ['--include-path', '$.x.']]) {
+                assert.equal((await runCli([...args, ...flags])).code, 2);
+            }
+            const { code, stdout, stderr } = await runCli([...args, '--target', 'legacy']);
             assert.strictEqual(code, 2);
             assert.strictEqual(stdout, '');
             assert.ok(stderr.includes('--projected requires at least one --include-path'));
@@ -1353,7 +1362,7 @@ describe('AEON CLI output contract', () => {
                 fs.writeFileSync(file, 'a={b=1,c=2}\nbad:number="invalid"', 'utf-8');
                 for (const flags of [[], ['--recovery']]) {
                     const { code, stdout } = await runCli([
-                        'finalize', file, '--map', '--include-path', '$.a.b', ...flags,
+                        'finalize', file, '--target', 'legacy', '--map', '--include-path', '$.a.b', ...flags,
                     ]);
                     const result = JSON.parse(stdout);
                     assert.strictEqual(code, 1);
@@ -2972,4 +2981,60 @@ it('emits exact revised canonical and GP bytes with failures confined to stderr'
         assert.match(out.stderr, /claim|INVALID_UTF8/);
         assert.deepEqual(fs.readFileSync(file), input);
     }
+});
+
+it('finalizes revised JSON and Map projections by default, rejecting failed claims before projection', async t => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-finalize-default-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const file = path.join(dir, 'input.aeon');
+    for (const output of ['--json', '--map']) {
+        fs.writeFileSync(file, ':version=^2.0\nx=>`  hello`\nraw=`  hello`');
+        const args = [file, output, '--scope', 'full', '--projected', '--include-path', '$.payload.x'];
+        const actual = await runCli(['finalize', ...args]);
+        assert.deepEqual(actual, await runCli(['finalize', '--target', 'header-prose', ...args]));
+        assert.equal(actual.code, 0);
+        assert.equal(actual.stderr, '');
+        const { document, meta } = JSON.parse(actual.stdout);
+        assert.equal(meta.warnings[0].code, 'UNSUPPORTED_VERSION');
+        if (output === '--json') {
+            assert.deepEqual(document, { header: {}, payload: { x: 'hello' } });
+        } else {
+            assert.equal(document.entries.length, 1);
+            assert.equal(document.entries[0].path, '$.payload.x');
+            assert.equal(document.entries[0].value.type, 'ProseLiteral');
+            assert.equal(document.entries[0].value.value, 'hello');
+        }
+        fs.writeFileSync(file, ':mode=|strict|\nx=1');
+        const failed = await runCli(['finalize', ...args, '--transport']);
+        assert.equal(failed.code, 1);
+        assert.equal(JSON.parse(failed.stdout).document, null);
+        assert.equal(JSON.parse(failed.stdout).meta.errors[0].code, 'UNTYPED_VALUE_IN_STRICT_MODE');
+    }
+    assert.equal((await runCli(['finalize', file, '--recovery'])).code, 2);
+    fs.writeFileSync(file, ':mode=|transport|\nx=1');
+    const tooLarge = await runCli(['finalize', file, '--max-input-bytes', '2']);
+    assert.equal(tooLarge.code, 1);
+    assert.equal(JSON.parse(tooLarge.stdout).document, null);
+    assert.equal(JSON.parse(tooLarge.stdout).meta.errors[0].code, 'INPUT_SIZE_EXCEEDED');
+    const headerArgs = ['finalize', file, '--scope', 'header', '--transport'];
+    const strictJson = await runCli(headerArgs);
+    assert.equal(strictJson.code, 1);
+    assert.equal(JSON.parse(strictJson.stdout).meta.errors[0].code, 'FINALIZE_JSON_PROFILE_SYMBOL');
+    const looseJson = await runCli([...headerArgs, '--loose']);
+    assert.equal(looseJson.code, 0);
+    assert.equal(JSON.parse(looseJson.stdout).meta.warnings[0].code, 'FINALIZE_JSON_PROFILE_SYMBOL');
+    fs.writeFileSync(file, 'x:domain=7');
+    const custom = await runCli(['finalize', file, '--custom', '--loose']);
+    assert.equal(custom.code, 0);
+    assert.deepEqual(JSON.parse(custom.stdout).document, { x: 7 });
+    const strict = await runCli(['finalize', file, '--strict', '--loose']);
+    assert.equal(strict.code, 1);
+    assert.equal(JSON.parse(strict.stdout).meta.errors[0].code, 'CUSTOM_DATATYPE_NOT_ALLOWED');
+    fs.writeFileSync(file, 'aeon:header={profile="core"}');
+    const replay = await runCli(['finalize', '--target', 'legacy', file, '--scope', 'header']);
+    assert.deepEqual(JSON.parse(replay.stdout).document, { profile: 'core' });
+    fs.writeFileSync(file, Buffer.from([0xff]));
+    const malformed = await runCli(['finalize', file]);
+    assert.equal(malformed.code, 1);
+    assert.equal(JSON.parse(malformed.stdout).meta.errors[0].code, 'INVALID_UTF8');
 });

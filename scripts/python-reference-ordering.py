@@ -11,7 +11,7 @@ from aeon.canonical import CanonicalizeOptions, canonicalize
 
 def main() -> None:
     request = json.load(sys.stdin)
-    options = CanonicalizeOptions(max_attribute_depth=request.get("max_attribute_depth", 1))
+    options = CanonicalizeOptions(target="legacy", max_attribute_depth=request.get("max_attribute_depth", 1))
     if "ordering" in request:
         options.ordering = request["ordering"]
     result = canonicalize(request["source"], options)

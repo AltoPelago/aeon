@@ -43,7 +43,7 @@ fn the_selected_artifact_supplies_generic_and_clarifier_rules() {
         ..CompileOptions::default()
     };
     let result = restrict.compile(
-        &format!("aeon:profile = \"set.to.eleven.v1\"\n{generic}"),
+        &format!(":profile = \"set.to.eleven.v1\"\n{generic}"),
         options,
     );
     assert_eq!(
@@ -343,7 +343,7 @@ fn omitted_mode_default_defers_to_the_authored_mode() {
     );
     assert_eq!(
         policy
-            .compile("aeon:mode = \"strict\"\nx = 0", CompileOptions::default())
+            .compile(":mode = |strict|\nx = 0", CompileOptions::default())
             .errors[0]
             .code,
         "UNTYPED_VALUE_IN_STRICT_MODE"

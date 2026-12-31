@@ -102,7 +102,7 @@ export function getDiagnostics(text: string, target?: 'header-prose'): Diagnosti
             range: { start: {line: 0, character: 0}, end: {line: 0, character: 1} },
         }];
     }
-    const result = compile(text);
+    const result = compile(text, { target: 'legacy' });
     const diagnostics = suppressMultilineStringCascadeDiagnostics(text, result.errors.map(toDiagnostic));
     const document = parseDocument(text);
     if (document) {
@@ -1305,7 +1305,7 @@ function collectKeyCandidates(text: string): string[] {
 }
 
 function collectReferenceCandidates(text: string): string[] {
-    const compiled = compile(text, { recovery: true });
+    const compiled = compile(text, { target: 'legacy', recovery: true });
     const candidates = new Set<string>();
     for (const event of compiled.events) {
         const path = trimLeadingRoot(formatPath(event.path));

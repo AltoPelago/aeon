@@ -4,8 +4,8 @@ use std::num::NonZeroUsize;
 
 use aeon_annotations::{AnnotationRecord, AnnotationTarget, extract_annotations, sort_annotations};
 use aeon_canonical::{
-    CanonicalOrdering, CanonicalizeOptions, canonicalize_with_newline_warnings,
-    canonicalize_with_options,
+    CanonicalOrdering, CanonicalizeOptions,
+    legacy::{canonicalize_with_newline_warnings, canonicalize_with_options},
 };
 use aeon_core::{
     AssignmentEvent, AttributeValue, BehaviorMode, CanonicalPath, CompileOptions, DatatypePolicy,
@@ -1729,7 +1729,8 @@ mod tests {
         let canonical = parsed["canonical"].as_str().expect("canonical source");
         assert!(canonical.contains("description:prose = >`approved`"));
         assert!(canonical.contains("message:string = \"first\\nsecond\""));
-        let round_trip = aeon_core::compile(canonical, aeon_core::CompileOptions::default());
+        let round_trip =
+            aeon_core::legacy::compile(canonical, aeon_core::CompileOptions::default());
         assert!(round_trip.errors.is_empty(), "{:?}", round_trip.errors);
     }
 

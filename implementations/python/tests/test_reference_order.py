@@ -12,7 +12,7 @@ class ReferenceOrderTests(unittest.TestCase):
         fixtures = Path(__file__).resolve().parents[3] / "test-fixtures/header-address-space.json"
         for fixture in json.loads(fixtures.read_text(encoding="utf-8")):
             with self.subTest(case=fixture["id"]):
-                result = compile_source(fixture["source"])
+                result = compile_source(fixture["source"], CompileOptions(target="legacy"))
                 self.assertEqual(fixture["errors"], [error.code for error in result.errors])
                 if "addresses" in fixture:
                     paths = [event["path"] for event in result.internal_events]
@@ -21,7 +21,7 @@ class ReferenceOrderTests(unittest.TestCase):
 
     def test_portable_projection_and_recovery_keep_the_header_separate(self):
         source = 'aeon:header={poem={title="header"}}\n"aeon:poem"={title="body"}\ncopy=~["aeon:poem"].title'
-        result = compile_source(source)
+        result = compile_source(source, CompileOptions(target="legacy"))
         self.assertEqual([], result.errors)
         projection = adapt_python_assignment_events_to_portable_aes(
             result.events, header=result.header, include_headers=True,
@@ -37,7 +37,7 @@ class ReferenceOrderTests(unittest.TestCase):
         ))
         self.assertEqual("body", finalize_json(result)["document"]["copy"])
 
-        invalid = compile_source('aeon:header={copy=~body}\nbody=4', CompileOptions(recovery=True))
+        invalid = compile_source('aeon:header={copy=~body}\nbody=4', CompileOptions(target="legacy", recovery=True))
         self.assertEqual(["MISSING_REFERENCE_TARGET"], [error.code for error in invalid.errors])
         recovered = finalize_json(invalid, FinalizeOptions(mode="loose", scope="full"))
         self.assertEqual(4, recovered["document"]["payload"]["body"])
@@ -60,7 +60,7 @@ class ReferenceOrderTests(unittest.TestCase):
         ]
         for name, source, expected in cases:
             with self.subTest(case=name):
-                result = compile_source(source, CompileOptions(recovery=True))
+                result = compile_source(source, CompileOptions(target="legacy", recovery=True))
                 self.assertEqual(expected, [error.code for error in result.errors])
 
     def test_authored_reference_occurrences(self):
@@ -76,6 +76,7 @@ class ReferenceOrderTests(unittest.TestCase):
                     self.assertEqual([], result.events)
                     for error in result.errors:
                         self.assertTrue(fixture['source'][error.span.start.offset:error.span.end.offset].startswith('~'))
+                    options.target = "legacy"
                     options.recovery = True
                     recovered = compile_source(fixture['source'], options)
                     self.assertTrue(recovered.events)

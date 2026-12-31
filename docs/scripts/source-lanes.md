@@ -23,6 +23,11 @@ Required flags:
 - `--cts`: CTS manifest path.
 - `--lane`: lane selector.
 
+Use `--legacy-source` for historical protocol v1 source fixtures. It passes
+`--target legacy` to `inspect`, `fmt` and `finalize`. Without it, the current
+CLI reads the header and prose grammar. Protocol v2 adapters select their own
+contract independently.
+
 ## Lane intent
 
 - `core`: AEON Core structural/source checks.
@@ -75,7 +80,7 @@ override `python3` if needed.
 
 ### Core, annotations and AES
 
-Select the development grammar explicitly. The I1 adapters call the runtime
+Select the development manifest explicitly. The I1 adapters call the runtime
 with the header and prose target and keep the original input bytes intact.
 Each adapter handles all three lanes of snapshot 0.2. The historical v1
 commands and published claims continue to use their own targets.
@@ -134,6 +139,6 @@ their own. They never run by default or update claims.
 | TypeScript | `implementations/typescript/tools/cts-canonical.mjs` | Build the canonical package and its dependencies |
 | Rust | `implementations/rust/target/debug/examples/cts_canonical` | `cargo build --manifest-path implementations/rust/Cargo.toml --locked -p aeon-cli --example cts_canonical` |
 
-For example, 0.21.0 adds a default header to empty input. The v2 comparison
-must flag those bytes. Do not trim them or manufacture a success result
+An empty input must produce zero canonical bytes. The v2 comparison must
+flag an injected header from a historical build. Do not trim them or manufacture a success result
 from CLI stdout. Rejections require structured diagnostics and no output.

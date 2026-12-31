@@ -90,7 +90,7 @@ class StructuralReferencePaths(unittest.TestCase):
     def test_backtick_diagnostic_precedes_missing_bracket(self):
         for source in ['copy=~items.[``', 'copy=~items.[``]', 'copy=~items.[``\nnext=2']:
             with self.subTest(source=source):
-                parsed = parse_tokens(source, tokenize(source).tokens)
+                parsed = parse_tokens(source, tokenize(source, header_prose=False).tokens, header_prose=False)
                 self.assertEqual(1, len(parsed.errors))
                 self.assertEqual('Backtick-quoted keys are not supported in paths', str(parsed.errors[0]))
                 self.assertEqual('``', source[parsed.errors[0].span.start.offset:parsed.errors[0].span.end.offset])

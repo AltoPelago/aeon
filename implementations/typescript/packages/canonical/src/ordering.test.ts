@@ -8,8 +8,12 @@ import nodeBindingGenerics from '../../../../../test-fixtures/node-binding-gener
 import { emitEvents, resolvePaths, validateReferences, adaptTypeScriptAssignmentEventsToPortableAes, parseDatatypeDescriptor, formatDatatypeDescriptor } from '@altopelago/aeon-aes';
 import { tokenize } from '@altopelago/aeon-lexer';
 import { parse } from '@altopelago/aeon-parser';
-import { canonicalize } from './index.js';
+import { canonicalize as canonicalizeSource } from './index.js';
 import { compareScalarKeys, referenceSafeOrders, reorderDocument } from './ordering.js';
+
+// These fixtures pin historical canonical bytes, including the implicit header.
+const canonicalize: typeof canonicalizeSource = (source, options) =>
+    canonicalizeSource(source, { ...options, target: 'legacy' });
 
 const options = { ordering: 'reference-safe-v1' as const, maxAttributeDepth: 2 };
 

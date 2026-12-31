@@ -11,7 +11,7 @@ import {
 } from './index.js';
 
 const source = `
-aeon:title = "heading"
+:title = "heading"
 catalog = [
   <category(<product("a")>, <note("middle")>, <product("b")>)>,
   <category(<product("c")>, <product("d")>)>,
@@ -68,8 +68,9 @@ test('contextual roots require original handles from the selected snapshot', () 
     '$.catalog[0][2]',
   ]);
   assert.deepEqual(paths(payload.resolve('?&key("catalog")&first', { contextualRoot: catalog })), []);
-  assert.deepEqual(paths(full.resolve('$.*&first')), ['$.header']);
-  assert.deepEqual(paths(full.resolve('$.*&last')), ['$.body']);
+  assert.deepEqual(paths(full.resolve('$.*&first')), ['$.catalog']);
+  assert.deepEqual(paths(full.resolve('$.*&last')), ['$.tagged']);
+  assert.deepEqual(paths(full.resolve('$.<"aeon">.title')), ['$.<"aeon">.title']);
   assert.deepEqual(paths(full.resolve('$[1]&first', { maxPositionCandidates: 0 })), []);
   assert.deepEqual(paths(header.resolve('$.*&first')), ['$.title']);
   const forged = { ...category };
@@ -78,6 +79,37 @@ test('contextual roots require original handles from the selected snapshot', () 
     failure(payload.resolve('?', { contextualRoot }), 'SANSA_RESOLVE_UNSUPPORTED_CONTEXTUAL_ROOT');
     assert.equal(payload.resolve('$&first', { contextualRoot }).bindings[0], payload.root);
   }
+});
+
+test('full scope owns and freezes the separate header tree for source and event hosts', () => {
+  const options = { scope: 'full' } as const;
+  const events = readAeonNamespace(source).compile.events;
+  const hosts = [
+    readAeonPositionalHost(source, { namespace: options }),
+    createAeonPositionalHost(events, options),
+  ];
+  for (const host of hosts) {
+    const header = host.resolve('$.<"aeon">').bindings[0]!;
+    const title = host.resolve('$.<"aeon">.title').bindings[0]!;
+    assert.ok(Object.isFrozen(header) && Object.isFrozen(header.children));
+    assert.ok(Object.isFrozen(title) && Object.isFrozen(title.children));
+    assert.equal(Reflect.set(title, 'name', 'renamed'), false);
+    assert.equal(host.resolve('$.<"aeon">.*&key("title")').bindings[0], title);
+    assert.equal(host.resolve('?.*&first', { contextualRoot: header }).bindings[0], title);
+    assert.equal(host.resolve('?&first', { contextualRoot: title }).bindings[0], title);
+    assert.equal(host.root.children.includes(header), false);
+    failure(host.resolve('$.<"aeon">.*&first'), 'SANSA_RESOLVE_UNSUPPORTED_POSITION');
+  }
+  const foreign = hosts[0]!.resolve('$.<"aeon">').bindings[0]!;
+  failure(hosts[1]!.resolve('?&first', { contextualRoot: foreign }), 'SANSA_RESOLVE_UNSUPPORTED_CONTEXTUAL_ROOT');
+});
+
+test('explicit legacy full scope retains the historical plane roots', () => {
+  const full = readAeonPositionalHost('aeon:title = "heading"\ncatalog = []', {
+    target: 'legacy', namespace: { scope: 'full' },
+  });
+  assert.deepEqual(paths(full.resolve('$.*&first')), ['$.header']);
+  assert.deepEqual(paths(full.resolve('$.*&last')), ['$.body']);
 });
 
 test('snapshot field and child order edits cannot change property authority', () => {

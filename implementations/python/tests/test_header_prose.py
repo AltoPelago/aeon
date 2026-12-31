@@ -77,12 +77,14 @@ class HeaderProseTests(unittest.TestCase):
 
     def test_explicit_target_keeps_legacy_selection_separate(self):
         source = 'aeon:mode = "strict"\nx=1'
-        self.assertTrue(aeon.compile_source(source).errors)
-        result = self.compile(source)
+        legacy = aeon.CompileOptions(target="legacy")
+        self.assertTrue(aeon.compile_source(source, legacy).errors)
+        result = aeon.compile_source(source)
+        self.assertEqual(result, self.compile(source))
         self.assertEqual([e["path"] for e in aeon.project_aes(result)], ["$.aeon", "$.x"])
         self.assertIsNone(result.inspection.declared_mode)
         self.assertIsNone(result.header)
-        self.assertTrue(aeon.compile_source(":x=1").errors)
+        self.assertTrue(aeon.compile_source(":x=1", legacy).errors)
         with self.assertRaises(ValueError):
             aeon.compile_source("x=1", aeon.CompileOptions(target="unknown"))
 

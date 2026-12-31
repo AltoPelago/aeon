@@ -1,7 +1,13 @@
 # @altopelago/aeon-sdk
 
 For revised AEON 1.0, see [writing a revised document](../../../../docs/implementations/header-prose-consumers.md#writing-a-revised-document).
-Examples using `aeon:` directives describe the historical reader.
+In this checkout, SDK source reads and writes default to `header-prose`.
+Use `{ target: 'legacy' }` for historical replay. `readAeon` retains inspection
+details, including a failed authored claim under an external mode override.
+`readAeonChecked` rejects such a claim before finalization.
+`writeAeon` omits headers by default. With `includeHeader: true`, it emits
+version `^1.0` unless you provide your own nonempty header fields. Supply
+versions as dotted strings and use a mode that the emitted document satisfies.
 
 Application-facing convenience layer for common AEON read/write flows.
 
@@ -14,7 +20,7 @@ before using these defaults.
 ## Quick Start
 
 ```ts
-import { aeonToTelex, readAeonChecked, readFilmDocument, readTelexDocumentChecked, writeAeon } from '@altopelago/aeon-sdk';
+import { aeonToTelex, readAeonChecked, readFilmDocument, decodeTelex2, writeAeon } from '@altopelago/aeon-sdk';
 
 const parsed = readAeonChecked('greeting:string = "Hello"');
 console.log(parsed.finalized.document);
@@ -23,12 +29,16 @@ const emitted = writeAeon({ app: 'todo', version: 1 });
 console.log(emitted.text);
 
 const wire = aeonToTelex('answer = 42').telex!;
-const imported = readTelexDocumentChecked(wire);
-console.log(imported.finalized.document);
+const imported = decodeTelex2(new TextEncoder().encode(wire), { nodes: 'tagged' });
+console.log(imported.events);
 
 const film = readFilmDocument(filmBytes);
 console.log(film.finalized.document);
 ```
+
+`aeonToTelex` emits tagged Telex 2 by default. The separate `readTelex*`
+APIs consume Telex 1. For historical replay pass
+`{ compile: { target: 'legacy' } }` to `aeonToTelex`.
 
 ### Query AEON with SANSA
 
@@ -65,10 +75,9 @@ spans and portable origin from the exact UTF-8 source.
 
 The namespace exposes payload bindings by default; pass
 `{ namespace: { scope: 'header' | 'full' } }` to select another document plane.
-Full scope exposes explicit `$.header` and `$.body` roots so valid bindings with
-the same canonical path in both planes remain independently addressable.
-Header shortcuts and structured headers use the same decoded member address:
-`aeon:mode = "strict"` and `aeon:header = { mode = "strict" }` both expose
+Full scope keeps body bindings at `$` and exposes the header through the
+`$.<"aeon">` local space. The legacy target uses `$.header` and `$.body`.
+Both `:mode = |transport|` and `:aeon = { mode = |transport| }` expose
 `$.mode` in header scope. A quoted body key `"aeon:mode"` remains
 `$.["aeon:mode"]` in payload scope.
 Use `createAeonNamespace(events)` when the source has already been compiled.
@@ -163,7 +172,7 @@ separate. No release or deployment is authorized by this development support.
 
 - `readAeon(input, options?)`
 - `readAeonChecked(input, options?)`
-- `readAeonStrictCustom(input)`
+- `readAeonStrictCustom(input, options?)`
 - `writeAeon(object, options?)`
 - `aeonToTelex(input, options?)`
 - `readTelex(input, options?)`

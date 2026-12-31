@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import unittest
-from aeon.api import aeon_to_telex, load_telex_text
+from aeon.api import aeon_to_telex, load_telex_text, TelexLoadOptions
 from aeon.core import compile_source
 from aeon.canonical import canonicalize
 from aeon.sansa import resolve_address
@@ -50,7 +50,7 @@ class EmptyKeysTests(unittest.TestCase):
 
         wire = aeon_to_telex(canonical.text)
         self.assertIn('path=$.[""]\nkind=NodeLiteral\ntag=\n', wire)
-        result = load_telex_text(wire).require_ok()
+        result = load_telex_text(wire, TelexLoadOptions(version=2)).require_ok()
         self.assertEqual({"$node": "", "$children": ["root"]}, result.document[""])
         self.assertEqual("root", result.document["copy"])
         namespace = namespace_from_portable_records(result.parsed.records)

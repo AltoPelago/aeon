@@ -469,7 +469,7 @@ impl<'a> ParserSession<'a> {
 pub(super) fn fuzz_incremental_session(data: &[u8], limits: ParserLimits) {
     use crate::lexer::LexerSession;
     use crate::utf8_decoder::Utf8Decoder;
-    use crate::{LexerOptions, tokenize};
+    use crate::{LexerOptions, legacy::tokenize};
 
     let Some((&header, remainder)) = data.split_first() else {
         return;
@@ -3415,7 +3415,9 @@ mod tests {
 
     use crate::lexer::LexerSession;
     use crate::utf8_decoder::Utf8Decoder;
-    use crate::{LexerOptions, NullLiteralMode, ReferenceSegment, TokenKind, Value, tokenize};
+    use crate::{
+        LexerOptions, NullLiteralMode, ReferenceSegment, TokenKind, Value, legacy::tokenize,
+    };
 
     use super::{
         Frame, ParseOutcome, Parser, ParserLimits, ParserSession, ParserSessionError,

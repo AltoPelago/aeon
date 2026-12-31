@@ -51,7 +51,7 @@ interface Location {
   readonly explicitIndexes: ReadonlyMap<number, AeonSansaBinding> | undefined;
 }
 
-function buildLocations(root: AeonSansaBinding): WeakMap<AeonPositionalBinding, Location> {
+function buildLocations(sdk: AeonSansaNamespace): WeakMap<AeonPositionalBinding, Location> {
   const locations = new WeakMap<AeonPositionalBinding, Location>();
   let visit = 0;
 
@@ -68,17 +68,22 @@ function buildLocations(root: AeonSansaBinding): WeakMap<AeonPositionalBinding, 
     return { location, next: 0 };
   }
 
-  const stack = [enter(root)];
-  while (stack.length > 0) {
-    const frame = stack[stack.length - 1]!;
-    const { binding } = frame.location;
-    const index = frame.next++;
-    const child = index === binding.children.length ? binding.attributeSpace : binding.children[index];
-    if (child !== undefined) {
-      stack.push(enter(child));
-    } else {
-      frame.location.end = visit;
-      stack.pop();
+  // A local header belongs to this snapshot but is not a payload descendant.
+  // Give each root a disjoint ancestry interval in the same ownership map.
+  for (const root of [sdk.root, sdk.localSpace?.(sdk.root, 'aeon')]) {
+    if (!root) continue;
+    const stack = [enter(root)];
+    while (stack.length > 0) {
+      const frame = stack[stack.length - 1]!;
+      const { binding } = frame.location;
+      const index = frame.next++;
+      const child = index === binding.children.length ? binding.attributeSpace : binding.children[index];
+      if (child !== undefined) {
+        stack.push(enter(child));
+      } else {
+        frame.location.end = visit;
+        stack.pop();
+      }
     }
   }
   return locations;
@@ -115,7 +120,7 @@ function matchesSemanticType(actual: string | undefined, expected: string): bool
 }
 
 function positionalHost(sdk: AeonSansaNamespace): AeonPositionalHost {
-  const locations = buildLocations(sdk.root);
+  const locations = buildLocations(sdk);
   const namespace: SansaPositionalResolveNamespace<AeonSansaBinding> = {
     ...sdk,
     semanticTypeMatches: (binding, expected) => matchesSemanticType(binding.semanticType, expected),

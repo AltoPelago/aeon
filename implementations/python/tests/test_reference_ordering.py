@@ -55,21 +55,21 @@ class ReferenceOrderingTests(unittest.TestCase):
             self.assertEqual(enabled.warnings, ())
 
     def canonical(self, source, **options):
-        return canonicalize(source, CanonicalizeOptions(ordering="reference-safe-v1", **options))
+        return canonicalize(source, CanonicalizeOptions(target="legacy", ordering="reference-safe-v1", **options))
 
     def document(self, source, depth=2):
-        lexed = tokenize(source)
+        lexed = tokenize(source, header_prose=False)
         self.assertEqual([], lexed.errors)
-        parsed = parse_tokens(source, lexed.tokens, max_attribute_depth=depth)
+        parsed = parse_tokens(source, lexed.tokens, max_attribute_depth=depth, header_prose=False)
         self.assertEqual([], parsed.errors)
         self.assertIsNotNone(parsed.document)
         return parsed.document
 
     def graph(self, source, include_headers):
         document = self.document(source)
-        resolved, errors = resolve_paths(document)
+        resolved, errors = resolve_paths(document, header_prose=False)
         self.assertEqual([], errors)
-        self.assertEqual([], validate_references(resolved, 2))
+        self.assertEqual([], validate_references(resolved, 2, header_prose=False))
         events = [resolved_binding_to_event(binding, include_annotations=True) for binding in resolved]
         records = adapt_python_assignment_events_to_portable_aes(events, include_headers=include_headers)["events"]
         output = []
@@ -119,7 +119,7 @@ class ReferenceOrderingTests(unittest.TestCase):
                         "canonical-whitespace-002-node-and-attribute-boundaries-normalize",
                     }:
                         continue
-                    result = canonicalize(source)
+                    result = canonicalize(source, CanonicalizeOptions(target="legacy"))
                     self.assertEqual(result, self.canonical(source))
                     if vector["id"] in {
                         "canonical-reference-order-027-header-field-dependency",
@@ -149,14 +149,14 @@ class ReferenceOrderingTests(unittest.TestCase):
 
     def test_reference_safe_default_and_explicit_legacy(self):
         source = "z=1\na=~z"
-        legacy = canonicalize(source, CanonicalizeOptions(ordering="lexical-v1"))
+        legacy = canonicalize(source, CanonicalizeOptions(target="legacy", ordering="lexical-v1"))
         self.assertLess(legacy.text.index("a ="), legacy.text.index("z ="))
         result = self.canonical(source)
-        self.assertEqual(result, canonicalize(source))
+        self.assertEqual(result, canonicalize(source, CanonicalizeOptions(target="legacy")))
         self.assertEqual([], result.errors)
         self.assertLess(result.text.index("z ="), result.text.index("a ="))
         # Existing positional option arguments retain their meanings.
-        self.assertEqual(result, canonicalize(source, CanonicalizeOptions(1, 1, 1, 32, 64)))
+        self.assertEqual(result, canonicalize(source, CanonicalizeOptions(1, 1, 1, 32, 64, target="legacy")))
 
     def test_rendering_boundaries_preserve_graph_and_fixed_point(self):
         fixtures = json.loads((ROOT.parents[1] / "test-fixtures/canonical-rendering-boundaries.json").read_text())
@@ -179,10 +179,10 @@ class ReferenceOrderingTests(unittest.TestCase):
             ('a@{m={}}=0', 'a@{m = { }} = 0'),
         ):
             with self.subTest(source=source):
-                legacy = canonicalize(source, CanonicalizeOptions(ordering="lexical-v1"))
+                legacy = canonicalize(source, CanonicalizeOptions(target="legacy", ordering="lexical-v1"))
                 self.assertEqual([], legacy.errors)
                 self.assertTrue(legacy.text.endswith(suffix), legacy.text)
-                self.assertEqual(legacy, canonicalize(source, CanonicalizeOptions(ordering="lexical-v1")))
+                self.assertEqual(legacy, canonicalize(source, CanonicalizeOptions(target="legacy", ordering="lexical-v1")))
 
     def test_four_entry_graphs_converge_to_independent_minimum(self):
         keys = ["d", "c", "b", "a"]
@@ -219,9 +219,9 @@ class ReferenceOrderingTests(unittest.TestCase):
             result = self.canonical("a=1", max_ordering_edges=limit)
             self.assertEqual("", result.text)
             self.assertEqual(["CANONICAL_ORDERING_INVALID_OPTION"], [error.code for error in result.errors])
-        self.assertEqual("CANONICAL_ORDERING_INVALID_OPTION", canonicalize("a=1", CanonicalizeOptions(ordering="unknown")).errors[0].code)
+        self.assertEqual("CANONICAL_ORDERING_INVALID_OPTION", canonicalize("a=1", CanonicalizeOptions(target="legacy", ordering="unknown")).errors[0].code)
         # The edge budget is not interpreted for the historical contract.
-        self.assertEqual([], canonicalize("a=1", CanonicalizeOptions(ordering="lexical-v1", max_ordering_edges=-1)).errors)
+        self.assertEqual([], canonicalize("a=1", CanonicalizeOptions(target="legacy", ordering="lexical-v1", max_ordering_edges=-1)).errors)
 
     def test_output_revalidation_prevents_partial_success(self):
         with patch("aeon._canonical_ordering._Renderer.render", return_value="a=~z\nz=1\n"):
@@ -267,9 +267,9 @@ class ReferenceOrderingTests(unittest.TestCase):
 
         document = self.document('z@{z=1,a=~z.@.z}=2\na={z=~z,a=0}')
         original = asdict(document)
-        bindings, errors = resolve_paths(document)
+        bindings, errors = resolve_paths(document, header_prose=False)
         self.assertEqual([], errors)
-        self.assertEqual([], validate_references(bindings, 2))
+        self.assertEqual([], validate_references(bindings, 2, header_prose=False))
         orders = _orders(document, 1_000_000, bindings)
         rendered = _Renderer(document, orders).render()
         self.assertEqual(original, asdict(document))

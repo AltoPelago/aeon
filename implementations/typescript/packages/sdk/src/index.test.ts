@@ -72,7 +72,7 @@ pointer = ~>host.@.[""][0]`;
   assert.equal(canonicalize(canonical.text).text, canonical.text);
 
   const sourceDocument = readAeonChecked(canonical.text, { finalize: { mode: 'loose' } }).finalized.document;
-  const { telex, compile } = aeonToTelex(canonical.text);
+  const { telex, compile } = aeonToTelex(canonical.text, { compile: { target: 'legacy' } });
   assert.deepEqual(compile.errors, []);
   assert.ok(telex);
   assert.match(telex, /kind=NodeLiteral\ntag=\n/u);
@@ -228,7 +228,7 @@ test('checked Telex reads enforce completeness by default', () => {
 test('Telex and Film keep literal header names and body names distinct', () => {
   const exported = aeonToTelex(
     'aeon:header = { version = "1", "aeon:version" = "2" }\nversion = "body"',
-    { includeHeaders: true },
+    { compile: { target: 'legacy' }, includeHeaders: true },
   );
   assert.ok(exported.telex);
   // Film v1 document, StringLiteral records with control bits 1, 1, 0.
@@ -259,7 +259,7 @@ config\CONFIG\@{scope\META\ = "test"} = {
   copy = ~config.values
   pointer = ~>config.title
 }`;
-  const exported = aeonToTelex(source, { includeHeaders: true });
+  const exported = aeonToTelex(source, { compile: { target: 'legacy' }, includeHeaders: true });
   assert.equal(exported.compile.errors.length, 0);
   assert.ok(exported.telex);
   assert.match(exported.telex, /path=\$\.config\.tag\nkind=NodeLiteral\ntag=tag\n/u);
@@ -331,9 +331,9 @@ test('writeAeon emits deterministic aeon text from object', () => {
       includeHeader: true,
       header: {
         encoding: 'utf-8',
-        mode: 'loose',
+        mode: 'transport',
         profile: 'aeon.gp.profile.v1',
-        version: 1,
+        version: '1.0',
       },
     }
   );
@@ -345,7 +345,7 @@ test('writeAeon emits deterministic aeon text from object', () => {
 
 test('readAeon compiles and finalizes aeon text', () => {
   const source = [
-    'aeon:mode = "loose"',
+    ':mode = |transport|',
     'app = "todo"',
     'version = 1',
     'todos = [',
@@ -369,7 +369,7 @@ test('readAeon compiles and finalizes aeon text', () => {
 
 test('readAeonChecked throws on compile/finalize errors and indexes events by canonical path', () => {
   const source = [
-    'aeon:mode = "strict"',
+    ':mode = |strict|',
     'app:string = "todo"',
     'version:number = 1',
   ].join('\n');
@@ -384,7 +384,7 @@ test('readAeonChecked throws on compile/finalize errors and indexes events by ca
 
 test('native JSON and Telex materialize a reference into an indexed node attribute', () => {
   const source = 'host@{xs=[<child@{a=1}>]} = 1\ncopy = ~host.@.xs[0].@.a';
-  const compile = { maxAttributeDepth: 2 };
+  const compile = { target: 'legacy' as const, maxAttributeDepth: 2 };
   const native = readAeonChecked(source, { compile, finalize: { mode: 'strict' } });
   const exported = aeonToTelex(source, { compile, telex: { maxAttributeDepth: 2 } });
   assert.ok(exported.telex);
@@ -397,7 +397,7 @@ test('native JSON and Telex materialize a reference into an indexed node attribu
 
 test('portable materialization charges an indexed node attribute clone once', () => {
   const source = 'a = 1\nitems = [<child@{x=~a}>]';
-  const exported = aeonToTelex(source);
+  const exported = aeonToTelex(source, { compile: { target: 'legacy' } });
   assert.ok(exported.telex);
   const materialized = readTelexDocumentChecked(exported.telex, {
     finalize: { mode: 'strict', maxMaterializedWeight: 1 },
@@ -409,7 +409,7 @@ test('portable materialization charges an indexed node attribute clone once', ()
 });
 
 test('readAeonChecked preserves structural identities on its public AES surface', () => {
-  const source = String.raw`aeon:mode = "loose"
+  const source = String.raw`:mode = |transport|
 <tag\ROOT\@{source\META\:string = "user"}(\CHILD\:string = "text")>`;
   const result = readAeonChecked(source, {
     finalize: { mode: 'loose' },
@@ -428,7 +428,7 @@ test('readAeonChecked preserves structural identities on its public AES surface'
 
 test('indexEventsByPath uses canonical formatted paths', () => {
   const source = [
-    'aeon:mode = "loose"',
+    ':mode = |transport|',
     'root:object = {',
     '  items = [',
     '    { name = "tea" }',
@@ -444,9 +444,9 @@ test('indexEventsByPath uses canonical formatted paths', () => {
   assert.ok(index.has('$.root.items[0].name'));
 });
 
-test('readAeonStrictCustom accepts strict documents with custom datatypes', () => {
+test('readAeonStrictCustom accepts declared custom mode with custom datatypes', () => {
   const source = [
-    'aeon:mode = "strict"',
+    ':mode = |custom|',
     'message:msgContainer = {',
     '  bodyText:body = {',
     '    msg:string = "Hello"',
@@ -463,10 +463,13 @@ test('readAeonStrictCustom accepts strict documents with custom datatypes', () =
 
 test('header-prose reads preserve authored mode and literal kind before JSON materialization', () => {
   const source = ':profile="aeon.gp.profile.v1"\n:mode=|strict|\nmsg=>`  Hi`';
-  const result = readAeonChecked(source, { target: 'header-prose', compile: { mode: 'transport' } });
+  const result = readAeon(source, { compile: { mode: 'transport' } });
+  assert.deepEqual(result, readAeon(source, { target: 'header-prose', compile: { mode: 'transport' } }));
+  assert.throws(() => readAeonChecked(source, { compile: { mode: 'transport' } }), /claim failed/);
+  assert.equal(aeonToTelex(source, { compile: { mode: 'transport' } }).telex, null);
   assert.equal(result.compile.inspection?.declaredMode, 'strict');
   assert.equal(result.compile.inspection?.claim, 'failed');
-  assert.equal(result.eventsByPath.get('$.msg')?.value.type, 'ProseLiteral');
+  assert.equal(indexEventsByPath(result.compile.events).get('$.msg')?.value.type, 'ProseLiteral');
   assert.deepEqual(result.finalized.document, { msg: 'Hi' });
   assert.throws(() => readAeonChecked(source, { target: 'header-prose' }), /UNTYPED_VALUE_IN_STRICT_MODE/);
 });
@@ -486,4 +489,36 @@ test('development SDK keeps explicit projection, wire version and fail-closed ou
     assert.equal(invalid.ok, false);
     assert.equal('bytes' in invalid, false);
   }
+});
+
+test('ordinary SDK reads and exports match the revised grammar and preserve plane identity', () => {
+  const source = ':x=>`  H`\nx=>`  hello`\nraw=`  hello`';
+  const finalize = { scope: 'full' } as const;
+  const result = readAeonChecked(source, { finalize });
+  assert.deepEqual(result, readAeonChecked(source, { target: 'header-prose', finalize }));
+  assert.deepEqual(result.finalized.document, { header: { x: 'H' }, payload: { x: 'hello', raw: '  hello' } });
+  assert.equal(result.eventsByPath.get('$.<"aeon">.x')?.value.type, 'ProseLiteral');
+  assert.deepEqual(readAeonChecked(source, {
+    finalize: { ...finalize, materialization: 'projected', includePaths: ['$.payload.raw'] },
+  }).finalized.document, { header: {}, payload: { raw: '  hello' } });
+  const legacy = 'aeon:header={profile="core"}';
+  const body = readAeonChecked(legacy);
+  assert.equal(body.compile.inspection?.headerPresent, false);
+  assert.deepEqual(body.finalized.document, { aeon: { profile: 'core' } });
+  assert.equal(readAeon(legacy, { target: 'legacy' }).compile.header?.fields.has('profile'), true);
+  assert.throws(() => readAeon(legacy, { target: 'legacy', compile: { target: 'header-prose' } }), /Conflicting/);
+  const wire = aeonToTelex(source, { includeHeaders: true });
+  assert.equal(wire.telex, aeonToTelex(source, { compile: { target: 'header-prose' }, includeHeaders: true }).telex);
+  assert.match(wire.telex!, /^telex\.aes=2\n/);
+});
+
+test('object writes retain omission or emit a valid requested header', () => {
+  const data = { x: 1 };
+  assert.equal(readAeonChecked(writeAeon(data).text).compile.inspection?.headerPresent, false);
+  const generated = writeAeon(data, { includeHeader: true });
+  assert.deepEqual(writeAeon(data, { includeHeader: true, header: {} }), generated);
+  assert.deepEqual(generated.errors, []);
+  assert.equal(readAeonChecked(generated.text).compile.inspection?.version, '1.0');
+  assert.equal(writeAeon(data, { includeHeader: true, header: { mode: 'strict' } }).text, '');
+  assert.match(writeAeon(data, { target: 'legacy', includeHeader: true }).text, /^aeon:header/);
 });

@@ -199,6 +199,7 @@ fn adapt_rust_assignment_events_to_portable_aes_with_mapping(
     };
     if options.include_headers
         && let Some(header) = options.header.as_ref()
+        && !has_complete_header(&headers, header, mapping)
     {
         // Expanded legacy events may contain only inline descendants of a
         // structured header value. The retained header model establishes the
@@ -289,6 +290,7 @@ pub struct CompileToTelexResult {
 /// the native in-memory entry point; this additive helper is the wire boundary.
 #[must_use]
 pub fn compile_to_telex(input: &str, mut options: CompileToTelexOptions) -> CompileToTelexResult {
+    options.compile.include_event_annotations = true;
     if options.telex.include_headers {
         options.compile.include_header = true;
     }
@@ -668,6 +670,33 @@ fn project_header_fields(
     }
     split_projected_datatypes(&mut projected);
     projected
+}
+
+// The retained field table omits binding attributes. Overlaying a complete
+// stream on that table would move attributes after their owner's siblings.
+fn has_complete_header(
+    events: &[AssignmentEvent],
+    header: &crate::HeaderFields,
+    mapping: HeaderTelexMapping,
+) -> bool {
+    if !matches!(mapping, HeaderTelexMapping::Revised) {
+        return false;
+    }
+    let fields = events
+        .iter()
+        .filter_map(|event| match event.path.segments.as_slice() {
+            [
+                PathSegment::Root,
+                PathSegment::Header,
+                PathSegment::Member(key),
+            ] => Some(key.as_str()),
+            _ => None,
+        })
+        .collect::<HashSet<_>>();
+    header
+        .fields
+        .keys()
+        .all(|key| fields.contains(key.as_str()))
 }
 
 fn merge_header_projections(
@@ -1649,7 +1678,13 @@ fn compatibility_changes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CompileOptions, compile};
+    use crate::{CompileOptions, legacy::compile};
+
+    // These compatibility fixtures exercise the previous source grammar.
+    fn compile_to_telex(source: &str, mut options: CompileToTelexOptions) -> CompileToTelexResult {
+        options.compile.grammar = crate::SourceGrammar::Legacy;
+        super::compile_to_telex(source, options)
+    }
 
     fn project(source: &str) -> Vec<PortableAesEvent> {
         let result = compile(

@@ -13,7 +13,7 @@ import {
 describe('schema tools', () => {
     it('excludes the structural header namespace when event plane metadata is omitted', () => {
         const source = 'aeon:header = { meta = { title = "header" } }\n"aeon:meta" = { title = "body" }';
-        const { events, errors } = compile(source);
+        const { events, errors } = compile(source, { target: 'legacy' });
         assert.deepStrictEqual(errors, []);
         const eventsWithoutHeaderPlane = events.map(event => {
             if (event.sourcePlane !== 'header') return event;

@@ -125,7 +125,7 @@ class LoadedDocument:
 
     @property
     def ok(self) -> bool:
-        return not self.compile.errors and not self.validation_errors
+        return not self.compile.conformance_errors() and not self.validation_errors
 
     @property
     def document(self) -> object | None:
@@ -146,21 +146,23 @@ class LoadedDocument:
 
     @property
     def warnings(self) -> list[dict[str, object]]:
-        if self.validation is None:
-            return []
-        warnings = self.validation.get("warnings", [])
-        return list(warnings) if isinstance(warnings, list) else []
+        warnings = list(self.compile.warnings)
+        if self.validation:
+            warnings.extend(self.validation.get("warnings", []))
+        return warnings
 
     def require_ok(self) -> "LoadedDocument":
         if self.ok:
             return self
 
         messages: list[str] = []
-        for error in self.compile.errors:
+        for error in self.compile.conformance_errors():
             code = getattr(error, "code", "ERROR")
             message = getattr(error, "message", str(error))
             messages.append(f"{code}: {message}")
         for error in self.validation_errors:
+            if error.get("stage") == "claim" and self.compile.inspection and self.compile.inspection.claim_error:
+                continue
             code = str(error.get("code", "ERROR"))
             path = str(error.get("path", "$"))
             message = str(error.get("message", "validation failed"))
@@ -232,10 +234,9 @@ def _load_compiled(source: str, compile_result: CompileResult, opts: LoadOptions
 
 
 def load_file(file_path: str | Path, options: LoadOptions | None = None) -> LoadedDocument:
-    if options and options.compile and options.compile.target == "header-prose":
-        return load_bytes(Path(file_path).read_bytes(), options)
-    source = Path(file_path).read_text(encoding="utf-8")
-    return load_text(source, options)
+    if options and options.compile and options.compile.target == "legacy":
+        return load_text(Path(file_path).read_text(encoding="utf-8"), options)
+    return load_bytes(Path(file_path).read_bytes(), options)
 
 
 def load_telex_text(source: str, options: TelexLoadOptions | None = None) -> LoadedTelexDocument:
@@ -407,7 +408,7 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
         source,
         CompileOptions(datatype_policy="allow_custom"),
     )
-    if compile_result.errors:
+    if compile_result.conformance_errors():
         raise AeonLoadError(f"Schema contract AEON file failed to parse: {file_label}")
 
     root_event = find_aeos_schema_root_event(compile_result.events)
@@ -452,7 +453,7 @@ def load_schema_text(source: str, file_label: str = "<memory>") -> dict[str, obj
 
 def load_schema_file(file_path: str | Path) -> dict[str, object]:
     path = Path(file_path)
-    source = path.read_text(encoding="utf-8")
+    source = path.read_bytes().decode("utf-8")
     if path.suffix.lower() == ".json":
         return _load_legacy_schema_json(source, str(path))
     return load_schema_text(source, str(path))

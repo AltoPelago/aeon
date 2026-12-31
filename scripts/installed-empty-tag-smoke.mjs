@@ -14,6 +14,8 @@ import { loadAeonWasm } from '@altopelago/aeon-wasm';
 const [mode, version] = process.argv.slice(1);
 assert.ok(mode === 'candidate' || mode === 'baseline', mode);
 const baseline = mode === 'baseline';
+// This gate compares canonical bytes with the historical WASM and npm baseline.
+const options = baseline ? {} : { target: 'legacy' };
 const installed = join(realpathSync(process.cwd()), 'node_modules');
 for (const name of ['aes', 'canonical', 'core', 'wasm']) {
   const specifier = '@altopelago/aeon-' + name;
@@ -57,7 +59,7 @@ function checkTelexValidation(input, expectedCodes, label) {
 }
 
 function checkSource(source, records, document, label) {
-  const compiled = compile(source);
+  const compiled = compile(source, options);
   assert.deepEqual(compiled.errors, [], label);
   assert.deepEqual(projectPortableEvents(compiled.events), records, label);
   const processed = processSource(source);
@@ -83,7 +85,7 @@ for (const [index, [label, source, empty, records, document, filmHex]] of cases.
     continue;
   }
 
-  const formatted = canonicalize(source);
+  const formatted = canonicalize(source, options);
   assert.deepEqual(formatted.errors, [], label);
   const canonical = formatted.text;
   assert.equal(checkSource(source, records, document, label), canonical, label);

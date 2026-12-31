@@ -47,7 +47,7 @@ describe('API Surface', () => {
     });
 
     it('should export portable Telex without changing compile()', () => {
-        const result = compileToTelex('aeon:mode = "transport"\na = 1');
+        const result = compileToTelex('aeon:mode = "transport"\na = 1', { compile: { target: 'legacy' } });
 
         assert.strictEqual(result.compile.errors.length, 0);
         assert.strictEqual(result.records.length, 1);
@@ -82,7 +82,7 @@ describe('API Surface', () => {
     });
 
     it('should include headers only through the explicit AEON document projection', () => {
-        const result = compileToTelex('aeon:mode = "transport"\na = 1', { includeHeaders: true });
+        const result = compileToTelex('aeon:mode = "transport"\na = 1', { compile: { target: 'legacy' }, includeHeaders: true });
 
         assert.match(result.telex ?? '', /projection=aeon\.document\.v1/u);
         assert.match(result.telex ?? '', /header=\$\.mode/u);
@@ -93,7 +93,7 @@ describe('API Surface', () => {
 
     it('should keep nested structured-header records in the header plane', () => {
         const source = 'aeon:header = { mode = "transport", metadata = { owner = "team" } }\na = 1';
-        const result = compileToTelex(source, { includeHeaders: true });
+        const result = compileToTelex(source, { compile: { target: 'legacy' }, includeHeaders: true });
 
         assert.strictEqual(result.compile.errors.length, 0);
         assert.match(result.telex ?? '', /header=\$\.metadata\.owner/u);
@@ -102,7 +102,7 @@ describe('API Surface', () => {
 
     it('should preserve literal-word shorthand fields and their value kinds in the header plane', () => {
         const source = 'aeon:yes = "yes"\naeon:true = false\naeon:on = off\n"aeon:yes" = "body"';
-        const result = compileToTelex(source, { includeHeaders: true });
+        const result = compileToTelex(source, { compile: { target: 'legacy' }, includeHeaders: true });
 
         assert.deepStrictEqual(result.compile.errors, []);
         const records = result.records.map((record) => [
@@ -120,8 +120,8 @@ describe('API Surface', () => {
 
     it('should preserve quoted aeon-prefixed payload keys beside actual headers', () => {
         const source = 'aeon:mode = "transport"\n"aeon:mode" = 1';
-        const body = compileToTelex(source);
-        const document = compileToTelex(source, { includeHeaders: true });
+        const body = compileToTelex(source, { compile: { target: 'legacy' } });
+        const document = compileToTelex(source, { compile: { target: 'legacy' }, includeHeaders: true });
 
         assert.deepStrictEqual(document.compile.events.map((event) => event.sourcePlane), ['header', 'body']);
         assert.match(body.telex ?? '', /path=\$\.\["aeon:mode"\]/u);
@@ -131,8 +131,8 @@ describe('API Surface', () => {
     });
 
     it('uses one v1 address for both header spellings while quoted keys stay in the body', () => {
-        const shorthand = compileToTelex('aeon:poem = "header"\n"aeon:poem" = "body"', { includeHeaders: true });
-        const structured = compileToTelex('aeon:header = { poem = "header" }\n"aeon:poem" = "body"', { includeHeaders: true });
+        const shorthand = compileToTelex('aeon:poem = "header"\n"aeon:poem" = "body"', { compile: { target: 'legacy' }, includeHeaders: true });
+        const structured = compileToTelex('aeon:header = { poem = "header" }\n"aeon:poem" = "body"', { compile: { target: 'legacy' }, includeHeaders: true });
         assert.deepStrictEqual(shorthand.compile.errors, []);
         assert.deepStrictEqual(structured.compile.errors, []);
         assert.deepStrictEqual(shorthand.records, structured.records);
@@ -142,6 +142,7 @@ describe('API Surface', () => {
         assert.strictEqual(validateTelex(shorthand.telex!).valid, true);
         assert.deepStrictEqual(parseTelex(shorthand.telex!).records, shorthand.records);
         assert.strictEqual(exportTelex(shorthand.compile.events, {
+            target: 'legacy',
             includeHeaders: true,
             headerFieldNames: [...shorthand.compile.header!.fields.keys()],
         }), shorthand.telex);
@@ -155,11 +156,12 @@ describe('API Surface', () => {
                 { header: '$.["aeon:extra"]', kind: 'NodeLiteral', tag: 'aeon:extra' },
             ]],
         ] as const) {
-            const result = compileToTelex(source, { includeHeaders: true });
+            const result = compileToTelex(source, { compile: { target: 'legacy' }, includeHeaders: true });
             assert.deepStrictEqual(result.compile.errors, []);
             assert.deepStrictEqual(result.records, expected);
             assert.strictEqual(validateTelex(result.telex!).valid, true);
             assert.strictEqual(exportTelex(result.compile.events, {
+                target: 'legacy',
                 includeHeaders: true,
                 headerFieldNames: [...result.compile.header!.fields.keys()],
             }), result.telex);
@@ -167,13 +169,14 @@ describe('API Surface', () => {
     });
 
     it('applies caller-selected Telex limits to document exports', () => {
-        const compiled = compile('aeon:mode = "x"\na = 1');
+        const compiled = compile('aeon:mode = "x"\na = 1', { target: 'legacy' });
         assert.deepStrictEqual(compiled.errors, []);
         const body = compiled.events.find(event => event.sourcePlane === 'body')!;
         const deepBody = { ...body, path: {
             segments: [{ type: 'root' as const }, ...Array.from({ length: 1025 }, () => ({ type: 'member' as const, key: 'a' }))],
         } };
         assert.match(exportTelex([compiled.events[0]!, deepBody], {
+            target: 'legacy',
             includeHeaders: true,
             headerFieldNames: ['mode'],
             limits: { maxPathDepth: 1100 },
@@ -383,7 +386,7 @@ describe('Core - compile()', () => {
                 '',
                 '  `',
                 '}',
-            ].join('\n'));
+            ].join('\n'), { target: 'legacy' });
 
             assert.strictEqual(result.errors.length, 0);
             const textEvent = result.events.find((event) => formatPath(event.path) === '$.class.text');
@@ -406,7 +409,7 @@ describe('Core - compile()', () => {
                 '',
                 '  Markdown-ish content.',
                 '`',
-            ].join('\n'));
+            ].join('\n'), { target: 'legacy' });
 
             assert.strictEqual(result.errors.length, 0);
             const body = result.events.find((event) => formatPath(event.path) === '$.body');
@@ -579,7 +582,7 @@ describe('Core - compile()', () => {
         it('should still reject a non-leading BOM', () => {
             const result = compile('value = "\uFEFFx"\nnext = \uFEFF1');
 
-            assert.ok(result.errors.some((error) => error.code === 'UNEXPECTED_CHARACTER'));
+            assert.ok(result.errors.some((error) => error.code === 'SYNTAX_ERROR'));
             assert.strictEqual(result.events.length, 0);
         });
     });
@@ -651,7 +654,7 @@ describe('Core - compile()', () => {
 
     describe('recovery mode', () => {
         it('should emit partial events when recovery is enabled', () => {
-            const result = compile('a = 1\na = 2', { recovery: true });
+            const result = compile('a = 1\na = 2', { target: 'legacy', recovery: true });
 
             // With recovery, first occurrence should be emitted
             assert.ok(result.events.length > 0);
@@ -660,7 +663,7 @@ describe('Core - compile()', () => {
         });
 
         it('should still collect all errors in recovery mode', () => {
-            const result = compile('a = { b = 1 }\na = { b = 2 }', { recovery: true });
+            const result = compile('a = { b = 1 }\na = { b = 2 }', { target: 'legacy', recovery: true });
 
             // Errors are collected
             assert.ok(result.errors.some(e => e.code === 'DUPLICATE_KEY'));
@@ -967,7 +970,7 @@ describe('Core - compile()', () => {
             assert.strictEqual(result.errors[0]!.message, "Duplicate key: 'a'");
             assert.deepStrictEqual(result.errors[0]!.span, {
                 start: { line: 2, column: 1, offset: 6 },
-                end: { line: 2, column: 6, offset: 11 },
+                end: { line: 2, column: 2, offset: 7 },
             });
         });
 
@@ -1030,7 +1033,9 @@ describe('Core - compile()', () => {
     // PHASE 7 — MODE ENFORCEMENT (end-to-end contract)
     // ============================================
 
-    describe('mode enforcement (end-to-end)', () => {
+    const compileHistorical = (input: string, options?: CompileOptions) => compile(input, { ...options, target: 'legacy' });
+    describe('legacy mode enforcement (end-to-end)', () => {
+        const compile = compileHistorical;
         it('should fail-closed with HEADER_CONFLICT and structured header span details', () => {
             const result = compile('aeon:header = { profile = "core" }\naeon:mode = "strict"\na:int32 = 1');
 

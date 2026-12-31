@@ -404,7 +404,7 @@ async function runInspect({ legacySource, sutPath, source, mode, datatypePolicy,
   }
 }
 
-async function runFinalize({ sutPath, source, mode, datatypePolicy, scope, materialization, includePaths, outputMode, limits }) {
+async function runFinalize({ legacySource, sutPath, source, mode, datatypePolicy, scope, materialization, includePaths, outputMode, limits }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cts-finalize-'));
   const file = path.join(dir, 'input.aeon');
   fs.writeFileSync(file, source, 'utf8');
@@ -413,6 +413,7 @@ async function runFinalize({ sutPath, source, mode, datatypePolicy, scope, mater
   const command = isJs ? process.execPath : sutPath;
   const formatFlag = outputMode === 'map' ? '--map' : '--json';
   const args = isJs ? [sutPath, 'finalize', file, formatFlag] : ['finalize', file, formatFlag];
+  if (legacySource) args.push('--target', 'legacy');
   if (limits) {
     const limitsFile = path.join(dir, 'limits.aeon');
     fs.writeFileSync(limitsFile, renderLimitsFile(limits), 'utf8');
@@ -733,6 +734,7 @@ async function main() {
         };
       } else if (args.lane === 'finalize-json' || args.lane === 'finalize-map' || (args.lane === 'sansa-address' && 'document' in (test.expected?.result ?? {}))) {
         const finalized = await runFinalize({
+          legacySource: args.legacySource,
           sutPath: args.sut,
           source,
           mode: effectiveMode,

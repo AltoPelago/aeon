@@ -202,12 +202,13 @@ console.log(result.document);
 
 ## Header and prose grammar
 
-CLI `check`, `inspect` and `fmt` default to the revised grammar. Select
-`--target legacy` for historical replay. Core compiler and SDK defaults are unchanged. Transport header inspection uses the revised grammar.
-Select the revised grammar with
-`compile(source, { target: 'header-prose' })` in Core or
-`readAeon(source, { target: 'header-prose' })` in the SDK. The dedicated Core
-and SDK entry points below select the same grammar directly.
+In this checkout, Core `compile`, SDK source reads and writes, canonical
+output, and CLI `check`, `inspect`, `fmt` and `finalize` default to
+`header-prose`. For historical replay use `{ target: 'legacy' }` or CLI
+`--target legacy`. The reader never retries under another grammar.
+Transport header inspection uses the revised grammar. CLI binding and
+integrity commands retain their historical grammar. Profile, runtime,
+AEOS and editor integrations keep their separate target selections.
 
 - `inspectAeon(source, options)` validates host text. `compileBytes(bytes, options)`
   validates UTF-8. For incremental byte input, call `new AeonFrameReader(options)`,
@@ -237,8 +238,8 @@ with diagnostics on stderr. An empty document succeeds with zero output bytes.
 
 ### Output and interchange
 
-The TypeScript SDK exports these opt-in operations. Existing grammar and
-carrier APIs retain their historical defaults.
+Source exports use tagged Telex 2. Standalone Telex 1 and Film 1 readers
+keep their existing contracts. The TypeScript SDK also exports these operations.
 
 - `canonicalizeHeaderProse(input, options)` and `gpCoveredBytes(input, options)`
   accept host text or UTF-8 bytes. Check `ok` before using `text` or `bytes`.
@@ -252,7 +253,7 @@ carrier APIs retain their historical defaults.
   `encodeFilm2` consume `{ context, events }` and return bytes. Omitted
   context fields stay omitted. Pass `{ nodes: 'tagged' }` for Core's node
   projection. The independent carrier default is indexed heads.
-  `aeonToTelex(source, { compile: { target: 'header-prose' }, includeHeaders: true })`
+  `aeonToTelex(source, { includeHeaders: true })`
   produces full-document Telex 2 text. Omitting `includeHeaders` produces
   body-only text. An explicit `aeon.document.v1` projection requires
   `includeHeaders: true` on both Telex 2 export paths.

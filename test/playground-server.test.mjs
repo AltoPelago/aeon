@@ -7,7 +7,7 @@ import {request} from 'node:http';
 import {EventEmitter} from 'node:events';
 import {setImmediate} from 'node:timers/promises';
 import {createPlaygroundServer, playgroundModules, watchWorkspace, defaultRoot} from '../scripts/playground.mjs';
-import {mountParserLimits} from '../tools/playground/parser-limits.mjs';
+import {canonicalOptions, mountParserLimits} from '../tools/playground/parser-limits.mjs';
 import {mountProfileControls} from '../tools/playground/profile-controls.mjs';
 import {addProfileEntry, hasProfileFieldComments, indexProfileSource, removeProfileEntry, writeProfileField} from '../tools/playground/profile-editor-source.mjs';
 import {composerUnsupportedReason, COMPOSER_MAX_SOURCE_CODE_UNITS} from '../tools/playground/composer-policy.mjs';
@@ -118,7 +118,8 @@ test('real workspace examples compile and retain local identities, references an
   for(const [id,example] of Object.entries(examples)){
     const result=runRuntime(example.source,{profile:'aeon.gp.profile.v1',mode:example.mode==='transport'?'loose':'strict',datatypePolicy:example.mode==='custom'?'allow_custom':'reserved_only',includeAnnotations:true,output:'json'});
     assert.deepEqual(result.meta.errors.filter(e=>e.phase!==8),[],id);
-    const canonical=canonicalize(example.source);assert.deepEqual(canonical.errors,[],id);
+    const canonical=canonicalize(example.source,canonicalOptions({}));assert.deepEqual(canonical.errors,[],id);
+    if(id==='full') assert.match(canonical.text,/^aeon:header = /);
   }
   const ns=readAeonNamespace(examples['empty-keys'].source).namespace;
   const {resolveAddress}=await import('../implementations/typescript/packages/parser/node_modules/@altopelago/sansa/src/index.js');

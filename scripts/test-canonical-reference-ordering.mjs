@@ -37,7 +37,10 @@ const wasm = backend === 'wasm' ? await (await load('wasm')).loadAeonWasm(fs.rea
   path.join(root, 'implementations/typescript/packages/wasm/pkg/aeon_wasm_bg.wasm'),
 )) : null;
 const referenceCodes = new Set(['FORWARD_REFERENCE', 'MISSING_REFERENCE_TARGET', 'SELF_REFERENCE', 'ATTRIBUTE_DEPTH_EXCEEDED']);
-const canonicalize = backend === 'typescript' ? (await load('canonical')).canonicalize
+// The reference-ordering snapshot exercises the historical source grammar.
+const tsCanonical = (await load('canonical')).canonicalize;
+const typescriptCanonicalize = (source, opts) => tsCanonical(source, { ...opts, target: 'legacy' });
+const canonicalize = backend === 'typescript' ? typescriptCanonicalize
   : backend === 'wasm' ? (source, options = {}) => {
     const result = wasm.canonicalize(source, options);
     // Match the CTS adapter convention without changing public WASM diagnostics.
@@ -129,7 +132,6 @@ console.log(`${backend} reference-safe-v1 API CTS: pass=${passed} fail=${failed}
 assert.equal(passed + failed, 197, 'all selected immutable CTS vectors must run');
 assert.equal(excluded, 2, 'only the two superseded immutable exclusions');
 if (backend !== 'typescript') {
-  const typescriptCanonicalize = (await load('canonical')).canonicalize;
   const sources = [];
   const renderingSources = new Map(renderingFixtures.map(fixture => [fixture.source, fixture.fragment]));
   sources.push(...renderingSources.keys());

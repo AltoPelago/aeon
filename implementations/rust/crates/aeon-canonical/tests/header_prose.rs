@@ -346,3 +346,28 @@ fn inline_separator_boundaries_keep_quoted_commas_in_the_value() {
         ]
     );
 }
+
+#[test]
+fn source_api_matches_explicit_canonical_bytes_and_enforces_limits() {
+    use aeon_canonical::{CanonicalizeOptions, canonicalize, canonicalize_with_options};
+    for source in [
+        "",
+        "x=1",
+        ":mode=|strict|\np:prose=>`\r\n  A  \r\n    B\r\n`",
+    ] {
+        let result = canonicalize(source);
+        assert!(result.errors.is_empty(), "{:?}", result.errors);
+        let doc = aeon_core::header_prose::inspect(source, Default::default());
+        let bytes = aeon_canonical::header_prose::canonical_bytes(&doc).expect("canonical");
+        assert_eq!(result.text.as_bytes(), bytes);
+        assert_eq!(canonicalize(&result.text), result);
+    }
+    assert_eq!(canonicalize("x=1").text, "x = 1\n");
+    assert!(canonicalize(":mode=|strict|\nx=1").text.is_empty());
+    let options = CanonicalizeOptions {
+        max_ordering_edges: 0,
+        ..Default::default()
+    };
+    let rejected = canonicalize_with_options("z=0\na=~z", &options);
+    assert!(rejected.text.is_empty() && !rejected.errors.is_empty());
+}

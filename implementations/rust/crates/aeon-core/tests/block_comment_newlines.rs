@@ -1,4 +1,4 @@
-use aeon_core::{CompileOptions, CompileResult, compile};
+use aeon_core::{CompileOptions, CompileResult, legacy::compile};
 
 const CHANNELS: [(&str, &str); 7] = [
     ("/*", "*/"),

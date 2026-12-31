@@ -168,12 +168,13 @@ class PositionLookup:
     attribute_blocks: list[tuple[int, int, str]] = field(default_factory=list)
     tokens: list[Token] = field(default_factory=list)
     token_starts: list[int] = field(default_factory=list)
+    header_prose: bool = True
     closing_tokens: dict[int, int] = field(default_factory=dict)
 
     def index_tokens(self) -> None:
         if self.tokens:
             return
-        self.tokens = [token for token in tokenize(self.source).tokens if token.kind != "NEWLINE"]
+        self.tokens = [token for token in tokenize(self.source, header_prose=self.header_prose).tokens if token.kind != "NEWLINE"]
         self.token_starts = [token.span.start.offset for token in self.tokens]
         stack = []
         for index, token in enumerate(self.tokens):
@@ -185,9 +186,9 @@ class PositionLookup:
                 self.closing_tokens[opening] = index
 
     @classmethod
-    def from_source(cls, source: str) -> PositionLookup:
+    def from_source(cls, source: str, *, header_prose: bool = True) -> PositionLookup:
         return cls(
-            source=source,
+            source=source, header_prose=header_prose,
             line_starts=[0] + [index + 1 for index, char in enumerate(source) if char == "\n"],
         )
 
@@ -202,13 +203,13 @@ def build_annotation_stream(
     source: str,
     events: list[dict[str, object]],
     spans: list[dict[str, object]] | None = None,
-    *, header_prose: bool = False,
+    *, header_prose: bool = True,
 ) -> list[dict[str, object]]:
     comments = scan_structured_comments(source, header_prose=header_prose)
     if not comments:
         return []
 
-    positions = PositionLookup.from_source(source)
+    positions = PositionLookup.from_source(source, header_prose=header_prose)
     path_bindables = build_path_bindables(source, events, positions)
     resolver = AnnotationResolver(
         path_bindables=path_bindables,
@@ -483,7 +484,7 @@ COMMENT_KINDS = {
 }
 
 
-def scan_structured_comments(source: str, *, include_host: bool = False, header_prose: bool = False) -> list[CommentRecord]:
+def scan_structured_comments(source: str, *, include_host: bool = False, header_prose: bool = True) -> list[CommentRecord]:
     records: list[CommentRecord] = []
     offset = 0
     line = 1
@@ -797,7 +798,7 @@ def scan_attribute_entry(
     key_span = scan_key_span(source, offset, positions)
     if key_span is None:
         return None
-    key = decode_key(source[key_span.start.offset:key_span.end.offset])
+    key = decode_key(source[key_span.start.offset:key_span.end.offset], header_prose=positions.header_prose)
     path = format_attribute_path(owner_path, key)
     landmarks = [PlacementLandmark("attribute-key", key_span)]
     entries = []
@@ -854,9 +855,9 @@ def scan_attribute_entry(
     return landmarks, entries, entry_end
 
 
-def decode_key(raw: str) -> str:
+def decode_key(raw: str, *, header_prose: bool = True) -> str:
     if raw.startswith(('"', "'")):
-        tokens = tokenize(raw).tokens
+        tokens = tokenize(raw, header_prose=header_prose).tokens
         if tokens and tokens[0].kind == "STRING":
             return tokens[0].value
     return raw

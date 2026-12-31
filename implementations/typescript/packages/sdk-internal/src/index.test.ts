@@ -15,9 +15,9 @@ test('writeAeon emits deterministic aeon text from object', () => {
       includeHeader: true,
       header: {
         encoding: 'utf-8',
-        mode: 'loose',
+        mode: 'transport',
         profile: 'aeon.gp.profile.v1',
-        version: 1,
+        version: '1.0',
       },
     }
   );
@@ -29,7 +29,7 @@ test('writeAeon emits deterministic aeon text from object', () => {
 
 test('readAeon compiles and finalizes aeon text', () => {
   const source = [
-    'aeon:mode = "loose"',
+    ':mode = |transport|',
     'app = "todo"',
     'version = 1',
     'todos = [',
@@ -52,7 +52,7 @@ test('readAeon compiles and finalizes aeon text', () => {
 
 test('readAeonChecked throws on compile/finalize errors and indexes events by canonical path', () => {
   const source = [
-    'aeon:mode = "strict"',
+    ':mode = |strict|',
     'app:string = "todo"',
     'version:number = 1',
   ].join('\n');
@@ -67,7 +67,7 @@ test('readAeonChecked throws on compile/finalize errors and indexes events by ca
 
 test('indexEventsByPath uses canonical formatted paths', () => {
   const source = [
-    'aeon:mode = "loose"',
+    ':mode = |transport|',
     'root:object = {',
     '  items = [',
     '    { name = "tea" }',
@@ -83,9 +83,9 @@ test('indexEventsByPath uses canonical formatted paths', () => {
   assert.ok(index.has('$.root.items[0].name'));
 });
 
-test('readAeonStrictCustom accepts strict documents with custom datatypes', () => {
+test('readAeonStrictCustom accepts declared custom mode with custom datatypes', () => {
   const source = [
-    'aeon:mode = "strict"',
+    ':mode = |custom|',
     'message:msgContainer = {',
     '  bodyText:body = {',
     '    msg:string = "Hello"',

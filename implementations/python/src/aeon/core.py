@@ -89,7 +89,7 @@ class CompileOptions:
     mode: str | None = None
     max_input_bytes: int | None = None
     max_events: int | None = None
-    target: str = "legacy"
+    target: str = "header-prose"
     track_non_lf_strings: bool = False
 
     def effective_max_clarifier_values(self) -> int:
@@ -223,7 +223,12 @@ def compile_source(source: str, options: CompileOptions | None = None) -> Compil
     info = Inspection(source=source)
     # The revised target is fail-closed. No recovered partial stream is publishable.
     effective = replace(opts, recovery=False)
-    result = _compile(source, effective, info, byte_length)
+    try:
+        result = _compile(source, effective, info, byte_length)
+    except RecursionError:
+        # Caller-raised descriptor budgets can exceed the host parser stack.
+        error = AeonError("Compilation exceeded the Python stack limit", None, "UNSAFE_MAX_NESTING_DEPTH")
+        return CompileResult([], [error], inspection=info)
     result.inspection = info
     result._datatype_limits = {
         "max_generic_depth": effective.max_generic_depth,
@@ -335,7 +340,9 @@ def _compile(source: str, opts: CompileOptions, info: Inspection | None, byte_le
         return CompileResult(events=[], errors=[*lex_result.errors, *parse_errors, *path_errors, *mode_errors], warnings=warnings)
 
     if not revised:
-        reference_errors = validate_references(resolved_bindings, opts.max_attribute_depth, parse_result.document.header)
+        reference_errors = validate_references(
+            resolved_bindings, opts.max_attribute_depth, parse_result.document.header, header_prose=False,
+        )
     profile_errors = (
         validate_gp_datatypes(parse_result.document, resolved_bindings, replace(opts, mode=info.effective_mode) if revised else opts)
         if gp_active
@@ -475,7 +482,7 @@ def validate_source_structure(document: Document, options: CompileOptions) -> Ae
     return None
 
 
-def validate_structured_comment_limits(source: str, limit: int, *, header_prose: bool = False) -> ResourceLimitExceededError | None:
+def validate_structured_comment_limits(source: str, limit: int, *, header_prose: bool = True) -> ResourceLimitExceededError | None:
     from .annotations import scan_structured_comments
 
     for comment in scan_structured_comments(source, include_host=True, header_prose=header_prose):
@@ -628,7 +635,7 @@ def validate_gp_datatypes(
         if surface is None:
             continue
         is_node = isinstance(binding.value, NodeLiteral)
-        if is_node and gp_custom_datatype_kinds(binding.datatype) and expected_kinds_for_reserved_datatype(binding.datatype) is None:
+        if is_node and gp_custom_datatype_kinds(binding.datatype) and expected_kinds_for_reserved_datatype(binding.datatype, options.target == "header-prose") is None:
             continue
         validate_gp_datatype_surface(
             surface,
@@ -641,12 +648,13 @@ def validate_gp_datatypes(
     mode = normalize_mode(options.mode) if options.mode is not None else extract_mode(document)
     allow_custom = effective_datatype_policy(mode, options.datatype_policy) == "allow_custom"
     lookup = {format_path(binding.path): binding for binding in bindings} if allow_custom else None
-    validate_gp_unprojected_claims(document.bindings, errors, lookup)
+    validate_gp_unprojected_claims(document.bindings, errors, lookup, header_prose=options.target == "header-prose")
     return errors
 
 
 def validate_gp_unprojected_claims(
     bindings: list[Binding], errors: list[AeonError], lookup: dict[str, ResolvedBinding] | None,
+    *, header_prose: bool,
 ) -> None:
     # Metadata claims have no separate AssignmentEvents. Keep
     # traversal iterative and visit authored nodes, not materialized copies.
@@ -668,7 +676,7 @@ def validate_gp_unprojected_claims(
     def check(datatype: TypeAnnotation | None, value: Value, path: str, span: Span, *, node_head: bool = False) -> None:
         if datatype is not None:
             rendered = format_datatype(datatype)
-            if lookup is not None and not node_head and datatype.generic_args and expected_kinds_for_reserved_datatype(rendered) is None:
+            if lookup is not None and not node_head and datatype.generic_args and expected_kinds_for_reserved_datatype(rendered, header_prose) is None:
                 expected = ("ListNode", "TupleLiteral")
                 kind = datatype_check_kind(value, lookup, rendered, terminal_values)
                 if kind not in (*expected, "CloneReference", "PointerReference"):
@@ -907,7 +915,7 @@ def skip_gp_whitespace(source: str, index: int) -> int:
     return index
 
 
-def resolve_paths(document: Document, *, header_prose: bool = False) -> tuple[list[ResolvedBinding], list[AeonError]]:
+def resolve_paths(document: Document, *, header_prose: bool = True) -> tuple[list[ResolvedBinding], list[AeonError]]:
     bindings: list[ResolvedBinding] = []
     errors: list[AeonError] = []
     seen: set[tuple[str, str]] = set()
@@ -1203,7 +1211,7 @@ def enforce_mode(
     datatype_policy: str | None,
     effective_mode: str | None = None,
     *,
-    header_prose: bool = False,
+    header_prose: bool = True,
     invalid_references: frozenset[int] = frozenset(),
     custom_datatype_kinds: Callable[[str], tuple[str, ...] | None] | None = None,
 ) -> list[AeonError]:
@@ -1324,7 +1332,7 @@ def _visit_metadata(root: Iterator) -> None:
 
 
 def validate_references(
-    bindings: list[ResolvedBinding], max_attribute_depth: int, header: Header | None = None, *, header_prose: bool = False,
+    bindings: list[ResolvedBinding], max_attribute_depth: int, header: Header | None = None, *, header_prose: bool = True,
 ) -> list[AeonError]:
     # Index actual occurrences, including metadata members, rather than assigning
     # every metadata target the ordinal of its enclosing payload binding.
@@ -1485,7 +1493,7 @@ def validate_annotation_entries(
     mode: str,
     effective_policy: str,
     terminal_values: dict[int, Value],
-    header_prose: bool = False,
+    header_prose: bool = True,
     invalid_references: frozenset[int] = frozenset(),
 ) -> list[AeonError]:
     errors: list[AeonError] = []
@@ -1788,7 +1796,7 @@ def effective_datatype_policy(mode: str, datatype_policy: str | None) -> str:
     return "reserved_only" if mode == "strict" else "allow_custom"
 
 
-def expected_kinds_for_reserved_datatype(datatype: str, header_prose: bool = False) -> tuple[str, ...] | None:
+def expected_kinds_for_reserved_datatype(datatype: str, header_prose: bool = True) -> tuple[str, ...] | None:
     base = datatype_base(datatype)
     if header_prose and base in {"trimtick", "prose"}:
         return ("ProseLiteral",) if base == "prose" else None

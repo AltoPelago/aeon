@@ -2,10 +2,10 @@
 
 use std::io;
 
-use aeon_canonical::{CanonicalResult, canonicalize};
+use aeon_canonical::{CanonicalResult, legacy::canonicalize};
 use aeon_core::{
     CompileOptions, Diagnostic, PortableAesCompatibilityEvent, PortableAesCompatibilityOptions,
-    adapt_rust_assignment_events_to_portable_aes, compile,
+    adapt_rust_assignment_events_to_portable_aes, legacy::compile,
 };
 use aes_telex::{ClarifierKind, DatatypeClarifier, GenericArgument};
 use serde_json::{Map, Value, json};

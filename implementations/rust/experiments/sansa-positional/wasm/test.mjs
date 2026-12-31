@@ -13,7 +13,7 @@ const wasm = await readFile(new URL('./aeon_sansa_positional_wasm_bg.wasm', outp
 assert.equal(await init(wasm), undefined);
 
 const source = `
-aeon:title = "header"
+:title = "header"
 catalog = [
     <category(<product("a")>, <note("skip")>, <product("b")>)>,
     <category(<product("c")>, <product("d")>)>,

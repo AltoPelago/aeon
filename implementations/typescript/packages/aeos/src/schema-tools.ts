@@ -106,7 +106,7 @@ export function inferSchemaFromAeon(source: string, options: InferSchemaOptions 
         const error = checkDocumentConformance(revised);
         if (error) throw new SchemaInferenceError(error.code, [error.code]);
     }
-    const compiled = revised ?? compile(source, selected);
+    const compiled = revised ?? compile(source, { ...selected, target: 'legacy' });
     if (compiled.errors.length > 0) {
         const diagnostics = compiled.errors.map(formatDiagnostic);
         throw new SchemaInferenceError(`Bootstrap AEON did not compile: ${diagnostics.join('; ')}`, diagnostics);

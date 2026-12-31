@@ -5,6 +5,12 @@ values, JSON, and projection-aware document forms.
 
 Most applications should depend on the `altopelago-aeon` facade instead.
 
+`from_aeon_str` uses the revised Core grammar by default. Header and full
+scopes use complete header events, including field attributes. Payload scope
+omits header values. Prose materializes as normalized text and stays a
+`ProseLiteral` in path maps. Use `CompileOptions::legacy()` to replay older
+source and its separate header representation.
+
 ## Path maps
 
 `finalize_map` retains each selected entry and its descendants at their

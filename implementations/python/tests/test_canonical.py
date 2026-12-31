@@ -10,13 +10,13 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from aeon.canonical import CanonicalizeOptions, canonicalize
-from aeon.core import compile_source
+from aeon.core import CompileOptions, compile_source
 from aeon.lexer import tokenize
 
 
 class CanonicalTests(unittest.TestCase):
     def test_lexical_ordering_retains_historical_literal_word_header_bytes(self) -> None:
-        options = CanonicalizeOptions(ordering="lexical-v1")
+        options = CanonicalizeOptions(target="legacy", ordering="lexical-v1")
         source = 'aeon:yes = "value"'
         historical = canonicalize(source, options)
         self.assertEqual([], historical.errors)
@@ -36,7 +36,7 @@ class CanonicalTests(unittest.TestCase):
         self.assertEqual(historical.text + '\nz = 1', reordered.text)
         self.assertEqual(reordered, canonicalize(reordered.text, options))
 
-        current = canonicalize(source)
+        current = canonicalize(source, CanonicalizeOptions(target="legacy"))
         self.assertEqual([], current.errors)
         self.assertEqual('aeon:header = {\n  yes = "value"\n}\n', current.text)
 
@@ -47,12 +47,12 @@ class CanonicalTests(unittest.TestCase):
             ("aeon:meta = [1]\nx = [2]", 1),
         ):
             with self.subTest(source=source, limit=limit):
-                options = CanonicalizeOptions(max_value_nesting_depth=limit)
+                options = CanonicalizeOptions(target="legacy", max_value_nesting_depth=limit)
                 result = canonicalize(source, options)
                 self.assertEqual([], result.errors)
                 self.assertEqual(result, canonicalize(result.text, options))
 
-        options = CanonicalizeOptions(max_value_nesting_depth=0)
+        options = CanonicalizeOptions(target="legacy", max_value_nesting_depth=0)
         for source in ("x = [1]", "aeon:meta = [1]", "aeon:header = { meta = [1] }"):
             with self.subTest(source=source):
                 result = canonicalize(source, options)
@@ -61,7 +61,7 @@ class CanonicalTests(unittest.TestCase):
 
     def test_value_nesting_limit_reports_python_stack_exhaustion(self) -> None:
         depth = 400
-        options = CanonicalizeOptions(max_value_nesting_depth=depth)
+        options = CanonicalizeOptions(target="legacy", max_value_nesting_depth=depth)
         self.assertEqual([], canonicalize("x = 0", options).errors)
         source = "x = " + "[" * depth + "0" + "]" * depth
         result = canonicalize(source, options)
@@ -109,22 +109,22 @@ class CanonicalTests(unittest.TestCase):
             'message:string = "first\\nsecond"\n'
             'notes:list<trimtick> = [>`one`, >`two`]'
         )
-        result = canonicalize(source)
+        result = canonicalize(source, CanonicalizeOptions(target="legacy"))
         self.assertEqual([], result.errors)
         self.assertIn('description:prose = >`approved`', result.text)
         self.assertIn('message:string = "first\\nsecond"', result.text)
         self.assertIn('notes:list<trimtick> = [>`one`, >`two`]', result.text)
-        self.assertEqual([], compile_source(result.text).errors)
-        repeated = canonicalize(result.text)
+        self.assertEqual([], compile_source(result.text, CompileOptions(target="legacy")).errors)
+        repeated = canonicalize(result.text, CanonicalizeOptions(target="legacy"))
         self.assertEqual([], repeated.errors)
         self.assertEqual(result.text, repeated.text)
 
     def test_compact_multiline_trimticks_preserve_payload_indentation(self) -> None:
         source = 'a@{note:trimtick = >`\n\t first\n\t  second\n`}:number = 1'
-        result = canonicalize(source)
+        result = canonicalize(source, CanonicalizeOptions(target="legacy"))
         self.assertEqual([], result.errors)
         self.assertIn('note:trimtick = >`\\t first\\n\\t  second`', result.text)
-        repeated = canonicalize(result.text)
+        repeated = canonicalize(result.text, CanonicalizeOptions(target="legacy"))
         self.assertEqual([], repeated.errors)
         self.assertEqual(result.text, repeated.text)
 
@@ -136,9 +136,9 @@ class CanonicalTests(unittest.TestCase):
         ]
         for source in sources:
             with self.subTest(source=source):
-                result = canonicalize(source)
+                result = canonicalize(source, CanonicalizeOptions(target="legacy"))
                 self.assertEqual([], result.errors)
-                repeated = canonicalize(result.text)
+                repeated = canonicalize(result.text, CanonicalizeOptions(target="legacy"))
                 self.assertEqual([], repeated.errors)
                 self.assertEqual(result.text, repeated.text)
 
@@ -176,7 +176,7 @@ class CanonicalTests(unittest.TestCase):
         self.assertIn('  <y@{kind:string = "swatch"}(#00ff00, "ok")>', result.text)
 
     def test_canonicalizes_anonymous_typed_node_children(self) -> None:
-        result = canonicalize('aeon:mode = "strict"\n<page:node(:string = "hello", <tag>, :int32 = 3)>')
+        result = canonicalize('aeon:mode = "strict"\n<page:node(:string = "hello", <tag>, :int32 = 3)>', CanonicalizeOptions(target="legacy"))
         self.assertEqual([], result.errors)
         self.assertIn(':string = "hello",', result.text)
         self.assertIn(":int32 = 3", result.text)
@@ -186,7 +186,7 @@ class CanonicalTests(unittest.TestCase):
             'aeon\n:\nheader /# #/= /# #/{\n'
             '  mode:\nstring = "strict"\n'
             '  encoding:string = "utf-8"\n'
-            '}'
+            '}', CanonicalizeOptions(target="legacy")
         )
         self.assertEqual([], result.errors)
         self.assertIn('aeon:header = {', result.text)
@@ -226,7 +226,7 @@ class CanonicalTests(unittest.TestCase):
         self.assertIn('payload:base64 = &YWJjLQ==', result.text)
 
     def test_canonicalizes_radix_datatype_brackets(self) -> None:
-        result = canonicalize('aeon:mode = "strict"\nr:radix[2] = %0101')
+        result = canonicalize(':mode = |strict|\nr:radix[2] = %0101')
         self.assertEqual([], result.errors)
         self.assertIn('r:radix[2] = %0101', result.text)
 
@@ -262,18 +262,18 @@ class CanonicalTests(unittest.TestCase):
         self.assertIn('width:radix[10] = %0010.00', result.text)
 
     def test_canonicalizes_numeric_separator_specs(self) -> None:
-        result = canonicalize('aeon:mode = "custom"\ns:sep[2] = ^o2o2o')
+        result = canonicalize(':mode = |custom|\ns:sep[2] = ^o2o2o')
         self.assertEqual([], result.errors)
         self.assertIn('s:sep[2] = ^o2o2o', result.text)
 
     def test_canonicalizes_separator_payloads_without_trimming_raw_segments(self) -> None:
-        result = canonicalize('aeon:mode = "custom"\nparts:sep["|"] = ^"hello world"|tail')
+        result = canonicalize(':mode = |custom|\nparts:sep["|"] = ^"hello world"|tail')
         self.assertEqual([], result.errors)
         self.assertIn('parts:sep["|"] = ^"hello world"|tail', result.text)
 
     def test_canonicalizes_multiline_generic_and_separator_boundaries(self) -> None:
         result = canonicalize(
-            'aeon:mode = "strict"\n'
+            ':mode = |strict|\n'
             'size\n'
             ':\n'
             'sep\n'
@@ -301,7 +301,7 @@ class CanonicalTests(unittest.TestCase):
     def test_scenarios_fixture_parses_in_python(self) -> None:
         fixture = ROOT.parents[1] / "stress-tests" / "full" / "scenarios-tagged-nodes.aeon"
         source = fixture.read_text(encoding="utf-8")
-        result = compile_source(source)
+        result = compile_source(source, CompileOptions(target="legacy"))
         self.assertEqual([], result.errors)
 
     def test_canonicalize_does_not_emit_shebang_or_host_directive(self) -> None:

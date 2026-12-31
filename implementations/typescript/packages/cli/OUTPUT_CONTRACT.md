@@ -30,7 +30,7 @@ The CLI MUST support these commands:
 
 ### Source grammar
 
-`check`, `inspect` and `fmt` use `header-prose` by default. The explicit
+`check`, `inspect`, `fmt` and `finalize` use `header-prose` by default. The explicit
 `--target legacy` selects historical source processing. No retry is allowed.
 Revised `fmt` emits canonical bytes on stdout or updates a file with
 `--write`. A canonicalization failure leaves the file unchanged and reports
@@ -77,7 +77,7 @@ This matches the canonical fail-closed contract of `@altopelago/aeon-core`.
 
 ### 4.2 Recovery Mode (`--recovery`)
 
-Revised inspection rejects `--recovery` with exit code 2. For historical
+Revised inspection and finalization reject `--recovery` with exit code 2. For historical
 inspection with `--target legacy --recovery`, the following rules apply.
 
 - Partial events MAY be shown.
@@ -264,6 +264,10 @@ For stable snapshot workflows, prefer one of:
 ### 8.1 Purpose
 
 Finalize AES into a JSON-compatible document shape for tooling.
+With the revised target, `--transport` selects Core's processing policy.
+JSON output stays strict unless `--loose` is specified.
+Revised `--projected` with zero paths returns an empty selection. Any
+`--include-path` must have a valid canonical absolute path argument.
 
 ### 8.2 Top-level shape (exact)
 
@@ -284,7 +288,9 @@ Output MUST be exactly:
 ### 8.4 Diagnostics
 
 - Errors MUST include compiler errors and finalization diagnostics.
-- Warnings MUST include finalization warnings.
+- Warnings MUST include finalization warnings and revised source warnings.
+- A revised source or declared-mode failure MUST return `document: null` for
+  both JSON and Map. Projection never suppresses these failures.
 - If any errors are present, exit code MUST be `1`.
 
 ### 8.5 Map Output (`--map`)

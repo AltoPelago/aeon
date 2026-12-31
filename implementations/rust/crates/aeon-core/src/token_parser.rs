@@ -47,13 +47,13 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
 use crate::header::apply_trimticks;
-use crate::lexer::{LexerSession, tokenize_sofia};
+use crate::lexer::{LexerSession, tokenize, tokenize_sofia};
 use crate::resource_limits::structured_comment_limit_diagnostic;
 use crate::sansa::parse_address as parse_sansa_address;
 use crate::temporal::{classify_temporal_literal, invalid_temporal_literal};
 use crate::{
     AttributeValue, Binding, CompileOptions, Diagnostic, LexerOptions, NullLiteralMode,
-    ReferenceSegment, Span, Token, TokenKind, TrimtickMetadata, Value, tokenize,
+    ReferenceSegment, Span, Token, TokenKind, TrimtickMetadata, Value,
 };
 
 fn reserved_attribute_key(key: &str, span: Span) -> Diagnostic {

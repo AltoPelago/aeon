@@ -344,7 +344,7 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
     const needCoreMetadata = includeAnnotations || scope !== 'payload';
     const coreResult = needCoreMetadata
         ? compileCore(input, {
-            ...(options.target && { target: options.target }),
+            target: options.target ?? 'legacy',
             recovery: mode === 'loose',
             ...(effectiveMode ? { mode: effectiveMode } : {}),
             ...(datatypePolicy ? { datatypePolicy } : {}),

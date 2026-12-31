@@ -312,7 +312,7 @@ function readSchemaAeon(file: string, diagnostics: Diagnostic[], expectedSchemaI
             return null;
         }
     }
-    const compiled = revised ?? compileCore(source, { datatypePolicy: 'allow_custom' });
+    const compiled = revised ?? compileCore(source, { target: 'legacy', datatypePolicy: 'allow_custom' });
     if (compiled.errors.length > 0) {
         for (const error of compiled.errors) {
             diagnostics.push(fromCoreError(error));

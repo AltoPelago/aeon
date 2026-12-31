@@ -1324,7 +1324,7 @@ impl<'a, 'positions> AnnotationParser<'a, 'positions> {
             }
         }
         let fragment = format!("<{}>", &self.scanner.source[tag_start..self.scanner.index]);
-        let mut parsed = aeon_core::parse_document(&fragment, &Default::default()).ok()?;
+        let mut parsed = aeon_core::legacy::parse_document(&fragment, &Default::default()).ok()?;
         let tag = parsed.pop()?.key;
         let path = format_path(parent_path, &tag);
         self.scanner = Scanner::new_at(self.scanner.source, start);

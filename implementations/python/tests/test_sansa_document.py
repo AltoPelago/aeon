@@ -134,7 +134,7 @@ class SansaDocumentTests(unittest.TestCase):
         self.assertEqual('$.group.child', resolve_address('?.\\c\\', own, {'contextualRoot': group})['bindings'][0]['path'])
 
     def test_native_header_body_shadowing(self):
-        compiled = self.compile('aeon:header={child\\headChild\\=1}\n"aeon:child"\\bodyChild\\=2')
+        compiled = self.compile(':aeon={child\\headChild\\=1}\n"aeon:child"\\bodyChild\\=2')
         for scope, present, absent in [('payload','bodyChild','headChild'),('header','headChild','bodyChild')]:
             ns = namespace_from_assignment_events(compiled.events, header=compiled.header, scope=scope)
             expected = '$.child' if scope == 'header' else '$.["aeon:child"]'
@@ -143,9 +143,9 @@ class SansaDocumentTests(unittest.TestCase):
 
     def test_source_and_telex_header_namespaces_share_revised_addresses(self):
         for header_source, address in [
-            ('aeon:mode="strict"', '$.mode'),
-            ('aeon:header={mode="strict"}', '$.mode'),
-            ('aeon:header={"aeon:mode"="strict"}', '$.["aeon:mode"]'),
+            (':mode=|strict|', '$.mode'),
+            (':aeon={mode:symbol=|strict|}', '$.mode'),
+            (':aeon={"aeon:mode"="strict"}', '$.["aeon:mode"]'),
         ]:
             with self.subTest(source=header_source):
                 compiled = self.compile(header_source + '\n"aeon:mode":string="body"')

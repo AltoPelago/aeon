@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "sofia-bench")]
 use aeon_core::benchmark_compile_sofia;
-use aeon_core::{CompileOptions, CompileResult, compile};
+use aeon_core::{CompileOptions, CompileResult, legacy::compile};
 use serde_json::json;
 
 #[derive(Debug)]

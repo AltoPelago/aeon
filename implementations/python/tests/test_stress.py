@@ -46,7 +46,7 @@ class TestAlgorithmicStress(unittest.TestCase):
         digits = 500000
         source = f"huge = {'1' * digits}"
         tokens = tokenize(source).tokens
-        result = parse_tokens(source, tokens)
+        result = parse_tokens(source, tokens, header_prose=False)
         self.assertEqual(len(result.errors), 0, "Should parse large integer tokens without crashing")
 
     def test_algorithmic_dos_nested_generic_depth_no_crash(self):
@@ -72,9 +72,9 @@ class TestAlgorithmicStress(unittest.TestCase):
     def test_reference_path_explosion(self):
         chain = 120
         lines = [
-            'aeon:header = {',
+            ':aeon = {',
             '  encoding:string = "utf-8"',
-            '  mode:string = "transport"',
+            '  mode:symbol = |transport|',
             '}',
             'root:object = {',
             '  "alpha.beta":object = {',
@@ -139,7 +139,7 @@ class TestAlgorithmicStress(unittest.TestCase):
         source = "dupes:object = {\n" + "\n".join("  collision:number = 1" for _ in range(repeats)) + "\n}"
         strict_result = compile_source(source)
         self.assertTrue(any(error.code == "DUPLICATE_KEY" for error in strict_result.errors))
-        recovery_result = compile_source(source, CompileOptions(recovery=True))
+        recovery_result = compile_source(source, CompileOptions(target="legacy", recovery=True))
         self.assertGreater(len(recovery_result.events), 0)
 
     def test_canonical_quoted_key_sort_pressure(self):

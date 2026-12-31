@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const runner = fileURLToPath(new URL('../scripts/cts-source-lane-runner.mjs', import.meta.url));
 
-function runFixtures(t, lane, fixtures) {
+function runFixtures(t, lane, fixtures, flags = [], expectedStatus = 1) {
   const dir = mkdtempSync(join(tmpdir(), 'aeon-source-lane-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const suite = join(dir, 'suite.json');
@@ -27,7 +27,11 @@ function runFixtures(t, lane, fixtures) {
     import { readFileSync } from 'node:fs';
     const responses = ${JSON.stringify(responses)};
     const response = responses[readFileSync(process.argv[3], 'utf8')];
-    if (process.argv[2] === 'fmt') {
+    if (process.argv[2] === 'finalize') {
+      const index = process.argv.indexOf('--target');
+      const target = index === -1 ? 'default' : process.argv[index + 1];
+      console.log(JSON.stringify({ document: { target }, meta: { errors: [], warnings: [] } }));
+    } else if (process.argv[2] === 'fmt') {
       if (process.argv[4] !== '--max-value-nesting-depth' || process.argv[5] !== '0') {
         process.exit(2);
       }
@@ -38,13 +42,22 @@ function runFixtures(t, lane, fixtures) {
     }
   `);
 
-  const result = spawnSync(process.execPath, [runner, '--sut', sut, '--cts', manifest, '--lane', lane], {
+  const result = spawnSync(process.execPath, [runner, '--sut', sut, '--cts', manifest, '--lane', lane, ...flags], {
     encoding: 'utf8', timeout: 10_000,
   });
   assert.ifError(result.error);
-  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.equal(result.status, expectedStatus, result.stdout + result.stderr);
   return result.stdout;
 }
+
+test('Finalize only selects the historical grammar for explicit legacy lanes', (t) => {
+  for (const target of ['default', 'legacy']) {
+    const expected = { ok: true, result: { document: { target } } };
+    const flags = target === 'legacy' ? ['--legacy-source'] : [];
+    const output = runFixtures(t, 'finalize-json', [{ id: 'source-target', expected }], flags, 0);
+    assert.match(output, /source-target: PASS/u);
+  }
+});
 
 test('AES runner fails a rejection that returned an assignment event', (t) => {
   const errors = [{ code: 'MISSING_REFERENCE_TARGET', path: '$' }];

@@ -70,6 +70,7 @@ class CanonicalizeOptions:
     max_ordering_edges: int = 1_000_000
     max_value_nesting_depth: int = 256
     warn_newlines: bool = False
+    target: str = "header-prose"
 
 
 def _zero_span() -> Span:
@@ -87,15 +88,19 @@ DEFAULT_HEADER = {
 
 def canonicalize(source: str, options: CanonicalizeOptions | None = None) -> CanonicalResult:
     effective = options or CanonicalizeOptions()
-    has_bom = source.startswith("\ufeff")
-    source = strip_leading_bom(source)
-    lex_result = tokenize(source)
-    if lex_result.errors:
-        return CanonicalResult(text="", errors=lex_result.errors)
     try:
+        if effective.target == "header-prose":
+            return _canonicalize_revised(source, effective)
+        if effective.target != "legacy":
+            raise ValueError(f"Unsupported target: {effective.target}")
+        has_bom = source.startswith("\ufeff")
+        source = strip_leading_bom(source)
+        lex_result = tokenize(source, header_prose=False)
+        if lex_result.errors:
+            return CanonicalResult(text="", errors=lex_result.errors)
         parse_result = parse_tokens(
             source,
-            lex_result.tokens,
+            lex_result.tokens, header_prose=False,
             max_attribute_depth=effective.max_attribute_depth,
             max_clarifier_values=effective.max_clarifier_values,
             max_generic_depth=effective.max_generic_depth,
@@ -134,6 +139,46 @@ def canonicalize(source: str, options: CanonicalizeOptions | None = None) -> Can
         return CanonicalResult(text="", errors=[AeonError(
             "Canonicalization exceeded the Python stack limit", _zero_span(), "UNSAFE_MAX_NESTING_DEPTH"
         )])
+
+
+def _canonicalize_revised(source: str, options: CanonicalizeOptions) -> CanonicalResult:
+    from ._canonical_ordering import render_revised
+    from .core import CompileOptions, compile_source
+
+    compiled = compile_source(source, CompileOptions(
+        target=options.target, max_attribute_depth=options.max_attribute_depth,
+        max_clarifier_values=options.max_clarifier_values, max_generic_depth=options.max_generic_depth,
+        max_generic_arguments=options.max_generic_arguments, max_datatype_components=options.max_datatype_components,
+        max_value_nesting_depth=options.max_value_nesting_depth, track_non_lf_strings=options.warn_newlines,
+    ))
+    if errors := compiled.conformance_errors():
+        return CanonicalResult("", errors)
+    document = compiled.document
+    if options.ordering != "reference-safe-v1":
+        return CanonicalResult("", [CanonicalOrderingError(
+            "CANONICAL_ORDERING_INVALID_OPTION", "Revised source requires reference-safe-v1", document.span
+        )])
+    edges = options.max_ordering_edges
+    if type(edges) is not int or not 0 <= edges <= 9_007_199_254_740_991:
+        return CanonicalResult("", [CanonicalOrderingError(
+            "CANONICAL_ORDERING_INVALID_OPTION", "max_ordering_edges must be a non-negative safe integer", document.span
+        )])
+    try:
+        text = render_revised(document, edges)
+    except AeonError as error:
+        return CanonicalResult("", [error])
+    warnings = []
+    if compiled.inspection.version_support == "unsupported":
+        warnings.append(CanonicalWarning(
+            "UNSUPPORTED_VERSION", "Unsupported AEON version", document.header.fields["version"].span,
+        ))
+    if compiled.non_lf_string_span:
+        warnings.append(CanonicalWarning(
+            "CANONICAL_NON_LF_NEWLINE",
+            "String value contains CRLF or bare CR. AEON recommends LF for portable text.",
+            compiled.non_lf_string_span,
+        ))
+    return CanonicalResult(text, [], tuple(warnings))
 
 
 def restore_bom_offset(span: Span) -> Span:

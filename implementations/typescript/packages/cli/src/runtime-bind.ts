@@ -224,6 +224,7 @@ function runRuntime(input: string, options: Omit<TypedRuntimeOptions<unknown>, '
   const needCoreMetadata = includeAnnotations || scope !== 'payload';
   const coreResult = needCoreMetadata
     ? compileCore(input, {
+        target: 'legacy',
         recovery: mode === 'loose',
         ...(datatypePolicy ? { datatypePolicy } : {}),
         ...(maxInputBytes !== undefined ? { maxInputBytes } : {}),

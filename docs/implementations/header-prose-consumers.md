@@ -4,9 +4,12 @@ These APIs select the revised AEON 1.0 grammar. Match all implementation package
 
 ## Writing a revised document
 
-CLI `inspect` and `fmt` now use `header-prose` by default across all three runtimes,
-as does `check` in TypeScript and Rust. `--target legacy` selects historical
-replay explicitly. Library callers must still select the revised entry point.
+Core compilation, SDK source reads, canonical source output and CLI
+`inspect`, `fmt` and `finalize` use `header-prose` by default across all three
+runtimes. TypeScript and Rust `check` use the same grammar. The reader never
+retries a failed parse with another grammar. Use `--target legacy` only for
+historical replay.
+
 Move metadata to the start of the document.
 The outer `:aeon` namespace has no datatype. In a full header, declare the fields
 required by the document's mode. Here the version belongs to AEON and the
@@ -59,6 +62,36 @@ A successful parse alone cannot verify a migration. For example, the old
 Check the header plane, values, declarations and claim outcome before using
 the result. A quoted key such as `"aeon:mode"` keeps its entire name.
 
+## Reading and finalizing source
+
+| Runtime | Default Core call | Default SDK call | Historical compile option |
+| --- | --- | --- | --- |
+| TypeScript | `compile(source)` | `readAeon(source)` | `{ target: 'legacy' }` |
+| Rust | `compile(source, CompileOptions::default())` | `load_str::<serde_json::Value>(source, LoadOptions::default())` | `CompileOptions::legacy()` |
+| Python | `compile_source(source)` | `load_text(source)` | `CompileOptions(target="legacy")` |
+
+For example, this input has two independent bindings named `title`.
+
+```aeon
+:title = "Header"
+title = >`  Hello`
+```
+
+Default Finalize JSON gives `{"title":"Hello"}`. Use `--scope full` to obtain
+`{"header":{"title":"Header"},"payload":{"title":"Hello"}}`. Finalize Map
+retains `ProseLiteral` at `$.payload.title` in full scope. An explicitly
+projected empty selection gives an empty object or an empty set of Map entries.
+The entire source and its claim must pass before CLI projection. Use the
+inspection APIs to examine failed claims. The JSON profile still applies to
+selected header values, including symbols. Use `--loose` to allow a symbol
+with a warning. Selecting `--transport` alone keeps the strict JSON profile.
+
+Use matching carrier versions separately. TypeScript and Python source-to-Telex
+helpers emit Telex 2 for revised input. The Rust CLI can emit Telex 2, while
+the Rust SDK still uses the registry Telex 1 codec. It reports an encoding
+error for prose. Standalone carrier readers, private bindings and deployed
+applications require separate qualification.
+
 ## Validation boundaries
 
 | Input | TypeScript | Rust (aeon_aeos) | Python (aeon) |
@@ -85,7 +118,7 @@ Starting a union moves the value restrictions into its first case. Presence, sel
 
 ## TypeScript consumers
 
-- Pass `target: 'header-prose'` to the profile compiler, profile contract loader, runtime, generated binder or SDK reader. The profile/runtime `mode` selects error handling. `effectiveMode` sets external processing policy. The document keeps its claim.
+- Pass `target: 'header-prose'` to the profile compiler, profile contract loader, runtime or generated binder. The SDK reader already defaults to this target. The profile/runtime `mode` selects error handling. `effectiveMode` sets external processing policy. The document keeps its claim.
 - For schema parsing and inference, pass `{ compileOptions: { target: 'header-prose' } }`. A generated TypeScript string property represents the materialized value. Retain the returned AES to distinguish prose, regular strings and optional declarations.
 - On `readAeonNamespace`, select `namespace: { scope: 'full' }` to address the header at `$.<"aeon">` and the body at `$`. The header is a local space. It does not shadow a body member named `aeon`.
 - Pass the target to `highlightAeon` or as the language server's `initializationOptions.target`. The server advertises `capabilities.experimental.aeonTarget`. The revised mode supports diagnostics and GP Document namespace label completions. Legacy rewriting, general completion and hover remain disabled.
@@ -116,7 +149,7 @@ The profile fixtures exercise the GP binding restrictions. The installed TypeScr
 Run this check **only against candidates with the revised grammar enabled by
 default**. Historical builds should fail it. It passes no target flag,
 does no in-place writes and checks exact formatter bytes, header presence,
-strict claims and rejection diagnostics. The Python executable should use its
+strict claims, rejection diagnostics and Finalize JSON and Map projections. The Python executable should use its
 own installed environment.
 
 ```sh
@@ -130,11 +163,11 @@ limits, advisory flags and writes separately. Revised TypeScript inspection
 rejects `--recovery` because the target cannot emit partial results.
 
 Use `--boundaries` for additional output and policy checks, including an
-explicit historical Markdown control. The 60 default checks above always
+explicit historical Markdown control. The 108 default checks above always
 run without a target flag.
 
 Historical source and annotation CTS commands pass `--legacy-source` to
-their runners. This forwards `--target legacy` to `inspect` and `fmt` for
+their runners. This forwards `--target legacy` to `inspect`, `fmt` and `finalize` for
 the older contracts, including the frozen node-model 0.2 snapshot. Omit
 the switch for adapters with their own grammar selection. The protocol v2
 header and prose runner selects its own target independently.

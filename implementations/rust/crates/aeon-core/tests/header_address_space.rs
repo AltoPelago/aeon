@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use aeon_core::{CompileOptions, CompileResult, compile, format_path};
+use aeon_core::{CompileOptions, CompileResult, format_path, legacy::compile};
 use serde_json::Value;
 
 type CompileSource = fn(&str, CompileOptions) -> CompileResult;
@@ -21,7 +21,7 @@ fn shared_header_address_space_contract() {
             .map(|code| code.as_str().expect("diagnostic code"))
             .collect();
         let implementations: &[(&str, CompileSource)] = &[
-            ("default", compile),
+            ("legacy", compile),
             #[cfg(feature = "sofia")]
             ("sofia", aeon_core::compile_sofia),
         ];
@@ -86,11 +86,11 @@ fn document_projection_preserves_wire_addresses_and_integrity_scopes() {
         let result = compile_to_telex(
             &source,
             CompileToTelexOptions {
+                compile: CompileOptions::legacy(),
                 telex: ExportTelexOptions {
                     include_headers,
                     ..ExportTelexOptions::default()
                 },
-                ..CompileToTelexOptions::default()
             },
         );
         assert!(result.compile.errors.is_empty());

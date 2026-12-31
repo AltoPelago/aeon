@@ -154,7 +154,7 @@ impl From<&CompileOptions> for AeonCompileLimits {
 }
 
 impl AeonCompileLimits {
-    pub(crate) fn compile_options(&self) -> CompileOptions {
+    pub fn compile_options(&self) -> CompileOptions {
         CompileOptions {
             max_attribute_depth: self.max_attribute_depth,
             max_clarifier_values: Some(self.max_clarifier_values),
@@ -212,7 +212,8 @@ pub fn load_aeonic_limits(source: &str) -> Result<AeonicLimitsV1, Vec<LimitsDiag
             max_datatype_components: LIMITS_BOOTSTRAP.max_datatype_components,
             max_value_nesting_depth: Some(LIMITS_BOOTSTRAP.max_value_nesting_depth),
             include_header: true,
-            ..CompileOptions::default()
+            // The versioned limits bootstrap has its own fixed source syntax.
+            ..CompileOptions::legacy()
         },
     );
     if !result.errors.is_empty() {

@@ -332,6 +332,14 @@ class _Renderer:
         return "\n".join(lines) + "\n"
 
 
+def render_revised(document: Document, max_edges: int = 1_000_000) -> str:
+    """Render a Core-validated document without introducing header fields."""
+    resolved, errors = resolve_paths(document, header_prose=True)
+    if errors:
+        raise errors[0]
+    return _Renderer(document, _orders(document, max_edges, resolved), revised=True).render()
+
+
 def canonicalize_document(document: Document, options: CanonicalizeOptions) -> CanonicalResult:
     from .canonical import CanonicalResult
     from .lexer import tokenize
@@ -342,9 +350,9 @@ def canonicalize_document(document: Document, options: CanonicalizeOptions) -> C
         return CanonicalResult(text="", errors=[CanonicalOrderingError(
             "CANONICAL_ORDERING_INVALID_OPTION", "max_ordering_edges must be a non-negative safe integer", document.span
         )])
-    resolved, errors = resolve_paths(document)
+    resolved, errors = resolve_paths(document, header_prose=False)
     if not errors:
-        errors = validate_references(resolved, options.max_attribute_depth, document.header)
+        errors = validate_references(resolved, options.max_attribute_depth, document.header, header_prose=False)
     if errors:
         return CanonicalResult(text="", errors=errors)
     if document.header is not None and document.header.wrapper_attributes:
@@ -355,17 +363,19 @@ def canonicalize_document(document: Document, options: CanonicalizeOptions) -> C
         text = _Renderer(document, _orders(document, max_edges, resolved)).render()
     except CanonicalOrderingError as error:
         return CanonicalResult(text="", errors=[error])
-    lexed = tokenize(text)
+    lexed = tokenize(text, header_prose=False)
     emitted = parse_tokens(
-        text, lexed.tokens, max_attribute_depth=options.max_attribute_depth,
+        text, lexed.tokens, header_prose=False, max_attribute_depth=options.max_attribute_depth,
         max_clarifier_values=options.max_clarifier_values, max_generic_depth=options.max_generic_depth,
         max_generic_arguments=options.max_generic_arguments, max_datatype_components=options.max_datatype_components,
         max_value_nesting_depth=options.max_value_nesting_depth,
     )
     valid = not lexed.errors and not emitted.errors and emitted.document is not None
     if valid:
-        emitted_bindings, errors = resolve_paths(emitted.document)
-        valid = not errors and not validate_references(emitted_bindings, options.max_attribute_depth, emitted.document.header)
+        emitted_bindings, errors = resolve_paths(emitted.document, header_prose=False)
+        valid = not errors and not validate_references(
+            emitted_bindings, options.max_attribute_depth, emitted.document.header, header_prose=False,
+        )
     if not valid:
         return CanonicalResult(text="", errors=[CanonicalOrderingError(
             "CANONICAL_ORDERING_CONFLICT", "Canonical output failed Core reference validation", document.span

@@ -24,7 +24,8 @@ interface LineInfo {
     readonly nextOffset: number;
 }
 
-export function inspectFilePreamble(source: string, target?: 'header-prose'): FilePreambleInfo {
+export function inspectFilePreamble(source: string, target: 'header-prose' | 'legacy' = 'header-prose'): FilePreambleInfo {
+    if (target !== 'header-prose' && target !== 'legacy') throw new TypeError('Unsupported AEON grammar target');
     const revised = target === 'header-prose';
     if (!revised) source = stripLeadingBom(source);
     const firstLine = readLine(source, revised && source.startsWith('\uFEFF') ? 1 : 0, 1, revised);

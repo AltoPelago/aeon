@@ -18,7 +18,7 @@ def load_native(path):
 native = load_native(os.environ["AEON_POSITIONAL_EXTENSION"])
 
 SOURCE = '''
-aeon:title = "header"
+:title = "header"
 catalog = [
     <category(<product("a")>, <note("skip")>, <product("b")>)>,
     <category(<product("c")>, <product("d")>)>,

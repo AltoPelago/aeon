@@ -1,10 +1,34 @@
 # AltoPelago AEON for Rust
 
 `altopelago-aeon` is the public Rust facade for compiling, validating, and
-loading AEON documents. It combines the current baseline parser with AEOS
-validation, materialization, and portable AES/Telex interchange. The Sofia
-parser is available through feature-gated runtime adapters while its public
-facade rollout is evaluated separately.
+loading AEON documents. Its source APIs default to the revised AEON 1.0
+header and prose grammar. Choose `CompileOptions::legacy()` for historical
+source replay. Source loading never retries another grammar.
+
+```rust
+use altopelago_aeon::{FinalizeScope, LoadOptions, load_str};
+
+let mut options = LoadOptions::default();
+options.finalize.scope = FinalizeScope::Full;
+let source = ":profile=\"example\"\ntext=>`\n  A  \n    B\n`";
+let loaded = load_str::<serde_json::Value>(source, options)?;
+assert_eq!(loaded.document["header"]["profile"], "example");
+assert_eq!(loaded.document["payload"]["text"], "A  \n  B");
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The default scope is payload only. `loaded.compiled.header` distinguishes an
+absent header from the empty object used by full JSON output. Use
+`header_prose::inspect` to examine a failed authored declaration under an
+external mode. Compilation and loading reject failed declarations before
+schema validation and materialization. To load a symbolic mode field in JSON,
+choose loose materialization. Strict JSON rejects lossy symbol conversion.
+`aeon_to_telex` and Core's `compile_to_telex` use the published Telex 1
+codec. When the selected projection includes prose, compilation preserves
+the typed values in `result.compile`, but `result.encode_error` reports
+`AES_UNKNOWN_KIND`. No records or wire text are returned. The local CLI
+`inspect --telex` uses a separate tagged Telex 2 writer. The SDK's standalone
+Telex 1 reader retains its existing vocabulary.
 
 ## Load a profile contract
 

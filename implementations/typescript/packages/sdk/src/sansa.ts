@@ -2,7 +2,7 @@ import {
   adaptTypeScriptAssignmentEventsToPortableAes,
   resolveAeonRadixBaseFromComponents,
   aeonRadixScale,
-  type CompileResult,
+  type CompileResult, type GrammarTarget,
 } from '@altopelago/aeon-core';
 import {
   parseAddress, resolvePositionalAddress,
@@ -25,7 +25,7 @@ export type AeonNamespaceScope = 'payload' | 'header' | 'full';
 export type AeonNumericMaterialization = 'lossless' | 'native';
 
 export interface CreateAeonNamespaceOptions {
-  readonly target?: 'header-prose';
+  readonly target?: GrammarTarget;
   /** Select the AEON document plane exposed at the SANSA root. Defaults to `payload`. */
   readonly scope?: AeonNamespaceScope;
   /** Materialize finite numbers as canonical strings or JavaScript numbers. Defaults to `lossless`. */
@@ -93,7 +93,10 @@ export function createAeonNamespace(
   const byAddress = new Map<string, AeonSansaBinding>([['$', root]]);
   const parents = new Map<AeonSansaBinding, AeonSansaBinding | undefined>([[root, undefined]]);
 
-  const revised = options.target === 'header-prose';
+  if (options.target !== undefined && options.target !== 'header-prose' && options.target !== 'legacy') {
+    throw new TypeError('Unsupported AEON grammar target');
+  }
+  const revised = options.target !== 'legacy';
   const headerAddress = '$.<"aeon">';
   if (!revised && scope === 'full') {
     for (const sourcePlane of ['header', 'body'] as const) {
@@ -319,7 +322,7 @@ export function readAeonNamespace(
     eventsByPath: indexEventsByPath(result.compile.events),
     namespace: createAeonNamespace(result.compile.events, {
       ...namespaceOptions,
-      ...((options.target || options.compile?.target) && { target: 'header-prose' }),
+      target: options.target ?? options.compile?.target ?? 'header-prose',
       sourceBytes: new TextEncoder().encode(input),
     }),
   };

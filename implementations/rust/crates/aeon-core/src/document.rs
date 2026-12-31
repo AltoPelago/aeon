@@ -137,7 +137,7 @@ fn parse_with_observation(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{CompileOptions, ReferenceSegment, Value, compile};
+    use crate::{CompileOptions, ReferenceSegment, Value, legacy::compile};
 
     fn parse(source: &str) -> Vec<Binding> {
         parse_document(source, &AeonCompileLimits::default()).expect("valid authored document")

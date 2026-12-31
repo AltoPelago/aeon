@@ -1,4 +1,4 @@
-use aeon_core::{CompileOptions, CompileResult, compile};
+use aeon_core::{CompileOptions, CompileResult, legacy::compile};
 
 #[test]
 fn gp_uses_exact_values_across_binding_generic_and_item_contexts() {
