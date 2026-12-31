@@ -281,14 +281,15 @@ fn finalize_uses_one_source_grammar_for_json_map_and_claim_checks() {
         );
         let limited = run("x=1", &[format, "--max-input-bytes", "2"], 1);
         assert_eq!(limited["meta"]["errors"][0]["code"], "INPUT_SIZE_EXCEEDED");
-        std::fs::write(&file, [0xff]).unwrap();
+        std::fs::write(&file, [0xff]).expect("write malformed input");
         let malformed = Command::new(env!("CARGO_BIN_EXE_aeon-rust"))
             .args(["finalize", format])
             .arg(&file)
             .output()
-            .unwrap();
+            .expect("run finalize");
         assert_eq!(malformed.status.code(), Some(1));
-        let failure = serde_json::from_slice::<Value>(&malformed.stdout).unwrap();
+        let failure =
+            serde_json::from_slice::<Value>(&malformed.stdout).expect("decode failure response");
         assert_eq!(failure["meta"]["errors"][0]["code"], "INVALID_UTF8");
         assert_eq!(failure.get("document"), Some(&Value::Null));
         run(source, &[format, "--target", "legacy", "--projected"], 2);

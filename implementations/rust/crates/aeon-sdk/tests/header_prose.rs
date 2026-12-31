@@ -145,7 +145,12 @@ fn document_projection_visits_header_attributes_before_children_and_siblings() {
         let keys: Vec<_> = result
             .records
             .iter()
-            .map(|event| event.get("header").or_else(|| event.get("path")).unwrap())
+            .map(|event| {
+                event
+                    .get("header")
+                    .or_else(|| event.get("path"))
+                    .expect("event address")
+            })
             .collect();
         assert_eq!(
             keys,
