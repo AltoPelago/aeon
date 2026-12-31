@@ -14,14 +14,15 @@ cargo build --manifest-path "$AEON_ROOT/implementations/rust/Cargo.toml" -p aeon
 run_target() {
   local label="$1"
   local sut="$2"
+  shift 2
   echo "-- $label"
   node "$RUNNER" \
-    --sut "$sut" \
+    "$@" --sut "$sut" \
     --cts "$CTS_MANIFEST" \
     --lane aes-path-translation
 }
 
-run_target "TypeScript" "$AEON_ROOT/implementations/typescript/packages/cli/dist/main.js"
-run_target "Rust" "$AEON_ROOT/implementations/rust/target/debug/aeon-rust"
-run_target "Python" "$AEON_ROOT/implementations/python/bin/aeon-python"
+run_target "TypeScript" "$AEON_ROOT/implementations/typescript/packages/cli/dist/main.js" --legacy-source
+run_target "Rust" "$AEON_ROOT/implementations/rust/target/debug/aeon-rust" --legacy-source
+run_target "Python" "$AEON_ROOT/implementations/python/bin/aeon-python" --legacy-source
 run_target "PHP" "$FAMILY_ROOT/altopelago/aeon-php/bin/aeon-php"
