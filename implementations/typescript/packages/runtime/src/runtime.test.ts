@@ -98,7 +98,7 @@ capabilities = { references = true, clones = true }
 `;
     const profile = createProfile(loadProfileContract(contract));
     const reservedOnly = createProfile(loadProfileContract(contract.replace('allow_custom', 'reserved_only')));
-    const untyped = 'aeon:mode = "transport"\na = 3';
+    const untyped = ':mode = |transport|\na = 3';
     const invalid = runRuntime(untyped, { profile });
     assert.deepEqual(invalid.meta.errors.map(({ code, phase }) => ({ code, phase })),
         [{ code: 'UNTYPED_VALUE_IN_STRICT_MODE', phase: 5 }]);
@@ -535,10 +535,11 @@ test('runtime forwards trailing separator delimiter policy into schema validatio
     assert.equal(errored.document, undefined);
 });
 
-test('runtime supports header and full finalization scopes', () => {
+test('legacy runtime supports historical header and full finalization scopes', () => {
     const input = 'aeon:mode = "strict"\naeon:profile = "aeon.gp.profile.v1"\nname:string = "AEON"';
 
     const headerOnly = runRuntime(input, {
+        target: 'legacy',
         mode: 'strict',
         output: 'json',
         scope: 'header',
@@ -549,6 +550,7 @@ test('runtime supports header and full finalization scopes', () => {
     });
 
     const full = runRuntime(input, {
+        target: 'legacy',
         mode: 'strict',
         output: 'json',
         scope: 'full',
@@ -564,10 +566,11 @@ test('runtime supports header and full finalization scopes', () => {
     });
 });
 
-test('runtime enforces datatypePolicy for strict header mode', () => {
-    const input = 'aeon:mode = "strict"\nstroke:myColor = #ff00ff';
+test('runtime enforces datatypePolicy for an externally selected strict mode', () => {
+    const input = 'stroke:myColor = #ff00ff';
 
     const rejected = runRuntime(input, {
+        effectiveMode: 'strict',
         mode: 'strict',
         output: 'json',
     });
@@ -575,6 +578,7 @@ test('runtime enforces datatypePolicy for strict header mode', () => {
     assert.equal(rejected.document, undefined);
 
     const allowed = runRuntime(input, {
+        effectiveMode: 'strict',
         mode: 'strict',
         datatypePolicy: 'allow_custom',
         output: 'json',
@@ -584,7 +588,7 @@ test('runtime enforces datatypePolicy for strict header mode', () => {
 });
 
 test('runtime preset rich enables allow_custom datatype policy', () => {
-    const input = 'aeon:mode = "strict"\nstroke:myColor = #ff00ff';
+    const input = ':mode = |custom|\nstroke:myColor = #ff00ff';
 
     const result = runRuntime(input, {
         mode: 'strict',
@@ -608,4 +612,43 @@ test('linked JSON registers pointers produced by admitted clones at their actual
     const omitted = runRuntime(source, { output: 'linked-json', target: 'header-prose',
         materialization: 'projected', includePaths: ['$.c'] });
     assert.deepEqual(omitted.meta.errors.map(e => [e.code, e.path]), [['POINTER_TARGET_NOT_MATERIALIZED', '$.c']]);
+});
+
+test('runtime and typed binders default to separate header and payload planes', () => {
+    const input = '//# header\n:title = "Header"\n//# body\ntitle = >`  Title`';
+    const schema: SchemaV1 = { rules: [{ path: '$.title', constraints: { kind: 'ProseLiteral', required: true } }] };
+    const options = { scope: 'full', includeAnnotations: true, schema } as const;
+    const result = runRuntime(input, options);
+    assert.deepEqual(result, runRuntime(input, { ...options, target: 'header-prose' }));
+    assert.deepEqual(result.meta.errors, []);
+    assert.deepEqual(result.document, { header: { title: 'Header' }, payload: { title: 'Title' } });
+    assert.deepEqual(result.annotations?.map(record => record.target), [
+        { kind: 'path', path: '$.<"aeon">.title' },
+        { kind: 'path', path: '$.title' },
+    ]);
+    assert.deepEqual(runTypedRuntime(input, options).document, result.document);
+    assert.deepEqual(createTypedRuntimeBinder(schema)(input).document, { title: 'Title' });
+});
+
+test('default runtime stops before schema and projection on invalid revised source', () => {
+    for (const [source, code] of [
+        [':mode = |strict|\nx = 1', 'UNTYPED_VALUE_IN_STRICT_MODE'],
+        ['x = >`  oops', 'UNTERMINATED_STRING'],
+    ] as const) {
+        const options = { mode: 'loose', effectiveMode: 'transport', schema: { rules: [] } } as const;
+        const result = runRuntime(source, options);
+        assert.deepEqual(result, runRuntime(source, { ...options, target: 'header-prose' }));
+        assert.deepEqual(result.meta.errors.map(error => [error.phase, error.code]), [[5, code]]);
+        assert.equal(result.meta.schema, undefined);
+        assert.equal(result.document, undefined);
+        assert.deepEqual(result.aes, []);
+    }
+});
+
+test('historical metadata needs explicit selection even when revised parsing succeeds', () => {
+    const source = 'aeon:mode = "transport"\na = 3';
+    assert.deepEqual(runRuntime(source, { scope: 'full' }).document,
+        { header: {}, payload: { aeon: 'transport', a: 3 } });
+    const bind = createTypedRuntimeBinder({ rules: [] }, { target: 'legacy', scope: 'full' });
+    assert.deepEqual(bind(source).document, { header: { mode: 'transport' }, payload: { a: 3 } });
 });

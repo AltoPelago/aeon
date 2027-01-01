@@ -4,9 +4,12 @@ For revised AEON 1.0, see [writing a revised document](../../docs/implementation
 Historical `aeon:header` bindings can parse as ordinary payload. Check
 `result.inspection.header_present` and the expected fields during migration.
 
-Dependency-free Python implementation of the AEON Core v1 parser surface.
+This dependency-free `aeon-python` wheel installs the `aeon` package and
+`aeon-python` CLI. It provides Telex 1 and 2 without a Film endpoint.
+The [native CPython package](../rust/crates/aeon-python/README.md) imports
+as `altopelago.aeon` and has its own PyPI release workflow.
 
-Current package line: `0.21.0`.
+Current package line: `0.22.0-rc.1`.
 This is the implementation/package version, not the AEON language version.
 See [`VERSIONING.md`](../../VERSIONING.md).
 
@@ -499,11 +502,7 @@ AEOS `path` fields, clone/pointer references and event paths remain structural.
 Query, activation and mutation are outside this standalone candidate. Scoped
 document projection is described below; the AEOS contract and consumer boundaries
 are documented in [AEOS child identity selectors](../../docs/aeos-child-identity-selectors.md).
-Bridge artifacts and combined release checks remain separate work. This checkout
-prepares source metadata `0.17.0-rc.2`; it does not establish publication or final
-installed/platform acceptance. The native `altopelago-aeon` distribution has a
-separate release pipeline; aligned pure-Python metadata does not publish a new
-PyPI distribution.
+Bridge artifacts and combined release checks remain separate work.
 
 ### Explicit document namespaces
 

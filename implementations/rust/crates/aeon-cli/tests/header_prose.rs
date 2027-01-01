@@ -171,7 +171,7 @@ fn default_inspect_exports_tagged_telex2_with_original_source_provenance() {
     let full = run(&["--telex", "--include-headers", "--source-provenance"]);
     assert!(full.status.success(), "{:?}", full.stderr);
     let wire = std::str::from_utf8(&full.stdout).expect("UTF-8");
-    let stream = aes_v2::v2::read_telex(wire, aes_v2::v2::Nodes::Tagged, &Default::default())
+    let stream = aes_telex::v2::read_telex(wire, aes_telex::v2::Nodes::Tagged, &Default::default())
         .expect("Telex 2");
     assert_eq!(stream.records.len(), 2);
     let head = &stream.records[0];
@@ -199,6 +199,23 @@ fn default_inspect_exports_tagged_telex2_with_original_source_provenance() {
     let body_only = run(&["--telex"]);
     assert!(body_only.status.success());
     assert!(!String::from_utf8_lossy(&body_only.stdout).contains("header="));
+    std::fs::write(&file, wire).expect("write Telex");
+    let read = |action: &str, args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_aeon-rust"))
+            .args(["telex", action])
+            .arg(&file)
+            .args(args)
+            .output()
+            .expect("telex")
+    };
+    assert!(read("decode", &[]).status.success());
+    assert!(!read("decode", &["--target", "legacy"]).status.success());
+    assert_eq!(read("canonicalize", &[]).stdout, full.stdout);
+    let loaded = read("materialize", &["--scope", "full"]);
+    assert!(loaded.status.success());
+    let value: Value = serde_json::from_slice(&loaded.stdout).expect("JSON");
+    assert_eq!(value["document"]["header"]["extra"]["$node"], "extra");
+    assert_eq!(value["document"]["payload"]["extra"], "hello");
     std::fs::write(&file, ":mode = |strict|\nname = 3").expect("invalid claim");
     let failed = run(&["--telex", "--transport"]);
     assert!(!failed.status.success());

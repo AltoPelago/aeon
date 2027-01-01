@@ -15,9 +15,9 @@ class ReferenceOrderingTests(unittest.TestCase):
     def test_newline_advisory_preserves_native_text_and_errors(self):
         literal = r'"é\r\nvalue"'
         source = '\ufeff' + rf'field:list<sep[{literal}]> = [^a.b]'
-        for ordering in ('lexical-v1', 'reference-safe-v1'):
-            text, warning = aeon.canonicalize_with_newline_warnings(source, ordering=ordering)
-            self.assertEqual(text, aeon.canonicalize(source, ordering=ordering))
+        for target, ordering in (('legacy', 'lexical-v1'), ('header-prose', 'reference-safe-v1')):
+            text, warning = aeon.canonicalize_with_newline_warnings(source, target=target, ordering=ordering)
+            self.assertEqual(text, aeon.canonicalize(source, target=target, ordering=ordering))
             self.assertIsInstance(warning, aeon.CanonicalWarning)
             self.assertEqual(warning.code, 'CANONICAL_NON_LF_NEWLINE')
             self.assertEqual(source.encode('utf-8')[warning.span.start.offset:warning.span.end.offset].decode(), literal)
@@ -35,9 +35,9 @@ class ReferenceOrderingTests(unittest.TestCase):
 
     def test_reference_safe_default_and_explicit_legacy(self):
         source = "z=1\na=~z"
-        legacy = aeon.canonicalize(source, ordering="lexical-v1")
+        legacy = aeon.canonicalize(source, target="legacy", ordering="lexical-v1")
         self.assertTrue(legacy.endswith("a = ~z\nz = 1\n"), legacy)
-        self.assertEqual(legacy, aeon.canonicalize(source, ordering="lexical-v1", max_ordering_edges=0))
+        self.assertEqual(legacy, aeon.canonicalize(source, target="legacy", ordering="lexical-v1", max_ordering_edges=0))
         self.assertTrue(self.canonical(source).endswith("z = 1\na = ~z\n"))
         self.assertEqual(self.canonical(source), aeon.canonicalize(source))
         ok, payload = _native.canonicalize_native(source)
@@ -99,10 +99,10 @@ class ReferenceOrderingTests(unittest.TestCase):
 
     def test_core_only_validation_does_not_impose_gp_policy(self):
         source = 'aeon:profile="aeon.gp.profile.v1"\nx:radix[2.0000000000000001]=%1'
-        self.assertFalse(aeon.compile(source).ok)
-        output = self.canonical(source)
+        self.assertFalse(aeon.compile(source, target="legacy").ok)
+        output = self.canonical(source, target="legacy")
         self.assertIn("radix[2.0000000000000001]", output)
-        self.assertEqual(output, self.canonical(output))
+        self.assertEqual(output, self.canonical(output, target="legacy"))
 
     def test_shared_rendering_regressions_and_fixed_points(self):
         root = ROOT / "test-fixtures"
@@ -111,9 +111,12 @@ class ReferenceOrderingTests(unittest.TestCase):
             fixtures.update((case["id"], case) for case in json.loads((root / name).read_text(encoding="utf-8")))
         for fixture in fixtures.values():
             with self.subTest(fixture=fixture["id"]):
-                output = self.canonical(fixture["source"], max_attribute_depth=2)
+                # These fragments predate the revised spelling of the aeon key.
+                output = self.canonical(fixture["source"], max_attribute_depth=2, target="legacy")
                 self.assertIn(fixture["fragment"], output)
-                self.assertEqual(output, self.canonical(output, max_attribute_depth=2))
+                self.assertEqual(output, self.canonical(output, max_attribute_depth=2, target="legacy"))
+                revised = self.canonical(fixture["source"], max_attribute_depth=2)
+                self.assertEqual(revised, self.canonical(revised, max_attribute_depth=2))
 
     def test_exact_clarifiers_and_literal_families_remain_native(self):
         fixtures = json.loads((ROOT / "test-fixtures/numeric-clarifiers.json").read_text(encoding="utf-8"))
@@ -124,7 +127,7 @@ class ReferenceOrderingTests(unittest.TestCase):
                 self.assertEqual(output, self.canonical(output))
         for source, fragment in (
             ("x=|approved|", "|approved|"),
-            ('x:prose=`line\nnext`', ':prose'),
+            ('x:prose=>`line\nnext`', ':prose'),
             ("x=2024-T10:&Europe", "2024-T10:&Europe"),
             ('"z\\n"=1\na=~["z\\n"]', '~["z\\n"]'),
             ('a=[@{}=1]', 'a = [1]'),

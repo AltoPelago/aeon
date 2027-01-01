@@ -3,26 +3,26 @@ use std::time::Instant;
 
 use aeon_aeos::{
     ResultEnvelope, ValidationEnvelope, ValidationOptions, validate, validate_telex_records,
+    validate_telex_records_legacy,
 };
 use aeon_canonical::{
     CanonicalOrdering, CanonicalWarning, CanonicalizeOptions, canonicalize_telex,
-    legacy::{canonicalize_with_newline_warnings, canonicalize_with_options},
+    canonicalize_with_newline_warnings,
 };
 use aeon_core::{
     BehaviorMode, CompileOptions, CompileResult as CoreCompileResult, DatatypePolicy,
-    Diagnostic as CoreDiagnostic, ExportTelexOptions, SourcePlane, Span as CoreSpan, Value,
-    aeon_compile_limits, compile_sofia_owned, export_telex_owned, format_path, load_aeonic_limits,
-    project_aes_event_records_taken,
+    Diagnostic as CoreDiagnostic, ExportTelexOptions, SourcePlane, Span as CoreSpan, TelexEdition,
+    Value, aeon_compile_limits, compile_sofia_owned, export_telex, export_telex_owned, format_path,
+    load_aeonic_limits, project_aes_event_records_taken,
 };
 use aeon_finalize::{
     FinalizeMode, FinalizeOptions, FinalizePortableJsonOptions, FinalizeScope, Materialization,
-    finalize_json, finalize_portable_json,
+    finalize_json, finalize_portable_json_with_edition,
 };
 use aeon_sdk::{assignment_events_to_aeos, load_schema_str};
 use aes_telex::{
-    encode_aes_event_records_with_projection_and_limits, parse_telex_with_limits,
+    encode_aes_event_records_with_projection_and_limits, v2,
     validate_aes_event_records_with_projection_and_limits,
-    validate_telex_records_with_projection_and_limits,
 };
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
@@ -55,14 +55,7 @@ type PackedCompileResult = (
     Vec<PackedDiagnostic>,
 );
 
-#[pyclass(
-    frozen,
-    eq,
-    hash,
-    skip_from_py_object,
-    module = "altopelago.aeon",
-    name = "Position"
-)]
+#[pyclass(frozen, eq, hash, module = "altopelago.aeon", name = "Position")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct PyPosition {
     #[pyo3(get)]
@@ -92,14 +85,7 @@ impl PyPosition {
     }
 }
 
-#[pyclass(
-    frozen,
-    eq,
-    hash,
-    skip_from_py_object,
-    module = "altopelago.aeon",
-    name = "Span"
-)]
+#[pyclass(frozen, eq, hash, module = "altopelago.aeon", name = "Span")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct PySpan {
     start: PyPosition,
@@ -135,14 +121,7 @@ impl PySpan {
     }
 }
 
-#[pyclass(
-    frozen,
-    eq,
-    hash,
-    skip_from_py_object,
-    module = "altopelago.aeon",
-    name = "Diagnostic"
-)]
+#[pyclass(frozen, eq, hash, module = "altopelago.aeon", name = "Diagnostic")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct PyDiagnostic {
     code: String,
@@ -209,14 +188,7 @@ impl PyDiagnostic {
     }
 }
 
-#[pyclass(
-    frozen,
-    eq,
-    hash,
-    skip_from_py_object,
-    module = "altopelago.aeon",
-    name = "Event"
-)]
+#[pyclass(frozen, eq, hash, module = "altopelago.aeon", name = "Event")]
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct PyEvent {
     path: String,
@@ -302,6 +274,8 @@ impl PyEvent {
 
 #[pyclass(frozen, module = "altopelago.aeon", name = "CompileResult")]
 struct PyCompileResult {
+    #[pyo3(get)]
+    header_present: Option<bool>,
     events: Py<PyTuple>,
     warnings: Py<PyTuple>,
     errors: Py<PyTuple>,
@@ -310,8 +284,15 @@ struct PyCompileResult {
 #[pymethods]
 impl PyCompileResult {
     #[new]
-    const fn new(events: Py<PyTuple>, warnings: Py<PyTuple>, errors: Py<PyTuple>) -> Self {
+    #[pyo3(signature = (events, warnings, errors, header_present=None))]
+    const fn new(
+        events: Py<PyTuple>,
+        warnings: Py<PyTuple>,
+        errors: Py<PyTuple>,
+        header_present: Option<bool>,
+    ) -> Self {
         Self {
+            header_present,
             events,
             warnings,
             errors,
@@ -350,13 +331,15 @@ impl PyCompileResult {
     }
 
     fn __eq__(&self, other: PyRef<'_, Self>, py: Python<'_>) -> PyResult<bool> {
-        Ok(self.events.bind(py).eq(other.events.bind(py))?
+        Ok(self.header_present == other.header_present
+            && self.events.bind(py).eq(other.events.bind(py))?
             && self.warnings.bind(py).eq(other.warnings.bind(py))?
             && self.errors.bind(py).eq(other.errors.bind(py))?)
     }
 
     fn __hash__(&self, py: Python<'_>) -> PyResult<isize> {
         (
+            self.header_present,
             self.events.clone_ref(py),
             self.warnings.clone_ref(py),
             self.errors.clone_ref(py),
@@ -367,10 +350,15 @@ impl PyCompileResult {
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
         Ok(format!(
-            "CompileResult(events={}, warnings={}, errors={})",
+            "CompileResult(events={}, warnings={}, errors={}, header_present={})",
             self.events.bind(py).repr()?.to_string_lossy(),
             self.warnings.bind(py).repr()?.to_string_lossy(),
             self.errors.bind(py).repr()?.to_string_lossy(),
+            match self.header_present {
+                Some(true) => "True",
+                Some(false) => "False",
+                None => "None",
+            },
         ))
     }
 }
@@ -378,6 +366,7 @@ impl PyCompileResult {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CompileEnvelope {
+    header_present: Option<bool>,
     events: Vec<EventRecord>,
     warnings: Vec<DiagnosticRecord>,
     errors: Vec<DiagnosticRecord>,
@@ -510,13 +499,14 @@ fn gp_covered_bytes(
     )
 }
 
-#[pyfunction(signature = (source, ordering="reference-safe-v1", max_ordering_edges=1_000_000, max_attribute_depth=1))]
+#[pyfunction(signature = (source, ordering="reference-safe-v1", max_ordering_edges=1_000_000, max_attribute_depth=1, legacy=false))]
 fn canonicalize_native(
     py: Python<'_>,
     source: &str,
     ordering: &str,
     max_ordering_edges: usize,
     max_attribute_depth: usize,
+    legacy: bool,
 ) -> PyResult<(bool, Py<PyBytes>)> {
     let (ok, payload, _) = canonicalize_native_result(
         py,
@@ -524,20 +514,21 @@ fn canonicalize_native(
         ordering,
         max_ordering_edges,
         max_attribute_depth,
-        false,
+        legacy,
     )?;
     Ok((ok, payload))
 }
 
 type CanonicalWarningPayload = (bool, Py<PyBytes>, Option<Py<PyBytes>>);
 
-#[pyfunction(signature = (source, ordering="reference-safe-v1", max_ordering_edges=1_000_000, max_attribute_depth=1))]
+#[pyfunction(signature = (source, ordering="reference-safe-v1", max_ordering_edges=1_000_000, max_attribute_depth=1, legacy=false))]
 fn canonicalize_with_newline_warnings_native(
     py: Python<'_>,
     source: &str,
     ordering: &str,
     max_ordering_edges: usize,
     max_attribute_depth: usize,
+    legacy: bool,
 ) -> PyResult<CanonicalWarningPayload> {
     let (ok, payload, warning) = canonicalize_native_result(
         py,
@@ -545,7 +536,7 @@ fn canonicalize_with_newline_warnings_native(
         ordering,
         max_ordering_edges,
         max_attribute_depth,
-        true,
+        legacy,
     )?;
     let warning = warning
         .map(|warning| {
@@ -564,7 +555,7 @@ fn canonicalize_native_result(
     ordering: &str,
     max_ordering_edges: usize,
     max_attribute_depth: usize,
-    warn_newlines: bool,
+    legacy: bool,
 ) -> PyResult<(bool, Py<PyBytes>, Option<CanonicalWarning>)> {
     let ordering = match ordering {
         "lexical-v1" => CanonicalOrdering::LexicalV1,
@@ -589,10 +580,10 @@ fn canonicalize_native_result(
     let source = source.to_owned();
     let (ok, encoded, warning) = py
         .detach(move || {
-            let (result, warning) = if warn_newlines {
-                canonicalize_with_newline_warnings(&source, &options)
+            let (result, warning) = if legacy {
+                aeon_canonical::legacy::canonicalize_with_newline_warnings(&source, &options)
             } else {
-                (canonicalize_with_options(&source, &options), None)
+                canonicalize_with_newline_warnings(&source, &options)
             };
             if result.errors.is_empty() {
                 return Ok((true, result.text.into_bytes(), warning));
@@ -611,56 +602,81 @@ fn canonicalize_native_result(
     Ok((ok, PyBytes::new(py, &encoded).unbind(), warning))
 }
 
-#[pyfunction]
-fn canonicalize_telex_native(py: Python<'_>, source: &str) -> PyResult<(bool, Py<PyBytes>)> {
+#[pyfunction(signature = (source, legacy=false))]
+fn canonicalize_telex_native(
+    py: Python<'_>,
+    source: &str,
+    legacy: bool,
+) -> PyResult<(bool, Py<PyBytes>)> {
     let source = source.to_owned();
     let (ok, encoded) = py
-        .detach(move || match canonicalize_telex(&source) {
-            Ok(text) => Ok((true, text.into_bytes())),
-            Err(error) => serde_json::to_vec(&TelexErrorEnvelope {
-                code: error.code,
-                message: error.to_string(),
-                line: error.line,
-            })
-            .map(|payload| (false, payload))
-            .map_err(|json_error| format!("failed to serialize Telex error: {json_error}")),
+        .detach(move || {
+            let result = if legacy {
+                canonicalize_telex(&source).map_err(v2::Error::Telex)
+            } else {
+                v2::canonicalize_telex(
+                    &source,
+                    v2::Nodes::Tagged,
+                    &[],
+                    &aes_telex::TelexLimits::default(),
+                )
+            };
+            match result {
+                Ok(text) => Ok((true, text.into_bytes())),
+                Err(error) => serde_json::to_vec(&TelexErrorEnvelope {
+                    code: error.code(),
+                    message: match &error {
+                        v2::Error::Telex(e) => e.to_string(),
+                        v2::Error::Aes(errors) if !errors.is_empty() => errors[0].message.clone(),
+                        _ => error.to_string(),
+                    },
+                    line: match error {
+                        v2::Error::Telex(e) => e.line,
+                        _ => None,
+                    },
+                })
+                .map(|payload| (false, payload))
+                .map_err(|json_error| format!("failed to serialize Telex error: {json_error}")),
+            }
         })
         .map_err(PyRuntimeError::new_err)?;
     Ok((ok, PyBytes::new(py, &encoded).unbind()))
 }
 
-#[pyfunction(signature = (source, mode="strict", scope="payload", schema=None))]
+#[pyfunction(signature = (source, mode="strict", scope="payload", schema=None, legacy=false))]
 fn load_json(
     py: Python<'_>,
     source: &str,
     mode: &str,
     scope: &str,
     schema: Option<&str>,
+    legacy: bool,
 ) -> PyResult<Py<PyBytes>> {
     let source = source.to_owned();
     let mode = parse_finalize_mode(mode).map_err(PyRuntimeError::new_err)?;
     let scope = parse_finalize_scope(scope).map_err(PyRuntimeError::new_err)?;
     let schema = schema.map(str::to_owned);
     let encoded = py
-        .detach(move || encode_load_result(source, mode, scope, schema.as_deref()))
+        .detach(move || encode_load_result(source, mode, scope, schema.as_deref(), legacy))
         .map_err(PyRuntimeError::new_err)?;
     Ok(PyBytes::new(py, encoded.as_bytes()).unbind())
 }
 
-#[pyfunction(signature = (source, mode="strict", scope="payload", schema=None))]
+#[pyfunction(signature = (source, mode="strict", scope="payload", schema=None, legacy=false))]
 fn load_telex_json(
     py: Python<'_>,
     source: &str,
     mode: &str,
     scope: &str,
     schema: Option<&str>,
+    legacy: bool,
 ) -> PyResult<Py<PyBytes>> {
     let source = source.to_owned();
     let mode = parse_finalize_mode(mode).map_err(PyRuntimeError::new_err)?;
     let scope = parse_finalize_scope(scope).map_err(PyRuntimeError::new_err)?;
     let schema = schema.map(str::to_owned);
     let encoded = py
-        .detach(move || encode_telex_load_result(&source, mode, scope, schema.as_deref()))
+        .detach(move || encode_telex_load_result(&source, mode, scope, schema.as_deref(), legacy))
         .map_err(PyRuntimeError::new_err)?;
     Ok(PyBytes::new(py, encoded.as_bytes()).unbind())
 }
@@ -706,7 +722,7 @@ fn compile_cts_json(
                 max_events,
             )?;
             let result = compile_sofia_owned(source, options);
-            serde_json::to_string(&compile_envelope(&result))
+            serde_json::to_string(&compile_envelope(&result, true))
                 .map_err(|error| format!("failed to serialize CTS compile result: {error}"))
         })
         .map_err(PyRuntimeError::new_err)?;
@@ -716,7 +732,7 @@ fn compile_cts_json(
 #[pyfunction]
 fn compile_packed(py: Python<'_>, source: &str) -> PackedCompileResult {
     let source = source.to_owned();
-    let result = py.detach(move || compile_sofia_owned(source, CompileOptions::default()));
+    let result = py.detach(move || compile_sofia_owned(source, CompileOptions::legacy()));
     (
         result.events.into_iter().map(packed_event).collect(),
         result.warnings.into_iter().map(packed_diagnostic).collect(),
@@ -724,18 +740,26 @@ fn compile_packed(py: Python<'_>, source: &str) -> PackedCompileResult {
     )
 }
 
-#[pyfunction]
-fn compile_native(py: Python<'_>, source: &str) -> PyResult<Py<PyCompileResult>> {
-    let source = source.to_owned();
-    let result = py.detach(move || compile_sofia_owned(source, CompileOptions::default()));
-    python_compile_result(py, result)
+fn compile_source(source: String, legacy: bool) -> CoreCompileResult {
+    if legacy {
+        compile_sofia_owned(source, CompileOptions::legacy())
+    } else {
+        aeon_core::compile(&source, CompileOptions::default())
+    }
 }
 
-#[pyfunction]
-fn compile_telex(py: Python<'_>, source: &str) -> PyResult<(bool, Py<PyBytes>)> {
+#[pyfunction(signature = (source, legacy=false))]
+fn compile_native(py: Python<'_>, source: &str, legacy: bool) -> PyResult<Py<PyCompileResult>> {
+    let source = source.to_owned();
+    let result = py.detach(move || compile_source(source, legacy));
+    python_compile_result(py, result, legacy)
+}
+
+#[pyfunction(signature = (source, legacy=false))]
+fn compile_telex(py: Python<'_>, source: &str, legacy: bool) -> PyResult<(bool, Py<PyBytes>)> {
     let source = source.to_owned();
     let (ok, encoded) = py
-        .detach(move || encode_telex_result(source))
+        .detach(move || encode_telex_result(source, legacy))
         .map_err(PyRuntimeError::new_err)?;
     Ok((ok, PyBytes::new(py, &encoded).unbind()))
 }
@@ -806,7 +830,8 @@ fn compile_telex_profile(
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add("ENGINE", "sofia")?;
+    module.add("ENGINE", "header-prose")?;
+    module.add("LEGACY_ENGINE", "sofia")?;
     module.add_class::<PyPosition>()?;
     module.add_class::<PySpan>()?;
     module.add_class::<PyDiagnostic>()?;
@@ -843,7 +868,7 @@ fn cts_compile_options(
     max_generic_depth: Option<usize>,
     max_events: Option<usize>,
 ) -> Result<CompileOptions, String> {
-    let mut options = CompileOptions::default();
+    let mut options = CompileOptions::legacy();
     if let Some(limits_source) = limits_source {
         let limits = load_aeonic_limits(limits_source).map_err(|diagnostics| {
             diagnostics
@@ -913,8 +938,8 @@ fn cts_compile_options(
 }
 
 fn encode_compile_result(source: String) -> Result<String, String> {
-    let result = compile_sofia_owned(source, CompileOptions::default());
-    serde_json::to_string(&compile_envelope(&result))
+    let result = compile_sofia_owned(source, CompileOptions::legacy());
+    serde_json::to_string(&compile_envelope(&result, true))
         .map_err(|error| format!("failed to serialize compile result: {error}"))
 }
 
@@ -923,9 +948,10 @@ fn encode_load_result(
     mode: FinalizeMode,
     scope: FinalizeScope,
     schema_source: Option<&str>,
+    legacy: bool,
 ) -> Result<String, String> {
-    let result = compile_sofia_owned(source, CompileOptions::default());
-    let compile = compile_envelope(&result);
+    let result = compile_source(source, legacy);
+    let compile = compile_envelope(&result, legacy);
     if !result.errors.is_empty() {
         return serialize_load_envelope(LoadEnvelope {
             compile,
@@ -980,6 +1006,7 @@ fn encode_telex_load_result(
     mode: FinalizeMode,
     scope: FinalizeScope,
     schema_source: Option<&str>,
+    legacy: bool,
 ) -> Result<String, String> {
     let schema = match schema_source {
         Some(source) => match load_schema_str(source) {
@@ -1002,7 +1029,12 @@ fn encode_telex_load_result(
         scope,
         ..FinalizePortableJsonOptions::default()
     };
-    let parsed = match parse_telex_with_limits(source, &finalize.limits) {
+    let edition = if legacy {
+        TelexEdition::Legacy
+    } else {
+        TelexEdition::Revised
+    };
+    let parsed = match edition.parse(source, &finalize.limits) {
         Ok(parsed) => parsed,
         Err(error) => {
             return serialize_telex_load_envelope(TelexLoadEnvelope {
@@ -1015,7 +1047,7 @@ fn encode_telex_load_result(
             });
         }
     };
-    let portable = validate_telex_records_with_projection_and_limits(
+    let portable = edition.validate(
         &parsed.records,
         &parsed.profile,
         parsed.projection.as_deref(),
@@ -1039,11 +1071,15 @@ fn encode_telex_load_result(
         });
     }
     let validation = schema.map(|schema| {
-        validate_telex_records(&parsed.records, Some(schema), ValidationOptions::default())
+        let validate_records = match edition {
+            TelexEdition::Revised => validate_telex_records,
+            TelexEdition::Legacy => validate_telex_records_legacy,
+        };
+        validate_records(&parsed.records, Some(schema), ValidationOptions::default())
     });
     finalize.profile = parsed.profile;
     finalize.projection = parsed.projection;
-    let finalized = finalize_portable_json(&parsed.records, finalize);
+    let finalized = finalize_portable_json_with_edition(&parsed.records, finalize, edition);
     let ok = finalized.meta.errors.is_empty()
         && validation
             .as_ref()
@@ -1091,8 +1127,18 @@ fn parse_finalize_scope(value: &str) -> Result<FinalizeScope, String> {
     }
 }
 
-fn encode_telex_result(source: String) -> Result<(bool, Vec<u8>), String> {
-    let result = compile_sofia_owned(source, telex_compile_options());
+fn encode_telex_result(source: String, legacy: bool) -> Result<(bool, Vec<u8>), String> {
+    let result = if legacy {
+        compile_sofia_owned(source, telex_compile_options())
+    } else {
+        aeon_core::compile(
+            &source,
+            CompileOptions {
+                emit_binding_projections: false,
+                ..CompileOptions::default()
+            },
+        )
+    };
     if !result.errors.is_empty() {
         let diagnostics = result
             .errors
@@ -1103,10 +1149,21 @@ fn encode_telex_result(source: String) -> Result<(bool, Vec<u8>), String> {
             .map(|encoded| (false, encoded))
             .map_err(|error| format!("failed to serialize compile diagnostics: {error}"));
     }
-    export_telex_owned(result.events, &ExportTelexOptions::default())
-        .map(String::into_bytes)
-        .map(|encoded| (true, encoded))
-        .map_err(|error| format!("failed to encode Telex: {error}"))
+    if legacy {
+        export_telex_owned(result.events, &ExportTelexOptions::default())
+    } else {
+        export_telex(
+            &result.events,
+            &ExportTelexOptions {
+                include_headers: true,
+                header: result.header,
+                ..ExportTelexOptions::default()
+            },
+        )
+    }
+    .map(String::into_bytes)
+    .map(|encoded| (true, encoded))
+    .map_err(|error| format!("failed to encode Telex: {error}"))
 }
 
 fn telex_compile_options() -> CompileOptions {
@@ -1114,12 +1171,13 @@ fn telex_compile_options() -> CompileOptions {
         // Binding projections are a separate compile-result view and are not
         // part of the Telex event stream.
         emit_binding_projections: false,
-        ..CompileOptions::default()
+        ..CompileOptions::legacy()
     }
 }
 
-fn compile_envelope(result: &CoreCompileResult) -> CompileEnvelope {
+fn compile_envelope(result: &CoreCompileResult, legacy: bool) -> CompileEnvelope {
     CompileEnvelope {
+        header_present: (!legacy && result.errors.is_empty()).then_some(result.header.is_some()),
         events: result.events.iter().map(event_record).collect(),
         warnings: result.warnings.iter().map(diagnostic_record).collect(),
         errors: result.errors.iter().map(diagnostic_record).collect(),
@@ -1260,6 +1318,7 @@ fn diagnostic_phase_label(diagnostic: &CoreDiagnostic) -> Option<&'static str> {
 fn python_compile_result(
     py: Python<'_>,
     result: CoreCompileResult,
+    legacy: bool,
 ) -> PyResult<Py<PyCompileResult>> {
     let events = result
         .events
@@ -1279,6 +1338,7 @@ fn python_compile_result(
     Py::new(
         py,
         PyCompileResult {
+            header_present: (!legacy && errors.is_empty()).then_some(result.header.is_some()),
             events: PyTuple::new(py, events)?.unbind(),
             warnings: PyTuple::new(py, warnings)?.unbind(),
             errors: PyTuple::new(py, errors)?.unbind(),

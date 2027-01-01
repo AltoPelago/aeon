@@ -12,6 +12,24 @@ Implementation docs:
 pnpm add @altopelago/aeos-core
 ```
 
+## Document and stream validation
+
+Use `validateDocument(source, schema)` for revised AEON source. Check
+`schemaChecked` before reading `validation.ok`. A failed parse or authored
+mode claim returns a diagnostic before schema checks begin.
+
+`validateSchemaStream(stream, schema)` checks established AES. For encoded
+edition 2 input, call `validateCarrier(bytes, 'telex2', schema)` or select
+`'film2'`. Specify `{ nodes: 'indexed' }` as the fifth argument for indexed
+streams. These checks do not certify the original document's mode claim.
+`validateTelex` remains a Telex 1 reader.
+
+For revised schema source and inference, pass
+`{ compileOptions: { target: 'header-prose' } }` to `parseSchemaSource` and
+`inferSchemaFromAeon`. Their defaults and the source diff and evolution
+helpers retain the historical grammar. To compare revised schemas, parse
+each with the explicit target and use the object APIs.
+
 ## Quick Start
 
 ```ts

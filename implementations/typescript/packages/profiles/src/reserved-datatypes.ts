@@ -1,3 +1,5 @@
+import type { GrammarTarget } from '@altopelago/aeon-core';
+
 const RESERVED_V1_DATATYPES = new Set([
     'n', 'number', 'int', 'int8', 'int16', 'int32', 'int64',
     'uint', 'uint8', 'uint16', 'uint32', 'uint64',
@@ -11,7 +13,7 @@ const RESERVED_V1_DATATYPES = new Set([
     'tuple', 'triple', 'list', 'object', 'obj', 'envelope', 'o', 'node', 'null',
 ]);
 
-export function isReservedDatatypeName(name: string, target?: 'header-prose'): boolean {
+export function isReservedDatatypeName(name: string, target: GrammarTarget = 'header-prose'): boolean {
     if (target === 'header-prose' && name === 'trimtick') return false;
     return RESERVED_V1_DATATYPES.has(name);
 }

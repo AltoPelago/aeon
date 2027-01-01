@@ -12,21 +12,30 @@ from ._models import CompileResult, Diagnostic, Event, Position, Span
 from .errors import CompileError, NativeError, TelexError
 
 
-def compile(source: str) -> CompileResult:
+Target = Literal["header-prose", "legacy"]
+
+
+def _legacy(target: Target) -> bool:
+    if target not in ("header-prose", "legacy"):
+        raise ValueError("target must be 'header-prose' or 'legacy'")
+    return target == "legacy"
+
+
+def compile(source: str, *, target: Target = "header-prose") -> CompileResult:
     """Compile one complete AEON source string with the native Rust engine."""
 
     try:
-        result = _native.compile_native(source)
+        result = _native.compile_native(source, _legacy(target))
     except RuntimeError as error:
         raise NativeError(str(error)) from error
     return result
 
 
-def compile_to_telex(source: str) -> bytes:
+def compile_to_telex(source: str, *, target: Target = "header-prose") -> bytes:
     """Compile AEON to encoded AES/Telex without per-event Python objects."""
 
     try:
-        ok, payload = _native.compile_telex(source)
+        ok, payload = _native.compile_telex(source, _legacy(target))
     except RuntimeError as error:
         raise NativeError(str(error)) from error
     if ok:
@@ -38,6 +47,7 @@ def compile_to_telex(source: str) -> bytes:
 def canonicalize(
     source: str,
     *,
+    target: Target = "header-prose",
     ordering: Literal["lexical-v1", "reference-safe-v1"] = "reference-safe-v1",
     max_ordering_edges: int = 1_000_000,
     max_attribute_depth: int = 1,
@@ -46,13 +56,15 @@ def canonicalize(
 
     Invalid options raise ValueError. Source/ordering failures raise CompileError
     without partial text. Limits affect only the reference-safe contract;
-    lexical-v1 retains historical behavior and bytes.
+    lexical-v1 requires target="legacy".
     """
 
     _validate_canonical_options(ordering, max_ordering_edges, max_attribute_depth)
 
     try:
-        ok, payload = _native.canonicalize_native(source, ordering, max_ordering_edges, max_attribute_depth)
+        ok, payload = _native.canonicalize_native(
+            source, ordering, max_ordering_edges, max_attribute_depth, _legacy(target),
+        )
     except RuntimeError as error:
         raise NativeError(str(error)) from error
     if ok:
@@ -70,6 +82,7 @@ class CanonicalWarning:
 def canonicalize_with_newline_warnings(
     source: str,
     *,
+    target: Target = "header-prose",
     ordering: Literal["lexical-v1", "reference-safe-v1"] = "reference-safe-v1",
     max_ordering_edges: int = 1_000_000,
     max_attribute_depth: int = 1,
@@ -78,7 +91,7 @@ def canonicalize_with_newline_warnings(
     _validate_canonical_options(ordering, max_ordering_edges, max_attribute_depth)
     try:
         ok, payload, warning = _native.canonicalize_with_newline_warnings_native(
-            source, ordering, max_ordering_edges, max_attribute_depth,
+            source, ordering, max_ordering_edges, max_attribute_depth, _legacy(target),
         )
     except RuntimeError as error:
         raise NativeError(str(error)) from error
@@ -98,12 +111,12 @@ def _validate_canonical_options(ordering: str, max_ordering_edges: int, max_attr
             raise ValueError(f"{name} must be a non-negative safe integer (not bool)")
 
 
-def canonicalize_telex(source: str | bytes) -> str:
+def canonicalize_telex(source: str | bytes, *, target: Target = "header-prose") -> str:
     """Decode and re-encode a Telex stream in canonical form."""
 
     text = _text(source)
     try:
-        ok, payload = _native.canonicalize_telex_native(text)
+        ok, payload = _native.canonicalize_telex_native(text, _legacy(target))
     except RuntimeError as error:
         raise NativeError(str(error)) from error
     if ok:
@@ -115,6 +128,7 @@ def canonicalize_telex(source: str | bytes) -> str:
 def load_text(
     source: str,
     *,
+    target: Target = "header-prose",
     mode: str = "strict",
     scope: str = "payload",
     schema: str | None = None,
@@ -124,7 +138,7 @@ def load_text(
 
     try:
         payload = json.loads(
-            _native.load_json(source, mode, scope, _schema_text(schema, schema_file))
+            _native.load_json(source, mode, scope, _schema_text(schema, schema_file), _legacy(target))
         )
     except RuntimeError as error:
         raise NativeError(str(error)) from error
@@ -147,6 +161,7 @@ def load_text(
 def load_file(
     path: str | PathLike[str],
     *,
+    target: Target = "header-prose",
     mode: str = "strict",
     scope: str = "payload",
     schema: str | None = None,
@@ -155,7 +170,8 @@ def load_file(
     """Read, compile, and JSON-materialise an UTF-8 AEON file."""
 
     return load_text(
-        Path(path).read_text(encoding="utf-8"),
+        _read_file(path, target),
+        target=target,
         mode=mode,
         scope=scope,
         schema=schema,
@@ -166,6 +182,7 @@ def load_file(
 def load_telex_text(
     source: str | bytes,
     *,
+    target: Target = "header-prose",
     mode: str = "strict",
     scope: str = "payload",
     schema: str | None = None,
@@ -176,7 +193,7 @@ def load_telex_text(
     text = _text(source)
     try:
         payload = json.loads(
-            _native.load_telex_json(text, mode, scope, _schema_text(schema, schema_file))
+            _native.load_telex_json(text, mode, scope, _schema_text(schema, schema_file), _legacy(target))
         )
     except RuntimeError as error:
         raise NativeError(str(error)) from error
@@ -199,6 +216,7 @@ def load_telex_text(
 def load_telex_file(
     path: str | PathLike[str],
     *,
+    target: Target = "header-prose",
     mode: str = "strict",
     scope: str = "payload",
     schema: str | None = None,
@@ -207,12 +225,20 @@ def load_telex_file(
     """Read and load an UTF-8 Telex file."""
 
     return load_telex_text(
-        Path(path).read_text(encoding="utf-8"),
+        _read_file(path, target),
+        target=target,
         mode=mode,
         scope=scope,
         schema=schema,
         schema_file=schema_file,
     )
+
+
+def _read_file(path: str | PathLike[str], target: Target) -> str:
+    # Legacy file calls historically used universal newlines. Revised source
+    # preserves exact string values and offsets, including CR and CRLF.
+    with Path(path).open(encoding="utf-8", newline=None if _legacy(target) else "") as file:
+        return file.read()
 
 
 def _text(source: str | bytes) -> str:
@@ -231,6 +257,7 @@ def _schema_text(
 
 def _compile_result(payload: dict[str, Any]) -> CompileResult:
     return CompileResult(
+        header_present=payload.get("headerPresent"),
         events=tuple(_event(item) for item in payload["events"]),
         warnings=tuple(_diagnostic(item) for item in payload["warnings"]),
         errors=tuple(_diagnostic(item) for item in payload["errors"]),

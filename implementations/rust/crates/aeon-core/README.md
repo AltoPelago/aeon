@@ -11,6 +11,15 @@ body-only document. Use `header_prose::inspect` for independent mode outcomes.
 Use `CompileOptions::legacy()` or `legacy` for historical replay and recovery.
 The feature-gated Sofia adapters keep their previous source grammar.
 
+`compile_to_telex` exports revised source as tagged Telex 2. Set
+`options.telex.include_headers = true` for the document projection. The
+default body projection omits the header. The compiler checks source limits
+before the writer checks wire limits. Historical compilation with
+`CompileOptions::legacy()` produces Telex 1. For existing assignment events,
+use `export_telex` for Telex 2 or `export_telex_legacy` for Telex 1.
+Select `TelexEdition::Revised` or `TelexEdition::Legacy` for matching
+syntax decoding and record validation.
+
 Most applications should depend on the `altopelago-aeon` facade instead.
 
 ## Experimental property addresses

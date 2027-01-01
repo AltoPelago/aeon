@@ -104,7 +104,7 @@ fn shared_portable_property_vectors() {
                     aes_telex::encode_telex(&records, case["profile"].as_str()).expect("wire");
                 vec![
                     validate_telex_records(&records, Some(schema.clone()), options.clone()),
-                    validate_telex(
+                    validate_telex_legacy(
                         &wire,
                         schema.clone(),
                         options.clone(),
@@ -197,7 +197,7 @@ fn nested_partial_attributes_keep_actual_occurrences() {
                 aes_telex::encode_telex_with_limits(&records, Some("aes.partial.v1"), &limits)
                     .expect("wire");
             if case["id"] == "root-only-False-False" {
-                let default_result = validate_telex(
+                let default_result = validate_telex_legacy(
                     &wire,
                     schema.clone(),
                     ValidationOptions::default(),
@@ -214,7 +214,7 @@ fn nested_partial_attributes_keep_actual_occurrences() {
                     Some(schema.clone()),
                     ValidationOptions::default(),
                 ),
-                validate_telex(
+                validate_telex_legacy(
                     &wire,
                     schema.clone(),
                     ValidationOptions::default(),

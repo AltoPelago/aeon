@@ -105,7 +105,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const profiles = mountProfileControls(shell, {
     async loadContract(text) {
       const { loadProfileContract, createProfile } = await import("@aeon/profiles");
-      return createProfile(loadProfileContract(text));
+      return createProfile(loadProfileContract(text, { target: "legacy" }));
     },
     onChange() {
       if (state.mode === "profile" && typeof profiles.selectedProfile() === "string") {
@@ -199,6 +199,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const transport = mode === "transport" || (useProfileDefaults && profile.coreDefaults?.mode === "transport");
     return {
       ...parserLimits.options,
+      target: "legacy",
       profile,
       mode: transport ? "loose" : "strict",
       ...(!useProfileDefaults && {

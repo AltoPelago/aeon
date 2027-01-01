@@ -1,9 +1,7 @@
 use std::collections::HashSet;
 
-use aes_telex::{
-    TelexLimits, TelexSyntaxError, ValidationResult, parse_telex_with_limits,
-    validate_telex_records_with_projection_and_limits,
-};
+use aeon_core::TelexEdition;
+use aes_telex::{TelexLimits, TelexSyntaxError, ValidationResult};
 
 use super::{
     AeonDocument, COMPLETE_AES_PROFILE, CapabilityState, DocumentBuilder, DocumentError,
@@ -61,7 +59,18 @@ impl AeonDocument {
     /// the core contract are retained in the transport sidecar and limit the
     /// semantic fidelity claim. The codec and core AES validation use `limits`.
     pub fn from_telex_str(source: &str, limits: &TelexLimits) -> Result<Self, TelexGraphError> {
-        let parsed = parse_telex_with_limits(source, limits).map_err(TelexGraphError::Syntax)?;
+        Self::from_telex_str_with_edition(source, limits, TelexEdition::Revised)
+    }
+
+    /// Load a complete graph using exactly one selected wire edition.
+    pub fn from_telex_str_with_edition(
+        source: &str,
+        limits: &TelexLimits,
+        edition: TelexEdition,
+    ) -> Result<Self, TelexGraphError> {
+        let parsed = edition
+            .parse(source, limits)
+            .map_err(TelexGraphError::Syntax)?;
         if parsed.profile != COMPLETE_AES_PROFILE {
             return Err(TelexGraphError::UnsupportedProfile(parsed.profile));
         }
@@ -89,7 +98,7 @@ impl AeonDocument {
         // Admit these names for structural validation. Their meanings remain
         // opaque, and their presence limits the semantic fidelity claim.
         let opaque_names = opaque.into_iter().collect::<Vec<_>>();
-        let validation = validate_telex_records_with_projection_and_limits(
+        let validation = edition.validate(
             &parsed.records,
             &parsed.profile,
             parsed.projection.as_deref(),
@@ -195,14 +204,14 @@ impl From<&TelexRecord> for GraphEvent {
 
 #[cfg(test)]
 mod tests {
-    use aes_telex::canonicalize_telex;
+    use aes_telex::v2::{Nodes, canonicalize_telex};
 
     use super::*;
 
     #[test]
     fn keeps_ordered_opaque_fields_and_records_without_fabricating_provenance() {
         let wire = concat!(
-            "telex.aes=1\n",
+            "telex.aes=2\n",
             "\nfuture=opaque\\nvalue\npath=$.z\nvalue=2\nx.example.note=\nkind=NumberLiteral\n",
             "\npath=$.a\nkind=StringLiteral\nvalue=other\n",
         );
@@ -232,16 +241,18 @@ mod tests {
                 ("kind", "NumberLiteral"),
             ],
         );
-        let replay = aes_telex::encode_telex_with_projection_and_limits(
-            &transport.records,
-            transport
-                .profile_explicit
-                .then_some(transport.profile.as_str()),
-            transport.projection.as_deref(),
+        let replay = aes_telex::v2::write_telex_with_fields(
+            &transport.into(),
+            Nodes::Tagged,
+            &["future", "x.example.note"],
             &limits,
         )
         .expect("replay sidecar");
-        assert_eq!(replay, canonicalize_telex(wire).expect("canonical wire"));
+        assert_eq!(
+            replay,
+            canonicalize_telex(wire, Nodes::Tagged, &["future", "x.example.note"], &limits)
+                .expect("canonical wire")
+        );
         assert!(document.source_bytes().is_empty());
         let capabilities = document.capabilities();
         assert_eq!(capabilities.source_bytes, CapabilityState::NotSupplied);
@@ -257,7 +268,7 @@ mod tests {
     #[test]
     fn still_rejects_invalid_complete_core_and_unsupported_streams() {
         let limits = TelexLimits::default();
-        let partial = "telex.aes=1\nprofile=aes.partial.v1\n";
+        let partial = "telex.aes=2\nprofile=aes.partial.v1\n";
         assert!(matches!(
             AeonDocument::from_telex_str(partial, &limits),
             Err(TelexGraphError::UnsupportedProfile(_))
@@ -268,7 +279,7 @@ mod tests {
             "path=$.a\nkind=ObjectNode\n\npath=$.a\nkind=ObjectNode",
             "header=$.a\nkind=ObjectNode",
         ] {
-            let wire = format!("telex.aes=1\n\n{records}\n");
+            let wire = format!("telex.aes=2\n\n{records}\n");
             assert!(
                 matches!(
                     AeonDocument::from_telex_str(&wire, &limits),
@@ -281,7 +292,7 @@ mod tests {
             max_events: 0,
             ..limits
         };
-        let wire = "telex.aes=1\n\npath=$.a\nkind=ObjectNode\n";
+        let wire = "telex.aes=2\n\npath=$.a\nkind=ObjectNode\n";
         assert!(matches!(
             AeonDocument::from_telex_str(wire, &limited),
             Err(TelexGraphError::Syntax(error)) if error.counter == Some("max_events")
@@ -297,7 +308,7 @@ mod tests {
             (r#"\\n"#, "\n"),
         ] {
             let wire = format!(
-                "telex.aes=1\n\npath=$.[\"{wire_key}\"]\nkind=ObjectNode\n\npath=$.[\"{wire_key}\"].child\nkind=ObjectNode\n\npath=$.[\"{wire_key}\"].@.note\nkind=StringLiteral\nvalue=yes\n"
+                "telex.aes=2\n\npath=$.[\"{wire_key}\"]\nkind=ObjectNode\n\npath=$.[\"{wire_key}\"].child\nkind=ObjectNode\n\npath=$.[\"{wire_key}\"].@.note\nkind=StringLiteral\nvalue=yes\n"
             );
             let graph = AeonDocument::from_telex_str(&wire, &TelexLimits::default())
                 .expect("canonical escaped parent");
@@ -316,7 +327,7 @@ mod tests {
     #[test]
     fn unordered_body_keeps_lineage_and_explicit_positions() {
         let wire = concat!(
-            "telex.aes=1\n",
+            "telex.aes=2\n",
             "\npath=$.owner.items[2]\nkind=StringLiteral\nvalue=second supplied position\n",
             "\npath=$.owner.other\nkind=ObjectNode\n",
             "\npath=$.owner.items[0]\nkind=ObjectNode\n",
@@ -351,7 +362,7 @@ mod tests {
 
     #[test]
     fn document_projection_checks_header_subtree_order() {
-        let prefix = "telex.aes=1\nprojection=aeon.document.v1\n";
+        let prefix = "telex.aes=2\nprojection=aeon.document.v1\n";
         let a = "\nheader=$.a\nkind=ObjectNode\n";
         let child = "\nheader=$.a.leaf\nkind=ObjectNode\n";
         let b = "\nheader=$.b\nkind=ObjectNode\n";
@@ -359,10 +370,7 @@ mod tests {
         assert!(AeonDocument::from_telex_str(&format!("{prefix}{a}{child}{b}"), &limits).is_ok());
         assert!(matches!(
             AeonDocument::from_telex_str(&format!("{prefix}{a}{b}{child}"), &limits),
-            Err(TelexGraphError::HeaderEventOrder {
-                expected: 1,
-                found: 2
-            })
+            Err(TelexGraphError::Validation(result)) if result.diagnostics[0].code == "AES_HEADER_ORDER"
         ));
     }
 }

@@ -236,8 +236,8 @@ def measure_case(
     result_preflight = _compile_result(decoded_preflight)
     packed_preflight = _native.compile_packed(source)
     packed_result_preflight = _compile_result_packed(packed_preflight)
-    native_object_preflight = _native.compile_native(source)
-    public_preflight = aeon.compile(source)
+    native_object_preflight = _native.compile_native(source, legacy=True)
+    public_preflight = aeon.compile(source, target="legacy")
     expected_valid = case["expected"] == "valid"
     if result_preflight.ok != expected_valid or public_preflight.ok != expected_valid:
         raise RuntimeError(f"installed wheel misclassified {case['id']}")
@@ -255,16 +255,16 @@ def measure_case(
 
     native_json = measure(lambda: _native.compile_json(source), iterations, warmup)
     native_packed = measure(lambda: _native.compile_packed(source), iterations, warmup)
-    native_object = measure(lambda: _native.compile_native(source), iterations, warmup)
+    native_object = measure(lambda: _native.compile_native(source, legacy=True), iterations, warmup)
     json_conversion = measure(
         lambda: _compile_result(json.loads(raw_preflight)), iterations, warmup
     )
     conversion = measure(
         lambda: _compile_result_packed(packed_preflight), iterations, warmup
     )
-    ergonomic = measure(lambda: aeon.compile(source), iterations, warmup)
+    ergonomic = measure(lambda: aeon.compile(source, target="legacy"), iterations, warmup)
     encoded = (
-        measure(lambda: aeon.compile_to_telex(source), iterations, warmup)
+        measure(lambda: aeon.compile_to_telex(source, target="legacy"), iterations, warmup)
         if expected_valid
         else None
     )
@@ -304,7 +304,7 @@ def measure_case(
             "warnings": len(public_preflight.warnings),
             "errors": [diagnostic.code for diagnostic in public_preflight.errors],
             "native_json_bytes": len(raw_preflight),
-            "telex_bytes": len(aeon.compile_to_telex(source)) if expected_valid else None,
+            "telex_bytes": len(aeon.compile_to_telex(source, target="legacy")) if expected_valid else None,
         },
         "native_full_result": native["compile"],
         "native_json_envelope": {
@@ -440,8 +440,8 @@ def main() -> int:
     package = distribution("altopelago-aeon")
     from altopelago.aeon import _native  # pylint: disable=import-outside-toplevel
 
-    if _native.ENGINE != "sofia":
-        raise RuntimeError(f"installed wheel uses unexpected engine: {_native.ENGINE}")
+    if _native.LEGACY_ENGINE != "sofia":
+        raise RuntimeError(f"installed wheel uses unexpected engine: {_native.LEGACY_ENGINE}")
     output = {
         "schema": "aeon.sofia.python-boundary.v5",
         "captured_at": datetime.now(timezone.utc).isoformat(),
@@ -456,7 +456,7 @@ def main() -> int:
         "package": {
             "name": package.metadata["Name"],
             "version": package.version,
-            "engine": _native.ENGINE,
+            "engine": _native.LEGACY_ENGINE,
             "ergonomic_protocol": "native-objects-v1",
             "wheel": args.wheel.name,
             "wheel_bytes": args.wheel.stat().st_size,

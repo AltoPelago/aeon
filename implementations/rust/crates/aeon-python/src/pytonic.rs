@@ -331,12 +331,7 @@ impl PyDocument {
     }
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "Binding"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "Binding")]
 #[derive(Clone)]
 pub(super) struct PyBinding {
     document: Arc<AeonDocument>,
@@ -567,12 +562,7 @@ enum PyQueryValueData {
     Container(PyQueryContainer),
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "QueryScalar"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "QueryScalar")]
 #[derive(Clone)]
 pub(super) struct PyQueryScalar {
     family: &'static str,
@@ -619,12 +609,7 @@ impl PyQueryScalar {
     }
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "QueryContainer"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "QueryContainer")]
 #[derive(Clone)]
 pub(super) struct PyQueryContainer {
     kind: String,
@@ -648,12 +633,7 @@ impl PyQueryContainer {
     }
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "QueryField"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "QueryField")]
 #[derive(Clone)]
 pub(super) struct PyQueryField {
     name: String,
@@ -673,12 +653,7 @@ impl PyQueryField {
     }
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "QueryObject"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "QueryObject")]
 #[derive(Clone)]
 pub(super) struct PyQueryObject {
     fields: Vec<(String, PyQueryValueData)>,
@@ -720,12 +695,7 @@ impl PyQueryObject {
     }
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "QueryRecord"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "QueryRecord")]
 #[derive(Clone)]
 pub(super) struct PyQueryRecord {
     candidate: PyBinding,
@@ -745,12 +715,7 @@ impl PyQueryRecord {
     }
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "SansaDiagnostic"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "SansaDiagnostic")]
 #[derive(Clone)]
 pub(super) struct PySansaDiagnostic {
     #[pyo3(get)]
@@ -777,7 +742,6 @@ pub(super) struct PySansaDiagnostic {
     frozen,
     eq,
     hash,
-    skip_from_py_object,
     module = "altopelago.aeon.pytonic",
     name = "SansaCapabilities"
 )]
@@ -878,14 +842,7 @@ impl PyBinding {
     }
 }
 
-#[pyclass(
-    frozen,
-    eq,
-    hash,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "Value"
-)]
+#[pyclass(frozen, eq, hash, module = "altopelago.aeon.pytonic", name = "Value")]
 #[derive(Clone, Debug)]
 pub(super) struct PyValue {
     kind: String,
@@ -940,12 +897,7 @@ impl PyValue {
     }
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "GenericArgument"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "GenericArgument")]
 #[derive(Clone)]
 pub(super) struct PyGenericArgument {
     argument: GenericArgument,
@@ -1024,7 +976,6 @@ impl From<GenericArgument> for PyGenericArgument {
     frozen,
     eq,
     hash,
-    skip_from_py_object,
     module = "altopelago.aeon.pytonic",
     name = "Clarifier"
 )]
@@ -1063,7 +1014,6 @@ impl From<DatatypeClarifier> for PyClarifier {
     frozen,
     eq,
     hash,
-    skip_from_py_object,
     module = "altopelago.aeon.pytonic",
     name = "Capabilities"
 )]
@@ -1099,7 +1049,7 @@ fn loads(
     let document = py.detach(move || {
         let mut options = CompileOptions {
             datatype_policy,
-            // Match the historical Sofia compiler and writer exposed by this wheel.
+            // Pytonic Query and mutation support only the historical grammar.
             ..CompileOptions::legacy()
         };
         if let Some(max_attribute_depth) = max_attribute_depth {

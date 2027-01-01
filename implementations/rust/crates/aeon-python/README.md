@@ -21,6 +21,34 @@ canonical = aeon.canonicalize('name:string="Sofia"')
 decoded = aeon.load_telex_text(encoded).require_ok()
 ```
 
+## Header and prose defaults
+
+The public compilation, canonicalization and load functions default to
+`target="header-prose"`. The source writer preserves an absent header and
+omitted datatypes. `compile_to_telex` emits tagged Telex 2 with complete
+`aeon.document.v1` projection, including header fields. The corresponding
+Telex readers and canonicalizer reject a different edition.
+
+```python
+source = ':title = "Cover"\ntitle = >`  Hello`'
+result = aeon.compile(source).require_ok()
+assert result.header_present
+wire = aeon.compile_to_telex(source)
+assert aeon.load_telex_text(wire, scope="full").require_ok().document == {
+    "header": {"title": "Cover"}, "payload": {"title": "Hello"}
+}
+```
+
+Inspect `header_present` and `event.source_plane` before migrating data.
+For example, `aeon:header = { ... }` can become ordinary payload. On failed
+compilation and historical calls `header_present` is `None`. For historical
+replay use `target="legacy"` on each call, including Telex 1 reads and
+body-only writes. There is no automatic retry or Film endpoint.
+The separate `pytonic` facade and its SANSA operations still use only
+historical source syntax. Keep revised documents on the top-level API.
+
+## Materialization and validation
+
 `load_text()` and `load_file()` return a `LoadedDocument` containing the
 materialised value together with compile, finalisation, and optional AEOS
 validation reports. Pass a JSON or AEON schema contract through `schema=` to
@@ -56,7 +84,7 @@ The package supports non-free-threaded CPython 3.12 through 3.14. It
 does not run the WebAssembly build and it does not silently fall back to the
 repository's pure-Python reference implementation.
 
-For metadata-preserving navigation, the opt-in `pytonic` facade exposes
+For historical source only, the opt-in `pytonic` facade exposes
 immutable views over the shared Rust document graph without passing through
 JSON materialisation:
 
@@ -183,7 +211,7 @@ independent TypeScript, Rust, and pure-Python writers:
 ```python
 text = aeon.canonicalize("d=3\nc=2\nb=~c\na=1", ordering="reference-safe-v1",
                          max_ordering_edges=1_000_000, max_attribute_depth=1)
-# Body order: a, c, b, d. A default header is inserted when absent.
+# Body order: a, c, b, d. The output has no header.
 ```
 
 This calls the Rust canonical API directly, with Python's interpreter lock
@@ -199,13 +227,11 @@ not accepted. Unknown ordering names and invalid options raise `ValueError`.
 Source/ordering failures raise the existing `CompileError` with structured
 diagnostics and no partial text. Success returns `str`, as before.
 
-Omitting `ordering` selects `"reference-safe-v1"` (canonical CTS 0.4).
-Explicit `"lexical-v1"` retains historical source bytes and behavior, including
-the absence of authored-reference validation. The two limits are validated but
-only applied by the reference-safe contract. All three source `fmt` CLIs and
-WASM process output use the new default; integrity event hashing and receipt
-verification remain unchanged. Keep hashes/signatures tied to their original
-canonical contract rather than silently recanonicalizing stored payloads.
+Omitting `ordering` selects `"reference-safe-v1"`. Use `target="legacy"` for
+historical reference-safe output, including the synthetic default header.
+Only that target accepts `ordering="lexical-v1"`, which skips authored-reference
+validation and validates the limit options without applying them. Keep hashes
+and signatures tied to their original canonical contract.
 
 Call `aeon.canonicalize_with_newline_warnings(source)` to receive
 `(text, warning)`. The optional `CanonicalWarning` includes the code, message and

@@ -2,13 +2,14 @@ use serde_json::{Value, json};
 use std::{path::Path, process::Command};
 
 #[test]
-fn telex_keeps_header_and_body_planes_without_revision_flags() {
+fn historical_telex_keeps_header_and_body_planes() {
     let wire = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../../../test-fixtures/cli-header-planes.telex");
     let run = |action: &str, args: &[&str]| {
         let result = Command::new(env!("CARGO_BIN_EXE_aeon-rust"))
             .args(["telex", action])
             .arg(&wire)
+            .args(["--target", "legacy"])
             .args(args)
             .output()
             .expect("run aeon-rust");
@@ -45,6 +46,7 @@ fn no_canonical_output_for_header_without_projection() {
     let result = Command::new(env!("CARGO_BIN_EXE_aeon-rust"))
         .args(["telex", "canonicalize"])
         .arg(invalid)
+        .args(["--target", "legacy"])
         .output()
         .expect("run aeon-rust");
     assert_eq!(result.status.code(), Some(1));

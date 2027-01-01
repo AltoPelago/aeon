@@ -18,10 +18,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-use aes_telex::{
-    TelexLimits, TelexRecord, format_datatype_descriptor, parse_telex_with_limits,
-    validate_telex_records_with_projection_and_limits,
-};
+use aes_telex::{TelexLimits, TelexRecord, format_datatype_descriptor};
 
 use aeon_core::{
     RadixBaseResolution, SansaResolveBinding, SansaResolveNamespace, SansaResolveOptions,
@@ -793,7 +790,7 @@ pub fn validate(envelope: &ValidationEnvelope) -> ResultEnvelope {
     )
 }
 
-/// Decode and validate Telex before applying an AEOS schema to its body plane.
+/// Decode tagged Telex 2 and apply an AEOS schema to both planes.
 /// Attribute-addressed records are restored as event annotations, while their
 /// identities remain event metadata and never become path identity.
 #[must_use]
@@ -804,11 +801,48 @@ pub fn validate_telex(
     limits: &TelexLimits,
     registered_fields: &[&str],
 ) -> ResultEnvelope {
-    let parsed = match parse_telex_with_limits(input, limits) {
+    validate_telex_with_edition(
+        input,
+        schema,
+        options,
+        limits,
+        registered_fields,
+        aeon_core::TelexEdition::Revised,
+    )
+}
+
+/// Decode an explicitly historical Telex 1 stream before applying AEOS.
+#[must_use]
+pub fn validate_telex_legacy(
+    input: &str,
+    schema: Schema,
+    options: ValidationOptions,
+    limits: &TelexLimits,
+    registered_fields: &[&str],
+) -> ResultEnvelope {
+    validate_telex_with_edition(
+        input,
+        schema,
+        options,
+        limits,
+        registered_fields,
+        aeon_core::TelexEdition::Legacy,
+    )
+}
+
+fn validate_telex_with_edition(
+    input: &str,
+    schema: Schema,
+    options: ValidationOptions,
+    limits: &TelexLimits,
+    registered_fields: &[&str],
+    edition: aeon_core::TelexEdition,
+) -> ResultEnvelope {
+    let parsed = match edition.parse(input, limits) {
         Ok(parsed) => parsed,
         Err(error) => return failing_telex_envelope(error.code),
     };
-    let portable = validate_telex_records_with_projection_and_limits(
+    let portable = edition.validate(
         &parsed.records,
         &parsed.profile,
         parsed.projection.as_deref(),
@@ -832,7 +866,14 @@ pub fn validate_telex(
             guarantees: BTreeMap::new(),
         };
     }
-    validate_telex_records(&parsed.records, Some(schema), options)
+    match edition {
+        aeon_core::TelexEdition::Revised => {
+            validate_telex_records(&parsed.records, Some(schema), options)
+        }
+        aeon_core::TelexEdition::Legacy => {
+            validate_telex_records_legacy(&parsed.records, Some(schema), options)
+        }
+    }
 }
 
 /// Apply AEOS to already-decoded, event-locally valid portable AES records.
@@ -842,7 +883,39 @@ pub fn validate_telex_records(
     schema: Option<Schema>,
     options: ValidationOptions,
 ) -> ResultEnvelope {
-    let aes = portable_records_to_aeos(records);
+    validate_portable_planes(records, schema.as_ref(), &options)
+}
+
+fn validate_portable_planes(
+    records: &[TelexRecord],
+    schema: Option<&Schema>,
+    options: &ValidationOptions,
+) -> ResultEnvelope {
+    let (headers, body) = records.split_at(records.partition_point(|r| r.contains("header")));
+    let mut events = portable_records_to_aeos(headers, "header");
+    for event in &mut events {
+        event.source_plane = Some(AesSourcePlane::Header);
+        event.path.segments.insert(
+            0,
+            PathSegmentInput {
+                segment_type: "header".into(),
+                key: None,
+                index: None,
+            },
+        );
+    }
+    events.extend(portable_records_to_aeos(body, "path"));
+    validate_inner(&events, schema, options, Some(body))
+}
+
+/// Apply the historical body-only schema check to validated Telex 1 records.
+#[must_use]
+pub fn validate_telex_records_legacy(
+    records: &[TelexRecord],
+    schema: Option<Schema>,
+    options: ValidationOptions,
+) -> ResultEnvelope {
+    let aes = portable_records_to_aeos(records, "path");
     validate_inner(&aes, schema.as_ref(), &options, Some(records))
 }
 
@@ -860,11 +933,11 @@ fn failing_telex_envelope(code: &'static str) -> ResultEnvelope {
     }
 }
 
-fn portable_records_to_aeos(records: &[TelexRecord]) -> Vec<AesEvent> {
+fn portable_records_to_aeos(records: &[TelexRecord], address_field: &str) -> Vec<AesEvent> {
     let mut body = Vec::<(String, AesEvent)>::new();
     let mut attributes = Vec::<(&str, &TelexRecord)>::new();
     for record in records {
-        let Some(path) = record.get("path") else {
+        let Some(path) = record.get(address_field) else {
             continue;
         };
         if is_attribute_record(path) {
@@ -7324,7 +7397,7 @@ mod tests {
 
     #[test]
     fn validates_telex_attributes_without_making_identity_part_of_the_path() {
-        let wire = "telex.aes=1\n\npath=$.value\nkind=NumberLiteral\ndatatype=number\nidentity=BINDING\nvalue=3\n\npath=$.value.@.unit\nkind=StringLiteral\nidentity=ATTRIBUTE\nvalue=ms\n";
+        let wire = "telex.aes=2\n\npath=$.value\nkind=NumberLiteral\ndatatype=number\nidentity=BINDING\nvalue=3\n\npath=$.value.@.unit\nkind=StringLiteral\nidentity=ATTRIBUTE\nvalue=ms\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.value".to_owned()),
@@ -7350,8 +7423,9 @@ mod tests {
         );
         assert!(result.ok, "{:?}", result.errors);
 
-        let parsed = parse_telex_with_limits(wire, &TelexLimits::default()).expect("valid Telex");
-        let aes = portable_records_to_aeos(&parsed.records);
+        let parsed =
+            aes_telex::v2::parse_telex(wire, &TelexLimits::default()).expect("valid Telex");
+        let aes = portable_records_to_aeos(&parsed.records, "path");
         let event = aes
             .iter()
             .find(|event| format_canonical_path(&event.path) == "$.value")
@@ -7400,7 +7474,7 @@ mod tests {
 
     #[test]
     fn validates_structural_descendants_inside_telex_attribute_values() {
-        let wire = "telex.aes=1\n\npath=$.value\nkind=NumberLiteral\nvalue=3\n\npath=$.value.@.settings\nkind=ObjectNode\n\npath=$.value.@.settings.enabled\nkind=BooleanLiteral\nvalue=true\n";
+        let wire = "telex.aes=2\n\npath=$.value\nkind=NumberLiteral\nvalue=3\n\npath=$.value.@.settings\nkind=ObjectNode\n\npath=$.value.@.settings.enabled\nkind=BooleanLiteral\nvalue=true\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.value.@.settings.enabled".to_owned()),
@@ -7425,7 +7499,7 @@ mod tests {
 
     #[test]
     fn derives_telex_container_cardinality_from_flat_children() {
-        let wire = "telex.aes=1\n\npath=$.values\nkind=ListNode\n\npath=$.values[0]\nkind=NumberLiteral\nvalue=1\n\npath=$.values[1]\nkind=NumberLiteral\nvalue=2\n";
+        let wire = "telex.aes=2\n\npath=$.values\nkind=ListNode\n\npath=$.values[0]\nkind=NumberLiteral\nvalue=1\n\npath=$.values[1]\nkind=NumberLiteral\nvalue=2\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.values".to_owned()),
@@ -7453,7 +7527,7 @@ mod tests {
 
     #[test]
     fn recombines_telex_datatype_components_for_schema_validation() {
-        let wire = "telex.aes=1\n\npath=$.items\nkind=ListNode\ndatatype=list<int>\n\npath=$.items[0]\nkind=NumberLiteral\ndatatype=int\nvalue=2\n";
+        let wire = "telex.aes=2\n\npath=$.items\nkind=ListNode\ndatatype=list<int>\n\npath=$.items[0]\nkind=NumberLiteral\ndatatype=int\nvalue=2\n";
         let schema = Schema {
             rules: vec![
                 SchemaRule {
@@ -7485,7 +7559,7 @@ mod tests {
 
     #[test]
     fn counts_direct_tagged_node_contents() {
-        let wire = "telex.aes=1\n\npath=$.node\nkind=NodeLiteral\ntag=node\n\npath=$.node[0]\nkind=StringLiteral\nvalue=one\n\npath=$.node[1]\nkind=StringLiteral\nvalue=two\n";
+        let wire = "telex.aes=2\n\npath=$.node\nkind=NodeLiteral\ntag=node\n\npath=$.node[0]\nkind=StringLiteral\nvalue=one\n\npath=$.node[1]\nkind=StringLiteral\nvalue=two\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.node".to_owned()),
@@ -7510,7 +7584,7 @@ mod tests {
 
     #[test]
     fn preserves_wtc_kind_through_the_telex_adapter() {
-        let wire = "telex.aes=1\n\npath=$.when\nkind=WTCDateTimeLiteral\ndatatype=wtc\nvalue=2025-01-01T09:30&local\n";
+        let wire = "telex.aes=2\n\npath=$.when\nkind=WTCDateTimeLiteral\ndatatype=wtc\nvalue=2025-01-01T09:30&local\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.when".to_owned()),

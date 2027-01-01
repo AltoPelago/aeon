@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { inspectHeader, FrameDecoder, encodeFrame } from '@altopelago/aeon-transport';
+import { runRuntime } from '@altopelago/aeon-runtime';
 import { readAeon } from '@altopelago/aeon-sdk';
 import { compile, inspectAeon } from '@altopelago/aeon-core';
 import { canonicalize, canonicalizeHeaderProse } from '@altopelago/aeon-canonical';
@@ -50,11 +51,12 @@ for (const entry of contracts) {
         }
     }
     if (entry.id === 'aeon.gp.profile.v1') {
-        const contract = loadProfileContract(text, { target });
+        const contract = loadProfileContract(text);
+        assert.deepEqual(contract, loadProfileContract(text, { target }));
         assert.equal(contract.datatypeSemantics.prose.literalFamily, 'ProseLiteral');
         for (const profile of [createProfile(contract), entry.id]) {
             const result = compileProfile('x:trimtick<string>=[]', {
-                target, effectiveMode: 'transport', datatypePolicy: 'allow_custom', profile,
+                effectiveMode: 'transport', datatypePolicy: 'allow_custom', profile,
             });
             assert.deepEqual(result.meta?.errors ?? [], []);
         }
@@ -77,6 +79,10 @@ const payload = { msg: 'Hello\n world' };
 assert.deepEqual(readAeon(input).finalized.document, payload);
 assert.deepEqual(readAeon(input, { finalize: { scope: 'full' } }).finalized.document,
     { header: { msg: 'Header' }, payload });
+assert.deepEqual(bindArticle()(input).document, payload);
+assert.deepEqual(runRuntime(input, { scope: 'full' }).document, { header: { msg: 'Header' }, payload });
+assert.throws(() => readAeonNamespace(':mode=|strict|\nx=1', { compile: { mode: 'transport' } }),
+    /declared mode claim failed: UNTYPED_VALUE_IN_STRICT_MODE/);
 const canonical = canonicalize(input);
 assert.deepEqual(canonical.errors, []);
 assert.equal(canonical.text, ':aeon = {\n  msg = "Header"\n}\n\nmsg = >`\n  Hello\n   world\n`\n');

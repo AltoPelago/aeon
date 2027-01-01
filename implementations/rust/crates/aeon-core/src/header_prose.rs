@@ -377,20 +377,18 @@ pub fn inspect(source: &str, options: CompileOptions) -> Inspection {
     }
     inspect_owned(source.to_owned(), &options)
 }
-fn inspect_owned(source: String, options: &CompileOptions) -> Inspection {
-    let mut result = Inspection::empty(source);
-    // Project the descriptor admitted by Core under the selected source limits.
-    let (max_generic_depth, max_generic_arguments) = crate::limits::telex_generic_limits(
-        options.max_generic_depth,
-        options.max_generic_arguments,
-    );
-    result.descriptor_limits = aes_telex::TelexLimits {
-        max_generic_depth,
-        max_generic_arguments,
+pub(crate) fn descriptor_limits(options: &CompileOptions) -> aes_telex::TelexLimits {
+    aes_telex::TelexLimits {
+        max_generic_depth: options.max_generic_depth,
+        max_generic_arguments: options.max_generic_arguments,
         max_clarifier_values: options.effective_max_clarifier_values(),
         max_datatype_components: options.max_datatype_components,
         ..Default::default()
-    };
+    }
+}
+fn inspect_owned(source: String, options: &CompileOptions) -> Inspection {
+    let mut result = Inspection::empty(source);
+    result.descriptor_limits = descriptor_limits(options);
     result.error = process(&mut result, options, None).err();
     result.admission_error = result.aeos_gate().err().cloned().map(Box::new);
     result

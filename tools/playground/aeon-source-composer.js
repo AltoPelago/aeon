@@ -630,7 +630,7 @@ function mountAeonSourceComposer(options) {
   const getMode = options.getMode ?? (() => "transport");
   const runtimeConfig = options.runtimeConfig ?? ((text) => ({
     text,
-    options: { mode: "loose", datatypePolicy: "reserved_only", includeAnnotations: true, output: "map" }
+    options: { target: "legacy", mode: "loose", datatypePolicy: "reserved_only", includeAnnotations: true, output: "map" }
   }));
   const onError = options.onError ?? (() => {});
   const onApply = options.onApply ?? (() => {});

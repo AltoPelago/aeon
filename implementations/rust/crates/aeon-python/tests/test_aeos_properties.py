@@ -29,7 +29,7 @@ class NativeAeosPropertyTests(unittest.TestCase):
             with self.subTest(case=case['id']):
                 schema = {'schema_id':'qa.properties', 'schema_version':'1', **case['schema']}
                 for _ in range(2):
-                    loaded = aeon.load_telex_text(case['telex'], mode='loose', schema=json.dumps(schema))
+                    loaded = aeon.load_telex_text(case['telex'], target='legacy', mode='loose', schema=json.dumps(schema))
                     if any(
                         record.get('kind') == 'NodeHead'
                         or (record.get('kind') == 'NodeLiteral' and 'tag' not in record)

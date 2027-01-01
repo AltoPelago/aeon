@@ -209,6 +209,7 @@ function runRuntime(input: string, options: Omit<TypedRuntimeOptions<unknown>, '
   }
 
   const compileResult = compileProfile(input, {
+    target: 'legacy',
     profile: stripProfileProcessors(profile),
     registry,
     mode,

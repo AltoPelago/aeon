@@ -12,7 +12,7 @@ def main() -> None:
     request = json.load(sys.stdin)
     try:
         text = canonicalize(
-            request["source"], **({"ordering": request["ordering"]} if "ordering" in request else {}),
+            request["source"], target="legacy", **({"ordering": request["ordering"]} if "ordering" in request else {}),
             max_attribute_depth=request.get("max_attribute_depth", 1),
         )
         result = {"text": text, "errors": []}

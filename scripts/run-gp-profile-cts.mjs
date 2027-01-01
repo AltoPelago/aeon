@@ -29,13 +29,14 @@ assert.equal(entry.status, 'active');
 assert.equal(entry.path, `profiles/${profile}.aeon`);
 const profileSource = readFileSync(join(contractsRoot, entry.path));
 assert.equal(createHash('sha256').update(profileSource).digest('hex'), entry.sha256, `${profile} artifact hash`);
-const policy = loadProfileContract(profileSource.toString('utf8'));
+const policy = loadProfileContract(profileSource.toString('utf8'), { target: 'legacy' });
 assert.equal(policy.id, profile);
 assert.equal(policy.version, entry.version);
 const loadedProfile = createProfile(policy);
 
 function runTypeScript(source, mode, profile) {
   const result = compile(source, {
+    target: 'legacy',
     profile,
     effectiveMode: mode,
     datatypePolicy: mode === 'strict' ? 'reserved_only' : 'allow_custom',

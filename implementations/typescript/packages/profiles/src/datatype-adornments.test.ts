@@ -28,7 +28,7 @@ test('the test profile uses Core syntax, limits, and literal-family validation',
         ['a:symbol<1> = |approved|', 'SYNTAX_ERROR'],
         ['a:string<Locale>["en", "AU"] = "hello"', 'CLARIFIER_VALUES_EXCEEDED'],
         ['a:string<Language, Region> = "hello"', 'GENERIC_ARGUMENTS_EXCEEDED'],
-        ['aeon:mode = "strict"\na:node<radix[2]> = 1', 'DATATYPE_LITERAL_MISMATCH'],
+        [':mode = |strict|\na:node<radix[2]> = 1', 'DATATYPE_LITERAL_MISMATCH'],
     ] as const) {
         const result = compile(source, { profile, maxGenericArguments: 1 });
         assert.equal(result.meta?.errors?.[0]?.code, code, source);

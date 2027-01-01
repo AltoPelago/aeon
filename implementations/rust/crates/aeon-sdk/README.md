@@ -23,12 +23,45 @@ absent header from the empty object used by full JSON output. Use
 external mode. Compilation and loading reject failed declarations before
 schema validation and materialization. To load a symbolic mode field in JSON,
 choose loose materialization. Strict JSON rejects lossy symbol conversion.
-`aeon_to_telex` and Core's `compile_to_telex` use the published Telex 1
-codec. When the selected projection includes prose, compilation preserves
-the typed values in `result.compile`, but `result.encode_error` reports
-`AES_UNKNOWN_KIND`. No records or wire text are returned. The local CLI
-`inspect --telex` uses a separate tagged Telex 2 writer. The SDK's standalone
-Telex 1 reader retains its existing vocabulary.
+
+## Round-trip a document through Telex 2
+
+`aeon_to_telex`, `write_telex`, `load_telex_str`, `load_telex_file` and
+`load_telex_graph_str` use tagged Telex 2 by default. The export keeps
+ordinary strings separate from normalized prose and preserves omitted
+datatypes. Body-only export is the default. Select `include_headers` to
+carry the `aeon.document.v1` projection and preserve both planes.
+
+```rust
+use altopelago_aeon::{
+    CompileToTelexOptions, FinalizeScope, TelexLoadOptions, aeon_to_telex, load_telex_str,
+};
+
+let mut export = CompileToTelexOptions::default();
+export.telex.include_headers = true;
+let result = aeon_to_telex(":title=\"Note\"\ntext=>`  hello`", export);
+let wire = result.telex.expect("valid source and wire");
+let mut load = TelexLoadOptions::default();
+load.finalize.scope = FinalizeScope::Full;
+let loaded = load_telex_str::<serde_json::Value>(&wire, load)?;
+assert_eq!(loaded.document["header"]["title"], "Note");
+assert_eq!(loaded.document["payload"]["text"], "hello");
+assert_eq!(loaded.parsed.records[1].get("kind"), Some("ProseLiteral"));
+assert!(loaded.parsed.records[1].datatype().is_none());
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+The loaders require a complete stream. A body projection leaves the header
+unknown. Inspect `loaded.parsed.projection` before inferring header absence.
+For configured limits use `aeon_to_telex_with_limits` and
+`TelexLoadOptions::aeonic_limits`. An explicit `telex_limits` overrides the
+codec limits even without a common limits document.
+
+For Telex 1 replay set `export.compile = CompileOptions::legacy()` on source
+export and `load.edition = TelexEdition::Legacy` on string or file input.
+Use `write_telex_legacy` for historical records and
+`load_telex_graph_str_legacy` for the graph. Readers reject other editions
+without retrying.
 
 ## Load a profile contract
 
@@ -71,7 +104,7 @@ cargo run --locked -p altopelago-aeon --example gp_profile_cts -- \
 ```rust
 use altopelago_aeon::{TelexLimits, load_telex_graph_str};
 
-let wire = "telex.aes=1\n\npath=$.answer\nkind=NumberLiteral\nvalue=42\n";
+let wire = "telex.aes=2\n\npath=$.answer\nkind=NumberLiteral\nvalue=42\n";
 let document = load_telex_graph_str(wire, &TelexLimits::default())?;
 let answer = document.payload().member("answer").expect("answer");
 assert_eq!(answer.node().value(), Some("42"));

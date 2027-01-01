@@ -35,8 +35,13 @@ pub fn validate_schema_stream(
     // Restore attribute ownership independently on each plane before rebasing.
     let mut records = Vec::with_capacity(rows.len());
     for row in rows {
+        let address_field = if row.plane == SourcePlane::Header {
+            "header"
+        } else {
+            "path"
+        };
         let mut fields = vec![
-            ("path".to_owned(), row.address.clone()),
+            (address_field.to_owned(), row.address.clone()),
             ("kind".to_owned(), row.kind.clone()),
         ];
         for (name, value) in [
@@ -53,25 +58,7 @@ pub fn validate_schema_stream(
             None => TelexRecord::new(fields),
         });
     }
-    let count = rows.partition_point(|row| row.plane == SourcePlane::Header);
-    let (headers, body) = records.split_at(count);
-    let mut events = portable_records_to_aeos(headers);
-    for event in &mut events {
-        event.source_plane = Some(AesSourcePlane::Header);
-        event.path.segments.insert(
-            0,
-            PathSegmentInput {
-                segment_type: "header".into(),
-                key: None,
-                index: None,
-            },
-        );
-    }
-    events.extend(portable_records_to_aeos(body).into_iter().map(|mut event| {
-        event.source_plane = Some(AesSourcePlane::Body);
-        event
-    }));
-    Ok(validate_inner(&events, Some(schema), options, Some(body)))
+    Ok(validate_portable_planes(&records, Some(schema), options))
 }
 
 /// Keep the original kind and datatype together in the first alternative.

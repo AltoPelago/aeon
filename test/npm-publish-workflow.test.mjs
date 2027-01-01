@@ -4,6 +4,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, w
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { isNpmReleasePackage } from '../implementations/typescript/tools/npm-release-tag.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/npm-publish.yml', import.meta.url), 'utf8');
 const consumer = workflow.split('\n  published-smoke:\n')[1];
@@ -100,7 +101,7 @@ ${smoke.script}
   };
 }
 
-test('immediate availability installs the complete exact public set and runs smoke once', t => {
+test('immediate availability installs the complete exact release set and runs smoke once', t => {
   const result = runConsumer(t);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.installs.length, 1);
@@ -109,9 +110,10 @@ test('immediate availability installs the complete exact public set and runs smo
   const expected = readdirSync(packageRoot, { withFileTypes: true })
     .filter(entry => entry.isDirectory())
     .map(entry => JSON.parse(readFileSync(new URL(`${entry.name}/package.json`, packageRoot), 'utf8')))
-    .filter(pkg => pkg.private !== true)
+    .filter(isNpmReleasePackage)
     .map(pkg => `${pkg.name}@1.2.3`).sort();
-  assert.equal(expected.length, 18);
+  assert.equal(expected.length, 17);
+  assert.ok(!expected.includes('@altopelago/aeon-wasm@1.2.3'));
   assert.deepEqual(result.installs[0].filter(arg => arg.startsWith('@')).sort(), expected);
 });
 

@@ -177,7 +177,6 @@ jobs:
               "@altopelago/aeon-tonic@${VERSION}" \
               "@altopelago/aeon-transport@${VERSION}" \
               "@altopelago/aeon-typegen@${VERSION}" \
-              "@altopelago/aeon-wasm@${VERSION}" \
               "@altopelago/aeos-core@${VERSION}"; then
               installed=true
               break

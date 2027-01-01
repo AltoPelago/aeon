@@ -42,7 +42,7 @@ export function getConfiguredDiagnostics(text: string, documentPath: string | nu
     if (!resolved) return diagnostics;
 
     const compileResult = compileProfile(text, {
-        ...(config.target && { target: config.target }),
+        target: config.target ?? 'legacy',
         profile: resolved.profile ?? 'core',
         registry: createDefaultRegistry(),
         mode: 'strict',

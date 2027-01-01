@@ -5,13 +5,14 @@ import vm from 'node:vm';
 import {extractMode} from '../implementations/typescript/packages/aes/dist/index.js';
 import {createProfile, loadProfileContract} from '../implementations/typescript/packages/profiles/dist/index.js';
 import {runRuntime} from '../implementations/typescript/packages/runtime/dist/index.js';
-import {canonicalize} from '../implementations/typescript/packages/canonical/dist/index.js';
+import {canonicalize as canonicalizeSource} from '../implementations/typescript/packages/canonical/dist/index.js';
 import {tokenize} from '../implementations/typescript/packages/lexer/dist/index.js';
 import {formatClarifierValue} from '../implementations/typescript/packages/parser/dist/index.js';
 import * as sansa from '../implementations/typescript/packages/parser/node_modules/@altopelago/sansa/src/index.js';
 import {composerUnsupportedReason} from '../tools/playground/composer-policy.mjs';
 import {createComposerPaths} from '../tools/playground/composer-paths.mjs';
 
+const canonicalize = source => canonicalizeSource(source, { target: 'legacy' });
 const composerCode = readFileSync(new URL('../tools/playground/aeon-source-composer.js', import.meta.url), 'utf8')
   .replace(/^import .*;\n/gm, '');
 const decode = value => value.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
@@ -34,7 +35,7 @@ class DetailFormData {
   }
 }
 function runtime(text) {
-  return runRuntime(text, {profile:'aeon.gp.profile.v1', mode:'loose', datatypePolicy:'reserved_only', includeAnnotations:true, output:'map'});
+  return runRuntime(text, {target:'legacy', profile:'aeon.gp.profile.v1', mode:'loose', datatypePolicy:'reserved_only', includeAnnotations:true, output:'map'});
 }
 async function mounted(text, {open = true, getMode, runtimeConfig} = {}) {
   let descriptions = 0;
@@ -175,7 +176,7 @@ test('untouched Composer preserves custom Radix16 strings and reserved radix lit
     getMode: () => 'custom',
     runtimeConfig: text => ({
       text,
-      options: { mode: 'loose', datatypePolicy: 'allow_custom', includeAnnotations: true, output: 'map' },
+      options: { target: 'legacy', mode: 'loose', datatypePolicy: 'allow_custom', includeAnnotations: true, output: 'map' },
     }),
   });
   const before = canonicalize(input);
@@ -206,7 +207,7 @@ test('parser-recovery source is rejected before opening and original text stays 
 });
 test('strict datatype repair remains available only after a clean relaxed parse', async()=>{
   const config=(text, mode, relaxed)=>({text:relaxed ? text.replace(/^aeon:mode="strict"\n/, '') : text,
-    options:{profile:'aeon.gp.profile.v1',mode:relaxed?'loose':'strict',datatypePolicy:'reserved_only',includeAnnotations:true,output:'map'}});
+    options:{target:'legacy',profile:'aeon.gp.profile.v1',mode:relaxed?'loose':'strict',datatypePolicy:'reserved_only',includeAnnotations:true,output:'map'}});
   const input='aeon:mode="strict"\nx=1';
   const fixture=await mounted(input,{getMode:()=> 'strict',runtimeConfig:config});
   const output=await fixture.apply();assert.match(output,/x:number = 1/);
@@ -231,11 +232,11 @@ generic_admission = {
   binding_node_reserved_arguments = []
 }
 capabilities = { references = true, clones = true }
-`));
+`, { target: 'legacy' }));
   const config = (text, _mode, relaxed) => ({
     text,
     options: {
-      profile, mode: relaxed ? 'loose' : 'strict',
+      target: 'legacy', profile, mode: relaxed ? 'loose' : 'strict',
       ...(relaxed ? {effectiveMode: 'transport'} : {}),
       output: 'map',
     },

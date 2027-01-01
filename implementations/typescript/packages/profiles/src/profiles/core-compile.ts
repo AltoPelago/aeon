@@ -52,7 +52,7 @@ export function compileWithCore(input: unknown, ctx: CompileCtx, customDatatypeK
         maxDatatypeComponents: ctx.maxDatatypeComponents,
         ...(ctx.maxValueNestingDepth !== undefined ? { maxValueNestingDepth: ctx.maxValueNestingDepth } : {}),
     };
-    const inspected = ctx.target === 'header-prose' ? inspectAeon(input, options) : undefined;
+    const inspected = ctx.target === 'legacy' ? undefined : inspectAeon(input, options);
     if (inspected) {
         const error = checkDocumentConformance(inspected);
         if (error) {

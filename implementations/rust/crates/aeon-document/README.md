@@ -8,6 +8,10 @@ or `AeonDocument::from_telex_str`. Each route provides ordered topology,
 attribute-space ownership, and payload, header, and full-document views.
 The optional SANSA runtime adapter lives in `altopelago-aeon`.
 
+`AeonDocument::from_telex_str` reads tagged Telex 2. For historical Telex 1
+use `AeonDocument::from_telex_str_with_edition(source, limits,
+aeon_core::TelexEdition::Legacy)`. Each reader accepts only its own edition.
+
 The Telex loader checks the supported complete AES profile and projection
 using the supplied codec limits. `telex()` exposes the decoded stream with
 record and field order, structured datatypes, and opaque fields.

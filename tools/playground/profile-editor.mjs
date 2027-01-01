@@ -36,7 +36,7 @@ function validate(text) {
     return { policy: undefined, error: "The profile exceeds 256 KiB." };
   }
   try {
-    return { policy: loadProfileContract(text), error: undefined };
+    return { policy: loadProfileContract(text, { target: "legacy" }), error: undefined };
   } catch (error) {
     return { policy: undefined, error: error.message };
   }
@@ -595,7 +595,7 @@ function testProfile(policy, text) {
   const profile = createProfile(policy);
   const mode = profile.coreDefaults.mode ?? "sample or Core default";
   const datatypePolicy = profile.coreDefaults.datatypePolicy ?? "Core default";
-  const { aes, meta } = compile(text, { profile });
+  const { aes, meta } = compile(text, { target: "legacy", profile });
   const errors = meta?.errors ?? [];
   const warnings = meta?.warnings ?? [];
   const outcome = errors.length ? "Rejected" : `Accepted · ${aes.length} assignment events`;

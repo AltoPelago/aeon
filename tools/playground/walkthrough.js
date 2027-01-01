@@ -39,6 +39,7 @@ document.addEventListener("DOMContentLoaded", () => {
       }
 
       const result = runtime.runRuntime(textarea.value, {
+        target: "legacy",
         mode: "loose",
         datatypePolicy: "reserved_only",
         includeAnnotations: true,

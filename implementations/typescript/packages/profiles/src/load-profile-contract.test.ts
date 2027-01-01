@@ -96,7 +96,7 @@ test('reads generic admission and clarifier decisions from the artifact', () => 
     assert.equal(error('<tag:node<number>>', revised), genericNotAllowed);
     assert.equal(error('<tag:list<number>>', revised), 'DATATYPE_LITERAL_MISMATCH');
 
-    const customSource = 'aeon:mode = "custom"\nv:rational<number> = |1/3|';
+    const customSource = ':mode = |custom|\nv:rational<number> = |1/3|';
     assert.equal(error(customSource, original), 'DATATYPE_LITERAL_MISMATCH');
     assert.equal(error(customSource, revised), undefined);
     const noCustom = createProfile(loadProfileContract(contract.replace('custom_labels = true', 'custom_labels = false')));
@@ -117,7 +117,7 @@ test('applies loaded defaults and honors trusted overrides', () => {
     const errors = (result: ReturnType<typeof compile>) => result.meta?.errors?.map(({ code }) => code) ?? [];
 
     assert.deepEqual(errors(compile('a = 3', { profile })), ['UNTYPED_VALUE_IN_STRICT_MODE']);
-    const authoredTransport = 'aeon:header = { mode = "transport" }\na = 3';
+    const authoredTransport = ':mode = |transport|\na = 3';
     assert.deepEqual(errors(compile(authoredTransport, { profile })), ['UNTYPED_VALUE_IN_STRICT_MODE']);
     const registry = createDefaultRegistry().register(profile);
     assert.deepEqual(errors(compile(authoredTransport, { profile: profile.id, registry, effectiveMode: 'transport' })), []);
@@ -130,9 +130,11 @@ test('applies loaded defaults and honors trusted overrides', () => {
     assert.deepEqual(errors(compile(custom, { profile, datatypePolicy: 'reserved_only' })), ['CUSTOM_DATATYPE_NOT_ALLOWED']);
 
     const permissive = createProfile(loadProfileContract(contract));
-    assert.deepEqual(errors(compile('aeon:mode = "strict"\na = 3', { profile: permissive })), []);
+    // A trusted override cannot satisfy the document's independent claim.
+    assert.deepEqual(errors(compile(':mode = |strict|\na = 3', { profile: permissive })), ['UNTYPED_VALUE_IN_STRICT_MODE']);
+    assert.deepEqual(errors(compile('aeon:mode = "strict"\na = 3', { target: 'legacy', profile: permissive })), []);
     const unspecified = createProfile(loadProfileContract(contract.replace('mode_default = "transport"\n', '')));
-    assert.deepEqual(errors(compile('aeon:mode = "strict"\na = 3', { profile: unspecified })), ['UNTYPED_VALUE_IN_STRICT_MODE']);
+    assert.deepEqual(errors(compile(':mode = |strict|\na = 3', { profile: unspecified })), ['UNTYPED_VALUE_IN_STRICT_MODE']);
 });
 
 test('limits generic arguments to the named custom datatypes without restricting bare names', () => {
@@ -164,8 +166,8 @@ test('checks the declared literal family of an admitted alias', () => {
         ['a:separator["."] = "a.b"', 'strict', 'allow_custom', '$.a'],
         ['a:separator = "a.b"', 'transport', 'allow_custom', '$.a'],
         ['b:string = "a.b"\na:separator["."] = ~b', 'strict', 'allow_custom', '$.a'],
-        ['a@{part:separator["."] = "a.b"}:n = 1', 'transport', 'reserved_only', '$.a.@.part'],
-        ['a:list = [:separator["."] = "a.b"]', 'transport', 'reserved_only', '$.a[0]'],
+        ['a@{part:separator["."] = "a.b"}:n = 1', 'transport', 'allow_custom', '$.a.@.part'],
+        ['a:list = [:separator["."] = "a.b"]', 'transport', 'allow_custom', '$.a[0]'],
         ['a:sep["."] = "a.b"', 'strict', 'allow_custom', '$.a'],
         ['a@{<tag:node("wrong")>}:n=1\nb@{p:separator["."] = ~a.@.tag[0]}:n=2',
             'strict', 'allow_custom', '$.b.@.p'],
@@ -231,7 +233,7 @@ test('rejects invalid syntax, versions, and unsupported policy rules', () => {
         [contract.replace('clarifiers = "none"', 'clarifiers = "unknown"'), /datatype_semantics\.symbol\.clarifiers: unsupported value/],
         [contract.replace('custom_labels = true', 'custom_labels = true\n  extension = true'), /generic_admission\.extension: unsupported field/],
         [contract.replace('custom_labels = true', 'custom_labels = ~collections.list.heterogeneous'), /custom_labels: expected a boolean/],
-        ['aeon:mode = "strict"\n' + contract, /profile contracts use body bindings only/],
+        [':mode = |strict|\n' + contract, /profile contracts use body bindings only/],
     ] as const) {
         assert.throws(() => loadProfileContract(source), expected);
     }
@@ -357,4 +359,11 @@ test('distinguishes general encoding and base64 when classifying a shared refere
         assert.deepEqual(result.meta?.errors?.map(({ code, path }) => ({ code, path })),
             [{ code: 'DATATYPE_LITERAL_MISMATCH', path: '$.bad' }]);
     }
+});
+
+test('contract admission treats trimtick as a custom name only in the revised grammar', () => {
+    const source = contract.replace('custom_labels = true', 'custom_labels = true\n  custom_datatypes = ["trimtick"]');
+    assert.deepEqual(loadProfileContract(source), loadProfileContract(source, { target: 'header-prose' }));
+    assert.deepEqual(loadProfileContract(source).genericAdmission.customDatatypes, ['trimtick']);
+    assert.throws(() => loadProfileContract(source, { target: 'legacy' }), /unsupported name "trimtick"/);
 });

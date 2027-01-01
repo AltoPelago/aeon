@@ -1,4 +1,4 @@
-"""Immutable AEON views, shared Rust Query, and experimental mutation plans."""
+"""Historical AEON views, shared Rust Query, and experimental mutation plans."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def loads(
     datatype_policy: DatatypePolicy | None = None,
     max_attribute_depth: int | None = None,
 ) -> Document:
-    """Compile AEON source into an immutable, metadata-preserving document."""
+    """Compile legacy AEON source into an immutable, metadata-preserving document."""
 
     try:
         return pytonic_loads(
@@ -59,7 +59,7 @@ def load(
     datatype_policy: DatatypePolicy | None = None,
     max_attribute_depth: int | None = None,
 ) -> Document:
-    """Read UTF-8 AEON source and return an immutable document."""
+    """Read UTF-8 legacy AEON source and return an immutable document."""
 
     source = Path(path).read_bytes().decode("utf-8")
     return loads(

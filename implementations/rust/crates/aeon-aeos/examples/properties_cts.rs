@@ -1,5 +1,6 @@
 use aeon_aeos::{
-    Schema, ValidationEnvelope, ValidationOptions, validate, validate_telex, validate_telex_records,
+    Schema, ValidationEnvelope, ValidationOptions, validate, validate_telex_legacy,
+    validate_telex_records,
 };
 use aes_telex::{TelexLimits, TelexRecord, encode_telex};
 use serde_json::{Value, json};
@@ -35,7 +36,7 @@ fn evaluate(request: &Value) -> Result<Value, &'static str> {
             .collect::<Result<Vec<_>, &'static str>>()?;
         match request["representation"].as_str() {
             Some("records") => validate_telex_records(&records, Some(schema), options),
-            Some("telex") => validate_telex(
+            Some("telex") => validate_telex_legacy(
                 &encode_telex(&records, None).map_err(|_| "encode")?,
                 schema,
                 options,

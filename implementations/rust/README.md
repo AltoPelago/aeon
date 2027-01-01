@@ -5,7 +5,7 @@ Examples using `aeon:` directives describe the historical reader.
 
 Rust workspace for the AEON implementation effort.
 
-Current crate/workspace line: `0.21.0`.
+Current crate/workspace line: `0.22.0-rc.1`.
 This is the implementation/package version, not the AEON language version.
 See [`VERSIONING.md`](../../VERSIONING.md).
 
@@ -33,8 +33,9 @@ The local Rust Core, SDK, Finalize, canonical writer and CLI `check`, `inspect`,
 default. Selection applies to the whole document. Use `--target legacy`,
 `CompileOptions::legacy()`, `aeon_core::legacy` or `aeon_canonical::legacy` for
 historical replay. Recovery requires the historical grammar. The CLI commands
-`bind`, `integrity` and `inspect-cases`, the limits bootstrap and the existing
-Sofia native and WASM adapters retain their pinned historical contracts.
+`bind`, `integrity` and `inspect-cases`, the limits bootstrap and the Sofia
+WASM adapters retain their historical contracts. See the [native Python
+guide](crates/aeon-python/README.md) for its own target selection.
 
 `aeon_core::compile` and the SDK loaders require both the effective policy and
 any authored mode claim to succeed. For an inspection with separate outcomes,
@@ -43,9 +44,12 @@ use `aeon_core::header_prose` or its SDK re-export
 `aeon:header = { ... }` can parse as a body binding in the revised grammar.
 Check header presence and values when migrating input.
 
-CLI `inspect --telex` emits tagged Telex 2. The private CLI pins the AES writer
-separately because the published codec only supports Telex 1. Standalone
-`telex` commands and SDK wire readers retain their existing contracts.
+Core, the SDK and the CLI use the same staged `altopelago-aes-telex`
+`0.6.0-rc.1` codec. The default wire format is tagged Telex 2. CLI
+`inspect --telex` exports the body by default. Add `--include-headers` for
+the complete document. Use `--target legacy` on both the historical source
+export and the matching `telex` command for Telex 1. The [SDK
+guide](crates/aeon-sdk/README.md) lists the Rust replay controls.
 
 ```rust
 use altopelago_aeon::{BehaviorMode, CompileOptions, header_prose::Reader};
@@ -102,20 +106,20 @@ Use `target/debug/examples/cts_header_prose` with the protocol v2 Core,
 annotations, AES and canonical development lanes. It also handles the GP
 operation of the downstream integrity lane. For tagged Telex 2 and Film 2, call
 `doc.tagged_stream(true)` for the supplied document or `false` for its body.
-Use the I2 AES provider's `v2::write_telex` or `v2::write_film` with
+Use the staged AES provider's `v2::write_telex` or `v2::write_film` with
 `Nodes::Tagged`. After decoding, `header_prose::tagged_document(&stream)`
 checks the complete document context before reconstruction. Version 1 writers
 cannot export prose. See the [cross-runtime commands](../../conformance/README.md)
 for provider selection and exact coverage.
 
-## Telex and Film v1 header mapping
+## Document header mapping
 
-The Rust document Telex exporter and source document graph use the revised
-header mapping with `altopelago-aes-telex` 0.5.0. Both `:poem = 1` and
+The Rust Telex exporter and source document graph use the revised header
+mapping. Both `:poem = 1` and
 `:aeon = { poem = 1 }` project to `header=$.poem`. The quoted body key
 `"aeon:poem"` remains `path=$.["aeon:poem"]`. The named legacy compatibility
 adapter and explicit migration projector retain their older mapping for callers
-that select them. Ordinary Film uses the same header addresses as Telex.
+that select them. Film 2 uses the same header addresses as Telex 2.
 The address plane is carried in the Film record control bit. Portable JSON
 inspection with `--include-headers` preserves the same literal member names.
 
@@ -239,11 +243,10 @@ Current CLI status:
 - `bind --max-reference-depth <n>` for clone-resolution depth budgets
 - AEOS CTS adapter via `--cts-validate`
 - `inspect --telex [--include-headers]` for AEON-to-Telex export
-- `telex decode`, `telex canonicalize`, and `telex materialize` use the current
-  document mapping without revision flags. The header field selects the
+- `telex decode`, `telex canonicalize`, and `telex materialize` use tagged
+  Telex 2 by default and accept Telex 1 with `--target legacy`. The header field selects the
   namespace, so `header=$.version` and `header=$.["aeon:version"]` remain
-  distinct. Invalid documents produce no canonical output. Regenerate
-  older inputs from source.
+  distinct. Invalid documents produce no canonical output.
 
 The AEOS candidate supports per-parent selector presence with
 `required: true` on every eligible selected parent and inclusive selector match bounds from 0 through 2,147,483,647.

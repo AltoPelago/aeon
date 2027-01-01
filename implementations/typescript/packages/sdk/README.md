@@ -37,7 +37,8 @@ console.log(film.finalized.document);
 ```
 
 `aeonToTelex` emits tagged Telex 2 by default. The separate `readTelex*`
-APIs consume Telex 1. For historical replay pass
+and `writeTelex` APIs use Telex 1. The `readFilm*` APIs consume Film 1. Use
+`decodeTelex2` and `decodeFilm2` for edition 2 bytes. For historical replay pass
 `{ compile: { target: 'legacy' } }` to `aeonToTelex`.
 
 ### Query AEON with SANSA
@@ -64,7 +65,8 @@ const result = evaluateQuery(
 );
 ```
 
-`readAeonNamespace()` requires successful compilation before returning. It
+`readAeonNamespace()` requires successful compilation and a valid authored
+mode claim before returning. It
 keeps finalization diagnostics alongside a portable AES-backed namespace, so
 AEON values that are not representable in strict JSON remain queryable. Native
 assignment events are first projected through the complete portable AES

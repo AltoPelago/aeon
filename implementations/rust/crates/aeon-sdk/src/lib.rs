@@ -7,7 +7,7 @@ use aeon_aeos::{
     OffsetOnly, PathSegmentInput, ReferencePathSegment, ResultEnvelope, SELECTOR_COUNT_KEYS,
     SELECTOR_COUNT_MAX, Schema, SpanInput, ValidationEnvelope, ValidationOptions,
     invalid_json_selector_counts, is_selector_count_literal, selector_count, validate,
-    validate_telex_records as validate_aeos_telex_records,
+    validate_telex_records, validate_telex_records_legacy,
 };
 use aeon_core::{
     AeonCompileLimits, AeonicLimitsV1, AssignmentEvent, AttributeValue, Diagnostic,
@@ -17,12 +17,9 @@ use aeon_core::{
 };
 use aeon_finalize::{
     FinalizePortableJsonOptions, MaterializeError, finalize_into,
-    finalize_json_with_literal_checks, finalize_portable_json,
+    finalize_json_with_literal_checks, finalize_portable_json_with_edition,
 };
-use aes_telex::{
-    encode_telex_with_projection_and_limits, parse_telex_with_limits,
-    validate_telex_records_with_projection_and_limits,
-};
+use aes_telex::{COMPLETE_AES_PROFILE, encode_telex_with_projection_and_limits, film::FilmStream};
 use serde::de::DeserializeOwned;
 use serde_json::{Map as JsonMap, Value as JsonValue, json};
 
@@ -33,7 +30,7 @@ pub mod sansa_positional;
 
 pub use aeon_core::{
     BehaviorMode, CompileOptions, CompileToTelexOptions, CompileToTelexResult, DatatypePolicy,
-    SourceGrammar, compile, header_prose,
+    SourceGrammar, TelexEdition, compile, header_prose,
 };
 pub use aeon_document::{
     AeonDocument, CapabilityState, DocumentCapabilities, DocumentInput, TelexGraphError,
@@ -62,6 +59,8 @@ pub struct LoadedDocument<T> {
 
 #[derive(Debug, Clone, Default)]
 pub struct TelexLoadOptions {
+    /// Tagged Telex 2 by default. Select Legacy explicitly for Telex 1.
+    pub edition: TelexEdition,
     pub finalize: FinalizePortableJsonOptions,
     /// Explicit whole-codec override. When present, it takes precedence over
     /// `aeonic_limits`; `finalize.limits` remains a compatibility route.
@@ -249,8 +248,12 @@ pub fn load_telex_str<T: DeserializeOwned>(
             &mut effective.finalization.max_materialized_weight,
             &mut effective.overrides_applied,
         );
+    } else if let Some(explicit) = options.telex_limits {
+        options.finalize.limits = explicit;
     }
-    let parsed = parse_telex_with_limits(source, &options.finalize.limits)
+    let parsed = options
+        .edition
+        .parse(source, &options.finalize.limits)
         .map_err(AeonLoadError::TelexSyntax)?;
     let registered = options
         .finalize
@@ -258,7 +261,7 @@ pub fn load_telex_str<T: DeserializeOwned>(
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let portable = validate_telex_records_with_projection_and_limits(
+    let portable = options.edition.validate(
         &parsed.records,
         &parsed.profile,
         parsed.projection.as_deref(),
@@ -276,8 +279,13 @@ pub fn load_telex_str<T: DeserializeOwned>(
     } else {
         None
     };
-    let validation = schema.map(|schema| {
-        validate_aeos_telex_records(&parsed.records, Some(schema), options.validation)
+    let validation = schema.map(|schema| match options.edition {
+        TelexEdition::Revised => {
+            validate_telex_records(&parsed.records, Some(schema), options.validation)
+        }
+        TelexEdition::Legacy => {
+            validate_telex_records_legacy(&parsed.records, Some(schema), options.validation)
+        }
     });
     if let Some(result) = &validation
         && !result.errors.is_empty()
@@ -287,7 +295,8 @@ pub fn load_telex_str<T: DeserializeOwned>(
 
     options.finalize.profile = parsed.profile.clone();
     options.finalize.projection = parsed.projection.clone();
-    let finalized = finalize_portable_json(&parsed.records, options.finalize);
+    let finalized =
+        finalize_portable_json_with_edition(&parsed.records, options.finalize, options.edition);
     if !finalized.meta.errors.is_empty() {
         return Err(AeonLoadError::Finalize(finalized.meta));
     }
@@ -332,8 +341,35 @@ pub fn load_telex_graph_str(
     AeonDocument::from_telex_str(source, limits)
 }
 
-/// Encode portable records for transport while retaining the in-memory APIs.
+/// Load a historical Telex 1 graph without trying other editions.
+pub fn load_telex_graph_str_legacy(
+    source: &str,
+    limits: &TelexLimits,
+) -> Result<AeonDocument, TelexGraphError> {
+    AeonDocument::from_telex_str_with_edition(source, limits, TelexEdition::Legacy)
+}
+
+/// Encode portable records with tagged nodes as Telex 2.
 pub fn write_telex(
+    records: &[TelexRecord],
+    profile: Option<&str>,
+    projection: Option<&str>,
+    limits: &TelexLimits,
+) -> Result<String, aes_telex::TelexEncodeError> {
+    TelexEdition::Revised.write(
+        &FilmStream {
+            records: records.to_vec(),
+            profile: profile.unwrap_or(COMPLETE_AES_PROFILE).to_owned(),
+            profile_explicit: profile.is_some(),
+            projection: projection.map(str::to_owned),
+            projection_explicit: projection.is_some(),
+        },
+        limits,
+    )
+}
+
+/// Encode a historical Telex 1 stream for an explicitly selected peer.
+pub fn write_telex_legacy(
     records: &[TelexRecord],
     profile: Option<&str>,
     projection: Option<&str>,
@@ -1147,6 +1183,19 @@ mod tests {
         assert!(loaded.validation.is_none());
     }
 
+    fn replay_film(telex: &str) -> String {
+        use aes_telex::{
+            film::FilmLimits,
+            v2::{self, Nodes::Tagged},
+        };
+        let limits = TelexLimits::default();
+        let physical = FilmLimits::default();
+        let stream = v2::read_telex(telex, Tagged, &limits).expect("read Telex 2");
+        let film = v2::write_film(&stream, Tagged, &physical, &limits).expect("encode Film 2");
+        let replay = v2::read_film(&film, Tagged, &physical, &limits).expect("decode Film 2");
+        v2::write_telex(&replay, Tagged, &limits).expect("write Telex 2")
+    }
+
     #[test]
     fn loads_tagged_nodes_after_aes_film_transcoding() {
         let source = "<book@{edition:number=2}(\"hello\", <chapter>)>\ncopy = ~book[0]";
@@ -1157,8 +1206,7 @@ mod tests {
             compiled.compile.errors
         );
         let telex = compiled.telex.expect("portable Telex");
-        let film = aes_telex::film::telex_to_film(&telex, &[]).expect("encode Film");
-        let replay = aes_telex::film::film_to_telex(&film, &[]).expect("decode Film");
+        let replay = replay_film(&telex);
         assert_eq!(replay, telex);
         let loaded =
             load_telex_str::<JsonValue>(&replay, TelexLoadOptions::default()).expect("load replay");
@@ -1176,8 +1224,7 @@ mod tests {
             CompileToTelexOptions::default(),
         );
         let telex = compiled.telex.expect("portable Telex with explicit tags");
-        let film = aes_telex::film::telex_to_film(&telex, &[]).expect("encode Film");
-        let replay = aes_telex::film::film_to_telex(&film, &[]).expect("decode Film");
+        let replay = replay_film(&telex);
         assert_eq!(replay, telex);
         let loaded =
             load_telex_str::<JsonValue>(&replay, TelexLoadOptions::default()).expect("load replay");
@@ -1678,22 +1725,37 @@ mod tests {
         ))
         .expect("fixtures");
         let wire = |datatype: &str| {
-            format!("telex.aes=1\n\npath=$.a\nkind=NumberLiteral\ndatatype={datatype}\nvalue=0\n")
+            format!("telex.aes=2\n\npath=$.a\nkind=NumberLiteral\ndatatype={datatype}\nvalue=0\n")
         };
         for datatype in fixtures["invalid_datatypes"]
             .as_array()
             .expect("invalid types")
         {
             let source = wire(datatype.as_str().expect("datatype"));
-            let error = aes_telex::parse_telex(&source).expect_err("literal generic");
+            let error = aes_telex::v2::parse_telex(&source, &TelexLimits::default())
+                .expect_err("literal generic");
             assert_eq!(error.code, "TELEX_INVALID_DATATYPE");
             assert_eq!(error.line, Some(5));
-            assert!(aes_telex::canonicalize_telex(&source).is_err());
+            assert!(
+                aes_telex::v2::canonicalize_telex(
+                    &source,
+                    aes_telex::v2::Nodes::Tagged,
+                    &[],
+                    &TelexLimits::default()
+                )
+                .is_err()
+            );
             assert!(load_telex_str::<JsonValue>(&source, TelexLoadOptions::default()).is_err());
         }
         let source = wire(fixtures["valid_datatype"].as_str().expect("valid type"));
         assert_eq!(
-            aes_telex::canonicalize_telex(&source).expect("canonical"),
+            aes_telex::v2::canonicalize_telex(
+                &source,
+                aes_telex::v2::Nodes::Tagged,
+                &[],
+                &TelexLimits::default()
+            )
+            .expect("canonical"),
             source
         );
         let loaded = load_telex_str::<JsonValue>(&source, TelexLoadOptions::default())
@@ -1703,7 +1765,7 @@ mod tests {
 
     #[test]
     fn loads_complete_telex_without_reconstructing_parser_events() {
-        let wire = "telex.aes=1\n\npath=$.config\nkind=ObjectNode\n\npath=$.config.name\nkind=StringLiteral\nvalue=AEON\n\npath=$.config.values\nkind=ListNode\n\npath=$.config.values[0]\nkind=NumberLiteral\nvalue=2\n\npath=$.config.values[1]\nkind=NumberLiteral\nvalue=3\n";
+        let wire = "telex.aes=2\n\npath=$.config\nkind=ObjectNode\n\npath=$.config.name\nkind=StringLiteral\nvalue=AEON\n\npath=$.config.values\nkind=ListNode\n\npath=$.config.values[0]\nkind=NumberLiteral\nvalue=2\n\npath=$.config.values[1]\nkind=NumberLiteral\nvalue=3\n";
         let loaded =
             load_telex_str::<BTreeMap<String, JsonValue>>(wire, TelexLoadOptions::default())
                 .expect("Telex load success");
@@ -1723,7 +1785,7 @@ mod tests {
             "../../../../../test-fixtures/altopelago.aeonic-limits.v1.aeon"
         ))
         .expect("common limits");
-        let wire = "telex.aes=1\n\npath=$.answer\nkind=StringLiteral\nvalue=x\n";
+        let wire = "telex.aes=2\n\npath=$.answer\nkind=StringLiteral\nvalue=x\n";
         let loaded = load_telex_str::<BTreeMap<String, JsonValue>>(
             wire,
             TelexLoadOptions {
@@ -1819,7 +1881,7 @@ mod tests {
 
     #[test]
     fn rejects_partial_telex_at_the_materialization_boundary() {
-        let wire = "telex.aes=1\nprofile=aes.partial.v1\n\npath=$.nested.answer\nkind=NumberLiteral\nvalue=42\n";
+        let wire = "telex.aes=2\nprofile=aes.partial.v1\n\npath=$.nested.answer\nkind=NumberLiteral\nvalue=42\n";
         let error = load_telex_str::<JsonValue>(wire, TelexLoadOptions::default())
             .expect_err("partial Telex must fail");
         assert!(matches!(error, AeonLoadError::Finalize(_)));
@@ -1827,7 +1889,7 @@ mod tests {
 
     #[test]
     fn validates_telex_against_aeos_before_materialization() {
-        let wire = "telex.aes=1\n\npath=$.port\nkind=StringLiteral\nvalue=8080\n";
+        let wire = "telex.aes=2\n\npath=$.port\nkind=StringLiteral\nvalue=8080\n";
         let error = load_telex_str::<JsonValue>(
             wire,
             TelexLoadOptions {

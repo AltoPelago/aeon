@@ -1,5 +1,3 @@
-mod telex2;
-
 use aeon_cli::generic_argument_json;
 use std::collections::BTreeMap;
 use std::env;
@@ -23,20 +21,18 @@ use aeon_canonical::{
 use aeon_core::{
     AssignmentEvent, AttributeValue, BehaviorMode, CompileOptions, DatatypePolicy, Diagnostic,
     ExportTelexOptions, NullLiteralMode, PathSegment, PortableAesCompatibilityEvent,
-    PortableAesCompatibilityOptions, ReferenceSegment, VERSION, Value, aeon_compile_limits,
-    export_telex, finalization_limits, format_path, legacy::compile as compile_legacy,
-    load_aeonic_limits, normalize_number_literal, project_revised_document_events, telex_limits,
+    PortableAesCompatibilityOptions, ReferenceSegment, TelexEdition, VERSION, Value,
+    aeon_compile_limits, export_telex_legacy, finalization_limits, format_path,
+    legacy::compile as compile_legacy, load_aeonic_limits, normalize_number_literal,
+    project_revised_document_events, telex_limits,
 };
 #[cfg(test)]
 use aeon_core::{PortableAesEvent, project_portable_events};
 use aeon_finalize::{
     FinalizeMode, FinalizeOptions, FinalizePortableJsonOptions, FinalizeScope, Materialization,
-    finalize_json, finalize_map, finalize_portable_json, value_to_ast_json,
+    finalize_json, finalize_map, finalize_portable_json_with_edition, value_to_ast_json,
 };
-use aes_telex::{
-    ClarifierKind, TelexLimits, TelexRecord, encode_telex_with_projection_and_limits,
-    parse_telex_with_limits, validate_telex_records_with_projection_and_limits,
-};
+use aes_telex::{ClarifierKind, TelexLimits, TelexRecord};
 use ed25519_dalek::pkcs8::{DecodePrivateKey, DecodePublicKey};
 use ed25519_dalek::{Signature, Signer, SigningKey, Verifier, VerifyingKey};
 use serde::{Deserialize, Serialize};
@@ -139,7 +135,7 @@ fn run(args: Vec<String>) -> Result<ExitCode, String> {
 }
 
 fn telex(args: &[String]) -> Result<ExitCode, String> {
-    const USAGE: &str = "Usage: aeon telex <decode|canonicalize|materialize> <file> [--limits-file <path>] [--scope <payload|header|full>] [--strict|--loose] [--max-materialized-weight <n>] [--max-reference-depth <n>]";
+    const USAGE: &str = "Usage: aeon telex <decode|canonicalize|materialize> <file> [--target header-prose|legacy] [--limits-file <path>] [--scope <payload|header|full>] [--strict|--loose] [--max-materialized-weight <n>] [--max-reference-depth <n>]";
     let Some(action @ ("decode" | "canonicalize" | "materialize")) =
         args.first().map(String::as_str)
     else {
@@ -176,10 +172,16 @@ fn telex(args: &[String]) -> Result<ExitCode, String> {
         };
     let source =
         fs::read_to_string(file).map_err(|error| format!("failed to read {file}: {error}"))?;
-    let parsed = parse_telex_with_limits(&source, &limits)
+    let edition = if header_prose_target(args)? {
+        TelexEdition::Revised
+    } else {
+        TelexEdition::Legacy
+    };
+    let parsed = edition
+        .parse(&source, &limits)
         .map_err(|error| format!("[{}] {}", error.code, error.detail))?;
     let validate = || {
-        validate_telex_records_with_projection_and_limits(
+        edition.validate(
             &parsed.records,
             &parsed.profile,
             parsed.projection.as_deref(),
@@ -188,19 +190,13 @@ fn telex(args: &[String]) -> Result<ExitCode, String> {
         )
     };
     if action == "canonicalize" {
-        let document =
-            parsed.projection.is_some() || parsed.records.iter().any(|r| r.contains("header"));
-        if document && let Some(first) = validate().diagnostics.first() {
+        if let Some(first) = validate().diagnostics.first() {
             eprintln!("[{}] {}", first.code, first.message);
             return Ok(ExitCode::from(1));
         }
-        let output = encode_telex_with_projection_and_limits(
-            &parsed.records,
-            parsed.profile_explicit.then_some(parsed.profile.as_str()),
-            parsed.projection.as_deref(),
-            &limits,
-        )
-        .map_err(|error| format!("[{}] {}", error.code, error.detail))?;
+        let output = edition
+            .write(&parsed.into(), &limits)
+            .map_err(|error| format!("[{}] {}", error.code, error.detail))?;
         print!("{output}");
         return Ok(ExitCode::SUCCESS);
     }
@@ -237,7 +233,7 @@ fn telex(args: &[String]) -> Result<ExitCode, String> {
     let max_reference_depth = optional_numeric_flag_value(args, "--max-reference-depth")
         .map_err(|_| format!("Error: Invalid --max-reference-depth\n{USAGE}"))?
         .or(policy_max_reference_depth);
-    let finalized = finalize_portable_json(
+    let finalized = finalize_portable_json_with_edition(
         &parsed.records,
         FinalizePortableJsonOptions {
             mode,
@@ -249,6 +245,7 @@ fn telex(args: &[String]) -> Result<ExitCode, String> {
             max_reference_depth,
             ..FinalizePortableJsonOptions::default()
         },
+        edition,
     );
     let has_errors = !validation.valid || !finalized.meta.errors.is_empty();
     let output = json!({
@@ -706,17 +703,17 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
             policy.max_attribute_depth = max_attribute_depth;
             policy.max_value_nesting_depth =
                 max_value_nesting_depth.unwrap_or(policy.max_value_nesting_depth);
-            let limits = telex2::limits(
-                policy,
-                max_generic_depth,
-                max_generic_arguments,
-                max_datatype_components,
-                max_clarifier_values.unwrap_or(1),
-            );
-            match telex2::write(stream, &limits) {
+            policy.max_generic_depth = max_generic_depth;
+            policy.max_generic_arguments = max_generic_arguments;
+            policy.max_datatype_components = max_datatype_components;
+            policy.max_clarifier_values = max_clarifier_values.unwrap_or(1);
+            match TelexEdition::Revised.write(stream, &policy) {
                 Ok(wire) => print!("{wire}"),
                 Err(error) => {
-                    eprintln!("[{}] Failed to encode Telex 2", error.code());
+                    eprintln!(
+                        "[{}] Failed to encode Telex 2: {}",
+                        error.code, error.detail
+                    );
                     return Ok(ExitCode::FAILURE);
                 }
             }
@@ -772,7 +769,7 @@ fn inspect(args: &[String]) -> Result<ExitCode, String> {
             }
             return Ok(ExitCode::from(1));
         }
-        let wire = export_telex(
+        let wire = export_telex_legacy(
             &result.events,
             &ExportTelexOptions {
                 include_headers,
@@ -3113,7 +3110,7 @@ fn print_help() {
         "  finalize <file> [--target header-prose|legacy] [--json|--map] [--recovery] [--strict|--transport|--custom] [--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--max-input-bytes <n>]"
     );
     println!(
-        "  telex <decode|canonicalize|materialize> <file> [--scope <payload|header|full>] [--strict|--loose] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
+        "  telex <decode|canonicalize|materialize> <file> [--target header-prose|legacy] [--scope <payload|header|full>] [--strict|--loose] [--max-materialized-weight <n>] [--max-reference-depth <n>]"
     );
     println!(
         "  bind <file> (--schema <schema.json> | --contract-registry <registry.json>) [--strict|--loose] [--scope <payload|header|full>] [--projected --include-path <$.path>] [--datatype-policy <reserved_only|allow_custom>] [--annotations] [--sort-annotations] [--max-input-bytes <n>]"
@@ -5446,7 +5443,7 @@ mod tests {
         let file = dir.join("sample.telex.aes");
         fs::write(
             &file,
-            "telex.aes=1\n\npath=$.answer\nkind=NumberLiteral\nvalue=42\n",
+            "telex.aes=2\n\npath=$.answer\nkind=NumberLiteral\nvalue=42\n",
         )
         .expect("Telex fixture");
         for action in ["decode", "materialize", "canonicalize"] {
@@ -5474,7 +5471,7 @@ mod tests {
         let limits_file = dir.join("limits.aeon");
         fs::write(
             &file,
-            "telex.aes=1\n\npath=$.answer\nkind=StringLiteral\nvalue=xx\n",
+            "telex.aes=2\n\npath=$.answer\nkind=StringLiteral\nvalue=xx\n",
         )
         .expect("Telex fixture");
         let limits = include_str!("../../../../../test-fixtures/altopelago.aeonic-limits.v1.aeon")
@@ -5507,7 +5504,7 @@ mod tests {
         let file = dir.join("partial.telex.aes");
         fs::write(
             &file,
-            "telex.aes=1\nprofile=aes.partial.v1\n\npath=$.nested.answer\nkind=NumberLiteral\nvalue=42\n",
+            "telex.aes=2\nprofile=aes.partial.v1\n\npath=$.nested.answer\nkind=NumberLiteral\nvalue=42\n",
         )
         .expect("Telex fixture");
         let result = run(vec![

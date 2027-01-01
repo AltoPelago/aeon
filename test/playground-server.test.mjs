@@ -116,12 +116,12 @@ test('real workspace examples compile and retain local identities, references an
   assert.equal(modules.imports['@aeon/lexer'],'/aeon/lexer/dist/index.js');
   const examples=JSON.parse(await readFile(join(defaultRoot,'tools/playground/examples.json'),'utf8'));
   for(const [id,example] of Object.entries(examples)){
-    const result=runRuntime(example.source,{profile:'aeon.gp.profile.v1',mode:example.mode==='transport'?'loose':'strict',datatypePolicy:example.mode==='custom'?'allow_custom':'reserved_only',includeAnnotations:true,output:'json'});
+    const result=runRuntime(example.source,{target:'legacy',profile:'aeon.gp.profile.v1',mode:example.mode==='transport'?'loose':'strict',datatypePolicy:example.mode==='custom'?'allow_custom':'reserved_only',includeAnnotations:true,output:'json'});
     assert.deepEqual(result.meta.errors.filter(e=>e.phase!==8),[],id);
     const canonical=canonicalize(example.source,canonicalOptions({}));assert.deepEqual(canonical.errors,[],id);
     if(id==='full') assert.match(canonical.text,/^aeon:header = /);
   }
-  const ns=readAeonNamespace(examples['empty-keys'].source).namespace;
+  const ns=readAeonNamespace(examples['empty-keys'].source, {target:'legacy'}).namespace;
   const {resolveAddress}=await import('../implementations/typescript/packages/parser/node_modules/@altopelago/sansa/src/index.js');
   const positional=resolveAddress('$.[""].[""]',ns),identity=resolveAddress('$.\\empty\\.[""]',ns);
   assert.equal(positional.ok,true);assert.equal(identity.ok,true);assert.equal(identity.bindings[0],positional.bindings[0]);
@@ -134,16 +134,16 @@ test('guided profile edits preserve surrounding source and change the sample com
   const source = '// Draft 🧭\r\n' + starter.replaceAll('\n', '\r\n');
   const path = 'generic_admission.reserved_datatypes';
   const index = indexProfileSource(source, { parse, tokenize });
-  const starting = loadProfileContract(source);
+  const starting = loadProfileContract(source, { target: 'legacy' });
   const edited = writeProfileField(source, index, path, starting.genericAdmission.reservedDatatypes.filter(name => name !== 'symbol'));
   assert.equal(edited, source.replace(', "symbol"]', ']'));
   assert.equal(writeProfileField(source, index, path, starting.genericAdmission.reservedDatatypes), source);
 
   const sample = 'duration:symbol<time> = |1min|';
-  assert.deepEqual(compile(sample, { profile: createProfile(starting) }).meta?.errors ?? [], []);
-  const profile = createProfile(loadProfileContract(edited));
-  assert.equal(compile(sample, { profile }).meta.errors[0]?.code, 'PROFILE_DATATYPE_GENERIC_NOT_ALLOWED');
-  assert.deepEqual(compile('duration:symbol = |1min|', { profile }).meta?.errors ?? [], []);
+  assert.deepEqual(compile(sample, { target: 'legacy', profile: createProfile(starting) }).meta?.errors ?? [], []);
+  const profile = createProfile(loadProfileContract(edited, { target: 'legacy' }));
+  assert.equal(compile(sample, { target: 'legacy', profile }).meta.errors[0]?.code, 'PROFILE_DATATYPE_GENERIC_NOT_ALLOWED');
+  assert.deepEqual(compile('duration:symbol = |1min|', { target: 'legacy', profile }).meta?.errors ?? [], []);
 
   const commented = source.replace('["list",', '[/* keep this */ "list",');
   const commentIndex = indexProfileSource(commented, { parse, tokenize });
@@ -164,24 +164,24 @@ test('guided rule additions and removals retain adjacent comments and valid sepa
     .replace('["node"]\n  binding_node_reserved_arguments', '[/* keep list note */ "node",]\n  binding_node_reserved_arguments')
     .replaceAll('\n', '\r\n');
   const withoutMode = remove(inline, 'mode_default');
-  assert.equal(loadProfileContract(withoutMode).modeDefault, undefined);
+  assert.equal(loadProfileContract(withoutMode, { target: 'legacy' }).modeDefault, undefined);
   assert.match(withoutMode, /\/\* keep default note \*\/ datatype_policy_default/);
 
   const path = 'generic_admission.node_head_datatypes';
   const beforeRemoval = index(withoutMode);
   const withoutName = removeProfileEntry(withoutMode, beforeRemoval, beforeRemoval.fields.get(path).elements[0]);
   assert.match(withoutName, /\[\/\* keep list note \*\/ \]/);
-  assert.deepEqual(loadProfileContract(withoutName).genericAdmission.nodeHeadDatatypes, []);
+  assert.deepEqual(loadProfileContract(withoutName, { target: 'legacy' }).genericAdmission.nodeHeadDatatypes, []);
   const restored = addProfileEntry(withoutName, index(withoutName), path, undefined, 'node');
-  assert.deepEqual(loadProfileContract(restored).genericAdmission.nodeHeadDatatypes, ['node']);
+  assert.deepEqual(loadProfileContract(restored, { target: 'legacy' }).genericAdmission.nodeHeadDatatypes, ['node']);
   assert.doesNotMatch(restored, /(?<!\r)\n/);
 
   const rule = { literal_family: 'StringLiteral', clarifiers: 'none' };
   const withRule = addProfileEntry(restored, index(restored), 'datatype_semantics', 'caption', rule);
   const withAlias = addProfileEntry(withRule, index(withRule), 'datatype_semantics.caption', 'alias_of', 'string');
-  assert.equal(loadProfileContract(withAlias).datatypeSemantics.caption.aliasOf, 'string');
+  assert.equal(loadProfileContract(withAlias, { target: 'legacy' }).datatypeSemantics.caption.aliasOf, 'string');
   assert.equal(remove(withAlias, 'datatype_semantics.caption'), restored);
-  assert.equal(loadProfileContract(remove(restored, 'containers.node')).containers.node, undefined);
+  assert.equal(loadProfileContract(remove(restored, 'containers.node'), { target: 'legacy' }).containers.node, undefined);
 });
 test('composer identifies unsupported reference/address forms without treating quoted punctuation as syntax',async()=>{
   const {tokenize}=await import('../implementations/typescript/packages/lexer/dist/index.js');
@@ -240,7 +240,7 @@ capabilities = { references = true, clones = true }
       '[data-profile-status]': status,
     };
     const profiles = mountProfileControls({querySelector: selector => elements[selector]}, {
-      loadContract: source => createProfile(loadProfileContract(source)),
+      loadContract: source => createProfile(loadProfileContract(source, { target: 'legacy' })),
       onChange() {},
     });
     const choose = async (name, text) => {
@@ -267,6 +267,7 @@ capabilities = { references = true, clones = true }
   ]) {
     controls.select.value = selection;
     const result = runRuntime(document, {
+      target: 'legacy',
       profile: controls.profiles.selectedProfile(), effectiveMode: 'strict', output: 'map',
     });
     assert.deepEqual(result.meta.errors.map(({code}) => code), expected);
@@ -348,14 +349,15 @@ test('all six parser limits are honored by runtime and Canonical', async () => {
   ];
   for (const [option, source, code] of cases) {
     const output = limit => runRuntime(source, {
+      target: 'legacy',
       [option]: limit, profile: 'set.to.eleven.v1', effectiveMode: 'transport',
       includeAnnotations: true, output: 'map',
     });
     assert.equal(output(1).meta.errors[0]?.code, code, option);
-    assert.equal(canonicalize(source, {[option]: 1}).errors[0]?.code, code, option);
+    assert.equal(canonicalize(source, canonicalOptions({[option]: 1})).errors[0]?.code, code, option);
     assert.deepEqual(output(2).meta.errors, [], option);
-    assert.deepEqual(canonicalize(source, {[option]: 2}).errors, [], option);
+    assert.deepEqual(canonicalize(source, canonicalOptions({[option]: 2})).errors, [], option);
   }
-  const typed = runTypedRuntime('x = [[1]]', {schema: {rules: []}, maxValueNestingDepth: 1});
+  const typed = runTypedRuntime('x = [[1]]', {target: 'legacy', schema: {rules: []}, maxValueNestingDepth: 1});
   assert.equal(typed.meta.errors[0]?.code, 'NESTING_DEPTH_EXCEEDED');
 });

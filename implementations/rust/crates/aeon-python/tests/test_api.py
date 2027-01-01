@@ -55,15 +55,15 @@ class CompileTests(unittest.TestCase):
             source = f"telex.aes=1\n\npath=$.a\nkind=NumberLiteral\ndatatype={datatype}\nvalue=0\n"
             with self.subTest(datatype=datatype):
                 with self.assertRaises(aeon.TelexError):
-                    aeon.canonicalize_telex(source)
-                loaded = aeon.load_telex_text(source)
+                    aeon.canonicalize_telex(source, target="legacy")
+                loaded = aeon.load_telex_text(source, target="legacy")
                 self.assertFalse(loaded.ok)
                 self.assertEqual("telex_syntax", loaded.error_kind)
                 with self.assertRaises(aeon.TelexError):
                     loaded.require_ok()
         source = f"telex.aes=1\n\npath=$.a\nkind=NumberLiteral\ndatatype={fixtures['valid_datatype']}\nvalue=0\n"
-        self.assertEqual(source, aeon.canonicalize_telex(source))
-        loaded = aeon.load_telex_text(source)
+        self.assertEqual(source, aeon.canonicalize_telex(source, target="legacy"))
+        loaded = aeon.load_telex_text(source, target="legacy")
         self.assertTrue(loaded.ok)
         self.assertEqual({"a": 0}, loaded.document)
 
@@ -99,7 +99,7 @@ class CompileTests(unittest.TestCase):
                 source = context["before"] + fixture["literal"] + context["after"]
                 with self.subTest(source=source):
                     self.assertTrue(aeon.compile(source).ok)
-                    result = aeon.compile('aeon:profile="aeon.gp.profile.v1"\n' + source)
+                    result = aeon.compile('aeon:profile="aeon.gp.profile.v1"\n' + source, target="legacy")
                     self.assertEqual(fixture["base"] is not None, result.ok, result.errors)
                     self.assertEqual([] if result.ok else ["PROFILE_DATATYPE_CLARIFIER_INVALID"], [e.code for e in result.errors])
 
@@ -166,7 +166,8 @@ class CompileTests(unittest.TestCase):
                 loaded.require_ok()
 
     def test_private_extension_identifies_sofia_engine(self) -> None:
-        self.assertEqual(_native.ENGINE, "sofia")
+        self.assertEqual(_native.ENGINE, "header-prose")
+        self.assertEqual(_native.LEGACY_ENGINE, "sofia")
 
     def test_private_cts_hook_accepts_conformance_options(self) -> None:
         payload = json.loads(

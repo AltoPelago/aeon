@@ -104,7 +104,14 @@ and discards the legacy `containers.object.unique_keys` and
 `containers.node.unique_attributes` booleans. New container records can omit
 both fields.
 
-Run `pnpm test:cts:gp:next` from `implementations/typescript` to test the
+The historical GP draft still includes directly bound node assignments.
+Replay it on the pre-node-change CI baseline `0431fcde` with CTS `d63e5713`
+and specs `f236adf0`. Selecting legacy headers alone does not restore the
+removed node grammar. Use the paired header/prose `profile` snapshot for
+current admission checks.
+
+On that historical baseline run `pnpm test:cts:gp:next` from
+`implementations/typescript` to test the
 official artifact alongside the built-in TypeScript and WASM profiles against
 the same draft cases. `AEONITE_SPECS_ROOT` and `AEONITE_CTS_ROOT` can select the
 local specs checkout and CTS manifest directory. The runner verifies the

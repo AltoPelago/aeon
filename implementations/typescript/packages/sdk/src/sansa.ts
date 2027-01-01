@@ -317,6 +317,8 @@ export function readAeonNamespace(
     const summary = result.compile.errors.map((error) => `${error.code}: ${error.message}`).join('\n');
     throw new Error(`AEON compile failed with ${result.compile.errors.length} error(s):\n${summary}`);
   }
+  const claimError = result.compile.inspection?.claimError;
+  if (claimError) throw new Error(`AEON declared mode claim failed: ${claimError.code} at ${claimError.path}`);
   return {
     ...result,
     eventsByPath: indexEventsByPath(result.compile.events),

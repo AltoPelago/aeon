@@ -6,10 +6,7 @@ use std::str::FromStr;
 use aeon_core::{
     Diagnostic, RadixBaseResolution, radix_digit_value, resolve_radix_base_from_components,
 };
-use aes_telex::{
-    AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, TelexLimits, TelexRecord,
-    validate_telex_records_with_projection_and_limits,
-};
+use aes_telex::{AEON_DOCUMENT_PROJECTION, COMPLETE_AES_PROFILE, TelexLimits, TelexRecord};
 use serde_json::{Map, Number, Value as JsonValue};
 
 use crate::{FinalizeJsonResult, FinalizeMeta, FinalizeMode, FinalizeScope, WeightError};
@@ -86,19 +83,29 @@ const RESERVED_OBJECT_KEYS: &[&str] = &[
     "prototype",
 ];
 
-/// Materialize a complete flat AES stream directly into the JSON output
+/// Materialize a historical Telex 1 stream directly into the JSON output
 /// profile, without reconstructing a parser AST or legacy assignment events.
 #[must_use]
 pub fn finalize_portable_json(
     records: &[TelexRecord],
     options: FinalizePortableJsonOptions,
 ) -> FinalizeJsonResult {
+    finalize_portable_json_with_edition(records, options, aeon_core::TelexEdition::Legacy)
+}
+
+/// Validate the selected vocabulary and materialize a complete flat stream.
+#[must_use]
+pub fn finalize_portable_json_with_edition(
+    records: &[TelexRecord],
+    options: FinalizePortableJsonOptions,
+    edition: aeon_core::TelexEdition,
+) -> FinalizeJsonResult {
     let registered = options
         .registered_fields
         .iter()
         .map(String::as_str)
         .collect::<Vec<_>>();
-    let validation = validate_telex_records_with_projection_and_limits(
+    let validation = edition.validate(
         records,
         &options.profile,
         options.projection.as_deref(),
@@ -272,7 +279,7 @@ fn materialize_record_with_receiver(
     let kind = record.get("kind").unwrap_or("");
     let value = record.get("value").unwrap_or("");
     match kind {
-        "StringLiteral" => JsonValue::String(value.to_owned()),
+        "StringLiteral" | "ProseLiteral" => JsonValue::String(value.to_owned()),
         "NumberLiteral" => number_value(value, output_path, ctx),
         "InfinityLiteral" | "NaNLiteral" => {
             let code = if kind == "NaNLiteral" {

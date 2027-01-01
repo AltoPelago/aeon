@@ -1171,7 +1171,7 @@ mod tests {
     #[test]
     fn full_telex_namespace_resolves_reference_forms_in_the_body_plane() {
         let wire = concat!(
-            "telex.aes=1\nprojection=aeon.document.v1\n",
+            "telex.aes=2\nprojection=aeon.document.v1\n",
             "\nheader=$.[\"aeon:link\"]\nkind=PointerReference\nvalue=$.target\n",
             "\nheader=$.[\"aeon:copy\"]\nkind=CloneReference\nvalue=$.target\n",
             "\npath=$.target\nkind=StringLiteral\nvalue=body\n",
@@ -1246,7 +1246,7 @@ mod tests {
     #[test]
     #[cfg(feature = "sansa")]
     fn telex_query_equality_keeps_sparse_indexes_inside_nested_containers() {
-        let mut wire = String::from("telex.aes=1\n");
+        let mut wire = String::from("telex.aes=2\n");
         for (name, kind, child) in [
             ("left", "ListNode", "[2]"),
             ("equal", "ListNode", "[2]"),
@@ -1329,7 +1329,8 @@ mod tests {
                     fixture["id"], export.encode_error
                 )
             });
-            let telex_document = load_telex_graph_str(&wire, &limits).expect("load fixture graph");
+            let telex_document =
+                crate::load_telex_graph_str_legacy(&wire, &limits).expect("load fixture graph");
             assert_eq!(document.input(), DocumentInput::AeonSource);
             assert_eq!(telex_document.input(), DocumentInput::CompleteTelex);
             assert_eq!(telex_document.profile(), document.profile());

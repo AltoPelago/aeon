@@ -1,4 +1,5 @@
 import type { AssignmentEvent, Mode } from '@altopelago/aeon-aes';
+import type { GrammarTarget } from '@altopelago/aeon-core';
 import type { Span } from '@altopelago/aeon-lexer';
 import type { CLARIFIER_VALUE_KINDS } from './clarifier-rules.js';
 
@@ -29,8 +30,9 @@ export interface CompileOptions {
     readonly registry?: ProfileRegistry;
     /** Controls diagnostic recovery. */
     readonly mode?: 'strict' | 'loose';
+    /** Source grammar. Defaults to header-prose. */
+    readonly target?: GrammarTarget;
     /** Trusted AEON behavior mode, ahead of profile defaults and document headers. */
-    readonly target?: 'header-prose';
     readonly effectiveMode?: Mode;
     readonly datatypePolicy?: 'reserved_only' | 'allow_custom';
     readonly maxInputBytes?: number;
@@ -46,7 +48,7 @@ export interface CompileOptions {
 
 export interface CompileCtx {
     readonly strict: boolean;
-    readonly target?: 'header-prose';
+    readonly target?: GrammarTarget;
     readonly effectiveMode?: Mode;
     readonly datatypePolicy?: 'reserved_only' | 'allow_custom';
     readonly maxAttributeDepth: number;
