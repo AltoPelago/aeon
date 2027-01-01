@@ -979,6 +979,18 @@ describe('AEON CLI output contract', () => {
             assert.ok(payload.validation.diagnostics.some(({ counter }) => counter === 'max_string_codepoints'));
         });
 
+        it('rejects prose on the Telex 1 materialization path without emitting its value', async (t) => {
+            const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-telex-prose-'));
+            t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+            const file = path.join(dir, 'stream.telex.aes');
+            fs.writeFileSync(file, 'telex.aes=1\n\npath=$.x\nkind=ProseLiteral\nvalue=hello\n');
+            const result = await runCli(['telex', 'materialize', file]);
+            assert.equal(result.code, 1);
+            const { document, meta } = JSON.parse(result.stdout);
+            assert.deepEqual(document, {});
+            assert.equal(meta.errors[0].code, 'AES_UNKNOWN_KIND');
+        });
+
         it('materializes complete Telex input', async () => {
             const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aeon-cli-telex-materialize-'));
             const file = path.join(dir, 'stream.telex.aes');

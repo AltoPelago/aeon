@@ -539,6 +539,7 @@ function telex(args: string[]): void {
         const validation = validate();
         if (action === 'materialize') {
             const finalized = finalizePortableJson(parsed.records, {
+                target: 'legacy',
                 profile: parsed.profile,
                 projection: parsed.projection,
                 mode,
@@ -609,6 +610,7 @@ function film(args: string[]): void {
         });
         if (action === 'materialize') {
             const finalized = finalizePortableJson(decoded.records, {
+                target: 'legacy',
                 profile: decoded.profile,
                 projection: decoded.projection,
                 mode,

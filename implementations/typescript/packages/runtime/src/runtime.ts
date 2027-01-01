@@ -540,6 +540,7 @@ export function runTelexRuntime(input: string, options: TelexRuntimeOptions = {}
     const finalized = finalizePortableJson(parsed.records, {
         ...(effectiveLimits?.finalization ?? {}),
         ...options,
+        target: 'legacy',
         profile: parsed.profile,
         projection: parsed.projection,
         mode,
@@ -632,6 +633,7 @@ export function runFilmRuntime(input: Uint8Array, options: FilmRuntimeOptions = 
         ...(effectiveLimits?.aes ?? {}),
         ...options,
         ...runtimeFilmAesValidationOptions(options),
+        target: 'legacy',
         profile: decoded.profile,
         projection: decoded.projection,
         mode,

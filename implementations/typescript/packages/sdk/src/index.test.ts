@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { loadAeonicLimits } from '@altopelago/aeon-core';
+import { finalizePortableJson } from '@altopelago/aeon-finalize';
 import { canonicalize } from '@altopelago/aeon-canonical';
 import {
   aeonToTelex, canonicalizeHeaderProse, gpCoveredBytes, decodeTelex2, encodeFilm2, decodeFilm2,
@@ -100,6 +101,20 @@ test('shares the empty node binding key with ordinary bindings in named scopes',
   for (const source of ['<>', '<``>']) {
     assert.deepEqual(readAeon(source).compile.errors.map(error => error.code), ['SYNTAX_ERROR']);
   }
+});
+
+test('projects decoded Telex 2 prose while Telex 1 still rejects it', () => {
+  const { telex } = aeonToTelex(':x=>`  Header`\nx=>`  hello`\nraw=`  hello`', { includeHeaders: true });
+  assert.ok(telex);
+  const { events, context } = decodeTelex2(Buffer.from(telex), { nodes: 'tagged' });
+  assert.deepEqual(finalizePortableJson(events, { ...context, scope: 'full' }), {
+    document: { header: { x: 'Header' }, payload: { x: 'hello', raw: '  hello' } },
+  });
+
+  const legacy = readTelexDocument('telex.aes=1\n\npath=$.x\nkind=ProseLiteral\nvalue=hello\n');
+  assert.equal(legacy.validation.diagnostics[0]?.code, 'AES_UNKNOWN_KIND');
+  assert.equal(legacy.finalized.meta?.errors?.[0]?.code, 'AES_UNKNOWN_KIND');
+  assert.deepEqual(legacy.finalized.document, {});
 });
 
 test('requires a present node tag in Telex and enforces named key agreement', () => {
