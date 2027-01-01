@@ -2051,7 +2051,13 @@ mod tests {
 
     #[test]
     fn file_loaders_count_utf8_bytes() {
-        let path = std::env::temp_dir().join(format!("aeon-read-{}", std::process::id()));
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system clock after epoch")
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("aeon-read-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).expect("reserve a fresh file loader fixture directory");
+        let path = dir.join("input");
         let source = r#"name="é""#;
         fs::write(&path, source).expect("write UTF-8 source fixture");
         let mut options = LoadOptions::default();
@@ -2085,6 +2091,7 @@ mod tests {
             "é"
         );
         fs::remove_file(path).expect("remove file loader fixture");
+        fs::remove_dir(dir).expect("remove empty file loader fixture directory");
     }
 
     #[test]
