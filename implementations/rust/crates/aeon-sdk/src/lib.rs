@@ -2053,12 +2053,12 @@ mod tests {
     fn file_loaders_count_utf8_bytes() {
         let path = std::env::temp_dir().join(format!("aeon-read-{}", std::process::id()));
         let source = r#"name="é""#;
-        fs::write(&path, source).unwrap();
+        fs::write(&path, source).expect("write UTF-8 source fixture");
         let mut options = LoadOptions::default();
         options.compile.max_input_bytes = Some(source.len());
         assert_eq!(
             load_file::<JsonValue, _>(&path, options.clone())
-                .unwrap()
+                .expect("load source at exact byte limit")
                 .document["name"],
             "é"
         );
@@ -2067,7 +2067,7 @@ mod tests {
             Err(AeonLoadError::Compile(errors)) if errors[0].code == "INPUT_SIZE_EXCEEDED"));
 
         let wire = "telex.aes=2\n\npath=$.name\nkind=StringLiteral\nvalue=é\n";
-        fs::write(&path, wire).unwrap();
+        fs::write(&path, wire).expect("write UTF-8 Telex fixture");
         let mut options = TelexLoadOptions::default();
         options.finalize.limits.max_input_bytes = wire.len() - 1;
         assert!(
@@ -2080,11 +2080,11 @@ mod tests {
         });
         assert_eq!(
             load_telex_file::<JsonValue, _>(&path, options)
-                .unwrap()
+                .expect("load Telex at exact byte limit")
                 .document["name"],
             "é"
         );
-        fs::remove_file(path).unwrap();
+        fs::remove_file(path).expect("remove file loader fixture");
     }
 
     #[test]
