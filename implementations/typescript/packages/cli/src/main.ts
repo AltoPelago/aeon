@@ -2272,7 +2272,10 @@ function resolveDepthOption(args: string[], flag: string): number | undefined | 
 
 function failInputByteLimit(actualBytes: number, maxInputBytes: number): never {
     const message = `Input size ${actualBytes} bytes exceeds configured limit of ${maxInputBytes} bytes`;
-    if (headerProse && command === 'finalize') {
+    if (headerProse && command === 'inspect' && args.includes('--json') && !args.includes('--annotations-only')) {
+        const error = { code: 'INPUT_SIZE_EXCEEDED', path: '$', span: null, phaseLabel: 'Input Validation', message };
+        fs.writeSync(1, JSON.stringify({ events: [], errors: [error], inspection: null }) + '\n');
+    } else if (headerProse && command === 'finalize') {
         const error = { level: 'error', code: 'INPUT_SIZE_EXCEEDED', message, phase: 0 };
         fs.writeSync(1, JSON.stringify({ document: null, meta: { errors: [error] } }, null, 2) + '\n');
     } else {

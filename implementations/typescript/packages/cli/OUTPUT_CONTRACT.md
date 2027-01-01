@@ -210,6 +210,11 @@ Standard revised inspection includes the selected policy, version support and cl
 { "events": [...], "errors": [...], "inspection": {...} }
 ```
 
+When revised JSON inspection rejects an oversized file before compilation,
+`inspection` is null, `events` is empty and `errors` contains `INPUT_SIZE_EXCEEDED`.
+No projection or annotation data is available at this point. Annotations-only
+output retains the plain stderr failure.
+
 ### 7.2 Determinism
 
 - No timestamps

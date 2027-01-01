@@ -222,3 +222,15 @@ native event model supplies only their owner's range; named bindings and node
 heads retain their exact source spans.
 
 The crate is part of the [AltoPelago AEON project](https://github.com/AltoPelago/aeon).
+
+## File input budgets
+
+`load_file` uses `options.compile.max_input_bytes` (unbounded by default).
+`load_telex_file` applies the same codec selection as `load_telex_str`, including
+the explicit whole-codec override, common policy and compatibility settings.
+The default Telex cap is 67,108,864 bytes. With a cap N the file reader takes
+at most N + 1 raw bytes before UTF-8 decoding. Overflow takes precedence over
+malformed UTF-8 and reports the first observed excess byte, even on larger files.
+The source error is `Compile` with `INPUT_SIZE_EXCEEDED`. Telex returns
+`TelexSyntax` with counter `max_input_bytes`. These limits cover document input
+only. Schema files, caller-owned strings and downstream allocations are separate.

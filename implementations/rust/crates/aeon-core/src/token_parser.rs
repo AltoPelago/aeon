@@ -3007,7 +3007,7 @@ literal = ~true.off"#,
 
     #[test]
     #[ignore = "run with npm run test:sofia:differential"]
-    fn parser_selector_matches_full_baseline_corpus() {
+    fn parser_selector_matches_tagged_corpus() {
         use sha2::{Digest, Sha256};
 
         let repository_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -3024,6 +3024,7 @@ literal = ~true.off"#,
         )
         .expect("parse Sofia corpus manifest");
         let cases = manifest["cases"].as_array().expect("manifest cases array");
+        assert_eq!(cases.len(), 17, "incomplete frozen Sofia manifest");
         let limits = ParserLimits::new(256, 1, 1, 1, 32, 64);
 
         for case in cases {
@@ -3059,6 +3060,12 @@ literal = ~true.off"#,
                 "frozen corpus bytes drifted for case {id}",
             );
 
+            // Apply only the two tagged-node migrations after verifying the frozen bytes.
+            let source = match id {
+                "ecosystem-site" => source.replacen("page:node = <page(", "<page:node(", 1),
+                "wide-node-20000" => source.replacen("root:node = <row(", "<row:node(", 1),
+                _ => source,
+            };
             let baseline = parse_document_from_tokens_with_implementation(
                 &source,
                 limits,

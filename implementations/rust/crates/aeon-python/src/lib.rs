@@ -830,6 +830,10 @@ fn compile_telex_profile(
 #[pymodule]
 #[pyo3(name = "_native")]
 fn native(module: &Bound<'_, PyModule>) -> PyResult<()> {
+    module.add(
+        "TELEX_MAX_INPUT_BYTES",
+        aes_telex::TelexLimits::default().max_input_bytes,
+    )?;
     module.add("ENGINE", "header-prose")?;
     module.add("LEGACY_ENGINE", "sofia")?;
     module.add_class::<PyPosition>()?;
