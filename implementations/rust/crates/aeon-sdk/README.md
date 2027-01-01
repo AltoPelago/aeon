@@ -126,9 +126,11 @@ AEOS entrypoints and legacy host denials. Stable capability/CTS claims and
 release qualification remain separate.
 
 The `sansa_document` module projects an immutable `AeonDocument` as cheap,
-cloneable binding handles. It matches the TypeScript AEON namespace contract
-for payload, header, and full-document scopes, including attributes, node-head
-topology, datatype metadata, references, and lossless numeric lexemes.
+cloneable binding handles. It retains attributes, node-head topology, datatype
+metadata, references and lossless numeric lexemes. In the Rust full-document
+graph, use `$.body.x` and `$.header.x` for identically named members.
+The revised TypeScript namespace instead uses `$.x` and `$.<"aeon">.x`.
+Select the payload or header scope to address that plane directly in Rust.
 
 Enable the optional `sansa` feature to connect that graph to the independent
 `altopelago-sansa-runtime` crate. The adapter then exposes stable SANSA Address,
@@ -137,7 +139,7 @@ Query inside AEON:
 
 ```toml
 [dependencies]
-altopelago-aeon = { version = "0.17", features = ["sansa"] }
+altopelago-aeon = { version = "=0.22.0-rc.1", features = ["sansa"] }
 ```
 
 For standalone positional Resolve, call
