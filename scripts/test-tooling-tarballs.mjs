@@ -45,7 +45,8 @@ function recordTarball(name, version, file, expectedIntegrity) {
 try {
   mkdirSync(artifacts);
   const sourceArchive = join(runRoot, 'input.tar');
-  const control = process.env.AEON_PROVIDER === 'control';
+  const parser = readJson(join(sourcePackages, 'parser/package.json'));
+  const control = parser.version === '0.19.0';
   const siblings = ['aeon-tooling', 'aes', 'aeonite-cts'];
   if (control) siblings.push('sansa');
   for (const sibling of siblings) {
@@ -76,8 +77,8 @@ try {
     const lock = readJson(join(tooling, 'scripts/ci/aeon-compatibility/package-lock.json'));
     registryInputs[sansa] = lock.packages[`node_modules/${sansa}`];
   } else {
-    const version = readJson(join(sourcePackages, 'parser/package.json')).dependencies[sansa];
-    const lock = readFileSync(join(sourcePackages, '../pnpm-lock.yaml'), 'utf8');
+    const version = parser.dependencies[sansa];
+    const lock = readFileSync(join(sourcePackages, '../pnpm-lock.yaml'), 'utf8').replaceAll('\r\n', '\n');
     const entry = lock.split(`  '${sansa}@${version}':\n`)[1];
     const integrity = entry?.match(/^    resolution: \{integrity: (sha512-[^}]+)\}/)?.[1];
     registryInputs[sansa] = { version, integrity };

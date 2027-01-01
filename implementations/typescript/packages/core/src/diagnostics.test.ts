@@ -19,6 +19,16 @@ test('large diagnostic batches preserve order and spans on a small stack', () =>
                 assert.equal(error.span.start.offset, index * width);
                 assert.equal(error.span.end.offset, (index + 1) * width);
             }
+
+            const size = 13_000;
+            const list = '[' + Array(size).fill(':number="a"').join(',') + ']';
+            const result = compile('x:list=[' + list + ',' + list + ']', { target });
+            assert.equal(result.events.length, 0);
+            assert.equal(result.errors.length, size * 2);
+            for (const [index, error] of result.errors.entries()) {
+                assert.equal(error.code, 'DATATYPE_LITERAL_MISMATCH');
+                assert.equal(error.path, '$.x[' + Math.floor(index / size) + '][' + (index % size) + ']');
+            }
         }
     `;
     execFileSync(process.execPath, ['--stack-size=192', '--input-type=module', '-e', script]);

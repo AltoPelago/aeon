@@ -115,23 +115,27 @@ pnpm --filter @altopelago/aeon-wasm build:wasm
 
 The [TypeScript Tooling workflow](../../.github/workflows/typescript-tooling-compatibility.yml)
 builds the tested checkout and the exact 0.19.0 release source in separate
-lanes. Each lane packs the TypeScript packages used by Tooling, verifies the
-SANSA and YAML tarballs against the pinned Tooling locks, and installs the
-runtime graph declared by the packed manifests offline into a fresh consumer.
-It runs the pinned Projected
-AEON and format-adapter suites with zero skips, including ASP fixture replay,
-reference failures, and provenance byte parity.
+lanes. Each lane packs the TypeScript packages used by Tooling, checks YAML
+against the pinned Tooling lock, and installs the packed runtime graph
+offline into a fresh consumer.
+The current lane verifies SANSA against AEON’s pnpm lock and uses the installed
+package for sibling imports. The 0.19.0 control uses Tooling’s SANSA lock and
+the historical SANSA checkout for sibling imports.
+
+Both lanes run the pinned Projected AEON and format-adapter suites with zero
+skips, including ASP fixture replay, reference failures and provenance byte
+parity.
 
 For a local run, build the provider with the commands in the workflow. Place
-the four pinned Tooling, SANSA, AES, and Aeonite CTS checkouts in an inputs
-directory under the names used by the workflow. The runner uses the committed
-tree of each input checkout. From the AEON repo root, run:
+the workflow’s pinned `aeon-tooling`, `aes` and `aeonite-cts` checkouts in an
+inputs directory for each lane. Add the pinned `sansa` checkout for the
+control. The runner selects the lane from the provider’s parser version
+and uses each input’s committed tree. From the AEON repo root, run
 
 ```bash
-node scripts/test-tooling-tarballs.mjs . /path/to/inputs
+node scripts/test-tooling-tarballs.mjs . /path/to/current-inputs
+node scripts/test-tooling-tarballs.mjs /path/to/built-0.19.0 /path/to/control-inputs
 ```
-
-Pass the built 0.19.0 checkout as the first argument to repeat the control lane.
 
 ## Common Paths
 

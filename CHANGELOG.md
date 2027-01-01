@@ -15,8 +15,9 @@ repositories.
   at 0.17.0 and the WebAssembly package outside the release.
 - Preserve prose values and omitted datatype annotations in TypeScript
   portable JSON using the revised AES vocabulary.
-- Return ordered TypeScript Core diagnostics for large invalid inputs
-  without exceeding the JavaScript argument limit.
+- Preserve diagnostic order when TypeScript Core combines large batches
+  from compilation phases and validates nested typed values and annotations
+  without spreading those diagnostics into function arguments.
 
 ## 0.22.0-rc.1 - 2027-01-01
 
