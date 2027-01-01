@@ -139,7 +139,7 @@ Query inside AEON:
 
 ```toml
 [dependencies]
-altopelago-aeon = { version = "=0.22.0-rc.1", features = ["sansa"] }
+altopelago-aeon = { version = "=0.22.0-rc.2", features = ["sansa"] }
 ```
 
 For standalone positional Resolve, call

@@ -8,13 +8,13 @@ For cross-repo branching and per-implementation release strategy, see
 
 ## Scope
 
-For `0.22.0-rc.1`, stage the exact SANSA npm `0.18.0-rc.1` and AES Telex
-crate `0.6.0-rc.1` first. Public builds require both provider versions in
-their respective registries. Keep Rust SANSA on `0.17.0`. Package Core,
+For `0.22.0-rc.2`, install SANSA npm `0.18.0-rc.1` and AES Telex
+`0.6.0-rc.1` from their public registries using the frozen pnpm and Cargo
+locks. The local RC1 rehearsal used a different AES archive checksum. Keep Rust SANSA on `0.17.0`. Package Core,
 document, AEOS, Finalize and the SDK in that order and exercise the installed
 facade with and without `sansa`. Check the Rust-backed `altopelago-aeon`
 wheel separately from the local pure Python `aeon-python` CLI. Both use
-the Python version `0.22.0rc1`.
+the Python version `0.22.0rc2`.
 
 Build all 18 public npm packages and use `next` for prereleases. Hold
 `@altopelago/aeon-wasm` out of the publisher and clean release installation

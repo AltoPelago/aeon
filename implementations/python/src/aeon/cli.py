@@ -72,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Error: --gp-covered requires revised fmt without --write", file=sys.stderr)
         return 2
     if command in {"version", "--version", "-v"}:
-        print("aeon-python 0.22.0-rc.1")
+        print("aeon-python 0.22.0-rc.2")
         return 0
     if command == "fmt":
         return fmt(args[1:])

@@ -47,16 +47,9 @@ jobs:
       - name: Reject install-time lifecycle scripts
         run: node ./scripts/check-typescript-lifecycle-scripts.mjs
 
-      - name: Checkout reviewed sansa candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AltoPelago/sansa
-          ref: bc822d81f7e7426fbc21fb469a352974cf7187dd
-          path: candidate-sansa
-          persist-credentials: false
-      - name: Install frozen TypeScript dependencies with staged SANSA
+      - name: Install frozen TypeScript dependencies
         working-directory: implementations/typescript
-        run: node ../../scripts/install-rc-typescript.mjs "$GITHUB_WORKSPACE/candidate-sansa"
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
   rust-advisory-scan:
     runs-on: ubuntu-latest
@@ -79,17 +72,6 @@ jobs:
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.93.1
-
-      - name: Checkout reviewed aes candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AltoPelago/aes
-          ref: 3a655bfe306b8dcb880f65710f1f05f8ef9c9e9f
-          path: candidate-aes
-          persist-credentials: false
-      - name: Stage the checksum-locked AES crate
-        working-directory: .
-        run: bash scripts/stage-rc-aes.sh "$GITHUB_WORKSPACE/candidate-aes"
 
       - name: Install cargo-audit
         run: cargo install cargo-audit --locked
