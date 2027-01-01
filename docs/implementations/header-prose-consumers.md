@@ -86,11 +86,19 @@ inspection APIs to examine failed claims. The JSON profile still applies to
 selected header values, including symbols. Use `--loose` to allow a symbol
 with a warning. Selecting `--transport` alone keeps the strict JSON profile.
 
-Use matching carrier versions separately. TypeScript and Python source-to-Telex
-helpers emit Telex 2 for revised input. The Rust CLI can emit Telex 2, while
-the Rust SDK still uses the registry Telex 1 codec. It reports an encoding
-error for prose. Standalone carrier readers, private bindings and deployed
-applications require separate qualification.
+Use matching carrier versions separately. TypeScript, Rust and pure Python
+source-to-Telex helpers emit Telex 2 for revised input. The Rust SDK reads
+Telex 2 by default. For Telex 1 use `TelexLoadOptions` with
+`edition: TelexEdition::Legacy` or the explicit legacy graph reader.
+The Rust CLI uses `--target legacy` for historical source. Standalone carrier
+readers, private bindings and deployed applications require separate qualification.
+
+The Python API names above refer to the pure Python distribution. The
+[Rust-backed CPython wheel](../../implementations/rust/crates/aeon-python/README.md)
+has its own `target="header-prose"` default for compilation, loading and
+canonicalization. Its Telex 2 writer includes the header plane. Use
+`target="legacy"` for Sofia and Telex 1. The private adapters and Pytonic
+remain historical. Neither Python distribution offers a Film 2 endpoint.
 
 ## Validation boundaries
 
@@ -118,7 +126,7 @@ Starting a union moves the value restrictions into its first case. Presence, sel
 
 ## TypeScript consumers
 
-- Pass `target: 'header-prose'` to the profile compiler, profile contract loader, runtime or generated binder. The SDK reader already defaults to this target. The profile/runtime `mode` selects error handling. `effectiveMode` sets external processing policy. The document keeps its claim.
+- The profile compiler, profile contract loader, runtime, typed binder and SDK default to `header-prose`. Use `target: 'legacy'` to replay historical input. CLI `bind` retains the historical grammar. The profile/runtime `mode` selects error handling. `effectiveMode` sets external processing policy. The document keeps its claim.
 - For schema parsing and inference, pass `{ compileOptions: { target: 'header-prose' } }`. A generated TypeScript string property represents the materialized value. Retain the returned AES to distinguish prose, regular strings and optional declarations.
 - On `readAeonNamespace`, select `namespace: { scope: 'full' }` to address the header at `$.<"aeon">` and the body at `$`. The header is a local space. It does not shadow a body member named `aeon`.
 - Pass the target to `highlightAeon` or as the language server's `initializationOptions.target`. The server advertises `capabilities.experimental.aeonTarget`. The revised mode supports diagnostics and GP Document namespace label completions. Legacy rewriting, general completion and hover remain disabled.

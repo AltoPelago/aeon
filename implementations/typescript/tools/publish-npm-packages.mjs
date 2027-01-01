@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { npmReleaseTag } from './npm-release-tag.mjs';
+import { isNpmReleasePackage, npmReleaseTag } from './npm-release-tag.mjs';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -68,7 +68,7 @@ function discoverPackages() {
       const manifest = readJson(join(dir, 'package.json'));
       return { dir, manifest };
     })
-    .filter(({ manifest }) => manifest.private !== true);
+    .filter(({ manifest }) => isNpmReleasePackage(manifest));
 }
 
 function sortByLocalDependencies(packages) {

@@ -2,6 +2,10 @@
 
 Browser-facing wrapper for the Rust AEON implementation.
 
+The 0.22.0 candidate builds this package for local checks only. Sofia parsing,
+streaming and Telex 1 readers remain historical. Use the explicit
+`canonicalizeHeaderProse` and `gpCoveredBytes` operations for revised source.
+
 The TypeScript package is intentionally thin. It loads the generated `wasm-pack`
 output from `pkg/` and exposes a typed async API for parity playgrounds and
 browser-based conformance checks.

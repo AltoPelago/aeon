@@ -727,9 +727,9 @@ impl AeonSansaBinding {
         let node = self.node();
         let value = node.value();
         match node.representation_kind() {
-            "StringLiteral" | "DateLiteral" | "DateTimeLiteral" | "TimeLiteral"
-            | "WTCDateTimeLiteral" | "HexLiteral" | "RadixLiteral" | "EncodingLiteral"
-            | "SeparatorLiteral" | "SymbolicLiteral" | "ToggleLiteral" => {
+            "StringLiteral" | "ProseLiteral" | "DateLiteral" | "DateTimeLiteral"
+            | "TimeLiteral" | "WTCDateTimeLiteral" | "HexLiteral" | "RadixLiteral"
+            | "EncodingLiteral" | "SeparatorLiteral" | "SymbolicLiteral" | "ToggleLiteral" => {
                 value.map(|value| AeonSansaValue::Text(value.to_owned()))
             }
             "NumberLiteral" => match self.numeric_materialization {
@@ -1083,6 +1083,7 @@ fn semantic_type(kind: &str) -> Option<&'static str> {
 
 fn scalar_kind(kind: &str) -> Option<&'static str> {
     match kind {
+        "ProseLiteral" => Some("string"),
         "NumberLiteral" => Some("number"),
         "NullLiteral" => Some("null"),
         "InfinityLiteral" => Some("infinity"),
@@ -1169,9 +1170,34 @@ mod tests {
     };
 
     #[test]
+    fn prose_keeps_its_text_and_declared_type_across_source_and_telex() {
+        let source = ":x=>`  H`\nx=>`  body`\ny:prose=>`  text`";
+        let mut opts = CompileToTelexOptions::default();
+        opts.telex.include_headers = true;
+        let wire = aeon_to_telex(source, opts).telex.expect("Telex 2");
+        let compiled = AeonDocument::compile(source, CompileOptions::default()).expect("document");
+        let decoded = load_telex_graph_str(&wire, &TelexLimits::default()).expect("graph");
+        for doc in [compiled, decoded] {
+            let ns = AeonSansaNamespace::new(doc, AeonSansaScope::Full, Default::default());
+            for (path, text, datatype) in [
+                ("$.header.x", "H", None),
+                ("$.body.x", "body", None),
+                ("$.body.y", "text", Some("prose")),
+            ] {
+                let binding = ns.at_exact(path).expect("binding");
+                assert_eq!(binding.value(), Some(AeonSansaValue::Text(text.into())));
+                assert_eq!(binding.representation_kind(), "ProseLiteral");
+                assert_eq!(binding.scalar_kind(), Some("string"));
+                assert_eq!(binding.datatype(), datatype);
+                assert_eq!(binding.semantic_type(), datatype);
+            }
+        }
+    }
+
+    #[test]
     fn full_telex_namespace_resolves_reference_forms_in_the_body_plane() {
         let wire = concat!(
-            "telex.aes=1\nprojection=aeon.document.v1\n",
+            "telex.aes=2\nprojection=aeon.document.v1\n",
             "\nheader=$.[\"aeon:link\"]\nkind=PointerReference\nvalue=$.target\n",
             "\nheader=$.[\"aeon:copy\"]\nkind=CloneReference\nvalue=$.target\n",
             "\npath=$.target\nkind=StringLiteral\nvalue=body\n",
@@ -1246,7 +1272,7 @@ mod tests {
     #[test]
     #[cfg(feature = "sansa")]
     fn telex_query_equality_keeps_sparse_indexes_inside_nested_containers() {
-        let mut wire = String::from("telex.aes=1\n");
+        let mut wire = String::from("telex.aes=2\n");
         for (name, kind, child) in [
             ("left", "ListNode", "[2]"),
             ("equal", "ListNode", "[2]"),
@@ -1329,7 +1355,8 @@ mod tests {
                     fixture["id"], export.encode_error
                 )
             });
-            let telex_document = load_telex_graph_str(&wire, &limits).expect("load fixture graph");
+            let telex_document =
+                crate::load_telex_graph_str_legacy(&wire, &limits).expect("load fixture graph");
             assert_eq!(document.input(), DocumentInput::AeonSource);
             assert_eq!(telex_document.input(), DocumentInput::CompleteTelex);
             assert_eq!(telex_document.profile(), document.profile());

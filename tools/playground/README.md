@@ -13,7 +13,8 @@ these two pages and the intentional legacy CLI/LSP denials. Local source or
 Composer/highlighter behavior does not establish deployed website or installed
 editor support.
 
-The playground runtime, Composer and Canonical view still use the legacy grammar.
+The playground runtime, Composer, walkthrough, profile editor and Canonical
+view explicitly select the legacy grammar.
 Use the [Core, SDK or CLI defaults](../../docs/implementations/header-prose-consumers.md)
 to try revised headers and prose.
 

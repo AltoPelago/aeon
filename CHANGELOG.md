@@ -8,6 +8,24 @@ repositories.
 
 ## Unreleased
 
+## 0.22.0-rc.1 - 2027-01-01
+
+Release candidate for the revised [AEON 1.0 header and prose grammar](docs/implementations/header-prose-consumers.md).
+
+- **Breaking change** — Migrate legacy metadata into a leading header and
+  choose prose or an ordinary string according to whitespace semantics.
+  Source readers use the revised grammar by default. Select historical
+  replay explicitly. Checked readers reject
+  failed authored claims. TypeScript's unchecked `readAeon` can return a
+  projection under an external mode alongside a failed claim. Use
+  `readAeonChecked` to require a conforming document.
+- TypeScript runtime, typed bindings and profile loading follow the SDK
+  default. Browser Sofia and editor defaults remain historical.
+- Rust SDK and CLI use the same AES Telex codec. Revised documents use
+  Telex 2. Select Telex 1 explicitly for historical inputs.
+- The native Python wheel and the pure Python CLI are separate distributions.
+  See [release scope and prerequisites](RELEASING.md#scope).
+
 ## 0.21.0 - 2026-12-23
 
 Coordinated implementation release for TypeScript, Rust and Python.

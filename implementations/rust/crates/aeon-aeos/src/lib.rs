@@ -18,10 +18,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
-use aes_telex::{
-    TelexLimits, TelexRecord, format_datatype_descriptor, parse_telex_with_limits,
-    validate_telex_records_with_projection_and_limits,
-};
+use aes_telex::{TelexLimits, TelexRecord, format_datatype_descriptor};
 
 use aeon_core::{
     RadixBaseResolution, SansaResolveBinding, SansaResolveNamespace, SansaResolveOptions,
@@ -793,7 +790,7 @@ pub fn validate(envelope: &ValidationEnvelope) -> ResultEnvelope {
     )
 }
 
-/// Decode and validate Telex before applying an AEOS schema to its body plane.
+/// Decode tagged Telex 2 and apply an AEOS schema to both planes.
 /// Attribute-addressed records are restored as event annotations, while their
 /// identities remain event metadata and never become path identity.
 #[must_use]
@@ -804,11 +801,48 @@ pub fn validate_telex(
     limits: &TelexLimits,
     registered_fields: &[&str],
 ) -> ResultEnvelope {
-    let parsed = match parse_telex_with_limits(input, limits) {
+    validate_telex_with_edition(
+        input,
+        schema,
+        options,
+        limits,
+        registered_fields,
+        aeon_core::TelexEdition::Revised,
+    )
+}
+
+/// Decode an explicitly historical Telex 1 stream before applying AEOS.
+#[must_use]
+pub fn validate_telex_legacy(
+    input: &str,
+    schema: Schema,
+    options: ValidationOptions,
+    limits: &TelexLimits,
+    registered_fields: &[&str],
+) -> ResultEnvelope {
+    validate_telex_with_edition(
+        input,
+        schema,
+        options,
+        limits,
+        registered_fields,
+        aeon_core::TelexEdition::Legacy,
+    )
+}
+
+fn validate_telex_with_edition(
+    input: &str,
+    schema: Schema,
+    options: ValidationOptions,
+    limits: &TelexLimits,
+    registered_fields: &[&str],
+    edition: aeon_core::TelexEdition,
+) -> ResultEnvelope {
+    let parsed = match edition.parse(input, limits) {
         Ok(parsed) => parsed,
         Err(error) => return failing_telex_envelope(error.code),
     };
-    let portable = validate_telex_records_with_projection_and_limits(
+    let portable = edition.validate(
         &parsed.records,
         &parsed.profile,
         parsed.projection.as_deref(),
@@ -832,7 +866,14 @@ pub fn validate_telex(
             guarantees: BTreeMap::new(),
         };
     }
-    validate_telex_records(&parsed.records, Some(schema), options)
+    match edition {
+        aeon_core::TelexEdition::Revised => {
+            validate_telex_records(&parsed.records, Some(schema), options)
+        }
+        aeon_core::TelexEdition::Legacy => {
+            validate_telex_records_legacy(&parsed.records, Some(schema), options)
+        }
+    }
 }
 
 /// Apply AEOS to already-decoded, event-locally valid portable AES records.
@@ -842,7 +883,39 @@ pub fn validate_telex_records(
     schema: Option<Schema>,
     options: ValidationOptions,
 ) -> ResultEnvelope {
-    let aes = portable_records_to_aeos(records);
+    validate_portable_planes(records, schema.as_ref(), &options)
+}
+
+fn validate_portable_planes(
+    records: &[TelexRecord],
+    schema: Option<&Schema>,
+    options: &ValidationOptions,
+) -> ResultEnvelope {
+    let (headers, body) = records.split_at(records.partition_point(|r| r.contains("header")));
+    let mut events = portable_records_to_aeos(headers, "header");
+    for event in &mut events {
+        event.source_plane = Some(AesSourcePlane::Header);
+        event.path.segments.insert(
+            0,
+            PathSegmentInput {
+                segment_type: "header".into(),
+                key: None,
+                index: None,
+            },
+        );
+    }
+    events.extend(portable_records_to_aeos(body, "path"));
+    validate_inner(&events, schema, options, Some(body))
+}
+
+/// Apply the historical body-only schema check to validated Telex 1 records.
+#[must_use]
+pub fn validate_telex_records_legacy(
+    records: &[TelexRecord],
+    schema: Option<Schema>,
+    options: ValidationOptions,
+) -> ResultEnvelope {
+    let aes = portable_records_to_aeos(records, "path");
     validate_inner(&aes, schema.as_ref(), &options, Some(records))
 }
 
@@ -860,11 +933,11 @@ fn failing_telex_envelope(code: &'static str) -> ResultEnvelope {
     }
 }
 
-fn portable_records_to_aeos(records: &[TelexRecord]) -> Vec<AesEvent> {
+fn portable_records_to_aeos(records: &[TelexRecord], address_field: &str) -> Vec<AesEvent> {
     let mut body = Vec::<(String, AesEvent)>::new();
     let mut attributes = Vec::<(&str, &TelexRecord)>::new();
     for record in records {
-        let Some(path) = record.get("path") else {
+        let Some(path) = record.get(address_field) else {
             continue;
         };
         if is_attribute_record(path) {
@@ -902,7 +975,6 @@ fn portable_records_to_aeos(records: &[TelexRecord]) -> Vec<AesEvent> {
             body.push((path.to_owned(), event));
         }
     }
-    hydrate_portable_container_shapes(&mut body);
     body.into_iter().map(|(_, event)| event).collect()
 }
 
@@ -918,72 +990,6 @@ fn portable_aeos_event(path: &str, record: &TelexRecord) -> Option<AesEvent> {
         value: portable_event_value(record),
         span: portable_span(record.get("span")),
     })
-}
-
-fn hydrate_portable_container_shapes(body: &mut [(String, AesEvent)]) {
-    let values = body
-        .iter()
-        // Attributes are not structural children of object containers.
-        .filter(|(address, _)| !is_attribute_record(address))
-        .map(|(address, event)| (address.clone(), event.value.clone()))
-        .collect::<BTreeMap<_, _>>();
-    for (address, event) in body {
-        match event.value.value_type.as_str() {
-            "ObjectNode" => {
-                event.value.bindings = values
-                    .keys()
-                    .filter(|child| portable_parent(child).as_deref() == Some(address))
-                    .map(|child| serde_json::json!({"path": child}))
-                    .collect();
-            }
-            "ListNode" | "TupleLiteral" | "NodeLiteral" => {
-                event.value.elements = portable_indexed_children(address, &values);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn portable_indexed_children(
-    parent: &str,
-    values: &BTreeMap<String, EventValue>,
-) -> Vec<EventValue> {
-    let mut children = values
-        .iter()
-        .filter_map(|(address, value)| {
-            (portable_parent(address).as_deref() == Some(parent))
-                .then(|| portable_final_index(address).map(|index| (index, value.clone())))
-                .flatten()
-        })
-        .collect::<Vec<_>>();
-    children.sort_by_key(|(index, _)| *index);
-    children.into_iter().map(|(_, value)| value).collect()
-}
-
-fn portable_parent(path: &str) -> Option<String> {
-    let mut cursor = 1;
-    let mut parent = "$".to_owned();
-    while cursor < path.len() {
-        parent = path[..cursor].to_owned();
-        if path[cursor..].starts_with(".@.") {
-            cursor = portable_member(path, cursor + 3)?.1;
-        } else if path.as_bytes().get(cursor) == Some(&b'.') {
-            cursor = portable_member(path, cursor + 1)?.1;
-        } else if path.as_bytes().get(cursor) == Some(&b'[') {
-            cursor = path[cursor + 1..].find(']')? + cursor + 2;
-        } else {
-            return None;
-        }
-    }
-    Some(parent)
-}
-
-fn portable_final_index(path: &str) -> Option<usize> {
-    let start = path.rfind('[')? + 1;
-    let end = path[start..].find(']')? + start;
-    (end + 1 == path.len())
-        .then(|| path[start..end].parse().ok())
-        .flatten()
 }
 
 fn portable_datatype(record: &TelexRecord) -> Option<String> {
@@ -1040,8 +1046,27 @@ fn insert_portable_attribute(
     }
 }
 
+// Portable member names are JSON strings when quoted. An attribute
+// separator inside such a name is data, including after an escaped quote.
+fn attribute_markers(path: &str) -> impl Iterator<Item = usize> + '_ {
+    let mut quoted = false;
+    let mut escaped = false;
+    path.bytes().enumerate().filter_map(move |(index, byte)| {
+        if escaped {
+            escaped = false;
+        } else if quoted && byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        } else if !quoted && byte == b'.' && path[index..].starts_with(".@.") {
+            return Some(index);
+        }
+        None
+    })
+}
+
 fn split_attribute_path(path: &str) -> Option<(String, Vec<String>)> {
-    let marker = path.find(".@.")?;
+    let marker = attribute_markers(path).next()?;
     let owner = path[..marker].to_owned();
     let mut keys = Vec::new();
     let mut cursor = marker + 3;
@@ -1065,7 +1090,7 @@ fn is_attribute_record(path: &str) -> bool {
 }
 
 fn direct_attribute_owner(path: &str) -> Option<(String, String)> {
-    let marker = path.rfind(".@.")?;
+    let marker = attribute_markers(path).last()?;
     let (key, end) = portable_member(path, marker + 3)?;
     (end == path.len()).then(|| (path[..marker].to_owned(), key))
 }
@@ -1304,63 +1329,66 @@ fn validate_inner(
         events_by_path.insert(path.clone(), info.clone());
         hydrate_attribute_info_events(&path, &info.attributes, &mut events_by_path);
 
-        if matches!(
-            event.value.value_type.as_str(),
-            "TupleLiteral" | "ListLiteral" | "ListNode"
-        ) {
-            container_arity.insert(path.clone(), event.value.elements.len());
-            if event.value.elements.len() > resource_policy.max_container_children_default {
-                emit_resource_error(
-                    &mut ctx,
+        if portable_records.is_some() {
+            // Portable rows already carry their actual indexes. Count direct
+            // children once without synthesizing dense slots or copying values.
+            if let Some((last, parent)) = event.path.segments.split_last()
+                && matches!(last.segment_type.as_str(), "member" | "index")
+            {
+                *container_arity
+                    .entry(format_path_segments(parent))
+                    .or_default() += 1;
+            }
+            continue;
+        }
+        collect_attribute_arities(
+            &path,
+            &event.annotations,
+            &mut container_arity,
+            resource_policy.max_container_children_default,
+            &mut ctx,
+        );
+        let count = match event.value.value_type.as_str() {
+            "TupleLiteral" | "ListLiteral" | "ListNode" | "NodeLiteral" => {
+                hydrate_indexed_fallback(
                     &path,
-                    format!(
-                        "Container child count {} exceeds max_container_children_default {}",
-                        event.value.elements.len(),
-                        resource_policy.max_container_children_default
-                    ),
+                    &event.value.elements,
                     event.span_pair(),
+                    &mut events_by_path,
+                );
+                event.value.elements.len()
+            }
+            "ObjectNode" => event.value.bindings.len(),
+            _ => continue,
+        };
+        container_arity.insert(path.clone(), count);
+        check_child_budget(
+            &mut ctx,
+            &path,
+            count,
+            resource_policy.max_container_children_default,
+            event.span_pair(),
+        );
+    }
+    if portable_records.is_some() {
+        // Include empty containers and containers owned by attributes. An
+        // absent ancestor in a partial stream is not a binding.
+        let mut counts = std::mem::take(&mut container_arity);
+        for (path, info) in &events_by_path {
+            if matches!(
+                info.value_type.as_str(),
+                "ObjectNode" | "ListNode" | "TupleLiteral" | "NodeLiteral"
+            ) {
+                let count = counts.remove(path).unwrap_or_default();
+                container_arity.insert(path.clone(), count);
+                check_child_budget(
+                    &mut ctx,
+                    path,
+                    count,
+                    resource_policy.max_container_children_default,
+                    info.span,
                 );
             }
-            hydrate_indexed_fallback(
-                &path,
-                &event.value.elements,
-                event.span_pair(),
-                &mut events_by_path,
-            );
-        } else if event.value.value_type == "ObjectNode" {
-            container_arity.insert(path.clone(), event.value.bindings.len());
-            if event.value.bindings.len() > resource_policy.max_container_children_default {
-                emit_resource_error(
-                    &mut ctx,
-                    &path,
-                    format!(
-                        "Container child count {} exceeds max_container_children_default {}",
-                        event.value.bindings.len(),
-                        resource_policy.max_container_children_default
-                    ),
-                    event.span_pair(),
-                );
-            }
-        } else if event.value.value_type == "NodeLiteral" {
-            container_arity.insert(path.clone(), event.value.elements.len());
-            if event.value.elements.len() > resource_policy.max_container_children_default {
-                emit_resource_error(
-                    &mut ctx,
-                    &path,
-                    format!(
-                        "Container child count {} exceeds max_container_children_default {}",
-                        event.value.elements.len(),
-                        resource_policy.max_container_children_default
-                    ),
-                    event.span_pair(),
-                );
-            }
-            hydrate_indexed_fallback(
-                &path,
-                &event.value.elements,
-                event.span_pair(),
-                &mut events_by_path,
-            );
         }
     }
     bound_paths.extend(events_by_path.keys().cloned());
@@ -1435,6 +1463,7 @@ fn validate_inner(
     check_presence(&rule_index, &bound_paths, &mut ctx);
     check_reference_policy(schema, &events_by_path, &mut ctx);
     let mut plan = RulePlan {
+        arities: &container_arity,
         schema,
         events: &events_by_path,
         primary_rules: &expansion_budget.primary_rules,
@@ -2284,6 +2313,7 @@ fn validate_reference_constraints(
 /// Prepare each rule once. Buffer diagnostics from later phases to preserve
 /// their ordering across overlapping batches and implicit datatype rules.
 struct RulePlan<'a> {
+    arities: &'a BTreeMap<String, usize>,
     schema: &'a Schema,
     events: &'a EventIndex,
     primary_rules: &'a BTreeMap<String, usize>,
@@ -2371,6 +2401,7 @@ impl<'a> RulePlan<'a> {
         }
 
         let mut checks = AttributeChecks {
+            arities: self.arities,
             defaults: &self.schema.datatype_rules,
             outcomes: HashMap::new(),
         };
@@ -2623,45 +2654,61 @@ fn check_tuple_arity(
         let Some(actual) = container_arity.get(path) else {
             continue;
         };
-        if let Some(expected) = constraints.get("length_exact").and_then(JsonValue::as_u64)
-            && *actual != expected as usize
-        {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("TUPLE_ARITY_MISMATCH"),
-                    phase: String::from("schema_validation"),
-                    span: events_by_path.get(path).and_then(|event| event.span),
-                },
-            );
-        }
-        if let Some(minimum) = constraints.get("min_children").and_then(JsonValue::as_u64)
-            && *actual < minimum as usize
-        {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("container_cardinality_mismatch"),
-                    phase: String::from("schema_validation"),
-                    span: events_by_path.get(path).and_then(|event| event.span),
-                },
-            );
-        }
-        if let Some(maximum) = constraints.get("max_children").and_then(JsonValue::as_u64)
-            && *actual > maximum as usize
-        {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("container_cardinality_mismatch"),
-                    phase: String::from("schema_validation"),
-                    span: events_by_path.get(path).and_then(|event| event.span),
-                },
-            );
-        }
+        check_child_constraints(
+            path,
+            constraints,
+            *actual,
+            events_by_path.get(path).and_then(|event| event.span),
+            ctx,
+        );
+    }
+}
+
+fn check_child_constraints(
+    path: &str,
+    constraints: &JsonValue,
+    actual: usize,
+    span: Option<[usize; 2]>,
+    ctx: &mut DiagContext,
+) {
+    if let Some(expected) = constraints.get("length_exact").and_then(JsonValue::as_u64)
+        && actual != expected as usize
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: String::from("TUPLE_ARITY_MISMATCH"),
+                phase: String::from("schema_validation"),
+                span,
+            },
+        );
+    }
+    if let Some(minimum) = constraints.get("min_children").and_then(JsonValue::as_u64)
+        && actual < minimum as usize
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: String::from("container_cardinality_mismatch"),
+                phase: String::from("schema_validation"),
+                span,
+            },
+        );
+    }
+    if let Some(maximum) = constraints.get("max_children").and_then(JsonValue::as_u64)
+        && actual > maximum as usize
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: String::from("container_cardinality_mismatch"),
+                phase: String::from("schema_validation"),
+                span,
+            },
+        );
     }
 }
 
@@ -3237,6 +3284,7 @@ fn check_patterns(rule_index: &ExpandedRules, events_by_path: &EventIndex, ctx: 
 // Common constraints and alternatives (including rejected ones) can reach
 // the same child through recursively applied datatype defaults.
 struct AttributeChecks<'a> {
+    arities: &'a BTreeMap<String, usize>,
     defaults: &'a BTreeMap<String, JsonValue>,
     outcomes: HashMap<String, HashMap<JsonValue, DiagContext>>,
 }
@@ -3357,6 +3405,9 @@ fn validate_attribute_entry(
         select_alternative(path, entry, &mut effective_constraints, checks, ctx);
     }
 
+    if let Some(count) = checks.arities.get(path) {
+        check_child_constraints(path, &effective_constraints, *count, entry.span, ctx);
+    }
     if let Some(expected_datatype) = effective_constraints
         .get("datatype")
         .and_then(JsonValue::as_str)
@@ -3778,6 +3829,45 @@ fn build_guarantees(
     }
 
     guarantees
+}
+
+fn collect_attribute_arities(
+    owner: &str,
+    attributes: &BTreeMap<String, AttributeEntry>,
+    counts: &mut BTreeMap<String, usize>,
+    limit: usize,
+    ctx: &mut DiagContext,
+) {
+    for (key, entry) in attributes {
+        let path = format_attribute_path(owner, key);
+        collect_attribute_arities(&path, &entry.annotations, counts, limit, ctx);
+        let count = match entry.value.value_type.as_str() {
+            "ObjectNode" => entry.value.bindings.len(),
+            "TupleLiteral" | "ListLiteral" | "ListNode" | "NodeLiteral" => {
+                entry.value.elements.len()
+            }
+            _ => continue,
+        };
+        check_child_budget(ctx, &path, count, limit, None);
+        counts.insert(path, count);
+    }
+}
+
+fn check_child_budget(
+    ctx: &mut DiagContext,
+    path: &str,
+    count: usize,
+    limit: usize,
+    span: Option<[usize; 2]>,
+) {
+    if count > limit {
+        emit_resource_error(
+            ctx,
+            path,
+            format!("Container child count {count} exceeds max_container_children_default {limit}"),
+            span,
+        );
+    }
 }
 
 fn hydrate_indexed_fallback(
@@ -4260,6 +4350,12 @@ fn candidate_matches(
         return None;
     }
     let mut probe = DiagContext::default();
+    if let Some(count) = checks.arities.get(path) {
+        check_child_constraints(path, candidate, *count, event.span, &mut probe);
+        if !probe.errors.is_empty() {
+            return None;
+        }
+    }
     if candidate.get("attributes").is_some()
         || candidate.get("closed_attributes") == Some(&JsonValue::Bool(true))
     {
@@ -5569,8 +5665,12 @@ fn decode_separator_chars(datatype: Option<&str>) -> Vec<char> {
 }
 
 fn format_canonical_path(path: &EventPath) -> String {
+    format_path_segments(&path.segments)
+}
+
+fn format_path_segments(segments: &[PathSegmentInput]) -> String {
     let mut rendered = String::from("$");
-    for segment in &path.segments {
+    for segment in segments {
         match segment.segment_type.as_str() {
             "root" => {}
             "header" => rendered.push_str(".<\"aeon\">"),
@@ -7324,7 +7424,7 @@ mod tests {
 
     #[test]
     fn validates_telex_attributes_without_making_identity_part_of_the_path() {
-        let wire = "telex.aes=1\n\npath=$.value\nkind=NumberLiteral\ndatatype=number\nidentity=BINDING\nvalue=3\n\npath=$.value.@.unit\nkind=StringLiteral\nidentity=ATTRIBUTE\nvalue=ms\n";
+        let wire = "telex.aes=2\n\npath=$.value\nkind=NumberLiteral\ndatatype=number\nidentity=BINDING\nvalue=3\n\npath=$.value.@.unit\nkind=StringLiteral\nidentity=ATTRIBUTE\nvalue=ms\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.value".to_owned()),
@@ -7350,8 +7450,9 @@ mod tests {
         );
         assert!(result.ok, "{:?}", result.errors);
 
-        let parsed = parse_telex_with_limits(wire, &TelexLimits::default()).expect("valid Telex");
-        let aes = portable_records_to_aeos(&parsed.records);
+        let parsed =
+            aes_telex::v2::parse_telex(wire, &TelexLimits::default()).expect("valid Telex");
+        let aes = portable_records_to_aeos(&parsed.records, "path");
         let event = aes
             .iter()
             .find(|event| format_canonical_path(&event.path) == "$.value")
@@ -7400,7 +7501,7 @@ mod tests {
 
     #[test]
     fn validates_structural_descendants_inside_telex_attribute_values() {
-        let wire = "telex.aes=1\n\npath=$.value\nkind=NumberLiteral\nvalue=3\n\npath=$.value.@.settings\nkind=ObjectNode\n\npath=$.value.@.settings.enabled\nkind=BooleanLiteral\nvalue=true\n";
+        let wire = "telex.aes=2\n\npath=$.value\nkind=NumberLiteral\nvalue=3\n\npath=$.value.@.settings\nkind=ObjectNode\n\npath=$.value.@.settings.enabled\nkind=BooleanLiteral\nvalue=true\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.value.@.settings.enabled".to_owned()),
@@ -7424,8 +7525,68 @@ mod tests {
     }
 
     #[test]
+    fn portable_indexes_are_not_compacted_for_validation() {
+        let wire = "telex.aes=2\nprojection=aeon.document.v1\n\nheader=$.items\nkind=ListNode\n\nheader=$.items[2]\nkind=StringLiteral\nvalue=real\n\npath=$.items\nkind=ListNode\n\npath=$.items[0]\nkind=StringLiteral\nvalue=body\n";
+        for (path, present) in [
+            (r#"$.<"aeon">.items[0]"#, false),
+            (r#"$.<"aeon">.items[2]"#, true),
+            ("$.items[0]", true),
+            ("$.items[2]", false),
+        ] {
+            let schema = serde_json::from_value(json!({"rules":[
+                {"path":path, "constraints":{"required":true,"kind":"StringLiteral"}}
+            ]}))
+            .expect("schema");
+            let result = validate_telex(
+                wire,
+                schema,
+                Default::default(),
+                &TelexLimits::default(),
+                &[],
+            );
+            assert_eq!(result.ok, present, "{path} {:?}", result.errors);
+            if !present {
+                assert_eq!(result.errors[0].code, "missing_required_field");
+                assert!(!result.guarantees.contains_key(path));
+            }
+        }
+    }
+
+    #[test]
+    fn portable_attribute_arity_uses_only_direct_children() {
+        for (field, prefix) in [("header", r#"$.<"aeon">"#), ("path", "$")] {
+            for count in [0, 1] {
+                let mut wire = format!(
+                    "telex.aes=2\nprojection=aeon.document.v1\n\n{field}=$.item\nkind=NumberLiteral\nvalue=1\n\n{field}=$.item.@.tags\nkind=ListNode\n"
+                );
+                if count == 1 {
+                    wire.push_str(&format!(
+                        "\n{field}=$.item.@.tags[0]\nkind=NumberLiteral\nvalue=1\n"
+                    ));
+                }
+                for expected in [0, 1] {
+                    let schema = serde_json::from_value(json!({"rules":[
+                        {"path":format!("{prefix}.item.@.tags"), "constraints":{"required":true,"kind":"ListNode","min_children":expected,"max_children":expected}}
+                    ]})).expect("schema");
+                    let result = validate_telex(
+                        &wire,
+                        schema,
+                        Default::default(),
+                        &TelexLimits::default(),
+                        &[],
+                    );
+                    assert_eq!(result.ok, expected == count, "{wire} {:?}", result.errors);
+                    if !result.ok {
+                        assert_eq!(result.errors[0].code, "container_cardinality_mismatch");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn derives_telex_container_cardinality_from_flat_children() {
-        let wire = "telex.aes=1\n\npath=$.values\nkind=ListNode\n\npath=$.values[0]\nkind=NumberLiteral\nvalue=1\n\npath=$.values[1]\nkind=NumberLiteral\nvalue=2\n";
+        let wire = "telex.aes=2\n\npath=$.values\nkind=ListNode\n\npath=$.values[0]\nkind=NumberLiteral\nvalue=1\n\npath=$.values[1]\nkind=NumberLiteral\nvalue=2\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.values".to_owned()),
@@ -7453,7 +7614,7 @@ mod tests {
 
     #[test]
     fn recombines_telex_datatype_components_for_schema_validation() {
-        let wire = "telex.aes=1\n\npath=$.items\nkind=ListNode\ndatatype=list<int>\n\npath=$.items[0]\nkind=NumberLiteral\ndatatype=int\nvalue=2\n";
+        let wire = "telex.aes=2\n\npath=$.items\nkind=ListNode\ndatatype=list<int>\n\npath=$.items[0]\nkind=NumberLiteral\ndatatype=int\nvalue=2\n";
         let schema = Schema {
             rules: vec![
                 SchemaRule {
@@ -7485,7 +7646,7 @@ mod tests {
 
     #[test]
     fn counts_direct_tagged_node_contents() {
-        let wire = "telex.aes=1\n\npath=$.node\nkind=NodeLiteral\ntag=node\n\npath=$.node[0]\nkind=StringLiteral\nvalue=one\n\npath=$.node[1]\nkind=StringLiteral\nvalue=two\n";
+        let wire = "telex.aes=2\n\npath=$.node\nkind=NodeLiteral\ntag=node\n\npath=$.node[0]\nkind=StringLiteral\nvalue=one\n\npath=$.node[1]\nkind=StringLiteral\nvalue=two\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.node".to_owned()),
@@ -7510,7 +7671,7 @@ mod tests {
 
     #[test]
     fn preserves_wtc_kind_through_the_telex_adapter() {
-        let wire = "telex.aes=1\n\npath=$.when\nkind=WTCDateTimeLiteral\ndatatype=wtc\nvalue=2025-01-01T09:30&local\n";
+        let wire = "telex.aes=2\n\npath=$.when\nkind=WTCDateTimeLiteral\ndatatype=wtc\nvalue=2025-01-01T09:30&local\n";
         let schema = Schema {
             rules: vec![SchemaRule {
                 path: Some("$.when".to_owned()),

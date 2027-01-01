@@ -29,12 +29,7 @@ impl PyMutationResult {
     }
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "MutationPlan"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "MutationPlan")]
 #[derive(Clone)]
 pub(super) struct PyMutationPlan {
     inner: Arc<AeonMutationPlan>,
@@ -253,12 +248,7 @@ impl PyMutationOperation {
     }
 }
 
-#[pyclass(
-    frozen,
-    skip_from_py_object,
-    module = "altopelago.aeon.pytonic",
-    name = "MutationTarget"
-)]
+#[pyclass(frozen, module = "altopelago.aeon.pytonic", name = "MutationTarget")]
 #[derive(Clone)]
 struct PyMutationTarget {
     target: NativeTarget,
@@ -342,7 +332,6 @@ impl PyMutationValidation {
 
 #[pyclass(
     frozen,
-    skip_from_py_object,
     module = "altopelago.aeon.pytonic",
     name = "MutationDiagnostic"
 )]

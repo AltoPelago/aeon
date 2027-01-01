@@ -1,6 +1,7 @@
 from typing import Any, final
 
 ENGINE: str
+LEGACY_ENGINE: str
 
 @final
 class Position:
@@ -75,7 +76,10 @@ class CompileResult:
         events: tuple[Event, ...],
         warnings: tuple[Diagnostic, ...],
         errors: tuple[Diagnostic, ...],
+        header_present: bool | None = None,
     ) -> None: ...
+    @property
+    def header_present(self) -> bool | None: ...
     @property
     def events(self) -> tuple[Event, ...]: ...
     @property
@@ -462,20 +466,31 @@ def compile_packed(
     list[tuple[object, ...]],
     list[tuple[object, ...]],
 ]: ...
-def compile_native(source: str) -> CompileResult: ...
+def compile_native(source: str, legacy: bool = False) -> CompileResult: ...
 def canonicalize_native(
     source: str,
     ordering: str = "reference-safe-v1",
     max_ordering_edges: int = 1_000_000,
     max_attribute_depth: int = 1,
+    legacy: bool = False,
 ) -> tuple[bool, bytes]: ...
 def canonicalize_with_newline_warnings_native(
     source: str,
     ordering: str = "reference-safe-v1",
     max_ordering_edges: int = 1_000_000,
     max_attribute_depth: int = 1,
+    legacy: bool = False,
 ) -> tuple[bool, bytes, bytes | None]: ...
-def compile_telex(source: str) -> tuple[bool, bytes]: ...
+def compile_telex(source: str, legacy: bool = False) -> tuple[bool, bytes]: ...
+def canonicalize_telex_native(source: str, legacy: bool = False) -> tuple[bool, bytes]: ...
+def load_json(
+    source: str, mode: str = "strict", scope: str = "payload",
+    schema: str | None = None, legacy: bool = False,
+) -> bytes: ...
+def load_telex_json(
+    source: str, mode: str = "strict", scope: str = "payload",
+    schema: str | None = None, legacy: bool = False,
+) -> bytes: ...
 def compile_telex_profile(source: str) -> tuple[int, int, int, int, int, int]: ...
 def pytonic_loads(
     source: str,

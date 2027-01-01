@@ -168,8 +168,12 @@ fn prose_construction_and_established_validation_are_distinct() {
     }
     assert_eq!(invalid, original);
     let parsed = inspect("s=`  text`\np=>`  text`", Default::default());
+    let revised = export_telex(&parsed.events, &Default::default()).expect("tagged Telex 2");
+    assert!(revised.starts_with("telex.aes=2\n"));
+    assert!(revised.contains("kind=StringLiteral\nvalue=  text\n"));
+    assert!(revised.contains("kind=ProseLiteral\nvalue=text\n"));
     assert_eq!(
-        export_telex(&parsed.events, &Default::default())
+        aeon_core::export_telex_legacy(&parsed.events, &Default::default())
             .expect_err("historical vocabulary")
             .code,
         "AES_UNKNOWN_KIND"

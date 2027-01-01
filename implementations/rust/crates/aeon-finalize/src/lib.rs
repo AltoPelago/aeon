@@ -4,7 +4,9 @@ mod map;
 mod portable_json;
 
 pub use map::finalize_map;
-pub use portable_json::{FinalizePortableJsonOptions, finalize_portable_json};
+pub use portable_json::{
+    FinalizePortableJsonOptions, finalize_portable_json, finalize_portable_json_with_edition,
+};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;

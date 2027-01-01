@@ -15,6 +15,29 @@ This package runs a deterministic pipeline:
 
 It enforces `schema -> resolve` ordering by skipping profile-level processors.
 
+## Source grammar and wire editions
+
+`runRuntime`, `runTypedRuntime` and `createTypedRuntimeBinder` default to
+`header-prose`. Select `{ target: 'legacy' }` when replaying historical
+source. Match the grammar to the producer. A historical `aeon:mode` can
+parse as a body binding in the revised grammar.
+
+```ts
+import { runRuntime } from '@altopelago/aeon-runtime';
+
+const result = runRuntime(':title = "Header"\ntitle = >`  Title`', { scope: 'full' });
+// result.document is { header: { title: 'Header' }, payload: { title: 'Title' } }
+```
+
+`mode` controls diagnostic handling. `effectiveMode` selects external AEON
+policy. Revised source errors and failed mode claims stop the runtime
+before schema validation or finalization, even in loose mode. A profile
+can impose additional constraints.
+
+`runTelexRuntime` and `runFilmRuntime` are edition 1 readers. Use the SDK's
+`decodeTelex2` and `decodeFilm2` for edition 2 streams and AEOS
+`validateSchemaStream` for validation of the decoded events.
+
 ## Quick Start
 
 ```ts
@@ -103,6 +126,8 @@ const result = runRuntime('a = 1', {
 
 ```ts
 export interface RuntimeOptions {
+  target?: 'header-prose' | 'legacy';
+  effectiveMode?: 'strict' | 'transport' | 'custom';
   mode?: 'strict' | 'loose';
   preset?: 'rich';
   datatypePolicy?: 'reserved_only' | 'allow_custom';
@@ -197,7 +222,7 @@ const result = runTypedRuntime<AppConfig>('name = "AEON"\\nport = 8080', {
 
 - Default profile is `core`.
 - Strict mode stops at the first phase that emits errors.
-- Loose mode continues and aggregates diagnostics. Map output requires successful source compilation in both modes.
+- Loose mode can continue after schema errors. Map output requires successful source compilation in both modes.
 - Output document format is selected via `output` (`json` default).
 - `linked-json` is the opt-in live JSON materialization mode for `~>` pointer aliases.
 - Map output preserves symbolic references in both `aes` and `document.entries`. Projected maps return each requested subtree once in source order, preserving original indices. An attribute has its own entry. Use `document.entries.get(path)` for exact lookup and `mapSubtree(document, path)` from `@altopelago/aeon-finalize` to iterate a branch.

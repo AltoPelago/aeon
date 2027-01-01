@@ -1,5 +1,5 @@
 import type { AssignmentEvent } from '@altopelago/aeon-aes';
-import { compile } from '@altopelago/aeon-core';
+import { compile, type GrammarTarget } from '@altopelago/aeon-core';
 import { BUILTIN_CLARIFIER_RULES, CLARIFIER_VALUE_KINDS, MAX_PROFILE_CLARIFIER_VALUES, isIntegralClarifier } from './clarifier-rules.js';
 import { isReservedDatatypeName } from './reserved-datatypes.js';
 import type { ClarifierRule, DatatypeSemantics, GenericAdmissionPolicy, ProfilePolicy } from './types.js';
@@ -87,7 +87,7 @@ function names(value: Value | undefined, path: string, allowed: (name: string) =
 }
 
 function reserved(name: string, revised: boolean): boolean {
-    return isReservedDatatypeName(name, revised ? 'header-prose' : undefined);
+    return isReservedDatatypeName(name, revised ? 'header-prose' : 'legacy');
 }
 
 function readGenericAdmission(value: Value | undefined, revised: boolean): GenericAdmissionPolicy {
@@ -243,9 +243,10 @@ function readContainers(value: Value | undefined, revised: boolean): NonNullable
 }
 
 /** Decode a caller-selected AEON profile artifact without applying a profile to the artifact itself. */
-export function loadProfileContract(source: string, options: { target?: 'header-prose' } = {}): ProfilePolicy {
-    const revised = options.target === 'header-prose';
-    const parsed = compile(source, { target: options.target ?? 'legacy', mode: 'transport', emitAnnotations: false });
+export function loadProfileContract(source: string, options: { target?: GrammarTarget } = {}): ProfilePolicy {
+    const { target = 'header-prose' } = options;
+    const revised = target !== 'legacy';
+    const parsed = compile(source, { target, mode: 'transport', emitAnnotations: false });
     const error = parsed.errors[0];
     if (error) invalid('$', `${error.code}: ${error.message}`);
     if (parsed.header) invalid('$', 'profile contracts use body bindings only');

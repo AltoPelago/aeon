@@ -12,6 +12,7 @@ import {
     effectiveAesConfiguration,
     type AeonicLimitsV1,
     type AnnotationRecord,
+    type GrammarTarget,
     type EffectiveTelexConfiguration,
     type EffectiveAesConfiguration,
 } from '@altopelago/aeon-core';
@@ -53,8 +54,9 @@ export type RuntimeOutput = 'json' | 'linked-json' | 'map' | 'node';
 
 export interface RuntimeOptions {
     readonly mode?: RuntimeMode;
+    /** Source grammar. Defaults to header-prose. */
+    readonly target?: GrammarTarget;
     /** Trusted AEON behavior mode, ahead of profile defaults and document headers. */
-    readonly target?: 'header-prose';
     readonly effectiveMode?: Mode;
     /** Runtime preset alias. 'rich' maps to datatypePolicy=allow_custom unless explicitly overridden. */
     readonly preset?: 'rich';
@@ -285,6 +287,7 @@ function appendFinalizeDiagnostics(
 
 export function runRuntime(input: string, options: RuntimeOptions = {}): RuntimeResult {
     const mode = options.mode ?? 'strict';
+    const { target = 'header-prose' } = options;
     const output = options.output ?? 'json';
     const includeAnnotations = options.includeAnnotations ?? false;
     const scope = options.scope ?? 'payload';
@@ -321,12 +324,12 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
 
     const effectiveMode = options.effectiveMode ?? profile.coreDefaults?.mode;
     const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? profile.coreDefaults?.maxClarifierValues ?? 1;
-    const legacyDefaults = profile.coreDefaults === undefined && options.effectiveMode === undefined;
+    const legacyDefaults = target === 'legacy' && profile.coreDefaults === undefined && options.effectiveMode === undefined;
     const datatypePolicy = options.datatypePolicy
         ?? (options.preset === 'rich' ? 'allow_custom' : profile.coreDefaults?.datatypePolicy)
         ?? (legacyDefaults ? 'reserved_only' : undefined);
     const compileResult = compileProfile(input, {
-        ...(options.target && { target: options.target }),
+        target,
         profile: stripProfileProcessors(profile),
         registry,
         mode,
@@ -344,7 +347,7 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
     const needCoreMetadata = includeAnnotations || scope !== 'payload';
     const coreResult = needCoreMetadata
         ? compileCore(input, {
-            target: options.target ?? 'legacy',
+            target,
             recovery: mode === 'loose',
             ...(effectiveMode ? { mode: effectiveMode } : {}),
             ...(datatypePolicy ? { datatypePolicy } : {}),
@@ -366,7 +369,7 @@ export function runRuntime(input: string, options: RuntimeOptions = {}): Runtime
 
     let aes = compileResult.aes;
 
-    if ((mode === 'strict' || options.target || output === 'map') && errors.length > 0) {
+    if ((mode === 'strict' || target !== 'legacy' || output === 'map') && errors.length > 0) {
         return {
             aes,
             ...(annotations ? { annotations } : {}),
@@ -723,7 +726,7 @@ export function runTypedRuntime<TDocument>(
 ): TypedRuntimeResult<TDocument> {
     const mode = options.mode ?? 'strict';
     const runtimeOptions: RuntimeOptions = {
-        ...(options.target && { target: options.target }),
+        ...(options.target !== undefined && { target: options.target }),
         mode,
         ...(options.effectiveMode !== undefined ? { effectiveMode: options.effectiveMode } : {}),
         ...(options.preset !== undefined ? { preset: options.preset } : {}),

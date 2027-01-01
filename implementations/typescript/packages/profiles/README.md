@@ -10,6 +10,17 @@ This package provides a single entry point, `compile(...)`, which emits the
 Assignment Event Stream (AES) plus optional diagnostics metadata. Profiles are
 registered in a registry and are responsible for emitting AES only.
 
+## Source grammar
+
+`compile` and `loadProfileContract` default to `header-prose`. For historical
+replay, specify `{ target: 'legacy' }` independently on each input that uses
+the old grammar. A revised profile contract uses body bindings only.
+
+The built-in profiles check both the effective processing policy and the
+authored mode claim. Setting `mode: 'loose'` cannot recover a partial stream
+from invalid revised source. Set `effectiveMode` to override processing
+policy while retaining the document's claim.
+
 ## Usage
 
 ```ts
@@ -26,7 +37,8 @@ if (!result.meta?.errors?.length) {
 
 ## API
 
-- `compile(input, options)`
+- `compile(input, options?)`
+- `loadProfileContract(source, options?)` / `createProfile(policy)`
 - `createRegistry()` / `createDefaultRegistry()`
 - `coreProfile`
 - `jsonProfile`
@@ -35,7 +47,9 @@ Type contract:
 
 ```ts
 export type CompileOptions = {
-  profile: ProfileRef;
+  profile?: ProfileRef;
+  target?: 'header-prose' | 'legacy';
+  effectiveMode?: 'strict' | 'transport' | 'custom';
   registry?: ProfileRegistry;
   mode?: 'strict' | 'loose';
   datatypePolicy?: 'reserved_only' | 'allow_custom';

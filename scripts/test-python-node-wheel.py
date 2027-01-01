@@ -153,16 +153,17 @@ def verify_native():
 
     require_installed(aeon)
     require_installed(_native)
-    rejected = aeon.compile(LEGACY_TARGET)
+    # This frozen gate checks historical canonical source and Telex 1 bytes.
+    rejected = aeon.compile(LEGACY_TARGET, target="legacy")
     assert [error.code for error in rejected.errors] == ["MISSING_REFERENCE_TARGET"], rejected.errors
 
-    canonical = aeon.canonicalize(SOURCE)
+    canonical = aeon.canonicalize(SOURCE, target="legacy")
     assert canonical == EXPECTED_CANONICAL, canonical
-    assert aeon.canonicalize(canonical) == canonical
+    assert aeon.canonicalize(canonical, target="legacy") == canonical
     for source in (SOURCE, canonical):
-        wire = aeon.compile_to_telex(source)
+        wire = aeon.compile_to_telex(source, target="legacy")
         check_telex(wire.decode("utf-8"), source)
-        decoded = aeon.load_telex_text(wire, mode="loose").require_ok().document
+        decoded = aeon.load_telex_text(wire, mode="loose", target="legacy").require_ok().document
         assert decoded["clone"] == "payload" and decoded["pointer"] == "~>entry[0]", decoded
         assert decoded["entry"] == {
             "$node": "entry",

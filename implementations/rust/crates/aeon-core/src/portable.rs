@@ -2,12 +2,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::error::Error;
 use std::fmt;
 
+use crate::TelexEdition;
 use aes_telex::{
     AEON_DOCUMENT_PROJECTION, AesCanonicalPath, AesEventAddress, AesEventRecord, AesValueKind,
     DatatypeClarifier, DatatypeDescriptor, GenericArgument, TelexEncodeError, TelexLimits,
     TelexRecord, encode_aes_event_records_with_projection_and_limits,
     encode_telex_with_projection_and_limits, parse_datatype_descriptor,
 };
+use aes_telex::{COMPLETE_AES_PROFILE, film::FilmStream};
 use sha2::{Digest, Sha256};
 
 use crate::pathing::{format_path, format_reference_target};
@@ -142,6 +144,7 @@ pub fn adapt_rust_assignment_events_to_portable_aes(
         events,
         options,
         HeaderTelexMapping::Legacy,
+        &TelexLimits::default(),
     )
 }
 
@@ -156,6 +159,7 @@ pub fn project_revised_document_events(
         events,
         options,
         HeaderTelexMapping::Revised,
+        &TelexLimits::default(),
     )
     .map(|result| result.events)
 }
@@ -170,6 +174,7 @@ fn adapt_rust_assignment_events_to_portable_aes_with_mapping(
     events: &[AssignmentEvent],
     options: &PortableAesCompatibilityOptions,
     mapping: HeaderTelexMapping,
+    limits: &TelexLimits,
 ) -> Result<PortableAesCompatibilityResultV1, PortableAesSourceError> {
     let source_context = options
         .source_bytes
@@ -195,7 +200,7 @@ fn adapt_rust_assignment_events_to_portable_aes_with_mapping(
     };
     let mut projected_headers = match mapping {
         HeaderTelexMapping::Legacy => project_portable_events(&headers),
-        HeaderTelexMapping::Revised => project_revised_header_events(&headers),
+        HeaderTelexMapping::Revised => project_inspected_events(&headers, true, limits),
     };
     if options.include_headers
         && let Some(header) = options.header.as_ref()
@@ -205,15 +210,17 @@ fn adapt_rust_assignment_events_to_portable_aes_with_mapping(
         // structured header value. The retained header model establishes the
         // complete ordered plane; matching legacy records overlay it to keep
         // their richer local metadata.
-        projected_headers =
-            merge_header_projections(project_header_fields(header, mapping), projected_headers);
+        projected_headers = merge_header_projections(
+            project_header_fields(header, mapping, limits),
+            projected_headers,
+        );
     }
     let mut projected = projected_headers
         .into_iter()
         .map(|event| compatibility_event(event, true, source_context.as_ref()))
         .collect::<Result<Vec<_>, _>>()?;
     projected.extend(
-        project_portable_events(&body)
+        project_inspected_events(&body, false, limits)
             .into_iter()
             .map(|event| compatibility_event(event, false, source_context.as_ref()))
             .collect::<Result<Vec<_>, _>>()?,
@@ -286,14 +293,22 @@ pub struct CompileToTelexResult {
     pub encode_error: Option<TelexEncodeError>,
 }
 
-/// Compile AEON and export an interoperable Telex stream. `compile` remains
-/// the native in-memory entry point; this additive helper is the wire boundary.
+/// Compile revised AEON to tagged Telex 2. Selecting `CompileOptions::legacy()`
+/// pairs historical source syntax with Telex 1. Neither path retries another edition.
 #[must_use]
 pub fn compile_to_telex(input: &str, mut options: CompileToTelexOptions) -> CompileToTelexResult {
+    let edition = match options.compile.grammar {
+        crate::SourceGrammar::HeaderProse => TelexEdition::Revised,
+        crate::SourceGrammar::Legacy => TelexEdition::Legacy,
+    };
     options.compile.include_event_annotations = true;
     if options.telex.include_headers {
         options.compile.include_header = true;
     }
+    // Split descriptors under the source limits, then let the writer enforce
+    // the independently selected wire limits on the complete descriptor.
+    let wire_limits = options.telex.limits;
+    options.telex.limits = crate::header_prose::descriptor_limits(&options.compile);
     let compile = crate::compile(input, options.compile);
     if !compile.errors.is_empty() {
         return CompileToTelexResult {
@@ -327,43 +342,75 @@ pub fn compile_to_telex(input: &str, mut options: CompileToTelexOptions) -> Comp
     if options.telex.include_headers {
         options.telex.header = compile.header.clone();
     }
-    match project_telex_records(&compile.events, &options.telex) {
-        Ok(records) => {
-            let projection = if options.telex.include_headers {
-                Some(AEON_DOCUMENT_PROJECTION)
-            } else {
-                options.telex.projection.as_deref()
+    let stream = match project_stream(&compile.events, &options.telex, edition) {
+        Ok(stream) => stream,
+        Err(error) => {
+            return CompileToTelexResult {
+                compile,
+                records: Vec::new(),
+                telex: None,
+                encode_error: Some(error),
             };
-            match encode_telex_with_projection_and_limits(
-                &records,
-                options.telex.profile.as_deref(),
-                projection,
-                &options.telex.limits,
-            ) {
-                Ok(telex) => CompileToTelexResult {
-                    compile,
-                    records,
-                    telex: Some(telex),
-                    encode_error: None,
-                },
-                Err(error) => CompileToTelexResult {
-                    compile,
-                    records,
-                    telex: None,
-                    encode_error: Some(error),
-                },
-            }
         }
-        Err(error) => CompileToTelexResult {
-            compile,
-            records: Vec::new(),
-            telex: None,
-            encode_error: Some(error),
-        },
+    };
+    let (telex, encode_error) = match edition.write(&stream, &wire_limits) {
+        Ok(wire) => (Some(wire), None),
+        Err(error) => (None, Some(error)),
+    };
+    CompileToTelexResult {
+        compile,
+        records: stream.records,
+        telex,
+        encode_error,
     }
 }
 
+fn project_stream(
+    events: &[AssignmentEvent],
+    options: &ExportTelexOptions,
+    edition: TelexEdition,
+) -> Result<FilmStream, TelexEncodeError> {
+    if edition == TelexEdition::Revised
+        && let Some(projection) = options.projection.as_deref()
+        && (!options.include_headers || projection != AEON_DOCUMENT_PROJECTION)
+    {
+        return Err(TelexEncodeError {
+            code: "AES_INVALID_PROJECTION",
+            detail: "A document projection requires include_headers and aeon.document.v1.".into(),
+            counter: None,
+            observed: None,
+            limit: None,
+        });
+    }
+    let projection = if options.include_headers {
+        Some(AEON_DOCUMENT_PROJECTION.to_owned())
+    } else {
+        options.projection.clone()
+    };
+    Ok(FilmStream {
+        records: project_telex_records(events, options)?,
+        profile: options
+            .profile
+            .as_deref()
+            .unwrap_or(COMPLETE_AES_PROFILE)
+            .to_owned(),
+        profile_explicit: options.profile.is_some(),
+        projection_explicit: projection.is_some(),
+        projection,
+    })
+}
+
+/// Export AEON events as tagged Telex 2.
 pub fn export_telex(
+    events: &[AssignmentEvent],
+    options: &ExportTelexOptions,
+) -> Result<String, TelexEncodeError> {
+    let stream = project_stream(events, options, TelexEdition::Revised)?;
+    TelexEdition::Revised.write(&stream, &options.limits)
+}
+
+/// Export historical events as Telex 1 for existing consumers.
+pub fn export_telex_legacy(
     events: &[AssignmentEvent],
     options: &ExportTelexOptions,
 ) -> Result<String, TelexEncodeError> {
@@ -390,7 +437,7 @@ pub fn export_telex(
     )
 }
 
-/// Export an owned event stream while moving ordinary scalar payloads into
+/// Export an owned historical Telex 1 event stream while moving ordinary scalar payloads into
 /// AES records. Node expansion keeps borrowing its richer value tree, while
 /// annotation traversal retains the fully borrowed fallback.
 #[doc(hidden)]
@@ -399,7 +446,7 @@ pub fn export_telex_owned(
     options: &ExportTelexOptions,
 ) -> Result<String, TelexEncodeError> {
     if events.len() < MIN_TAKEN_AES_EVENT_RECORDS {
-        return export_telex(&events, options);
+        return export_telex_legacy(&events, options);
     }
     if supports_typed_body_projection(&events, options) {
         let records = project_aes_event_records_taken(&mut events)?;
@@ -410,7 +457,7 @@ pub fn export_telex_owned(
             &options.limits,
         );
     }
-    export_telex(&events, options)
+    export_telex_legacy(&events, options)
 }
 
 pub fn project_telex_records(
@@ -422,13 +469,7 @@ pub fn project_telex_records(
     // complete assignment-event tree and then materialize a second event model.
     if supports_typed_body_projection(events, options) {
         let mut records = Vec::with_capacity(events.len());
-        project_portable_events_into(events, &mut TelexRecordSink(&mut records));
-        if records
-            .iter()
-            .any(|r| r.get("kind") == Some("ProseLiteral"))
-        {
-            return Err(unsupported_prose());
-        }
+        project_portable_events_into(events, &mut TelexRecordSink(&mut records, &options.limits));
         return Ok(records);
     }
 
@@ -558,8 +599,14 @@ fn project_telex_records_via_compatibility_with_mapping(
             source_bytes: options.source_bytes.clone(),
         },
         mapping,
+        &options.limits,
     )
     .map_err(source_error_to_telex)?;
+    if matches!(mapping, HeaderTelexMapping::Legacy)
+        && converted.events.iter().any(|e| e.kind == "ProseLiteral")
+    {
+        return Err(unsupported_prose());
+    }
     converted
         .events
         .iter()
@@ -595,10 +642,6 @@ fn portable_body_event_to_telex(event: PortableAesEvent) -> TelexRecord {
     }
 }
 
-pub(crate) fn project_revised_header_events(events: &[AssignmentEvent]) -> Vec<PortableAesEvent> {
-    project_inspected_events(events, true, &TelexLimits::default())
-}
-
 pub(crate) fn project_inspected_events(
     events: &[AssignmentEvent],
     header: bool,
@@ -632,6 +675,7 @@ pub(crate) fn project_inspected_events(
 fn project_header_fields(
     header: &crate::HeaderFields,
     mapping: HeaderTelexMapping,
+    limits: &TelexLimits,
 ) -> Vec<PortableAesEvent> {
     let mut projected = Vec::new();
     let mut emitted = HashSet::new();
@@ -668,7 +712,9 @@ fn project_header_fields(
             root.tag = Some(key.clone());
         }
     }
-    split_projected_datatypes(&mut projected);
+    for event in &mut projected {
+        split_datatype_with_limits(event, limits);
+    }
     projected
 }
 
@@ -723,9 +769,6 @@ fn merge_header_projections(
 fn compatibility_event_to_telex(
     event: &PortableAesCompatibilityEvent,
 ) -> Result<TelexRecord, TelexEncodeError> {
-    if event.kind == "ProseLiteral" {
-        return Err(unsupported_prose());
-    }
     let (address_field, address) = match (&event.path, &event.header) {
         (Some(path), None) => ("path", path),
         (None, Some(header)) => ("header", header),
@@ -806,7 +849,7 @@ impl PortableEventSink for Vec<PortableAesEvent> {
     }
 }
 
-struct TelexRecordSink<'a>(&'a mut Vec<TelexRecord>);
+struct TelexRecordSink<'a>(&'a mut Vec<TelexRecord>, &'a TelexLimits);
 
 impl PortableEventSink for TelexRecordSink<'_> {
     fn reserve(&mut self, additional: usize) {
@@ -815,7 +858,7 @@ impl PortableEventSink for TelexRecordSink<'_> {
 
     fn push(&mut self, event: ProjectedAesEvent) {
         let mut event = event.into_portable();
-        split_projected_datatype(&mut event);
+        split_datatype_with_limits(&mut event, self.1);
         self.0.push(portable_body_event_to_telex(event));
     }
 }
@@ -2267,7 +2310,7 @@ mod tests {
         );
         assert!(result.errors.is_empty(), "{:?}", result.errors);
         let options = ExportTelexOptions::default();
-        let typed = export_telex(&result.events, &options).expect("typed AES export");
+        let typed = export_telex_legacy(&result.events, &options).expect("typed AES export");
         let extensible = project_telex_records(&result.events, &options)
             .and_then(|records| {
                 encode_telex_with_projection_and_limits(
@@ -2311,7 +2354,7 @@ mod tests {
                 },
             );
             assert!(result.errors.is_empty(), "{:?}", result.errors);
-            let borrowed = export_telex(&result.events, &options).expect("borrowed export");
+            let borrowed = export_telex_legacy(&result.events, &options).expect("borrowed export");
             let owned = export_telex_owned(result.events, &options).expect("owned export");
             assert_eq!(owned, borrowed, "owned export drift for {source}");
         }
@@ -2488,7 +2531,7 @@ mod tests {
             span: external[0].span,
         };
         assert!(
-            export_telex(
+            export_telex_legacy(
                 &external,
                 &ExportTelexOptions {
                     profile: Some(String::from("aes.partial.v1")),
@@ -2523,7 +2566,7 @@ mod tests {
             ..ExportTelexOptions::default()
         };
         for encoded in [
-            export_telex(&compiled.events, &options),
+            export_telex_legacy(&compiled.events, &options),
             export_telex_owned(compiled.events, &options),
         ] {
             let wire = encoded.expect("wire encoding");

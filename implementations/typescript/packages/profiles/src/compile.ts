@@ -39,7 +39,9 @@ function sortProcessors(processors: readonly Processor[]): readonly Processor[] 
     });
 }
 
-export function compile(input: unknown, options: CompileOptions): CompileResult {
+export function compile(input: unknown, options: CompileOptions = {}): CompileResult {
+    const { target = 'header-prose' } = options;
+    if (target !== 'header-prose' && target !== 'legacy') throw new TypeError('Unsupported AEON grammar target');
     const registry = options.registry ?? createDefaultRegistry();
     const strict = (options.mode ?? 'strict') === 'strict';
     const maxInputBytes = options.maxInputBytes;
@@ -84,7 +86,7 @@ export function compile(input: unknown, options: CompileOptions): CompileResult 
     const datatypePolicy = options.datatypePolicy ?? profile.coreDefaults?.datatypePolicy;
     const maxClarifierValues = options.maxClarifierValues ?? options.maxSeparatorDepth ?? profile.coreDefaults?.maxClarifierValues ?? 1;
     const ctx: CompileCtx = {
-        ...(options.target && { target: options.target }),
+        target,
         strict,
         ...(effectiveMode ? { effectiveMode } : {}),
         ...(datatypePolicy ? { datatypePolicy } : {}),

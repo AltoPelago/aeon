@@ -443,3 +443,14 @@ test('core profile preserves clarifiers that GP profile rejects', () => {
     assert.equal(result.meta?.errors?.length ?? 0, 0);
     assert.equal(result.aes[0]?.datatype, 'n[3]');
 });
+
+test('profile source defaults to revised syntax and rejects unsupported targets', () => {
+    const source = ':title = "Header"\ntitle = >`  Title`';
+    const result = compile(source);
+    assert.deepEqual(result, compile(source, { target: 'header-prose' }));
+    assert.deepEqual(result.aes.map(event => [formatPath(event.path), event.value.type]), [
+        ['$.<"aeon">.title', 'StringLiteral'],
+        ['$.title', 'ProseLiteral'],
+    ]);
+    assert.throws(() => compile(source, { target: 'unsupported' as never }), /Unsupported AEON grammar target/);
+});

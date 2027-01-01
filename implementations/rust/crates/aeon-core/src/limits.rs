@@ -356,30 +356,7 @@ pub const fn finalization_limits(limits: &AeonicLimitsV1) -> FinalizationLimits 
     }
 }
 
-// aes-telex 0.5.0 numbers the outermost application zero. A logical
-// depth of zero allows leaves only, so also disable generic arguments.
-pub(crate) fn telex_generic_limits(depth: usize, arguments: usize) -> (usize, usize) {
-    (
-        depth.saturating_sub(1),
-        if depth == 0 { 0 } else { arguments },
-    )
-}
-
 pub fn telex_limits(limits: &AeonicLimitsV1) -> Result<TelexLimits, LimitsDiagnostic> {
-    let (max_generic_depth, max_generic_arguments) = telex_generic_limits(
-        bounded(
-            limits.structure.max_generic_depth,
-            2,
-            64,
-            "max_generic_depth",
-        )?,
-        bounded(
-            limits.structure.max_generic_arguments,
-            32,
-            4096,
-            "max_generic_arguments",
-        )?,
-    );
     Ok(TelexLimits {
         max_input_bytes: bounded(
             limits.telex.max_input_bytes,
@@ -459,8 +436,18 @@ pub fn telex_limits(limits: &AeonicLimitsV1) -> Result<TelexLimits, LimitsDiagno
             1_000_000,
             "max_tuple_items",
         )?,
-        max_generic_depth,
-        max_generic_arguments,
+        max_generic_depth: bounded(
+            limits.structure.max_generic_depth,
+            2,
+            64,
+            "max_generic_depth",
+        )?,
+        max_generic_arguments: bounded(
+            limits.structure.max_generic_arguments,
+            32,
+            4096,
+            "max_generic_arguments",
+        )?,
         max_clarifier_values: bounded(
             limits.structure.max_clarifier_values,
             1,

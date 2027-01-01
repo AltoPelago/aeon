@@ -33,9 +33,16 @@ test('integration: strict mode fails closed on reference errors', { skip: !shoul
     assert.equal(result.meta?.errors?.length ? result.meta.errors.length > 0 : false, true);
 });
 
-test('integration: loose mode returns events with errors', { skip: !shouldRun }, () => {
+test('integration: revised loose mode rejects a forward reference without partial events', { skip: !shouldRun }, () => {
+    const result = compile(sourceForwardRef, { mode: 'loose' });
+    assert.deepEqual(result.aes, []);
+    assert.equal(result.meta?.errors?.[0]?.code, 'FORWARD_REFERENCE');
+});
+
+test('integration: historical loose mode returns events with errors', { skip: !shouldRun }, () => {
     const result = compile(sourceForwardRef, {
         profile: 'core',
+        target: 'legacy',
         mode: 'loose',
     });
 

@@ -1,5 +1,5 @@
+import { compileDocument, finalizeDocument, readConformingDocument } from './document.js';
 import {
-  compile,
   compileToTelex,
   aeonCompileLimits,
   encodeTelex,
@@ -28,7 +28,6 @@ import {
   type FilmStream,
 } from '@altopelago/aeon-core';
 import {
-  finalizeJson,
   finalizePortableJson,
   type FinalizeJsonResult,
   type FinalizeOptions,
@@ -108,23 +107,6 @@ export interface AeonToTelexResult extends CompileToTelexResult {
   readonly effectiveLimits?: EffectiveTelexConfiguration;
 }
 
-function compileDocument(input: string, options: ReadAeonOptions): CompileResult {
-  if (options.target !== undefined && options.compile?.target !== undefined && options.target !== options.compile.target) {
-    throw new TypeError('Conflicting AEON grammar targets');
-  }
-  return compile(input, {
-    ...(options.compile ?? {}),
-    ...(options.target !== undefined ? { target: options.target } : {}),
-  });
-}
-
-function finalizeDocument(compiled: CompileResult, options: ReadAeonOptions): FinalizeJsonResult {
-  const { header: supplied, ...finalize } = options.finalize ?? {};
-  // Only historical callers may supply out-of-band header metadata.
-  const header = compiled.header ?? (compiled.inspection ? undefined : supplied);
-  return finalizeJson(compiled.events, { mode: 'strict', ...finalize, ...(header ? { header } : {}) });
-}
-
 export function readAeon(input: string, options: ReadAeonOptions = {}): ReadAeonResult {
   const compiled = compileDocument(input, options);
   return { compile: compiled, finalized: finalizeDocument(compiled, options) };
@@ -135,16 +117,7 @@ export function indexEventsByPath(events: readonly CompileResult['events'][numbe
 }
 
 export function readAeonChecked(input: string, options: ReadAeonOptions = {}): ReadAeonCheckedResult {
-  const compiled = compileDocument(input, options);
-  if (compiled.errors.length > 0) {
-    const summary = compiled.errors.map((error) => `${error.code}: ${error.message}`).join('\n');
-    throw new Error(`AEON compile failed with ${compiled.errors.length} error(s):\n${summary}`);
-  }
-
-  const claimError = compiled.inspection?.claimError;
-  if (claimError) throw new Error(`AEON declared mode claim failed: ${claimError.code} at ${claimError.path}`);
-
-  const finalized = finalizeDocument(compiled, options);
+  const { compile: compiled, finalized } = readConformingDocument(input, options);
   const finalizeErrors = finalized.meta?.errors ?? [];
   if (finalizeErrors.length > 0) {
     const summary = finalizeErrors.map((error) => error.message).join('\n');

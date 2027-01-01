@@ -16,6 +16,7 @@ mod radix;
 mod resource_limits;
 mod sansa;
 mod sansa_path;
+mod telex;
 mod temporal;
 mod token_parser;
 mod utf8_decoder;
@@ -29,6 +30,7 @@ use std::sync::Arc;
 pub use header_prose::{
     is_reserved_datatype_name, parse_document, parse_document_with_newline_span, tokenize,
 };
+pub use telex::TelexEdition;
 
 /// Historical reader for migration and replay of the previous source grammar.
 pub mod legacy {
@@ -57,9 +59,9 @@ pub use portable::{
     PortableAesConversionReportV1, PortableAesEvent, PortableAesSourceError,
     RUST_ASSIGNMENT_EVENTS_CONTRACT_V0, RUST_PORTABLE_AES_ADAPTER_V0,
     RUST_PORTABLE_AES_ADAPTER_VERSION_V1, adapt_rust_assignment_events_to_portable_aes,
-    compile_to_telex, export_telex, export_telex_owned, project_aes_event_records,
-    project_aes_event_records_taken, project_portable_events, project_revised_document_events,
-    project_telex_records, project_telex_records_legacy,
+    compile_to_telex, export_telex, export_telex_legacy, export_telex_owned,
+    project_aes_event_records, project_aes_event_records_taken, project_portable_events,
+    project_revised_document_events, project_telex_records, project_telex_records_legacy,
 };
 use profile_rules::DatatypeProfile;
 pub use profile_rules::{
