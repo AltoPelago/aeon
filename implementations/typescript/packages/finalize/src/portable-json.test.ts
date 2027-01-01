@@ -15,6 +15,37 @@ function compileEvents(source: string) {
 }
 
 describe('portable AES JSON finalization', () => {
+    it('projects established prose in both planes without changing ordinary strings', () => {
+        const records = [
+            { header: '$.x', kind: 'ProseLiteral', value: 'Header' },
+            { path: '$.x', kind: 'ProseLiteral', value: 'Hello\n  world' },
+            { path: '$.raw', kind: 'StringLiteral', value: '  hello' },
+        ];
+        assert.deepEqual(finalizePortableJson(records, { projection: 'aeon.document.v1', scope: 'full' }), {
+            document: { header: { x: 'Header' }, payload: { x: 'Hello\n  world', raw: '  hello' } },
+        });
+        assert.equal(finalizePortableJson(records).meta?.errors?.[0]?.code, 'AES_HEADER_REQUIRES_PROJECTION');
+    });
+
+    it('rejects unnormalised or over-budget prose before projecting any values', () => {
+        const valid = { path: '$.x', kind: 'ProseLiteral', value: 'hello' };
+        assert.deepEqual(finalizePortableJson([valid]), { document: { x: 'hello' } });
+        const invalid = Object.freeze({ ...valid, path: '$.y', value: '  hello' });
+        const rejected = finalizePortableJson([valid, invalid], { mode: 'loose' });
+        assert.deepEqual(rejected.document, {});
+        assert.equal(rejected.meta?.errors?.[0]?.code, 'AES_INVALID_VALUE');
+        assert.equal(rejected.meta?.errors?.[0]?.path, '$.y');
+        const limited = finalizePortableJson([valid], { limits: { maxStringCodepoints: 4 } });
+        assert.deepEqual(limited.document, {});
+        assert.equal(limited.meta?.errors?.[0]?.code, 'AES_LIMIT_EXCEEDED');
+    });
+
+    it('uses the selected vocabulary even when the stream contains no prose', () => {
+        const records = [{ path: '$.x', kind: 'NumberLiteral', value: '1.00' }];
+        assert.equal(finalizePortableJson(records).meta?.errors?.[0]?.code, 'AES_INVALID_VALUE');
+        assert.deepEqual(finalizePortableJson(records, { target: 'legacy' }), { document: { x: 1 } });
+    });
+
     it('materializes flat containers and clone references without a parser AST', () => {
         const result = finalizePortableJson([
             { path: '$.base', kind: 'ObjectNode' },

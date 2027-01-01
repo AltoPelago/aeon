@@ -67,7 +67,7 @@ export interface ReadTelexOptions extends TelexValidationOptions {
 
 export interface ReadTelexDocumentOptions {
   readonly telex?: TelexValidationOptions;
-  readonly finalize?: Omit<FinalizePortableJsonOptions, 'profile' | 'projection'>;
+  readonly finalize?: Omit<FinalizePortableJsonOptions, 'target' | 'profile' | 'projection'>;
   /** Trusted, consumer-selected common limits document. */
   readonly aeonicLimits?: AeonicLimitsV1;
 }
@@ -89,7 +89,7 @@ export interface ReadFilmResult {
 
 export interface ReadFilmDocumentOptions {
   readonly film?: FilmDecodeOptions;
-  readonly finalize?: Omit<FinalizePortableJsonOptions, 'profile' | 'projection'>;
+  readonly finalize?: Omit<FinalizePortableJsonOptions, 'target' | 'profile' | 'projection'>;
   /** Trusted, consumer-selected common limits document. */
   readonly aeonicLimits?: AeonicLimitsV1;
 }
@@ -186,6 +186,7 @@ export function readTelexDocument(
   const finalized = finalizePortableJson(result.records, {
     ...(effectiveLimits?.finalization ?? {}),
     ...(options.finalize ?? {}),
+    target: 'legacy',
     profile: result.parsed.profile,
     projection: result.parsed.projection,
   });
@@ -247,6 +248,7 @@ export function readFilmDocument(
     ...(effectiveLimits?.aes ?? {}),
     ...filmAesValidationOptions(options.film),
     ...(options.finalize ?? {}),
+    target: 'legacy',
     profile: result.stream.profile,
     projection: result.stream.projection,
   });

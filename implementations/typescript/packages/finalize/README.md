@@ -54,7 +54,10 @@ const { document, meta } = finalizePortableJson(telex.records, {
 
 This path consumes the flat portable AES model directly. It requires
 `aes.complete.v1`; a partial stream needs external state before it can be
-materialized.
+materialized. The default `header-prose` target projects normalised
+`ProseLiteral` values as JSON strings. Header records require an explicit
+`aeon.document.v1` projection. Use `target: 'legacy'` for records from
+Telex 1 or Film 1. The SDK readers for these editions select it automatically.
 
 ### Node output
 

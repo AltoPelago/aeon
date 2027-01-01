@@ -3,6 +3,7 @@ import {
     COMPLETE_AES_PROFILE,
     aeonRadixDigitValue,
     resolveAeonRadixBaseFromComponents,
+    validateAesEvents,
     validateTelexRecords,
     type AesDiagnostic,
     type PortableAesEvent,
@@ -13,6 +14,8 @@ import { attachAttributes, ProjectedNode } from './projection.js';
 import type { Diagnostic, FinalizeJsonResult, FinalizeMeta, FinalizeScope, JsonObject, JsonValue } from './types.js';
 
 export interface FinalizePortableJsonOptions extends TelexValidationOptions {
+    /** Telex 1 and Film 1 readers explicitly retain their original AES vocabulary. */
+    readonly target?: 'header-prose' | 'legacy';
     readonly mode?: 'strict' | 'loose';
     readonly scope?: FinalizeScope;
     readonly maxMaterializedWeight?: number;
@@ -68,7 +71,13 @@ export function finalizePortableJson(
     const profile = options.profile ?? COMPLETE_AES_PROFILE;
     const projection = options.projection ?? null;
     const scope = options.scope ?? 'payload';
-    const validation = validateTelexRecords(records, options);
+    if (options.target !== undefined && options.target !== 'header-prose' && options.target !== 'legacy') {
+        throw new TypeError('Unknown portable AES target');
+    }
+    // Preserve an absent projection. Generic AES validation otherwise assumes aeon.document.v1.
+    const validation = options.target === 'legacy'
+        ? validateTelexRecords(records, options)
+        : validateAesEvents(records, { ...options, projection });
     const validationErrors = validation.diagnostics.map(aesDiagnostic);
 
     if (profile !== COMPLETE_AES_PROFILE) {
