@@ -301,7 +301,6 @@ pub fn compile_to_telex(input: &str, mut options: CompileToTelexOptions) -> Comp
         crate::SourceGrammar::HeaderProse => TelexEdition::Revised,
         crate::SourceGrammar::Legacy => TelexEdition::Legacy,
     };
-    options.compile.shallow_event_values = false;
     options.compile.include_event_annotations = true;
     if options.telex.include_headers {
         options.compile.include_header = true;

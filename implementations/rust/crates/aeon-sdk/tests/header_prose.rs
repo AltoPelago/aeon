@@ -323,3 +323,24 @@ fn wire_and_source_generic_depth_count_the_same_outer_application() {
     assert_eq!(error.code, "AES_DATATYPE_DEPTH");
     assert!(error.detail.contains("max_generic_depth"));
 }
+
+#[test]
+fn telex_honors_shallow_event_values_without_losing_descendants() {
+    use altopelago_aeon::{CompileToTelexOptions, aeon_to_telex};
+    for include_headers in [false, true] {
+        let mut options = CompileToTelexOptions::default();
+        options.telex.include_headers = include_headers;
+        let source = ":header=[1,2]\nx=[[1,2], [3]]";
+        let full = aeon_to_telex(source, options.clone());
+        options.compile.shallow_event_values = true;
+        options.compile.emit_binding_projections = false;
+        let shallow = aeon_to_telex(source, options);
+        assert!(full.telex.is_some(), "{:?}", full.compile.errors);
+        assert_eq!(shallow.telex, full.telex);
+        assert!(
+            shallow.compile.events.iter().any(
+                |e| matches!(&e.value, aeon_core::Value::ListNode {items} if items.is_empty())
+            )
+        );
+    }
+}

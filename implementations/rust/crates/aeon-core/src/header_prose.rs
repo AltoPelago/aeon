@@ -769,6 +769,18 @@ fn process(
         }
     }
     out.bindings = bindings;
+    // The namespace prefix is internal to flattening. Only the root field
+    // uses it, and the decoded path already preserves literal "aeon:" keys.
+    for event in &mut flat.events {
+        if let [
+            crate::PathSegment::Root,
+            crate::PathSegment::Header,
+            crate::PathSegment::Member(name),
+        ] = event.path.segments.as_slice()
+        {
+            event.key.clone_from(name);
+        }
+    }
     out.events = flat.events;
     Ok(())
 }

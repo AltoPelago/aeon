@@ -55,6 +55,47 @@ impl TelexEdition {
         }
     }
 
+    /// Validate borrowed inputs before importing them into an owned Telex 2 frame.
+    pub fn write_records(
+        self,
+        records: &[TelexRecord],
+        profile: Option<&str>,
+        projection: Option<&str>,
+        limits: &TelexLimits,
+    ) -> Result<String, TelexEncodeError> {
+        if self == Self::Legacy {
+            return aes_telex::encode_telex_with_projection_and_limits(
+                records, profile, projection, limits,
+            );
+        }
+        let failure = |error| encode_error(error, records.len(), limits);
+        if records.len() > limits.max_events {
+            return Err(failure(v2::Error::Input("AES_LIMIT_EXCEEDED")));
+        }
+        let mut stream = FilmStream {
+            records: Vec::new(),
+            profile: profile
+                .unwrap_or(aes_telex::COMPLETE_AES_PROFILE)
+                .to_owned(),
+            profile_explicit: profile.is_some(),
+            projection: projection.map(str::to_owned),
+            projection_explicit: projection.is_some(),
+        };
+        // Empty explicit context fields precede record errors in the codec.
+        if profile == Some("") || projection == Some("") {
+            return self.write(&stream, limits);
+        }
+        // Recursive descriptor cloning is unsafe until depth and arity pass.
+        if records.iter().any(|record| record.datatype().is_some()) {
+            let checked = self.validate(records, &stream.profile, projection, &[], limits);
+            if !checked.valid {
+                return Err(failure(v2::Error::Aes(checked.diagnostics)));
+            }
+        }
+        stream.records = records.to_vec();
+        self.write(&stream, limits)
+    }
+
     /// Encode a frame without changing its explicit context.
     pub fn write(
         self,

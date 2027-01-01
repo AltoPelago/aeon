@@ -67,9 +67,18 @@ try {
   }
 
   const registryInputs = {
-    '@altopelago/sansa': 'scripts/ci/aeon-compatibility/package-lock.json',
     yaml: 'converters/format-adapters/yaml-core/package-lock.json',
   };
+  const sansaVersion = readJson(join(sourcePackages, 'parser/package.json')).dependencies['@altopelago/sansa'];
+  if (sansaVersion === '0.18.0-rc.1') {
+    const [packed] = JSON.parse(execFileSync('npm', [
+      'pack', '--offline', '--json', '--ignore-scripts', '--pack-destination', artifacts,
+    ], { cwd: join(runRoot, 'sansa'), env: cleanEnv, encoding: 'utf8' }));
+    recordTarball('@altopelago/sansa', sansaVersion, join(artifacts, packed.filename),
+      'sha512-3bgVpEaEhnvcs5BSLoe5VMZEeOSEVHGqjATCVCeVU4qTPE1d/4BIvFCsEi9P7phXn8bk9Szo7+xIoW729K8sKw==');
+  } else {
+    registryInputs['@altopelago/sansa'] = 'scripts/ci/aeon-compatibility/package-lock.json';
+  }
   for (const [name, lockPath] of Object.entries(registryInputs)) {
     const { version, integrity } = readJson(join(tooling, lockPath)).packages[`node_modules/${name}`];
     assert.ok(integrity, `Missing Tooling lockfile integrity for ${name}`);

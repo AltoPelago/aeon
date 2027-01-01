@@ -65,7 +65,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AltoPelago/sansa
-          ref: 61e906453b65b101d0aefde79f973156bdacbc43
+          ref: ${{ matrix.provider == 'aeon' && 'bc822d81f7e7426fbc21fb469a352974cf7187dd' || '61e906453b65b101d0aefde79f973156bdacbc43' }}
           path: inputs/sansa
           persist-credentials: false
       - name: Check out the AES reference codec
@@ -92,7 +92,11 @@ jobs:
       - name: Build TypeScript
         working-directory: ${{ matrix.provider }}/implementations/typescript
         run: |
-          pnpm install --frozen-lockfile --ignore-scripts
+          if [[ "${{ matrix.provider }}" == aeon ]]; then
+            node ../../scripts/install-rc-typescript.mjs "$GITHUB_WORKSPACE/inputs/sansa"
+          else
+            pnpm install --frozen-lockfile --ignore-scripts
+          fi
           pnpm build
       - name: Test Tooling against local tarballs
         env:

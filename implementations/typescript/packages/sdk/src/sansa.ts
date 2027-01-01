@@ -1,3 +1,4 @@
+import { readConformingDocument } from './document.js';
 import {
   adaptTypeScriptAssignmentEventsToPortableAes,
   resolveAeonRadixBaseFromComponents,
@@ -11,7 +12,6 @@ import {
 } from '@altopelago/sansa';
 import {
   indexEventsByPath,
-  readAeon,
   type ReadAeonResult,
   type ReadAeonOptions,
 } from './index.js';
@@ -312,13 +312,7 @@ export function readAeonNamespace(
   options: ReadAeonNamespaceOptions = {},
 ): ReadAeonNamespaceResult {
   const { namespace: namespaceOptions, ...readOptions } = options;
-  const result = readAeon(input, readOptions);
-  if (result.compile.errors.length > 0) {
-    const summary = result.compile.errors.map((error) => `${error.code}: ${error.message}`).join('\n');
-    throw new Error(`AEON compile failed with ${result.compile.errors.length} error(s):\n${summary}`);
-  }
-  const claimError = result.compile.inspection?.claimError;
-  if (claimError) throw new Error(`AEON declared mode claim failed: ${claimError.code} at ${claimError.path}`);
+  const result = readConformingDocument(input, readOptions);
   return {
     ...result,
     eventsByPath: indexEventsByPath(result.compile.events),

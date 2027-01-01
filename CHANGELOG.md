@@ -15,7 +15,10 @@ Release candidate for the revised [AEON 1.0 header and prose grammar](docs/imple
 - **Breaking change** — Migrate legacy metadata into a leading header and
   choose prose or an ordinary string according to whitespace semantics.
   Source readers use the revised grammar by default. Select historical
-  replay explicitly. Invalid authored claims block materialisation.
+  replay explicitly. Checked readers reject
+  failed authored claims. TypeScript's unchecked `readAeon` can return a
+  projection under an external mode alongside a failed claim. Use
+  `readAeonChecked` to require a conforming document.
 - TypeScript runtime, typed bindings and profile loading follow the SDK
   default. Browser Sofia and editor defaults remain historical.
 - Rust SDK and CLI use the same AES Telex codec. Revised documents use

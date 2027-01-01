@@ -677,6 +677,7 @@ test('a trusted override cannot admit a failed source claim to a query namespace
   for (const target of [{}, { target: 'header-prose' as const }]) {
     assert.throws(() => readAeonNamespace(':mode = |strict|\nx = 1', {
       ...target, compile: { mode: 'transport' },
+      finalize: { observeNumberLiteral() { assert.fail('failed claims must not materialize'); } },
     }), /declared mode claim failed: UNTYPED_VALUE_IN_STRICT_MODE at \$\.x/);
   }
 });

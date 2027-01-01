@@ -49,6 +49,14 @@ class HeaderProseTests(unittest.TestCase):
         self.assertEqual(loaded.document, DOCUMENT)
         self.assertEqual(loaded, aeon.load_text(SOURCE, scope="full", target="header-prose"))
 
+    def test_header_keys_are_decoded_once(self):
+        for source, key in [(':""=1', ''), (':<book>', 'book'), (':<"aeon:x">', 'aeon:x')]:
+            with self.subTest(source=source):
+                self.assertEqual(aeon.compile(source).require_ok().events[0].key, key)
+                loaded = aeon.load_text(source, scope='full').require_ok()
+                self.assertEqual(loaded.compile.events[0].key, key)
+                self.assertIn(key, loaded.document['header'])
+
     def test_omitted_and_intrinsic_header_datatypes(self):
         for source, datatype in ((':profile="core"', "string"), (':aeon={profile="core"}', None)):
             with self.subTest(source=source):
@@ -106,6 +114,23 @@ class HeaderProseTests(unittest.TestCase):
                 self.assertEqual(result.ok, kind == "ProseLiteral")
                 self.assertEqual([(e["code"], e["path"]) for e in result.validation_errors],
                                  [] if kind == "ProseLiteral" else [("kind_mismatch", header)])
+
+    def test_schema_keeps_container_arity_and_node_attributes(self):
+        for source, relative, constraints, code in [
+            (':foo={a=1}', 'foo', {"max_children": 0}, 'container_cardinality_mismatch'),
+            (':aeon={<foo(1)>}', 'foo', {"max_children": 0}, 'container_cardinality_mismatch'),
+            (':foo@{tags=[1]}=1', 'foo.@.tags', {"max_children": 0}, 'container_cardinality_mismatch'),
+            (':aeon={<foo@{k=>` hi`}(1)>}', 'foo', {"closed_attributes": True}, 'unexpected_attribute_entry'),
+            (':aeon={<foo@{k=>` hi`}(1)>}', 'foo.@.k', {"kind": "ProseLiteral"}, None),
+        ]:
+            schema = json.dumps({
+                "schema_id": "native.header", "schema_version": "1",
+                "rules": [{"path": '$.<"aeon">.' + relative, "constraints": {"required": True, **constraints}}],
+            })
+            wire = aeon.compile_to_telex(source)
+            for result in (aeon.load_text(source, schema=schema), aeon.load_telex_text(wire, schema=schema)):
+                self.assertEqual([e["code"] for e in result.validation_errors], [code] if code else [], source)
+                self.assertEqual(result.ok, code is None, source)
 
     def test_files_preserve_newlines_and_explicit_edition(self):
         with TemporaryDirectory() as directory:

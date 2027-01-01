@@ -19,7 +19,7 @@ use aeon_finalize::{
     FinalizePortableJsonOptions, MaterializeError, finalize_into,
     finalize_json_with_literal_checks, finalize_portable_json_with_edition,
 };
-use aes_telex::{COMPLETE_AES_PROFILE, encode_telex_with_projection_and_limits, film::FilmStream};
+use aes_telex::encode_telex_with_projection_and_limits;
 use serde::de::DeserializeOwned;
 use serde_json::{Map as JsonMap, Value as JsonValue, json};
 
@@ -356,16 +356,7 @@ pub fn write_telex(
     projection: Option<&str>,
     limits: &TelexLimits,
 ) -> Result<String, aes_telex::TelexEncodeError> {
-    TelexEdition::Revised.write(
-        &FilmStream {
-            records: records.to_vec(),
-            profile: profile.unwrap_or(COMPLETE_AES_PROFILE).to_owned(),
-            profile_explicit: profile.is_some(),
-            projection: projection.map(str::to_owned),
-            projection_explicit: projection.is_some(),
-        },
-        limits,
-    )
+    TelexEdition::Revised.write_records(records, profile, projection, limits)
 }
 
 /// Encode a historical Telex 1 stream for an explicitly selected peer.
@@ -934,11 +925,7 @@ pub fn assignment_events_to_aeos(events: &[AssignmentEvent]) -> Vec<AesEvent> {
             structural_id: event.structural_id.clone(),
             datatype: event.datatype.clone(),
             value: core_value_to_aeos(&event.value),
-            annotations: event
-                .annotations
-                .iter()
-                .map(|(key, entry)| (key.clone(), core_attribute_to_aeos(entry)))
-                .collect(),
+            annotations: project_annotations(&event.annotations, Some(&event.value)),
             span: Some(SpanInput::Object {
                 start: OffsetOnly {
                     offset: event.span.start.offset,
@@ -948,6 +935,21 @@ pub fn assignment_events_to_aeos(events: &[AssignmentEvent]) -> Vec<AesEvent> {
                 },
             }),
         })
+        .collect()
+}
+
+fn project_annotations(
+    binding: &std::collections::BTreeMap<String, AttributeValue>,
+    value: Option<&Value>,
+) -> std::collections::BTreeMap<String, AeosAttributeEntry> {
+    let heads = match value {
+        Some(Value::NodeLiteral { attributes, .. }) => attributes.as_slice(),
+        _ => &[],
+    };
+    binding
+        .iter()
+        .chain(heads.iter().flatten())
+        .map(|(key, entry)| (key.clone(), core_attribute_to_aeos(entry)))
         .collect()
 }
 
@@ -968,11 +970,7 @@ fn core_attribute_to_aeos(entry: &AttributeValue) -> AeosAttributeEntry {
                 bindings: Vec::new(),
             }),
         datatype: entry.datatype.clone(),
-        annotations: entry
-            .nested_attrs
-            .iter()
-            .map(|(key, nested)| (key.clone(), core_attribute_to_aeos(nested)))
-            .collect(),
+        annotations: project_annotations(&entry.nested_attrs, entry.value.as_ref()),
     }
 }
 
@@ -1060,8 +1058,10 @@ fn core_value_to_aeos(value: &Value) -> EventValue {
             raw.clone(),
             JsonValue::String(canonical.clone()),
         ),
-        Value::NodeLiteral { raw, .. } => {
-            scalar_value("NodeLiteral", raw.clone(), JsonValue::String(raw.clone()))
+        Value::NodeLiteral { raw, children, .. } => {
+            let mut node = scalar_value("NodeLiteral", raw.clone(), JsonValue::String(raw.clone()));
+            node.elements = children.iter().map(core_value_to_aeos).collect();
+            node
         }
         Value::ListNode { items } => EventValue {
             structural_id: None,
@@ -1081,14 +1081,17 @@ fn core_value_to_aeos(value: &Value) -> EventValue {
             elements: items.iter().map(core_value_to_aeos).collect(),
             bindings: Vec::new(),
         },
-        Value::ObjectNode { .. } => EventValue {
+        Value::ObjectNode { bindings } => EventValue {
             structural_id: None,
             value_type: String::from("ObjectNode"),
             raw: None,
             value: None,
             path: None,
             elements: Vec::new(),
-            bindings: Vec::new(),
+            bindings: bindings
+                .iter()
+                .map(|binding| json!({"key":binding.key}))
+                .collect(),
         },
         Value::CloneReference { segments, .. } => reference_value("CloneReference", segments),
         Value::PointerReference { segments, .. } => reference_value("PointerReference", segments),
@@ -1761,6 +1764,21 @@ mod tests {
         let loaded = load_telex_str::<JsonValue>(&source, TelexLoadOptions::default())
             .expect("exact clarifiers");
         assert_eq!(loaded.document, json!({ "a": 0 }));
+    }
+
+    #[test]
+    fn writer_rejects_event_overflow_before_bad_context() {
+        let records = [TelexRecord::new(vec![]), TelexRecord::new(vec![])];
+        let limits = TelexLimits {
+            max_events: 1,
+            ..Default::default()
+        };
+        let err = write_telex(&records, Some("bad"), None, &limits).expect_err("over budget");
+        assert_eq!(err.code, "AES_LIMIT_EXCEEDED");
+        assert_eq!(
+            (err.counter, err.observed, err.limit),
+            (Some("max_events"), Some(2), Some(1))
+        );
     }
 
     #[test]
