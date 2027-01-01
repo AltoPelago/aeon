@@ -62,16 +62,9 @@ jobs:
         working-directory: .
         run: npm run version:check
 
-      - name: Checkout reviewed sansa candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AltoPelago/sansa
-          ref: bc822d81f7e7426fbc21fb469a352974cf7187dd
-          path: candidate-sansa
-          persist-credentials: false
-      - name: Install frozen TypeScript dependencies with staged SANSA
+      - name: Install frozen TypeScript dependencies
         working-directory: implementations/typescript
-        run: node ../../scripts/install-rc-typescript.mjs "$GITHUB_WORKSPACE/candidate-sansa"
+        run: pnpm install --frozen-lockfile --ignore-scripts
 
       - name: Build
         run: pnpm build
@@ -149,7 +142,7 @@ jobs:
       - name: Installed structural-reference and tagged node Film package contracts
         env:
           AEONITE_CTS_ROOT: ${{ github.workspace }}/node-model-cts/cts
-        run: pnpm test:reference-packages --sansa "$GITHUB_WORKSPACE/candidate-sansa" --film-cts "${AEONITE_CTS_ROOT}/film/v1/film-tagged-node-carrier-cts.v1.snapshot-0.2.json"
+        run: pnpm test:reference-packages --film-cts "${AEONITE_CTS_ROOT}/film/v1/film-tagged-node-carrier-cts.v1.snapshot-0.2.json"
 
       - name: Checkout aeonite-specs for the GP profile contract
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -193,17 +186,6 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-
-      - name: Checkout reviewed aes candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AltoPelago/aes
-          ref: 3a655bfe306b8dcb880f65710f1f05f8ef9c9e9f
-          path: candidate-aes
-          persist-credentials: false
-      - name: Stage the checksum-locked AES crate
-        working-directory: .
-        run: bash scripts/stage-rc-aes.sh "$GITHUB_WORKSPACE/candidate-aes"
 
       - name: Checkout annotation stream contracts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -390,17 +372,6 @@ jobs:
           toolchain: 1.93.1
           components: rustfmt, clippy
 
-      - name: Checkout reviewed aes candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AltoPelago/aes
-          ref: 3a655bfe306b8dcb880f65710f1f05f8ef9c9e9f
-          path: candidate-aes
-          persist-credentials: false
-      - name: Stage the checksum-locked AES crate
-        working-directory: .
-        run: bash scripts/stage-rc-aes.sh "$GITHUB_WORKSPACE/candidate-aes"
-
       - name: Rust SDK default surface
         run: cargo test --locked -p altopelago-aeon --no-default-features
 
@@ -532,16 +503,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node-version }}
-      - name: Checkout reviewed sansa candidate
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: AltoPelago/sansa
-          ref: bc822d81f7e7426fbc21fb469a352974cf7187dd
-          path: candidate-sansa
-          persist-credentials: false
-      - name: Install frozen TypeScript dependencies with staged SANSA
+      - name: Install frozen TypeScript dependencies
         working-directory: implementations/typescript
-        run: node ../../scripts/install-rc-typescript.mjs "$GITHUB_WORKSPACE/candidate-sansa"
+        run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm build
       - run: pnpm --filter @altopelago/aeon-parser --filter @altopelago/aeon-aes --filter @altopelago/aeon-canonical test
-      - run: pnpm test:reference-packages --sansa "$GITHUB_WORKSPACE/candidate-sansa"
+      - run: pnpm test:reference-packages

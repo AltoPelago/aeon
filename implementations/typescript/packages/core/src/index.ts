@@ -61,7 +61,7 @@ export {
 // PUBLIC API
 // =============================================================================
 
-export const VERSION = '0.22.0-rc.1';
+export const VERSION = '0.22.0-rc.2';
 
 /**
  * Union of all possible AEON errors
@@ -318,6 +318,10 @@ function inspectSource(input: string, options: CompileOptions, headerOnly: boole
 
 function compileSource(input: string, options: CompileOptions, state?: InspectionState, headerOnly = false): CompileResult {
     const allErrors: AEONError[] = [];
+    // A diagnostic per source unit can exceed the engine's call argument limit.
+    function appendErrors(errors: readonly AEONError[]): void {
+        for (const error of errors) allErrors.push(error);
+    }
     // The header and prose contract permits no partial event stream.
     const recovery = !state && options.recovery === true;
     const maxAttributeDepth = options.maxAttributeDepth ?? 1;
@@ -351,7 +355,7 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
     // Phase 1: Lexing
     const grammar = state ? { target: 'header-prose' as const } : {};
     const lexResult = tokenize(input, { includeComments: false, ...grammar });
-    if (!headerOnly) allErrors.push(...normalizeLexerErrors(input, lexResult.errors, !!state));
+    if (!headerOnly) appendErrors(normalizeLexerErrors(input, lexResult.errors, !!state));
     if (!headerOnly && lexResult.errors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };
     }
@@ -425,7 +429,7 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
 
     // Phase 3: Path Resolution
     const resolveResult = resolvePaths(parseResult.document, { indexedPaths: true });
-    allErrors.push(...resolveResult.errors);
+    appendErrors(resolveResult.errors);
     if (resolveResult.errors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };
     }
@@ -470,7 +474,7 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
     }
 
     // Phase 5: Reference Validation
-    if (!state) allErrors.push(...refResult.errors);
+    if (!state) appendErrors(refResult.errors);
     if (!state && refResult.errors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };
     }
@@ -492,10 +496,10 @@ function compileSource(input: string, options: CompileOptions, state?: Inspectio
                 && error.path !== '$.<"aeon">.version' && error.path !== '$.<"aeon">.profile') continue;
             allErrors.push(error);
         }
-        allErrors.push(...refResult.errors);
+        appendErrors(refResult.errors);
         state.observeVersion(parseResult.document.header, modeResult.errors[0], warnings);
     } else {
-        allErrors.push(...modeResult.errors);
+        appendErrors(modeResult.errors);
     }
     if (allErrors.length > 0 && !recovery) {
         return { events: [], errors: allErrors, warnings };

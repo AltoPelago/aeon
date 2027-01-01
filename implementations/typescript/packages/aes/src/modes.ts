@@ -377,7 +377,7 @@ export function enforceMode(
         if (event.value.type === 'NodeLiteral') {
             const error = validateNodeDatatype(event.value, owner, event.span, mode, allowCustom, customDatatypeKinds, revised);
             if (error) errors.push(error);
-            errors.push(...validateAnonymousTypedValues(event.value, owner, event.span, events, pathToIndex, mode, datatypePolicy, referenceCache));
+            validateAnonymousTypedValues(errors, event.value, owner, event.span, events, pathToIndex, mode, datatypePolicy, referenceCache);
             continue;
         }
 
@@ -399,8 +399,8 @@ export function enforceMode(
 
         if (!event.datatype) {
             if (revised) {
-                errors.push(...validateAnonymousTypedValues(event.value, owner, event.span,
-                    events, pathToIndex, mode, datatypePolicy, referenceCache));
+                validateAnonymousTypedValues(errors, event.value, owner, event.span,
+                    events, pathToIndex, mode, datatypePolicy, referenceCache);
             }
             if (mode === 'strict' || mode === 'custom') {
                 if (mode === 'strict' && event.value.type === 'ToggleLiteral') {
@@ -439,7 +439,8 @@ export function enforceMode(
                 kinds
             ));
         }
-        if (!revised) errors.push(...validateAnnotationEntries(
+        if (!revised) validateAnnotationEntries(
+            errors,
             event.annotations,
             owner,
             event.span,
@@ -448,8 +449,9 @@ export function enforceMode(
             mode,
             datatypePolicy,
             referenceCache
-        ));
-        errors.push(...validateAnonymousTypedValues(
+        );
+        validateAnonymousTypedValues(
+            errors,
             event.value,
             owner,
             event.span,
@@ -458,7 +460,7 @@ export function enforceMode(
             mode,
             datatypePolicy,
             referenceCache
-        ));
+        );
     }
 
     // Fail-closed: return empty events if errors exist
@@ -585,6 +587,7 @@ function appendModeMemberPath(path: string, key: string): string {
 }
 
 function validateAnonymousTypedValues(
+    errors: ModeEnforcementError[],
     value: Value,
     ownerPath: string,
     span: Span,
@@ -594,11 +597,10 @@ function validateAnonymousTypedValues(
     datatypePolicy: DatatypePolicy,
     referenceCache: DatatypeReferenceCache,
     descendant = false,
-): readonly ModeEnforcementError[] {
+): void {
     // Each projected node validates its own children. Skip a second walk of the
     // same subtree while retaining validation for inputs without indexed events.
-    if (descendant && value.type === 'NodeLiteral' && pathToIndex.has(ownerPath)) return [];
-    const errors: ModeEnforcementError[] = [];
+    if (descendant && value.type === 'NodeLiteral' && pathToIndex.has(ownerPath)) return;
 
     if (value.type === 'TypedValue') {
         if (value.datatype) {
@@ -608,31 +610,29 @@ function validateAnonymousTypedValues(
             if (error) errors.push(error);
         }
 
-        errors.push(...validateAnonymousTypedValues(value.value, ownerPath, span, events, pathToIndex, mode, datatypePolicy, referenceCache, true));
-        return errors;
+        validateAnonymousTypedValues(errors, value.value, ownerPath, span, events, pathToIndex, mode, datatypePolicy, referenceCache, true);
+        return;
     }
 
     if (value.type === 'ObjectNode') {
         for (const binding of value.bindings) {
-            errors.push(...validateAnonymousTypedValues(binding.value, appendModeMemberPath(ownerPath, binding.key), span, events, pathToIndex, mode, datatypePolicy, referenceCache, true));
+            validateAnonymousTypedValues(errors, binding.value, appendModeMemberPath(ownerPath, binding.key), span, events, pathToIndex, mode, datatypePolicy, referenceCache, true);
         }
-        return errors;
+        return;
     }
 
     if (value.type === 'ListNode' || value.type === 'TupleLiteral') {
         for (let i = 0; i < value.elements.length; i++) {
-            errors.push(...validateAnonymousTypedValues(value.elements[i]!, `${ownerPath}[${i}]`, span, events, pathToIndex, mode, datatypePolicy, referenceCache, true));
+            validateAnonymousTypedValues(errors, value.elements[i]!, `${ownerPath}[${i}]`, span, events, pathToIndex, mode, datatypePolicy, referenceCache, true);
         }
-        return errors;
+        return;
     }
 
     if (value.type === 'NodeLiteral') {
         for (let i = 0; i < value.children.length; i++) {
-            errors.push(...validateAnonymousTypedValues(value.children[i]!, `${ownerPath}[${i}]`, span, events, pathToIndex, mode, datatypePolicy, referenceCache, true));
+            validateAnonymousTypedValues(errors, value.children[i]!, `${ownerPath}[${i}]`, span, events, pathToIndex, mode, datatypePolicy, referenceCache, true);
         }
     }
-
-    return errors;
 }
 
 function validateAnonymousDatatype(
@@ -872,6 +872,7 @@ function validateMetadataDatatypes(
 }
 
 function validateAnnotationEntries(
+    errors: ModeEnforcementError[],
     annotations: ReadonlyMap<string, AttributeEntry> | undefined,
     ownerPath: string,
     span: Span,
@@ -880,19 +881,19 @@ function validateAnnotationEntries(
     mode: Mode,
     datatypePolicy: DatatypePolicy,
     referenceCache: DatatypeReferenceCache
-): readonly ModeEnforcementError[] {
+): void {
     if (!annotations || annotations.size === 0) {
-        return [];
+        return;
     }
 
-    const errors: ModeEnforcementError[] = [];
     for (const [key, entry] of annotations) {
         const attrPath = appendModeMemberPath(`${ownerPath}.@`, key);
         if (entry.value.type === 'NodeLiteral') continue;
         const error = validateAttributeDatatype(entry.value, entry.datatype, attrPath, entry.span ?? span,
             events, pathToIndex, mode, datatypePolicy, referenceCache);
         if (error) errors.push(error);
-        errors.push(...validateAnnotationEntries(
+        validateAnnotationEntries(
+            errors,
             entry.annotations,
             attrPath,
             span,
@@ -901,9 +902,8 @@ function validateAnnotationEntries(
             mode,
             datatypePolicy,
             referenceCache
-        ));
+        );
     }
-    return errors;
 }
 
 function validateAttributeDatatype(

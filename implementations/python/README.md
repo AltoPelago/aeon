@@ -9,7 +9,7 @@ This dependency-free `aeon-python` wheel installs the `aeon` package and
 The [native CPython package](../rust/crates/aeon-python/README.md) imports
 as `altopelago.aeon` and has its own PyPI release workflow.
 
-Current package line: `0.22.0-rc.1`.
+Current package line: `0.22.0-rc.2`.
 This is the implementation/package version, not the AEON language version.
 See [`VERSIONING.md`](../../VERSIONING.md).
 
