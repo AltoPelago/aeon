@@ -69,7 +69,7 @@ For an interoperable boundary, `validateTelex(telex, schema, options?)` first
 checks Telex syntax and the declared AES profile, then applies the same AEOS
 schema to its body records. Portable datatype components are recombined only
 for schema comparison, flat attributes remain addressable through `.@`, and
-node cardinality counts content beneath the explicit `[0]` node head.
+node cardinality counts direct children starting at index `[0]`.
 Structural identity remains selection metadata and never becomes part of the
 path. The validator CLI likewise accepts either an `aes` array or a `telex`
 string in its JSON request.
@@ -77,10 +77,12 @@ string in its JSON request.
 The development property-selector profile is available through `validateTelex`
 and the exported `validateTelexRecords(records, schema, options?)` API. The latter
 accepts already decoded, event-locally valid Telex records or portable AES events;
-it does not replace transport validation. These entry points admit `key`, `tag`
-and `headTag` in rule selectors with a private validation-wide property-inspection
-allowance. Native-event `validate` and structural `path` fields retain their
-existing property-selector denial. See the [profile, budgets and target
+it does not replace transport validation. Rule selectors support `key` and `tag`
+with a shared property-inspection allowance per validation. For `<book("yes")>`,
+`$.book&tag("book")[0]` checks the node’s intrinsic tag and selects its first
+child, `"yes"`. The earlier `headTag` predicate is rejected with
+`invalid_schema_policy`. Native-event `validate` and structural `path` fields
+retain their existing property-selector denial. See the [profile, budgets and target
 boundaries](../../../../docs/aeos-property-selectors.md). This development profile
 does not establish released conformance.
 
