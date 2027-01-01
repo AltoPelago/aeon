@@ -62,7 +62,7 @@
     "test:cts:release": "pnpm test:cts:core && pnpm test:cts:aes && pnpm test:cts:wasm:core"
   },
   "devDependencies": {
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "@types/node": "26.6.12"
   },
   "packageManager": "pnpm@10.34.4",
