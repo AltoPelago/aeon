@@ -345,7 +345,10 @@ def main() -> int:
 
     for lane in lanes:
         print(f"\n== Running {lane.name} CTS ==")
-        completed = subprocess.run(lane.command, cwd=repo_root, env=env)
+        # Cargo discovers workspace configuration from the working directory,
+        # even when the lane supplies an absolute manifest path.
+        cwd = rust_root if lane.command[0] == "cargo" else repo_root
+        completed = subprocess.run(lane.command, cwd=cwd, env=env)
         if completed.returncode != 0:
             return completed.returncode
 

@@ -889,9 +889,9 @@ fn escape_regex(value: &str) -> String {
 /// Project compiled assignment events into the public AEOS validation shape.
 #[must_use]
 pub fn assignment_events_to_aeos(events: &[AssignmentEvent]) -> Vec<AesEvent> {
-    events
-        .iter()
-        .map(|event| AesEvent {
+    let mut projected = Vec::with_capacity(events.len());
+    for event in events {
+        let owner = AesEvent {
             path: EventPath {
                 segments: event
                     .path
@@ -934,8 +934,166 @@ pub fn assignment_events_to_aeos(events: &[AssignmentEvent]) -> Vec<AesEvent> {
                     offset: event.span.end.offset,
                 },
             }),
-        })
-        .collect()
+        };
+        let index = projected.len();
+        projected.push(owner);
+        if !projected[index].annotations.is_empty() {
+            let mut children = AttributeChildren {
+                path: projected[index].path.clone(),
+                plane: projected[index].source_plane,
+                span: projected[index].span.clone(),
+                events: &mut projected,
+            };
+            children.annotations(&event.annotations);
+            children.node_head(&event.value);
+        }
+    }
+    projected
+}
+
+// Ordinary descendants already have assignment events. Inside annotations,
+// only the attribute itself is indexed by AEOS, so emit its structural
+// children separately, retaining their actual paths and native semantics.
+struct AttributeChildren<'a> {
+    path: EventPath,
+    plane: Option<AesSourcePlane>,
+    span: Option<SpanInput>,
+    events: &'a mut Vec<AesEvent>,
+}
+
+impl AttributeChildren<'_> {
+    fn annotations(&mut self, attrs: &std::collections::BTreeMap<String, AttributeValue>) {
+        for (key, entry) in attrs {
+            self.path.segments.push(PathSegmentInput {
+                segment_type: "attribute".into(),
+                key: Some(key.clone()),
+                index: None,
+            });
+            self.attribute_value(entry);
+            self.path.segments.pop();
+        }
+    }
+
+    fn node_head(&mut self, value: &Value) {
+        if let Value::NodeLiteral { attributes, .. } = value {
+            for block in attributes {
+                self.annotations(block);
+            }
+        }
+    }
+
+    fn attribute_value(&mut self, entry: &AttributeValue) {
+        self.annotations(&entry.nested_attrs);
+        if let Some(value) = &entry.value {
+            self.children(value);
+        } else {
+            for (name, member) in &entry.object_members {
+                self.member(name);
+                self.emit(name.clone(), core_attribute_to_aeos(member));
+                self.attribute_value(member);
+                self.path.segments.pop();
+            }
+        }
+    }
+
+    fn member(&mut self, key: &str) {
+        self.path.segments.push(PathSegmentInput {
+            segment_type: "member".into(),
+            key: Some(key.to_owned()),
+            index: None,
+        });
+    }
+
+    fn emit(&mut self, key: String, child: AeosAttributeEntry) {
+        self.events.push(AesEvent {
+            path: self.path.clone(),
+            key,
+            source_plane: self.plane,
+            structural_id: child.structural_id,
+            datatype: child.datatype,
+            annotations: child.annotations,
+            value: child.value,
+            span: self.span.clone(),
+        });
+    }
+
+    fn children(&mut self, value: &Value) {
+        self.node_head(value);
+        match value {
+            Value::TypedValue {
+                value, attributes, ..
+            } => {
+                self.annotations(attributes);
+                self.children(value);
+            }
+            Value::ObjectNode { bindings } => {
+                for binding in bindings {
+                    self.member(&binding.key);
+                    self.emit(
+                        binding.key.clone(),
+                        AeosAttributeEntry {
+                            structural_id: binding.structural_id.clone(),
+                            datatype: binding.datatype.clone(),
+                            annotations: project_annotations(
+                                &binding.attributes,
+                                Some(&binding.value),
+                            ),
+                            value: core_value_to_aeos(&binding.value),
+                        },
+                    );
+                    self.annotations(&binding.attributes);
+                    self.children(&binding.value);
+                    self.path.segments.pop();
+                }
+            }
+            Value::NodeLiteral {
+                children: items, ..
+            }
+            | Value::ListNode { items }
+            | Value::TupleLiteral { items } => {
+                for (index, child) in items.iter().enumerate() {
+                    self.path.segments.push(PathSegmentInput {
+                        segment_type: "index".into(),
+                        key: None,
+                        index: Some(json!(index)),
+                    });
+                    let empty = Default::default();
+                    let (structural_id, datatype, attrs, raw) = match child {
+                        Value::TypedValue {
+                            structural_id,
+                            datatype,
+                            attributes,
+                            value,
+                            ..
+                        } => (
+                            structural_id.clone(),
+                            datatype.clone(),
+                            attributes,
+                            value.as_ref(),
+                        ),
+                        Value::NodeLiteral {
+                            structural_id,
+                            datatype,
+                            ..
+                        } => (structural_id.clone(), datatype.clone(), &empty, child),
+                        _ => (None, None, &empty, child),
+                    };
+                    self.emit(
+                        index.to_string(),
+                        AeosAttributeEntry {
+                            structural_id,
+                            datatype,
+                            annotations: project_annotations(attrs, Some(raw)),
+                            value: core_value_to_aeos(raw),
+                        },
+                    );
+                    self.children(child);
+                    self.path.segments.pop();
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 fn project_annotations(
@@ -960,14 +1118,18 @@ fn core_attribute_to_aeos(entry: &AttributeValue) -> AeosAttributeEntry {
             .value
             .as_ref()
             .map(core_value_to_aeos)
-            .unwrap_or(EventValue {
+            .unwrap_or_else(|| EventValue {
                 structural_id: None,
                 value_type: String::from("ObjectNode"),
                 raw: None,
                 value: None,
                 path: None,
                 elements: Vec::new(),
-                bindings: Vec::new(),
+                bindings: entry
+                    .object_members
+                    .keys()
+                    .map(|key| json!({"key":key}))
+                    .collect(),
             }),
         datatype: entry.datatype.clone(),
         annotations: project_annotations(&entry.nested_attrs, entry.value.as_ref()),
@@ -1437,6 +1599,25 @@ mod tests {
         let note = event.annotations.get("note").expect("note attribute");
         let lang = note.annotations.get("lang").expect("nested lang attribute");
         assert_eq!(lang.value.value, Some(json!("en")));
+    }
+
+    #[test]
+    fn checks_node_attribute_child_budget() {
+        for (items, valid) in [("[]", true), ("[1,2]", false)] {
+            let schema = serde_json::from_value(json!({
+                "rules":[{"path":"$.x.@.tag","constraints":{"kind":"ListNode","required":true}}],
+                "resource_policy":{"max_container_children_default":0}
+            }))
+            .expect("valid attribute budget schema");
+            let result = load_str::<JsonValue>(
+                &format!("<x@{{tag={items}}}>"),
+                LoadOptions {
+                    schema: Some(schema),
+                    ..Default::default()
+                },
+            );
+            assert_eq!(result.is_ok(), valid, "{result:?}");
+        }
     }
 
     #[test]

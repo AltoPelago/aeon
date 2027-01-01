@@ -1046,8 +1046,27 @@ fn insert_portable_attribute(
     }
 }
 
+// Portable member names are JSON strings when quoted. An attribute
+// separator inside such a name is data, including after an escaped quote.
+fn attribute_markers(path: &str) -> impl Iterator<Item = usize> + '_ {
+    let mut quoted = false;
+    let mut escaped = false;
+    path.bytes().enumerate().filter_map(move |(index, byte)| {
+        if escaped {
+            escaped = false;
+        } else if quoted && byte == b'\\' {
+            escaped = true;
+        } else if byte == b'"' {
+            quoted = !quoted;
+        } else if !quoted && byte == b'.' && path[index..].starts_with(".@.") {
+            return Some(index);
+        }
+        None
+    })
+}
+
 fn split_attribute_path(path: &str) -> Option<(String, Vec<String>)> {
-    let marker = path.find(".@.")?;
+    let marker = attribute_markers(path).next()?;
     let owner = path[..marker].to_owned();
     let mut keys = Vec::new();
     let mut cursor = marker + 3;
@@ -1071,7 +1090,7 @@ fn is_attribute_record(path: &str) -> bool {
 }
 
 fn direct_attribute_owner(path: &str) -> Option<(String, String)> {
-    let marker = path.rfind(".@.")?;
+    let marker = attribute_markers(path).last()?;
     let (key, end) = portable_member(path, marker + 3)?;
     (end == path.len()).then(|| (path[..marker].to_owned(), key))
 }
@@ -1322,7 +1341,13 @@ fn validate_inner(
             }
             continue;
         }
-        collect_attribute_arities(&path, &event.annotations, &mut container_arity);
+        collect_attribute_arities(
+            &path,
+            &event.annotations,
+            &mut container_arity,
+            resource_policy.max_container_children_default,
+            &mut ctx,
+        );
         let count = match event.value.value_type.as_str() {
             "TupleLiteral" | "ListLiteral" | "ListNode" | "NodeLiteral" => {
                 hydrate_indexed_fallback(
@@ -1438,6 +1463,7 @@ fn validate_inner(
     check_presence(&rule_index, &bound_paths, &mut ctx);
     check_reference_policy(schema, &events_by_path, &mut ctx);
     let mut plan = RulePlan {
+        arities: &container_arity,
         schema,
         events: &events_by_path,
         primary_rules: &expansion_budget.primary_rules,
@@ -2287,6 +2313,7 @@ fn validate_reference_constraints(
 /// Prepare each rule once. Buffer diagnostics from later phases to preserve
 /// their ordering across overlapping batches and implicit datatype rules.
 struct RulePlan<'a> {
+    arities: &'a BTreeMap<String, usize>,
     schema: &'a Schema,
     events: &'a EventIndex,
     primary_rules: &'a BTreeMap<String, usize>,
@@ -2374,6 +2401,7 @@ impl<'a> RulePlan<'a> {
         }
 
         let mut checks = AttributeChecks {
+            arities: self.arities,
             defaults: &self.schema.datatype_rules,
             outcomes: HashMap::new(),
         };
@@ -2626,45 +2654,61 @@ fn check_tuple_arity(
         let Some(actual) = container_arity.get(path) else {
             continue;
         };
-        if let Some(expected) = constraints.get("length_exact").and_then(JsonValue::as_u64)
-            && *actual != expected as usize
-        {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("TUPLE_ARITY_MISMATCH"),
-                    phase: String::from("schema_validation"),
-                    span: events_by_path.get(path).and_then(|event| event.span),
-                },
-            );
-        }
-        if let Some(minimum) = constraints.get("min_children").and_then(JsonValue::as_u64)
-            && *actual < minimum as usize
-        {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("container_cardinality_mismatch"),
-                    phase: String::from("schema_validation"),
-                    span: events_by_path.get(path).and_then(|event| event.span),
-                },
-            );
-        }
-        if let Some(maximum) = constraints.get("max_children").and_then(JsonValue::as_u64)
-            && *actual > maximum as usize
-        {
-            emit_error(
-                ctx,
-                ValidationDiagnostic {
-                    path: Some(path.clone()),
-                    code: String::from("container_cardinality_mismatch"),
-                    phase: String::from("schema_validation"),
-                    span: events_by_path.get(path).and_then(|event| event.span),
-                },
-            );
-        }
+        check_child_constraints(
+            path,
+            constraints,
+            *actual,
+            events_by_path.get(path).and_then(|event| event.span),
+            ctx,
+        );
+    }
+}
+
+fn check_child_constraints(
+    path: &str,
+    constraints: &JsonValue,
+    actual: usize,
+    span: Option<[usize; 2]>,
+    ctx: &mut DiagContext,
+) {
+    if let Some(expected) = constraints.get("length_exact").and_then(JsonValue::as_u64)
+        && actual != expected as usize
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: String::from("TUPLE_ARITY_MISMATCH"),
+                phase: String::from("schema_validation"),
+                span,
+            },
+        );
+    }
+    if let Some(minimum) = constraints.get("min_children").and_then(JsonValue::as_u64)
+        && actual < minimum as usize
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: String::from("container_cardinality_mismatch"),
+                phase: String::from("schema_validation"),
+                span,
+            },
+        );
+    }
+    if let Some(maximum) = constraints.get("max_children").and_then(JsonValue::as_u64)
+        && actual > maximum as usize
+    {
+        emit_error(
+            ctx,
+            ValidationDiagnostic {
+                path: Some(path.to_owned()),
+                code: String::from("container_cardinality_mismatch"),
+                phase: String::from("schema_validation"),
+                span,
+            },
+        );
     }
 }
 
@@ -3240,6 +3284,7 @@ fn check_patterns(rule_index: &ExpandedRules, events_by_path: &EventIndex, ctx: 
 // Common constraints and alternatives (including rejected ones) can reach
 // the same child through recursively applied datatype defaults.
 struct AttributeChecks<'a> {
+    arities: &'a BTreeMap<String, usize>,
     defaults: &'a BTreeMap<String, JsonValue>,
     outcomes: HashMap<String, HashMap<JsonValue, DiagContext>>,
 }
@@ -3360,6 +3405,9 @@ fn validate_attribute_entry(
         select_alternative(path, entry, &mut effective_constraints, checks, ctx);
     }
 
+    if let Some(count) = checks.arities.get(path) {
+        check_child_constraints(path, &effective_constraints, *count, entry.span, ctx);
+    }
     if let Some(expected_datatype) = effective_constraints
         .get("datatype")
         .and_then(JsonValue::as_str)
@@ -3787,10 +3835,12 @@ fn collect_attribute_arities(
     owner: &str,
     attributes: &BTreeMap<String, AttributeEntry>,
     counts: &mut BTreeMap<String, usize>,
+    limit: usize,
+    ctx: &mut DiagContext,
 ) {
     for (key, entry) in attributes {
         let path = format_attribute_path(owner, key);
-        collect_attribute_arities(&path, &entry.annotations, counts);
+        collect_attribute_arities(&path, &entry.annotations, counts, limit, ctx);
         let count = match entry.value.value_type.as_str() {
             "ObjectNode" => entry.value.bindings.len(),
             "TupleLiteral" | "ListLiteral" | "ListNode" | "NodeLiteral" => {
@@ -3798,6 +3848,7 @@ fn collect_attribute_arities(
             }
             _ => continue,
         };
+        check_child_budget(ctx, &path, count, limit, None);
         counts.insert(path, count);
     }
 }
@@ -4299,6 +4350,12 @@ fn candidate_matches(
         return None;
     }
     let mut probe = DiagContext::default();
+    if let Some(count) = checks.arities.get(path) {
+        check_child_constraints(path, candidate, *count, event.span, &mut probe);
+        if !probe.errors.is_empty() {
+            return None;
+        }
+    }
     if candidate.get("attributes").is_some()
         || candidate.get("closed_attributes") == Some(&JsonValue::Bool(true))
     {

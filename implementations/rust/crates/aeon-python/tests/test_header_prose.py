@@ -117,6 +117,11 @@ class HeaderProseTests(unittest.TestCase):
 
     def test_schema_keeps_container_arity_and_node_attributes(self):
         for source, relative, constraints, code in [
+            (':foo@{tags=[1]}=2', 'foo.@.tags[0]', {"kind": "NumberLiteral"}, None),
+            (':foo@{tags=[1]}=2', 'foo.@.tags[0]', {"kind": "StringLiteral"}, 'kind_mismatch'),
+            (':foo@{tags={k=1}}=2', 'foo.@.tags.k', {"kind": "StringLiteral"}, 'kind_mismatch'),
+            (':foo@{tags=[1]}=2', 'foo', {"attributes": {"tags": {"max_children": 0}}}, 'container_cardinality_mismatch'),
+            (':foo@{tags=[]}=2', 'foo', {"attributes": {"tags": {"max_children": 0}}}, None),
             (':foo={a=1}', 'foo', {"max_children": 0}, 'container_cardinality_mismatch'),
             (':aeon={<foo(1)>}', 'foo', {"max_children": 0}, 'container_cardinality_mismatch'),
             (':foo@{tags=[1]}=1', 'foo.@.tags', {"max_children": 0}, 'container_cardinality_mismatch'),
@@ -131,6 +136,18 @@ class HeaderProseTests(unittest.TestCase):
             for result in (aeon.load_text(source, schema=schema), aeon.load_telex_text(wire, schema=schema)):
                 self.assertEqual([e["code"] for e in result.validation_errors], [code] if code else [], source)
                 self.assertEqual(result.ok, code is None, source)
+
+    def test_closed_attributes_treat_quoted_separators_as_data(self):
+        schema = json.dumps({
+            "schema_id": "native.header", "schema_version": "1",
+            "rules": [{"path": '$.<"aeon">.foo', "constraints": {"closed_attributes": True}}],
+        })
+        for key in ('a.b', 'a.@.b', 'a".@.b', 'a\\.@.b'):
+            source = ':foo@{' + json.dumps(key) + '=1}=2'
+            wire = aeon.compile_to_telex(source)
+            for result in (aeon.load_text(source, schema=schema), aeon.load_telex_text(wire, schema=schema)):
+                self.assertFalse(result.ok, source)
+                self.assertEqual([e["code"] for e in result.validation_errors], ["unexpected_attribute_entry"])
 
     def test_files_preserve_newlines_and_explicit_edition(self):
         with TemporaryDirectory() as directory:

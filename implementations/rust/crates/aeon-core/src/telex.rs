@@ -85,12 +85,10 @@ impl TelexEdition {
         if profile == Some("") || projection == Some("") {
             return self.write(&stream, limits);
         }
-        // Recursive descriptor cloning is unsafe until depth and arity pass.
-        if records.iter().any(|record| record.datatype().is_some()) {
-            let checked = self.validate(records, &stream.profile, projection, &[], limits);
-            if !checked.valid {
-                return Err(failure(v2::Error::Aes(checked.diagnostics)));
-            }
+        // Check scalar limits as well as descriptor depth before deep copies.
+        let checked = self.validate(records, &stream.profile, projection, &[], limits);
+        if !checked.valid {
+            return Err(failure(v2::Error::Aes(checked.diagnostics)));
         }
         stream.records = records.to_vec();
         self.write(&stream, limits)
