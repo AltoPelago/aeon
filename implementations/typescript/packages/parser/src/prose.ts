@@ -28,5 +28,23 @@ export function normalizeProse(decoded: string): string {
 
 /** Established payloads must already be fixed points. Never normalise them in place. */
 export function isValidProse(value: unknown): value is string {
-    return typeof value === 'string' && !/[\uD800-\uDFFF]/u.test(value) && normalizeProse(value) === value;
+    if (typeof value !== 'string' || /[\r\uD800-\uDFFF]/u.test(value)) return false;
+    if (value === '') return true;
+    if (value.startsWith('\n') || value.endsWith('\n')) return false;
+
+    // A removable common prefix exists iff every nonempty line starts with
+    // the same space or tab. Check this without building a normalised copy.
+    let sharedIndent = value[0] === ' ' || value[0] === '\t';
+    for (let start = 0; start < value.length;) {
+        const lf = value.indexOf('\n', start);
+        const end = lf < 0 ? value.length : lf;
+        if (start !== end) {
+            if (value[start] !== value[0]) sharedIndent = false;
+            let i = start;
+            while (i < end && (value[i] === ' ' || value[i] === '\t')) i++;
+            if (i === end) return false; // Whitespace-only lines must already be empty.
+        }
+        start = end + 1;
+    }
+    return !sharedIndent;
 }

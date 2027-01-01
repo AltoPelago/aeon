@@ -43,21 +43,33 @@ if (!meta?.errors?.length) {
 
 ### Portable AES JSON output
 
+For a complete Telex 2 stream with tagged nodes, pass the decoded events
+and their context together.
+
 ```ts
+import { decodeTelex2 } from '@altopelago/aeon-aes';
 import { finalizePortableJson } from '@altopelago/aeon-finalize';
 
-const { document, meta } = finalizePortableJson(telex.records, {
+const { events, context } = decodeTelex2(bytes, { nodes: 'tagged' });
+const { document, meta } = finalizePortableJson(events, context);
+```
+
+This path requires `aes.complete.v1`. A partial stream needs external state
+before it can be materialized. The default `header-prose` target projects
+normalised `ProseLiteral` values as JSON strings. Header records require an
+explicit `aeon.document.v1` projection.
+
+For Telex 1 or Film 1, the SDK readers select the legacy vocabulary
+automatically. When using records from `parseTelex` directly, select it
+explicitly.
+
+```ts
+const result = finalizePortableJson(telex.records, {
+  target: 'legacy',
   profile: telex.profile,
   projection: telex.projection,
 });
 ```
-
-This path consumes the flat portable AES model directly. It requires
-`aes.complete.v1`; a partial stream needs external state before it can be
-materialized. The default `header-prose` target projects normalised
-`ProseLiteral` values as JSON strings. Header records require an explicit
-`aeon.document.v1` projection. Use `target: 'legacy'` for records from
-Telex 1 or Film 1. The SDK readers for these editions select it automatically.
 
 ### Node output
 

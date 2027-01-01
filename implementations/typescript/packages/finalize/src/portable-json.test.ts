@@ -40,6 +40,25 @@ describe('portable AES JSON finalization', () => {
         assert.equal(limited.meta?.errors?.[0]?.code, 'AES_LIMIT_EXCEEDED');
     });
 
+    it('preserves validation policy from class getters and non-enumerable options', () => {
+        class Policy {
+            get maxStringCodepoints() { return 3; }
+            get registeredFields() { return ['example.note']; }
+        }
+        const value = { path: '$.x', kind: 'StringLiteral', value: 'abc' };
+        const options = new Policy();
+        assert.deepEqual(finalizePortableJson([{ ...value, 'example.note': 'ok' }], options), {
+            document: { x: 'abc' },
+        });
+
+        const nested = Object.defineProperty({}, 'limits', { value: { maxStringCodepoints: 3 } });
+        for (const policy of [options, nested]) {
+            const result = finalizePortableJson([{ ...value, value: 'abcd' }], policy);
+            assert.deepEqual(result.document, {});
+            assert.equal(result.meta?.errors?.[0]?.code, 'AES_LIMIT_EXCEEDED');
+        }
+    });
+
     it('uses the selected vocabulary even when the stream contains no prose', () => {
         const records = [{ path: '$.x', kind: 'NumberLiteral', value: '1.00' }];
         assert.equal(finalizePortableJson(records).meta?.errors?.[0]?.code, 'AES_INVALID_VALUE');

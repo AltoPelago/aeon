@@ -71,13 +71,20 @@ export function finalizePortableJson(
     const profile = options.profile ?? COMPLETE_AES_PROFILE;
     const projection = options.projection ?? null;
     const scope = options.scope ?? 'payload';
-    if (options.target !== undefined && options.target !== 'header-prose' && options.target !== 'legacy') {
+    const target = options.target;
+    if (target !== undefined && target !== 'header-prose' && target !== 'legacy') {
         throw new TypeError('Unknown portable AES target');
     }
-    // Preserve an absent projection. Generic AES validation otherwise assumes aeon.document.v1.
-    const validation = options.target === 'legacy'
+    // Pass the policy explicitly so class getters and non-enumerable limits still apply.
+    const validation = target === 'legacy'
         ? validateTelexRecords(records, options)
-        : validateAesEvents(records, { ...options, projection });
+        : validateAesEvents(records, {
+            profile,
+            projection, // Keep absent projections null instead of assuming aeon.document.v1.
+            limits: options.limits ?? options,
+            datatypeLimits: options.datatypeLimits ?? {},
+            registeredFields: options.registeredFields ?? [],
+        });
     const validationErrors = validation.diagnostics.map(aesDiagnostic);
 
     if (profile !== COMPLETE_AES_PROFILE) {
