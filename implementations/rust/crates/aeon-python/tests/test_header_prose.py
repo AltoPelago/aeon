@@ -43,6 +43,22 @@ class HeaderProseTests(unittest.TestCase):
                     self.assertEqual(body["items"][0], body["foo"])
                     self.assertEqual(body["copy"], {k: v for k, v in body["foo"].items() if k != "@"})
 
+    def test_file_limits_count_raw_bytes(self):
+        source = 'name="é"\r\n'
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "input"
+            for target in ("header-prose", "legacy"):
+                wire = aeon.compile_to_telex(source, target=target)
+                for loader, data in ((aeon.load_file, source.encode()), (aeon.load_telex_file, wire)):
+                    path.write_bytes(data)
+                    loaded = loader(path, target=target, max_input_bytes=len(data)).require_ok()
+                    self.assertEqual(loaded.document, {"name": "é"})
+                    with self.assertRaisesRegex(ValueError, "INPUT_SIZE_EXCEEDED"):
+                        loader(path, target=target, max_input_bytes=len(data) - 1)
+                    path.write_bytes(b"\xff" * 128)
+                    with self.assertRaisesRegex(ValueError, "INPUT_SIZE_EXCEEDED"):
+                        loader(path, target=target, max_input_bytes=0)
+
     def test_default_and_explicit_source_agree(self):
         result = aeon.compile(SOURCE).require_ok()
         self.assertEqual(result, aeon.compile(SOURCE, target="header-prose"))

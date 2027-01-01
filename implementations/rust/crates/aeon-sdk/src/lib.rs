@@ -1,5 +1,6 @@
 use std::fmt;
 use std::fs;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use aeon_aeos::{
@@ -205,11 +206,50 @@ pub fn load_str<T: DeserializeOwned>(
     })
 }
 
+fn read_utf8(
+    reader: impl Read,
+    limit: Option<usize>,
+    overflow: impl FnOnce(usize, usize) -> AeonLoadError,
+) -> Result<String, AeonLoadError> {
+    let mut bytes = Vec::new();
+    let cap = limit.map_or(u64::MAX, |n| (n as u64).saturating_add(1));
+    reader
+        .take(cap)
+        .read_to_end(&mut bytes)
+        .map_err(AeonLoadError::Read)?;
+    if let Some(limit) = limit
+        && bytes.len() > limit
+    {
+        return Err(overflow(bytes.len(), limit));
+    }
+    String::from_utf8(bytes).map_err(|error| {
+        AeonLoadError::Read(io::Error::new(
+            io::ErrorKind::InvalidData,
+            error.utf8_error(),
+        ))
+    })
+}
+
+/// Apply the optional compile byte limit to the raw file before decoding.
 pub fn load_file<T: DeserializeOwned, P: AsRef<Path>>(
     path: P,
     options: LoadOptions,
 ) -> Result<LoadedDocument<T>, AeonLoadError> {
-    let source = fs::read_to_string(path).map_err(AeonLoadError::Read)?;
+    let file = fs::File::open(path).map_err(AeonLoadError::Read)?;
+    let source = read_utf8(file, options.compile.max_input_bytes, |observed, limit| {
+        let mut error = Diagnostic::new(
+            "INPUT_SIZE_EXCEEDED",
+            format!(
+                "Input size at least {observed} bytes exceeds configured limit of {limit} bytes"
+            ),
+        );
+        error.phase = Some(0);
+        if options.compile.grammar == SourceGrammar::Legacy {
+            error.path = Some("$".into());
+            error.span = Some(aeon_core::Span::zero());
+        }
+        AeonLoadError::Compile(vec![error])
+    })?;
     load_str(&source, options)
 }
 
@@ -219,6 +259,13 @@ pub fn load_telex_str<T: DeserializeOwned>(
     source: &str,
     mut options: TelexLoadOptions,
 ) -> Result<LoadedTelexDocument<T>, AeonLoadError> {
+    let effective_limits = configure_telex_load(&mut options)?;
+    load_configured_telex(source, options, effective_limits)
+}
+
+fn configure_telex_load(
+    options: &mut TelexLoadOptions,
+) -> Result<Option<EffectiveTelexConfiguration>, AeonLoadError> {
     let mut effective_limits = options
         .aeonic_limits
         .as_ref()
@@ -251,6 +298,14 @@ pub fn load_telex_str<T: DeserializeOwned>(
     } else if let Some(explicit) = options.telex_limits {
         options.finalize.limits = explicit;
     }
+    Ok(effective_limits)
+}
+
+fn load_configured_telex<T: DeserializeOwned>(
+    source: &str,
+    mut options: TelexLoadOptions,
+    effective_limits: Option<EffectiveTelexConfiguration>,
+) -> Result<LoadedTelexDocument<T>, AeonLoadError> {
     let parsed = options
         .edition
         .parse(source, &options.finalize.limits)
@@ -327,10 +382,27 @@ fn apply_finalization_limit(
 
 pub fn load_telex_file<T: DeserializeOwned, P: AsRef<Path>>(
     path: P,
-    options: TelexLoadOptions,
+    mut options: TelexLoadOptions,
 ) -> Result<LoadedTelexDocument<T>, AeonLoadError> {
-    let source = fs::read_to_string(path).map_err(AeonLoadError::Read)?;
-    load_telex_str(&source, options)
+    let file = fs::File::open(path).map_err(AeonLoadError::Read)?;
+    let effective = configure_telex_load(&mut options)?;
+    let source = read_utf8(
+        file,
+        Some(options.finalize.limits.max_input_bytes),
+        |observed, limit| {
+            AeonLoadError::TelexSyntax(TelexSyntaxError {
+                code: "TELEX_LIMIT_EXCEEDED",
+                line: None,
+                detail: format!(
+                    "max_input_bytes observed value {observed} exceeds configured limit {limit}"
+                ),
+                counter: Some("max_input_bytes"),
+                observed: Some(observed),
+                limit: Some(limit),
+            })
+        },
+    )?;
+    load_configured_telex(&source, options, effective)
 }
 
 /// Load a complete Telex stream as an immutable, navigable document graph.
@@ -1960,6 +2032,59 @@ mod tests {
             (err.counter, err.observed, err.limit),
             (Some("max_events"), Some(2), Some(1))
         );
+    }
+
+    #[test]
+    fn bounded_reader_stops_before_decoding_an_oversized_prefix() {
+        for length in [128, 8192] {
+            let mut reader = io::Cursor::new(vec![0xff; length]);
+            assert!(matches!(
+                read_utf8(&mut reader, Some(8), |n, max| {
+                    assert_eq!((n, max), (9, 8));
+                    AeonLoadError::Compile(vec![])
+                }),
+                Err(AeonLoadError::Compile(_))
+            ));
+            assert_eq!(reader.position(), 9);
+        }
+    }
+
+    #[test]
+    fn file_loaders_count_utf8_bytes() {
+        let path = std::env::temp_dir().join(format!("aeon-read-{}", std::process::id()));
+        let source = r#"name="é""#;
+        fs::write(&path, source).unwrap();
+        let mut options = LoadOptions::default();
+        options.compile.max_input_bytes = Some(source.len());
+        assert_eq!(
+            load_file::<JsonValue, _>(&path, options.clone())
+                .unwrap()
+                .document["name"],
+            "é"
+        );
+        options.compile.max_input_bytes = Some(source.len() - 1);
+        assert!(matches!(load_file::<JsonValue,_>(&path, options),
+            Err(AeonLoadError::Compile(errors)) if errors[0].code == "INPUT_SIZE_EXCEEDED"));
+
+        let wire = "telex.aes=2\n\npath=$.name\nkind=StringLiteral\nvalue=é\n";
+        fs::write(&path, wire).unwrap();
+        let mut options = TelexLoadOptions::default();
+        options.finalize.limits.max_input_bytes = wire.len() - 1;
+        assert!(
+            matches!(load_telex_file::<JsonValue,_>(&path, options.clone()),
+            Err(AeonLoadError::TelexSyntax(error)) if error.counter == Some("max_input_bytes"))
+        );
+        options.telex_limits = Some(TelexLimits {
+            max_input_bytes: wire.len(),
+            ..Default::default()
+        });
+        assert_eq!(
+            load_telex_file::<JsonValue, _>(&path, options)
+                .unwrap()
+                .document["name"],
+            "é"
+        );
+        fs::remove_file(path).unwrap();
     }
 
     #[test]

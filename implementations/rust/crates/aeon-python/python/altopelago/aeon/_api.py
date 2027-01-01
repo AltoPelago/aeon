@@ -162,6 +162,7 @@ def load_file(
     path: str | PathLike[str],
     *,
     target: Target = "header-prose",
+    max_input_bytes: int | None = None,
     mode: str = "strict",
     scope: str = "payload",
     schema: str | None = None,
@@ -170,7 +171,7 @@ def load_file(
     """Read, compile, and JSON-materialise an UTF-8 AEON file."""
 
     return load_text(
-        _read_file(path, target),
+        _read_file(path, target, max_input_bytes, telex=False),
         target=target,
         mode=mode,
         scope=scope,
@@ -217,6 +218,7 @@ def load_telex_file(
     path: str | PathLike[str],
     *,
     target: Target = "header-prose",
+    max_input_bytes: int | None = None,
     mode: str = "strict",
     scope: str = "payload",
     schema: str | None = None,
@@ -225,7 +227,7 @@ def load_telex_file(
     """Read and load an UTF-8 Telex file."""
 
     return load_telex_text(
-        _read_file(path, target),
+        _read_file(path, target, max_input_bytes, telex=True),
         target=target,
         mode=mode,
         scope=scope,
@@ -234,11 +236,28 @@ def load_telex_file(
     )
 
 
-def _read_file(path: str | PathLike[str], target: Target) -> str:
-    # Legacy file calls historically used universal newlines. Revised source
-    # preserves exact string values and offsets, including CR and CRLF.
-    with Path(path).open(encoding="utf-8", newline=None if _legacy(target) else "") as file:
-        return file.read()
+def _read_file(
+    path: str | PathLike[str], target: Target, limit: int | None, *, telex: bool
+) -> str:
+    legacy = _legacy(target)
+    if limit is not None and (type(limit) is not int or limit < 0):
+        raise ValueError("max_input_bytes must be a non-negative integer or None")
+    if telex:
+        ceiling = _native.TELEX_MAX_INPUT_BYTES
+        limit = ceiling if limit is None else min(limit, ceiling)
+    if limit is None:
+        with Path(path).open(encoding="utf-8", newline=None if legacy else "") as file:
+            return file.read()
+
+    # Raw reads avoid TextIOWrapper read-ahead and count CRLF before translation.
+    data = bytearray()
+    with Path(path).open("rb", buffering=0) as file:
+        while chunk := file.read(min(65536, limit + 1 - len(data))):
+            data.extend(chunk)
+            if len(data) > limit:
+                raise ValueError(f"INPUT_SIZE_EXCEEDED: file exceeds {limit} bytes")
+    text = data.decode("utf-8")
+    return text.replace("\r\n", "\n").replace("\r", "\n") if legacy else text
 
 
 def _text(source: str | bytes) -> str:
