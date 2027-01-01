@@ -72,7 +72,7 @@ impl TelexEdition {
         if records.len() > limits.max_events {
             return Err(failure(v2::Error::Input("AES_LIMIT_EXCEEDED")));
         }
-        let mut stream = FilmStream {
+        let context = || FilmStream {
             records: Vec::new(),
             profile: profile
                 .unwrap_or(aes_telex::COMPLETE_AES_PROFILE)
@@ -83,15 +83,26 @@ impl TelexEdition {
         };
         // Empty explicit context fields precede record errors in the codec.
         if profile == Some("") || projection == Some("") {
-            return self.write(&stream, limits);
+            return self.write(&context(), limits);
         }
-        // Check scalar limits as well as descriptor depth before deep copies.
-        let checked = self.validate(records, &stream.profile, projection, &[], limits);
+        let checked = self.validate(
+            records,
+            profile.unwrap_or(aes_telex::COMPLETE_AES_PROFILE),
+            projection,
+            &[],
+            limits,
+        );
         if !checked.valid {
             return Err(failure(v2::Error::Aes(checked.diagnostics)));
         }
-        stream.records = records.to_vec();
-        self.write(&stream, limits)
+        check_wire_budget(records, profile, projection, limits)?;
+        self.write(
+            &FilmStream {
+                records: records.to_vec(),
+                ..context()
+            },
+            limits,
+        )
     }
 
     /// Encode a frame without changing its explicit context.
@@ -140,4 +151,163 @@ fn encode_error(error: v2::Error, count: usize, limits: &TelexLimits) -> TelexEn
         _ => {}
     }
     result
+}
+
+// The v2 writer takes an owned frame. Check physical limits on borrowed
+// fields first, in codec order, until AES provides a borrowed v2 writer.
+fn check_wire_budget(
+    records: &[TelexRecord],
+    profile: Option<&str>,
+    projection: Option<&str>,
+    limits: &TelexLimits,
+) -> Result<(), TelexEncodeError> {
+    fn check(counter: &'static str, observed: usize, limit: usize) -> Result<(), TelexEncodeError> {
+        if observed <= limit {
+            return Ok(());
+        }
+        Err(TelexEncodeError {
+            code: "TELEX_LIMIT_EXCEEDED",
+            detail: format!("{counter} observed value {observed} exceeds configured limit {limit}"),
+            counter: Some(counter),
+            observed: Some(observed),
+            limit: Some(limit),
+        })
+    }
+    let mut decoded = 0usize;
+    let mut encoded = "telex.aes=2".len();
+    check("max_line_bytes", encoded, limits.max_line_bytes)?;
+    let mut payload = |value: &str| {
+        decoded = decoded.saturating_add(value.len());
+        check(
+            "max_decoded_payload_bytes",
+            decoded,
+            limits.max_decoded_payload_bytes,
+        )
+    };
+    let line = |total: &mut usize, name: &str, value: &str| {
+        let size = value.bytes().fold(name.len() + 1, |n, b| {
+            n.saturating_add(match b {
+                b'\\' | b'\n' | b'\r' | b'\t' | 0 => 2,
+                1..=15 => 5,
+                16..=31 | 127 => 6,
+                _ => 1,
+            })
+        });
+        check("max_line_bytes", size, limits.max_line_bytes)?;
+        *total = total.saturating_add(1).saturating_add(size);
+        check("max_input_bytes", *total, limits.max_input_bytes)
+    };
+    for (key, field) in [("profile", profile), ("projection", projection)] {
+        if let Some(value) = field {
+            payload(value)?;
+            line(&mut encoded, key, value)?;
+        }
+    }
+    const ORDER: [&str; 9] = [
+        "header", "path", "kind", "tag", "datatype", "identity", "value", "origin", "span",
+    ];
+    let mut fields = Vec::new();
+    for record in records {
+        check(
+            "max_fields_per_event",
+            record.fields().len(),
+            limits.max_fields_per_event,
+        )?;
+        let datatype = record
+            .datatype()
+            .filter(|d| !d.generics.is_empty() || !d.clarifiers.is_empty())
+            .map(aes_telex::format_datatype_descriptor);
+        let value_at = |i: usize| {
+            let (key, value) = &record.fields()[i];
+            if key == "datatype" {
+                datatype.as_deref().unwrap_or(value)
+            } else {
+                value.as_str()
+            }
+        };
+        fields.clear();
+        for (i, (name, _)) in record.fields().iter().enumerate() {
+            payload(value_at(i))?;
+            fields.push((
+                ORDER.iter().position(|x| x == name).unwrap_or(ORDER.len()),
+                name,
+                i,
+            ));
+        }
+        fields.sort_unstable();
+        encoded = encoded.saturating_add(1);
+        for &(_, name, i) in &fields {
+            line(&mut encoded, name, value_at(i))?;
+        }
+    }
+    check(
+        "max_input_bytes",
+        encoded.saturating_add(1),
+        limits.max_input_bytes,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn borrowed_limits_agree_with_the_owned_codec() {
+        let frame = FilmStream {
+            records: ["StringLiteral", "ProseLiteral"]
+                .into_iter()
+                .enumerate()
+                .map(|(i, kind)| {
+                    TelexRecord::new(vec![
+                        (
+                            "value".into(),
+                            if i == 1 {
+                                "normalized prose".into()
+                            } else {
+                                "☀\t\\\u{1}\u{1f}\n".into()
+                            },
+                        ),
+                        ("path".into(), format!("$.x{i}")),
+                        ("kind".into(), kind.into()),
+                    ])
+                })
+                .collect(),
+            profile: aes_telex::COMPLETE_AES_PROFILE.into(),
+            profile_explicit: true,
+            projection: Some("aeon.document.v1".into()),
+            projection_explicit: true,
+        };
+        let edition = TelexEdition::Revised;
+        let defaults = TelexLimits::default();
+        edition.write(&frame, &defaults).expect("valid control");
+        for bound in 0..=200 {
+            for limits in [
+                TelexLimits {
+                    max_decoded_payload_bytes: bound,
+                    ..defaults
+                },
+                TelexLimits {
+                    max_line_bytes: bound,
+                    ..defaults
+                },
+                TelexLimits {
+                    max_input_bytes: bound,
+                    ..defaults
+                },
+                TelexLimits {
+                    max_fields_per_event: bound,
+                    ..defaults
+                },
+            ] {
+                assert_eq!(
+                    edition.write_records(
+                        &frame.records,
+                        Some(&frame.profile),
+                        frame.projection.as_deref(),
+                        &limits
+                    ),
+                    edition.write(&frame, &limits)
+                );
+            }
+        }
+    }
 }
