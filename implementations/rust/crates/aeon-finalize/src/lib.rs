@@ -709,6 +709,7 @@ fn value_to_json(
         path,
         indexed,
         source_path.as_deref().unwrap_or(path),
+        false,
         projection,
         path_values,
         mode,
@@ -735,6 +736,7 @@ fn value_to_json_with_active_key(
     path: &str,
     indexed: bool,
     active_key: &str,
+    clone_head: bool,
     projection: &Projection,
     path_values: &ReferenceTargets<'_>,
     mode: FinalizeMode,
@@ -755,6 +757,7 @@ fn value_to_json_with_active_key(
             path,
             indexed,
             active_key,
+            clone_head,
             projection,
             path_values,
             mode,
@@ -964,7 +967,7 @@ fn value_to_json_with_active_key(
             }
             let mut head = Map::new();
             // A clone retains the value's tag and children, never the target head's attributes.
-            if active_key == path {
+            if !clone_head {
                 for block in attributes {
                     merge_json_object(
                         &mut head,
@@ -1119,6 +1122,7 @@ fn value_to_json_with_active_key(
                         path,
                         indexed,
                         &target,
+                        true,
                         projection,
                         path_values,
                         mode,

@@ -29,6 +29,20 @@ value=  hello
 
 
 class HeaderProseTests(unittest.TestCase):
+    def test_node_heads_survive_scope_changes_but_are_not_cloned(self):
+        source = '<foo@{k="hi"}(1)>\ncopy=~foo\nitems=[<foo@{k="hi"}(1)>]'
+        for target in ("header-prose", "legacy"):
+            wire = aeon.compile_to_telex(source, target=target)
+            for scope in ("payload", "full"):
+                with self.subTest(target=target, scope=scope):
+                    direct = aeon.load_text(source, target=target, scope=scope).require_ok()
+                    decoded = aeon.load_telex_text(wire, target=target, scope=scope).require_ok()
+                    self.assertEqual(direct.document, decoded.document)
+                    body = direct.document if scope == "payload" else direct.document["payload"]
+                    self.assertEqual(body["foo"]["@"], {"k": "hi"})
+                    self.assertEqual(body["items"][0], body["foo"])
+                    self.assertEqual(body["copy"], {k: v for k, v in body["foo"].items() if k != "@"})
+
     def test_default_and_explicit_source_agree(self):
         result = aeon.compile(SOURCE).require_ok()
         self.assertEqual(result, aeon.compile(SOURCE, target="header-prose"))
