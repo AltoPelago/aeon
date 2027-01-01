@@ -31,8 +31,9 @@ For already decoded, event-locally valid portable AES or Telex records, use:
 validateTelexRecords(records, schema, options?)
 ```
 
-Both portable entry points admit the development `key`, `tag` and `headTag`
-property-selector profile in `rules[].selector`. Native-event `validate` and
+Both portable entry points support `key` and `tag` in `rules[].selector`.
+Use `&tag("book")` to match a node’s intrinsic tag. The retired `headTag`
+predicate produces `invalid_schema_policy`. Native-event `validate` and
 structural `path` fields retain their property denial. The private validation-wide
 `resource_policy.max_property_inspections` allowance defaults to 10,000 and accepts
 0 through 1,000,000; programmatic callers can override it through

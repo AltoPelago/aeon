@@ -128,6 +128,23 @@ test('AEOS property profile inspects intrinsic node tags before direct child tra
     assert.ok(native.errors.some(error => error.code === 'invalid_schema_policy'));
 });
 
+test('portable selectors accept intrinsic tag and reject the historical headTag predicate', () => {
+    const records: TelexRecord[] = [
+        {path: '$.book', kind: 'NodeLiteral', tag: 'book'},
+        {path: '$.book[0]', kind: 'StringLiteral', value: 'chapter'},
+    ];
+    const wire = encodeTelex(records);
+    for (const predicate of ['tag', 'headTag']) {
+        const selector = `$.book&${predicate}("book")[0]`;
+        const schema: SchemaV1 = {rules: [{selector, constraints: {kind: 'StringLiteral', find_at_least: 1}}]};
+        for (const result of [validateTelexRecords(records, schema), validateTelex(wire, schema)]) {
+            assert.equal(result.ok, predicate === 'tag');
+            assert.deepEqual(result.errors.map(({code, path}) => [code, path]),
+                predicate === 'tag' ? [] : [['invalid_schema_policy', selector]]);
+        }
+    }
+});
+
 test('a scalar node child cannot satisfy a tag predicate', async () => {
     const {compile} = await import('@altopelago/aeon-core');
     const {projectPortableEvents} = await import('@altopelago/aeon-aes');
