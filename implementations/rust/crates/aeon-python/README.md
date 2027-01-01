@@ -309,3 +309,33 @@ observed fields retain property failure accounting. Literal activation, mutation
 Instruction/SO and references remain closed to properties. Publication follows
 normal QA/source/artifact gates; deployment remains held. No new full-profile,
 platform or performance qualification follows from this API guide.
+
+## File input budgets
+
+`load_file` and `load_telex_file` accept a keyword-only `max_input_bytes`
+(non-negative integer or None). Source reads are unbounded by default. The
+Telex reader always applies the native codec ceiling (67,108,864 bytes by
+default), even if a higher allowance is requested. With a limit N the file
+reader reads at most N + 1 bytes before UTF-8 decoding or legacy newline
+translation. Overflow raises `ValueError` with `INPUT_SIZE_EXCEEDED`, before
+constructing a loaded document. This is a raw document file budget. It does
+not cover schema files, already buffered text, or subsequent allocations.
+
+## Building a source distribution offline
+
+The sdist includes the workspace lock and a subset of workspace crates.
+Use a writable fresh extraction with the locked Cargo dependencies staged
+(including prereleases), CPython 3.12–3.14, pip and the build backend from
+`pyproject.toml` installed. From the extracted root run
+
+```sh
+export CARGO_NET_OFFLINE=true
+cargo metadata --offline --format-version 1 > /dev/null
+cargo metadata --offline --locked --format-version 1 > /dev/null
+python -m pip wheel --no-index --no-deps --no-build-isolation .
+```
+
+The first command after export lets Cargo prune unused workspace entries.
+Compare retained package names, versions, sources and checksums with the
+shipped lock before relying on the build. A locked first invocation on the
+unpruned workspace lock is unsupported. Keep the repository lock unchanged.

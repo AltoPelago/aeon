@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run Baseline/Sofia parser parity over the frozen Sofia corpus manifest."""
+"""Run Baseline/Sofia parser parity over the tagged-node edition of the Sofia corpus."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUST_MANIFEST = REPO_ROOT / "implementations" / "rust" / "Cargo.toml"
 GENERATOR = REPO_ROOT / "scripts" / "generate-sofia-corpus.py"
-TEST_NAME = "parser_selector_matches_full_baseline_corpus"
+TEST_NAME = "parser_selector_matches_tagged_corpus"
 
 
 def main() -> int:
@@ -27,7 +27,7 @@ def main() -> int:
 
         environment = os.environ.copy()
         environment["AEON_SOFIA_GENERATED_CORPUS"] = str(generated_directory)
-        subprocess.run(
+        result = subprocess.run(
             [
                 "cargo",
                 "test",
@@ -35,6 +35,7 @@ def main() -> int:
                 str(RUST_MANIFEST),
                 "-p",
                 "altopelago-aeon-core",
+                "--lib",
                 TEST_NAME,
                 "--",
                 "--ignored",
@@ -42,8 +43,13 @@ def main() -> int:
             ],
             cwd=REPO_ROOT,
             env=environment,
-            check=True,
+            stdout=subprocess.PIPE,
+            text=True,
         )
+        print(result.stdout, end="")
+        result.check_returncode()
+        if "Sofia full parser and compile differential passed:" not in result.stdout:
+            raise SystemExit("Sofia differential did not run to completion")
     return 0
 
 

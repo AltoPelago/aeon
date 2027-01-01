@@ -113,7 +113,7 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/input-bytes-overflow.aeon",
         "stress-tests/edge/limits/input-bytes-overflow.aeon",
         1,
-        "configured limit",
+        "INPUT_SIZE_EXCEEDED",
         ("--json", "--max-input-bytes", "8"),
         fixture_class="parse",
         facets=("negative", "resource-limit", "stress-only"),
@@ -122,7 +122,7 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/input-bytes-overflow.aeon (raised limit)",
         "stress-tests/edge/limits/input-bytes-overflow.aeon",
         0,
-        '"errors": []',
+        None,
         ("--json", "--max-input-bytes", "64"),
         fixture_class="parse",
         facets=("positive", "resource-limit", "stress-only"),
@@ -140,7 +140,7 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/attribute-depth-overflow.aeon (raised limit)",
         "stress-tests/edge/limits/attribute-depth-overflow.aeon",
         0,
-        '"errors": []',
+        None,
         ("--json", "--max-attribute-depth", "2"),
         fixture_class="parse",
         facets=("positive", "resource-limit", "stress-only"),
@@ -149,7 +149,7 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/separator-depth-overflow.aeon",
         "stress-tests/edge/limits/separator-depth-overflow.aeon",
         1,
-        "SEPARATOR_DEPTH_EXCEEDED",
+        "CLARIFIER_VALUES_EXCEEDED",
         ("--json",),
         fixture_class="parse",
         facets=("negative", "resource-limit", "stress-only"),
@@ -158,8 +158,8 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/separator-depth-overflow.aeon (raised limit)",
         "stress-tests/edge/limits/separator-depth-overflow.aeon",
         0,
-        '"errors": []',
-        ("--json", "--max-separator-depth", "2"),
+        None,
+        ("--json", "--max-clarifier-values", "2"),
         fixture_class="parse",
         facets=("positive", "resource-limit", "stress-only"),
     ),
@@ -176,7 +176,7 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/generic-depth-overflow.aeon (raised limit)",
         "stress-tests/edge/limits/generic-depth-overflow.aeon",
         0,
-        '"errors": []',
+        None,
         ("--json", "--max-generic-depth", "3", "--max-nesting-depth", "3"),
         fixture_class="parse",
         facets=("positive", "resource-limit", "stress-only"),
@@ -194,7 +194,7 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/attribute-depth-floor-8.aeon (floor pass at 8)",
         "stress-tests/edge/limits/attribute-depth-floor-8.aeon",
         0,
-        '"errors": []',
+        None,
         ("--json", "--max-attribute-depth", "8"),
         fixture_class="parse",
         facets=("positive", "resource-limit", "conformance-floor"),
@@ -212,8 +212,8 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/separator-depth-floor-8.aeon (floor fail at 7)",
         "stress-tests/edge/limits/separator-depth-floor-8.aeon",
         1,
-        "SEPARATOR_DEPTH_EXCEEDED",
-        ("--json", "--max-separator-depth", "7"),
+        "CLARIFIER_VALUES_EXCEEDED",
+        ("--json", "--max-clarifier-values", "7"),
         fixture_class="parse",
         facets=("negative", "resource-limit", "conformance-floor"),
     ),
@@ -221,8 +221,8 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/separator-depth-floor-8.aeon (floor pass at 8)",
         "stress-tests/edge/limits/separator-depth-floor-8.aeon",
         0,
-        '"errors": []',
-        ("--json", "--max-separator-depth", "8"),
+        None,
+        ("--json", "--max-clarifier-values", "8"),
         fixture_class="parse",
         facets=("positive", "resource-limit", "conformance-floor"),
     ),
@@ -230,8 +230,8 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/separator-depth-floor-8.aeon (zero lock)",
         "stress-tests/edge/limits/separator-depth-floor-8.aeon",
         1,
-        "SEPARATOR_DEPTH_EXCEEDED",
-        ("--json", "--max-separator-depth", "0"),
+        "CLARIFIER_VALUES_EXCEEDED",
+        ("--json", "--max-clarifier-values", "0"),
         fixture_class="parse",
         facets=("negative", "resource-limit", "zero-lock"),
     ),
@@ -248,7 +248,7 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/generic-depth-floor-8.aeon (floor pass at 8)",
         "stress-tests/edge/limits/generic-depth-floor-8.aeon",
         0,
-        '"errors": []',
+        None,
         ("--json", "--max-generic-depth", "8", "--max-nesting-depth", "8"),
         fixture_class="parse",
         facets=("positive", "resource-limit", "conformance-floor"),
@@ -275,7 +275,7 @@ FIXTURES: tuple[FixtureCase, ...] = (
         "edge/limits/nesting-depth-floor-64.aeon (floor pass at 64)",
         "stress-tests/edge/limits/nesting-depth-floor-64.aeon",
         0,
-        '"errors": []',
+        None,
         ("--json", "--max-nesting-depth", "64"),
         fixture_class="parse",
         facets=("positive", "resource-limit", "conformance-floor"),
@@ -481,10 +481,18 @@ def run_case(impl: str, case: FixtureCase, timeout_override: float | None) -> tu
         return False, f"TIMEOUT after {timeout:.1f}s\n{output}".rstrip(), 124
     output = (completed.stdout or "") + (completed.stderr or "")
     ok = completed.returncode == case.expect_exit
-    if ok and case in SEPARATOR_CASES:
+    if ok and (case in SEPARATOR_CASES or
+               ("resource-limit" in case.facets and case.fixture_class == "parse")):
         try:
             errors = json.loads(completed.stdout)["errors"]
-            ok = [err["code"] for err in errors] == ([case.must_contain] if case.must_contain else [])
+            if not isinstance(errors, list):
+                return False, output, completed.returncode
+            codes = [err["code"] for err in errors]
+            # Some depth failures produce secondary recovery diagnostics.
+            if case in SEPARATOR_CASES or not case.expect_exit:
+                ok = codes == ([case.must_contain] if case.expect_exit else [])
+            else:
+                ok = codes[:1] == [case.must_contain]
         except (ValueError, KeyError, TypeError):
             ok = False
     elif ok and case.must_contain is not None and case.must_contain not in output:

@@ -173,7 +173,10 @@ Notes:
   - Resource-limit fixture for default attribute-depth rejection and raised-limit acceptance.
 
 - `edge/limits/separator-depth-overflow.aeon`
-  - Resource-limit fixture for default separator-depth rejection and raised-limit acceptance.
+  - Resource-limit fixture for default clarifier-count rejection and raised-limit acceptance.
+    Core 0.8 cases 016 and 017 use `CLARIFIER_VALUES_EXCEEDED` and
+    `max_clarifier_values`. The historical `SEPARATOR_DEPTH_EXCEEDED`
+    expectation belongs to the original runner and CLIs at the M1 pin.
 
 - `edge/limits/generic-depth-overflow.aeon`
   - Resource-limit fixture for default generic-depth rejection and raised-limit acceptance.
@@ -182,7 +185,7 @@ Notes:
   - Conformance-floor fixture proving `max_attribute_depth` capability at `8`.
 
 - `edge/limits/separator-depth-floor-8.aeon`
-  - Conformance-floor fixture proving `max_separator_depth` capability at `8`.
+  - Conformance-floor fixture proving `max_clarifier_values` capability at `8`.
 
 - `edge/limits/generic-depth-floor-8.aeon`
   - Conformance-floor fixture proving `max_generic_depth` capability at `8`.

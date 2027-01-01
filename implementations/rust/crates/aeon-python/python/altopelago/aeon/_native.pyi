@@ -1,6 +1,7 @@
 from typing import Any, final
 
 ENGINE: str
+TELEX_MAX_INPUT_BYTES: int
 LEGACY_ENGINE: str
 
 @final
